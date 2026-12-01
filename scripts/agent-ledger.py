@@ -1,0 +1,426 @@
+#!/opt/homebrew/bin/python3
+"""Record who owns each piece of agent work, and what agents say isn't working, as issues in tylerlaprade/agents.
+
+Each issue carries the session that owns it (owner:NAME) and the project it
+touches (project:NAME). An open issue with an owner is being worked on,
+unless it is labeled waiting, in which case its latest note says what it
+waits on. A closed issue is done, or dropped when closed as not planned,
+and its last note gives the reason. Feedback is labeled feedback and has no
+owner until Bossman triages it: Bossman either gives it an owner or drops it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+type JSON = dict[str, object]
+
+parse_json: Callable[[str], object] = json.loads
+
+LEDGER = "tylerlaprade/agents"
+OWNER = "owner:"
+PROJECT = "project:"
+WAITING = "waiting"
+FEEDBACK = "feedback"
+TITLE_LIMIT = 120
+NOTE_PREVIEW = 160
+LIST_OPEN = (
+    "issue",
+    "list",
+    "--repo",
+    LEDGER,
+    "--state",
+    "open",
+    "--limit",
+    "1000",
+    "--json",
+    "number,title,labels,updatedAt,comments,url",
+)
+CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
+CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
+
+
+@dataclass(frozen=True)
+class Session:
+    name: str
+    source: str
+
+
+class Args(argparse.Namespace):
+    run: Callable[[Args], None]
+    as_name: str | None = None
+    work: str = ""
+    number: int = 0
+    note: str = ""
+    reason: str = ""
+    summary: str = ""
+    evidence: str = ""
+    project: str | None = None
+    owner: str | None = None
+    waiting: bool | None = None
+    dropped: bool = False
+    mine: bool = False
+    feedback: bool = False
+    stale: float | None = None
+    json: bool = False
+
+
+def read_json(path: Path) -> JSON:
+    try:
+        value = parse_json(path.read_text())
+    except OSError, ValueError:
+        return {}
+    return cast("JSON", value) if isinstance(value, dict) else {}
+
+
+def codex_thread_name(thread: str, index: Path) -> str | None:
+    try:
+        lines = index.read_text().splitlines()
+    except OSError:
+        return None
+    name = None
+    for line in lines:
+        try:
+            row = parse_json(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and cast("JSON", row).get("id") == thread:
+            name = cast("JSON", row).get("thread_name")
+    return name if isinstance(name, str) else None
+
+
+def find_session(
+    as_name: str | None,
+    environ: Mapping[str, str] = os.environ,
+    claude_sessions: Path = CLAUDE_SESSIONS,
+    codex_threads: Path = CODEX_THREADS,
+) -> Session:
+    if as_name:
+        return Session(as_name, "")
+    name: object = None
+    source = ""
+    if pid := environ.get("CLAUDE_PID"):
+        record = read_json(claude_sessions / f"{pid}.json")
+        name = record.get("name")
+        source = f"Claude Code session {record.get('sessionId')}"
+    elif thread := environ.get("CODEX_THREAD_ID"):
+        name = codex_thread_name(thread, codex_threads)
+        source = f"Codex thread {thread}"
+    if not isinstance(name, str) or not name:
+        sys.exit(
+            "agent-ledger: can't find this session's name. Name the session, or pass --as NAME."
+        )
+    return Session(name, source)
+
+
+def current_project() -> str:
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return Path(top.stdout.strip() if top.returncode == 0 else Path.cwd()).name
+
+
+def one_line(text: str, what: str) -> str:
+    text = text.strip()
+    if not text or "\n" in text or len(text) > TITLE_LIMIT:
+        sys.exit(
+            f"agent-ledger: the {what} must be one line of at most {TITLE_LIMIT} characters."
+        )
+    return text
+
+
+def gh(*args: str, payload: JSON | None = None) -> str:
+    result = subprocess.run(
+        ["gh", *args],
+        input=None if payload is None else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        sys.exit(
+            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def api(method: str, path: str, payload: JSON | None = None) -> JSON:
+    body = [] if payload is None else ["--input", "-"]
+    reply = gh("api", "-X", method, f"repos/{LEDGER}/{path}", *body, payload=payload)
+    return cast("JSON", parse_json(reply))
+
+
+def label_names(issue: JSON) -> list[str]:
+    labels = cast("list[JSON]", issue.get("labels") or [])
+    return [str(label.get("name")) for label in labels]
+
+
+def relabel(
+    labels: Sequence[str], *, owner: str | None = None, waiting: bool | None = None
+) -> list[str]:
+    kept = [
+        label
+        for label in labels
+        if not (owner is not None and label.startswith(OWNER))
+        and not (waiting is not None and label == WAITING)
+    ]
+    return (
+        kept
+        + ([OWNER + owner] if owner is not None else [])
+        + ([WAITING] if waiting else [])
+    )
+
+
+def provenance(session: Session) -> str:
+    source = f", {session.source}" if session.source else ""
+    return f"From {session.name}{source}, in {Path.cwd()}."
+
+
+def signed(note: str, session: Session) -> str:
+    return f"{note.strip()}\n\n— {session.name}"
+
+
+def status_of(labels: Sequence[str]) -> str:
+    if WAITING in labels:
+        return "waiting"
+    if any(label.startswith(OWNER) for label in labels):
+        return "working"
+    if FEEDBACK in labels:
+        return "untriaged feedback"
+    return "unowned"
+
+
+def labeled(labels: Sequence[str], prefix: str) -> str | None:
+    return next(
+        (label.removeprefix(prefix) for label in labels if label.startswith(prefix)),
+        None,
+    )
+
+
+def updated_at(issue: JSON) -> datetime:
+    return datetime.fromisoformat(str(issue["updatedAt"]))
+
+
+def entry(issue: JSON) -> JSON:
+    labels = label_names(issue)
+    comments = cast("list[JSON]", issue.get("comments") or [])
+    latest = str(comments[-1].get("body", "")).strip() if comments else ""
+    return {
+        "number": issue["number"],
+        "title": issue["title"],
+        "url": issue["url"],
+        "owner": labeled(labels, OWNER),
+        "status": status_of(labels),
+        "project": labeled(labels, PROJECT),
+        "updated": issue["updatedAt"],
+        "latest": latest.splitlines()[0] if latest else None,
+    }
+
+
+def describe(item: JSON, now: datetime) -> str:
+    quiet = now - datetime.fromisoformat(str(item["updated"]))
+    age = f"{quiet.days}d" if quiet.days else f"{quiet.seconds // 3600}h"
+    line = (
+        f"#{item['number']} [{item['owner'] or 'no owner'}] {item['status']} "
+        f"in {item['project'] or 'no project'}, quiet {age}: {item['title']}"
+    )
+    if item["latest"]:
+        line += f"\n    latest: {str(item['latest'])[:NOTE_PREVIEW]}"
+    return line
+
+
+def claim(args: Args) -> None:
+    session = find_session(args.as_name)
+    number = args.work.removeprefix("#")
+    if number.isdigit():
+        labels = relabel(
+            label_names(api("GET", f"issues/{number}")), owner=session.name
+        )
+        issue = api("PATCH", f"issues/{number}", {"labels": labels})
+    else:
+        issue = api(
+            "POST",
+            "issues",
+            {
+                "title": one_line(args.work, "work"),
+                "body": provenance(session),
+                "labels": [
+                    OWNER + session.name,
+                    PROJECT + (args.project or current_project()),
+                ],
+            },
+        )
+    print(issue["html_url"])
+
+
+def update(args: Args) -> None:
+    session = find_session(args.as_name)
+    if not args.note.strip():
+        sys.exit("agent-ledger: the note can't be empty.")
+    issue = api("GET", f"issues/{args.number}")
+    labels = label_names(issue)
+    changed = relabel(labels, owner=args.owner, waiting=args.waiting)
+    if changed != labels:
+        api("PATCH", f"issues/{args.number}", {"labels": changed})
+    api("POST", f"issues/{args.number}/comments", {"body": signed(args.note, session)})
+    print(issue["html_url"])
+
+
+def close(args: Args) -> None:
+    session = find_session(args.as_name)
+    reason = one_line(args.reason, "reason")
+    api("POST", f"issues/{args.number}/comments", {"body": signed(reason, session)})
+    issue = api(
+        "PATCH",
+        f"issues/{args.number}",
+        {
+            "state": "closed",
+            "state_reason": "not_planned" if args.dropped else "completed",
+        },
+    )
+    print(issue["html_url"])
+
+
+def feedback(args: Args) -> None:
+    session = find_session(args.as_name)
+    if not args.evidence.strip():
+        sys.exit("agent-ledger: the evidence can't be empty.")
+    issue = api(
+        "POST",
+        "issues",
+        {
+            "title": one_line(args.summary, "summary"),
+            "body": f"{args.evidence.strip()}\n\n{provenance(session)}",
+            "labels": [FEEDBACK, PROJECT + (args.project or current_project())],
+        },
+    )
+    print(issue["html_url"])
+
+
+def list_open(args: Args) -> None:
+    issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN)))
+    now = datetime.now(UTC)
+    wanted = {
+        *([OWNER + find_session(args.as_name).name] if args.mine else []),
+        *([PROJECT + args.project] if args.project else []),
+        *([FEEDBACK] if args.feedback else []),
+    }
+    stale_before = None if args.stale is None else now - timedelta(days=args.stale)
+    items = [
+        entry(issue)
+        for issue in issues
+        if wanted <= set(label_names(issue))
+        and (stale_before is None or updated_at(issue) < stale_before)
+    ]
+    if args.json:
+        print(json.dumps(items, indent=1))
+        return
+    for item in items:
+        print(describe(item, now))
+
+
+def parser() -> argparse.ArgumentParser:
+    session = argparse.ArgumentParser(add_help=False)
+    session.add_argument(
+        "--as",
+        dest="as_name",
+        metavar="NAME",
+        help="the session's name, when the command can't find it (Grok, claude -p)",
+    )
+    project = argparse.ArgumentParser(add_help=False)
+    project.add_argument(
+        "--project",
+        help="the project it touches (default: this git repository's folder)",
+    )
+    top = argparse.ArgumentParser(
+        prog="agent-ledger",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    commands = top.add_subparsers(required=True, metavar="COMMAND")
+
+    command = commands.add_parser(
+        "claim",
+        parents=[session, project],
+        help="open an issue for new work owned by this session, or take over an existing one",
+    )
+    command.add_argument(
+        "work", help="a one-line title for new work, or an issue number"
+    )
+    command.set_defaults(run=claim)
+
+    command = commands.add_parser(
+        "update", parents=[session], help="add a note, and change status or owner"
+    )
+    command.add_argument("number", type=int)
+    command.add_argument("note", help="what changed; when waiting, what it waits on")
+    status = command.add_mutually_exclusive_group()
+    status.add_argument(
+        "--waiting",
+        action="store_true",
+        help="it can't move until the note's condition is met",
+    )
+    status.add_argument(
+        "--working", dest="waiting", action="store_false", help="it's moving again"
+    )
+    command.add_argument(
+        "--owner", metavar="NAME", help="hand the issue to this session"
+    )
+    command.set_defaults(run=update, waiting=None)
+
+    command = commands.add_parser(
+        "close", parents=[session], help="close as done, or as dropped with --dropped"
+    )
+    command.add_argument("number", type=int)
+    command.add_argument("reason", help="one line on why it's done or dropped")
+    command.add_argument("--dropped", action="store_true")
+    command.set_defaults(run=close)
+
+    command = commands.add_parser(
+        "feedback",
+        parents=[session, project],
+        help="report something that isn't working, for Bossman to triage",
+    )
+    command.add_argument("summary", help="one line on what isn't working")
+    command.add_argument(
+        "--evidence",
+        required=True,
+        help="what showed it: output, a path, a run, a quote",
+    )
+    command.set_defaults(run=feedback)
+
+    command = commands.add_parser(
+        "list", parents=[session], help="show open issues, newest first"
+    )
+    command.add_argument("--mine", action="store_true", help="only this session's")
+    command.add_argument("--project", help="only this project's")
+    command.add_argument("--feedback", action="store_true", help="only feedback")
+    command.add_argument(
+        "--stale", type=float, metavar="DAYS", help="only issues untouched for DAYS"
+    )
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(run=list_open)
+    return top
+
+
+def main() -> None:
+    args = parser().parse_args(namespace=Args())
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()
