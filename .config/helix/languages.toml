@@ -20,7 +20,7 @@ nodePath = ""
 
 [language-server.flint]
 command = "sh"
-args = ["-c", "exec node ~/Code/flint/packages/lsp/dist/bin/index.mjs"]
+args = ["-c", "exec node ~/Code/flint/packages/lsp/dist/bin/index.mjs --stdio"]
 required-root-patterns = ["flint.config.*"]
 
 [language-server.basedpyright]
