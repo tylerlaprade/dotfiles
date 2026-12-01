@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
-# Tests for .claude/hooks/heavy-guard.sh: pipes shell-tool PreToolUse events
+# Tests for .claude/hooks/heavy-guard.sh (heavy commands, open -a without -g,
+# rex server stop or restart without -S): pipes shell-tool PreToolUse events
 # in the Claude/Codex and Grok shapes into the hook and checks the decision
 # and the wrapped command it offers. Run by hand: tests/heavy-guard.zsh —
 # exit 0 for pass, 1 for fail.
@@ -60,6 +61,17 @@ check $'git status\nheavy cargo test' $'git status\ncargo test'
 check $'cat > notes.md <<\'EOF\'\ncargo build\nEOF\nheavy cargo test' $'cat > notes.md <<\'EOF\'\ncargo build\nEOF\ncargo test'
 check $'heavy cargo test -- \'it builds\' && echo "a; cargo build" && heavy swift test' $'cargo test -- \'it builds\' && echo "a; cargo build" && swift test'
 
+check 'open -g -a Ghostty' 'open -a Ghostty'
+check 'killall Ghostty && open -g -a Ghostty' 'killall Ghostty && open -a Ghostty'
+check 'open -g -n -a "Google Chrome" --args --headless' 'open -n -a "Google Chrome" --args --headless'
+check '/usr/bin/open -g -a Preview ~/x.pdf; echo done' '/usr/bin/open -a Preview ~/x.pdf; echo done'
+check 'rex -S HOST server stop' 'rex server stop'
+check 'rex -S HOST server restart' 'rex server restart'
+check 'rex -S HOST -v server stop' 'rex -v server stop'
+check 'rex -S HOST --timeout 5s server restart' 'rex --timeout 5s server restart'
+check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex server stop && open -a Rex'
+check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
+
 check allow 'heavy cargo build'
 check allow 'cd app && heavy cargo test 2>&1 | tail'
 check allow 'heavy env RUSTFLAGS=-Dwarnings cargo clippy'
@@ -87,5 +99,22 @@ check allow 'cat <<< "cargo build"'
 check allow $'git commit -m "Gate builds\n\ncargo test now waits"'
 check allow "rg -v '^ok|^(cargo|xcodebuild|node)' out.txt"
 check allow 'echo "done; cargo build"'
+check allow 'open -g -a Ghostty'
+check allow 'open -ga Ghostty'
+check allow 'open -a Ghostty -g'
+check allow 'open ~/notes.md'
+check allow 'open https://example.com'
+check allow 'open -R ~/notes.md'
+check allow 'killall Ghostty && open -g -a Ghostty'
+check allow 'rex -S laptop server stop'
+check allow 'rex server stop -S laptop'
+check allow 'rex --server=laptop server restart'
+check allow 'rex server status'
+check allow 'rex server start'
+check allow 'rex send -b block:1 "server stop"'
+check allow 'echo "open -a Ghostty; rex server stop"'
+check allow 'rg "open -a" docs'
+check allow $'cat > notes.md <<\'EOF\'\nopen -a Ghostty\nrex server stop\nEOF'
+check allow 'git commit -m "Refuse rex server restart"'
 
 (( failures == 0 )) || exit 1
