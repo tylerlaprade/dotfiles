@@ -15,8 +15,8 @@ folder=$(cd "$folder" && pwd)
 label=${3:-${folder##*/}}
 # Rex takes a leading dash for a flag, and names a window itself given no label.
 while [[ "$label" == -* ]]; do label=${label#-}; done
-# Inside a Rex terminal, a block in any other session counts as not found.
-unset REX_SESSION
+# Inside a Rex terminal, REX_SESSION or REX_BLOCK names its own session, and Rex finds no block in any other.
+unset REX_SESSION REX_BLOCK
 session_label=${4:-Claude}
 session=$("$rex" ls --json | jq -r --arg label "$session_label" \
   'first(.sessions[] | select(.label == $label) | .session_id) // empty')

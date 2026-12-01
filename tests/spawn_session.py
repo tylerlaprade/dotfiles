@@ -62,7 +62,7 @@ class SpawnSessionTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.install(
             path,
-            'printf "%s|%s\\n" "${REX_SESSION:-}" "$*" >> "$CALLS.rex"\n'
+            'printf "%s%s|%s\\n" "${REX_SESSION:-}" "${REX_BLOCK:-}" "$*" >> "$CALLS.rex"\n'
             'case "$1" in\n'
             '  ls) cat "$CALLS.rex-sessions" ;;\n'
             '  new) cat "$CALLS.rex-reply"; exit "$(cat "$CALLS.rex-status")" ;;\n'
@@ -354,6 +354,7 @@ class SpawnSessionTest(unittest.TestCase):
             str(self.folder),
             str(self.brief),
             REX_SESSION="session:mine",
+            REX_BLOCK="block:mine",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.rex_calls()[1].startswith("|new Claude "))
