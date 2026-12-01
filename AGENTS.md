@@ -91,3 +91,21 @@
   shipped with flaws the worker's own output showed, and Tyler found them:
   "please don't ever let the status line session be sloppy without checking
   its work again."
+- `resume` queues each delayed launch as its own LaunchAgent through
+  `scripts/resume_schedule.py`, run by the signed `Resume Scheduler.app`
+  (`scripts/ResumeScheduler.swift`) so the Automation grant for Ghostty names
+  that app, not Homebrew Python. The scheduling lives here, never in
+  session-guard, which `resume` calls only for `last-session`: on 2026-11-06
+  Tyler corrected a design that added it there ("Session Guard is a public open
+  source project"). A scheduled launch is fixed only after the real command ran
+  and its session opened, as in `resume 1s grok -n "what model are you"`: the
+  scheduler's tests passed while the first live Grok job failed.
+- Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
+  a trusted project as project hooks, and runs a command found in both twice
+  (Codex hooks docs). The global source is therefore `.codex/hooks/global.json`,
+  which `sync-dotfiles.sh` links to `~/.codex/hooks.json`; never move it to
+  this repo's `.codex/hooks.json`. Keep one format per layer: hooks in both
+  `hooks.json` and `config.toml` load together with a startup warning.
+- Never set Ghostty's `window-theme = dark`. With separate light and dark
+  terminal themes it recolored the terminal itself, not just the tab bar, and
+  Tyler had it removed (2026-11-05).
