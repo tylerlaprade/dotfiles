@@ -20,9 +20,12 @@ the window minus a 20,000-token output reserve and a 13,000-token summary
 reserve, so this window compacts at exactly 800,000 tokens. Both reserves are
 constants. `CLAUDE_CODE_MAX_OUTPUT_TOKENS` can only shrink the output reserve,
 and only by capping every reply. No setting reads into the summary reserve.
-In practice here, Opus 5.5 noticeably slips past roughly 600k tokens, so the
+In practice here, Opus 5.5 seemed to slip past roughly 600k tokens, so the
 threshold sits below the default of about 967k without compacting long tasks
-early. The statusline
+early. That impression was never measured. On Dec 1, Tyler's corrections of
+the two supervisor sessions across November, counted against the context size
+of the reply each one answered, showed no rise with size: 15.2% under 400k,
+16.7% at 400k to 600k, and 16.4% above 600k (9 of 55). The statusline
 mirrors the same formula.
 
 `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is `600000`. Idle compaction summarizes a
