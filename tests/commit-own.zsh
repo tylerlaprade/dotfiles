@@ -1,8 +1,8 @@
 #!/usr/bin/env zsh
-# Tests for scripts/bin/commit-own.sh in a scratch repo.
+# Tests for scripts/bin/commit-own in a scratch repo.
 # Run by hand: tests/commit-own.zsh — exit 0 for pass, 1 for fail.
 
-commit_own="${0:A:h:h}/scripts/bin/commit-own.sh"
+commit_own="${0:A:h:h}/scripts/bin/commit-own"
 failures=0
 
 expect() {
