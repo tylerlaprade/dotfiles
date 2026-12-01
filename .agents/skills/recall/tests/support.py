@@ -37,9 +37,9 @@ def claude_entry(text: str, role: str = "user", cwd: str = "/work/project",
                  slug: str | None = None, ts: str | None = None) -> JSONObject:
     """One line of a Claude Code transcript."""
     entry: JSONObject = {"type": role, "cwd": cwd, "message": {"content": text}}
-    if slug:
+    if slug is not None and slug != "":
         entry["slug"] = slug
-    if ts:
+    if ts is not None and ts != "":
         entry["timestamp"] = ts
     return entry
 
@@ -53,7 +53,8 @@ def codex_meta(session_uuid: str, cwd: str = "/work/project",
 
 def codex_entry(text: str, role: str = "user", ts: str | None = None) -> JSONObject:
     """One conversational line of a Codex rollout."""
-    return {"timestamp": ts or "2026-01-01T00:01:00.000Z", "type": "response_item",
+    return {"timestamp": ts if ts is not None and ts != "" else "2026-01-01T00:01:00.000Z",
+            "type": "response_item",
             "payload": {"role": role, "content": [{"type": "input_text", "text": text}]}}
 
 

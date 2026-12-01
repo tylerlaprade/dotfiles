@@ -213,7 +213,7 @@ class DroppedClickSound:
         sound = init_sound(
             alloc_object(get_class(b"NSSound"), selector(b"alloc")),
             selector(b"initWithContentsOfFile:byReference:"),
-            path or 0,
+            0 if path is None else path,
             READ_SOUND_INTO_MEMORY,
         )
         pop_autorelease_pool(pool)
@@ -273,7 +273,9 @@ class PointerBlocker:
     def listen(self, listening: threading.Event) -> None:
         self.run_loop = current_run_loop()
         source = create_run_loop_source(None, self.tap, 0)
-        add_run_loop_source(self.run_loop, source, default_run_loop_mode.value or 0)
+        mode = default_run_loop_mode.value
+        add_run_loop_source(self.run_loop, source, 0 if mode is None else mode)
+
         release(source)
         listening.set()
         run_run_loop()

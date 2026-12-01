@@ -106,18 +106,18 @@ def find_session(
     claude_sessions: Path = CLAUDE_SESSIONS,
     codex_threads: Path = CODEX_THREADS,
 ) -> Session:
-    if as_name:
+    if as_name is not None and as_name != "":
         return Session(as_name, "")
     name: object = None
     source = ""
-    if pid := environ.get("CLAUDE_PID"):
+    if (pid := environ.get("CLAUDE_PID", "")) != "":
         record = read_json(claude_sessions / f"{pid}.json")
         name = record.get("name")
         source = f"Claude Code session {record.get('sessionId')}"
-    elif thread := environ.get("CODEX_THREAD_ID"):
+    elif (thread := environ.get("CODEX_THREAD_ID", "")) != "":
         name = codex_thread_name(thread, codex_threads)
         source = f"Codex thread {thread}"
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str) or name == "":
         sys.exit(
             "agent-ledger: can't find this session's name. Name the session, or pass --as NAME."
         )
@@ -134,9 +134,16 @@ def current_project() -> str:
     return Path(top.stdout.strip() if top.returncode == 0 else Path.cwd()).name
 
 
+def project_label(project: str | None) -> str:
+    return PROJECT + (
+        project if project is not None and project != "" else current_project()
+    )
+
+
 def one_line(text: str, what: str) -> str:
+
     text = text.strip()
-    if not text or "\n" in text or len(text) > TITLE_LIMIT:
+    if text == "" or "\n" in text or len(text) > TITLE_LIMIT:
         sys.exit(
             f"agent-ledger: the {what} must be one line of at most {TITLE_LIMIT} characters."
         )
@@ -165,7 +172,7 @@ def api(method: str, path: str, payload: JSON | None = None) -> JSON:
 
 
 def label_names(issue: JSON) -> list[str]:
-    labels = cast("list[JSON]", issue.get("labels") or [])
+    labels = cast("list[JSON]", issue.get("labels", []))
     return [str(label.get("name")) for label in labels]
 
 
@@ -181,12 +188,12 @@ def relabel(
     return (
         kept
         + ([OWNER + owner] if owner is not None else [])
-        + ([WAITING] if waiting else [])
+        + ([WAITING] if waiting is True else [])
     )
 
 
 def provenance(session: Session) -> str:
-    source = f", {session.source}" if session.source else ""
+    source = f", {session.source}" if session.source != "" else ""
     return f"From {session.name}{source}, in {Path.cwd()}."
 
 
@@ -217,8 +224,8 @@ def updated_at(issue: JSON) -> datetime:
 
 def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
-    comments = cast("list[JSON]", issue.get("comments") or [])
-    latest = str(comments[-1].get("body", "")).strip() if comments else ""
+    comments = cast("list[JSON]", issue.get("comments", []))
+    latest = str(comments[-1].get("body", "")).strip() if len(comments) > 0 else ""
     return {
         "number": issue["number"],
         "title": issue["title"],
@@ -227,18 +234,20 @@ def entry(issue: JSON) -> JSON:
         "status": status_of(labels),
         "project": labeled(labels, PROJECT),
         "updated": issue["updatedAt"],
-        "latest": latest.splitlines()[0] if latest else None,
+        "latest": latest.splitlines()[0] if latest != "" else None,
     }
 
 
 def describe(item: JSON, now: datetime) -> str:
     quiet = now - datetime.fromisoformat(str(item["updated"]))
-    age = f"{quiet.days}d" if quiet.days else f"{quiet.seconds // 3600}h"
+    age = f"{quiet.days}d" if quiet.days != 0 else f"{quiet.seconds // 3600}h"
+    owner = "no owner" if item["owner"] is None else item["owner"]
+    project = "no project" if item["project"] is None else item["project"]
     line = (
-        f"#{item['number']} [{item['owner'] or 'no owner'}] {item['status']} "
-        f"in {item['project'] or 'no project'}, quiet {age}: {item['title']}"
+        f"#{item['number']} [{owner}] {item['status']} "
+        f"in {project}, quiet {age}: {item['title']}"
     )
-    if item["latest"]:
+    if item["latest"] is not None:
         line += f"\n    latest: {str(item['latest'])[:NOTE_PREVIEW]}"
     return line
 
@@ -260,7 +269,7 @@ def claim(args: Args) -> None:
                 "body": provenance(session),
                 "labels": [
                     OWNER + session.name,
-                    PROJECT + (args.project or current_project()),
+                    project_label(args.project),
                 ],
             },
         )
@@ -269,7 +278,7 @@ def claim(args: Args) -> None:
 
 def update(args: Args) -> None:
     session = find_session(args.as_name)
-    if not args.note.strip():
+    if args.note.strip() == "":
         sys.exit("agent-ledger: the note can't be empty.")
     issue = api("GET", f"issues/{args.number}")
     labels = label_names(issue)
@@ -297,7 +306,7 @@ def close(args: Args) -> None:
 
 def feedback(args: Args) -> None:
     session = find_session(args.as_name)
-    if not args.evidence.strip():
+    if args.evidence.strip() == "":
         sys.exit("agent-ledger: the evidence can't be empty.")
     issue = api(
         "POST",
@@ -305,7 +314,7 @@ def feedback(args: Args) -> None:
         {
             "title": one_line(args.summary, "summary"),
             "body": f"{args.evidence.strip()}\n\n{provenance(session)}",
-            "labels": [FEEDBACK, PROJECT + (args.project or current_project())],
+            "labels": [FEEDBACK, project_label(args.project)],
         },
     )
     print(issue["html_url"])
@@ -316,7 +325,11 @@ def list_open(args: Args) -> None:
     now = datetime.now(UTC)
     wanted = {
         *([OWNER + find_session(args.as_name).name] if args.mine else []),
-        *([PROJECT + args.project] if args.project else []),
+        *(
+            [PROJECT + args.project]
+            if args.project is not None and args.project != ""
+            else []
+        ),
         *([FEEDBACK] if args.feedback else []),
     }
     stale_before = None if args.stale is None else now - timedelta(days=args.stale)

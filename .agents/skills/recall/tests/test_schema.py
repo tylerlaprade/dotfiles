@@ -65,16 +65,20 @@ def count_sessions(conn: sqlite3.Connection) -> int:
 
 def first_text(conn: sqlite3.Connection) -> str:
     row = fetch_one(conn, "SELECT text FROM messages")
-    return sql_text(row[0]) if row else ""
+    return sql_text(row[0]) if row is not None else ""
 
 
 class Migration(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.db: str = str(self.tmp / "old.db")
+        self.db = str(self.tmp / "old.db")
 
     def build(self, schema: Schema, rows: tuple[tuple[SqlValue, ...], ...] = ()) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db)

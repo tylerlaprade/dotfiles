@@ -59,7 +59,8 @@ def rustup_binary(name: str) -> str:
         check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or f"rustup could not find {name}")
+        error = result.stderr.strip()
+        raise RuntimeError(error if error != "" else f"rustup could not find {name}")
     return result.stdout.strip()
 
 
@@ -71,7 +72,8 @@ def rustc_default_warnings(clippy_driver: str) -> list[str]:
         check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "clippy-driver -W help failed")
+        error = result.stderr.strip()
+        raise RuntimeError(error if error != "" else "clippy-driver -W help failed")
 
     warnings: list[str] = []
     in_rustc_lints = False
@@ -84,12 +86,11 @@ def rustc_default_warnings(clippy_driver: str) -> list[str]:
         if not in_rustc_lints:
             continue
         match = re.match(r"^\s+([a-z0-9-]+)\s+warn\s+", line)
-        if (
-            match
-            and match.group(1) != "warnings"
-            and match.group(1) not in HELP_ONLY_RUSTC_LINTS
-        ):
-            warnings.append(match.group(1))
+        if match is None:
+            continue
+        lint: str = match.group(1)
+        if lint != "warnings" and lint not in HELP_ONLY_RUSTC_LINTS:
+            warnings.append(lint)
 
     if len(warnings) < MIN_DEFAULT_RUSTC_WARNINGS:
         raise RuntimeError(

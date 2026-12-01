@@ -29,10 +29,13 @@ def read_all(path: str, start: int = 0) -> tuple[list[str], int]:
 
 
 class ReadCompleteLines(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
 
     def write(self, text: str, name: str = "session.jsonl") -> str:
@@ -112,14 +115,19 @@ class ReadCompleteLines(unittest.TestCase):
 
 
 class TailHash(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    path: str
+    size: int
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.path: str = str(self.tmp / "session.jsonl")
+        self.path = str(self.tmp / "session.jsonl")
         Path(self.path).write_bytes(b"line one\nline two\nline three\n")
-        self.size: int = size(self.path)
+        self.size = size(self.path)
 
     def test_hash_is_stable_for_unchanged_bytes(self) -> None:
         self.assertEqual(recall.tail_hash_at(self.path, self.size),
@@ -149,15 +157,21 @@ class TailHash(unittest.TestCase):
 
 
 class ResumeOffset(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    path: str
+    offset: int
+    hash: str | None
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.path: str = str(self.tmp / "session.jsonl")
+        self.path = str(self.tmp / "session.jsonl")
         Path(self.path).write_bytes(b"alpha\nbravo\ncharlie\n")
-        self.offset: int = size(self.path)
-        self.hash: str | None = recall.tail_hash_at(self.path, self.offset)
+        self.offset = size(self.path)
+        self.hash = recall.tail_hash_at(self.path, self.offset)
 
     def resume(self) -> int:
         return recall.resume_offset(self.path, self.offset, self.hash, recall.PARSER_VERSION)

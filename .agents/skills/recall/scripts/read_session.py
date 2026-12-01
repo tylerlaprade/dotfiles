@@ -45,7 +45,7 @@ def iter_json_objects(path: str) -> Iterator[JSONObject]:
     with Path(path).open(encoding="utf-8", errors="replace") as f:
         for line in f:
             stripped = line.strip()
-            if not stripped:
+            if stripped == "":
                 continue
             try:
                 entry = parse_json(stripped)
@@ -74,7 +74,7 @@ def entry_message(fmt: str, entry: JSONObject) -> Message | None:
     if fmt == "antigravity":
         return antigravity_message(entry)
     turn = TURN_READERS[fmt](entry)
-    return turn_message(*turn, SKIP_MARKERS[fmt]) if turn else None
+    return turn_message(*turn, SKIP_MARKERS[fmt]) if turn is not None else None
 
 
 def iter_messages(path: str) -> Iterator[Message]:
@@ -90,7 +90,7 @@ def iter_messages(path: str) -> Iterator[Message]:
         if entry.get("record_type") == "state":
             continue
         message = entry_message(fmt, entry)
-        if message:
+        if message is not None:
             yield message
 
 
@@ -121,7 +121,7 @@ def detect_format(path: str) -> str:
         return "antigravity"
     for entry in iter_json_objects(path):
         fmt = detect_format_from_entry(entry)
-        if fmt:
+        if fmt is not None:
             return fmt
     return "claude"
 

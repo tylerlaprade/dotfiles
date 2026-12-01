@@ -183,7 +183,9 @@ class SpawnSessionTest(unittest.TestCase):
                 result = self.run_command("spawn-session", str(self.folder), *arguments)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 typed = self.recorded("osascript").splitlines()[2]
-                expected = "claude --name Kid\\ tabs" if arguments else "claude"
+                expected = (
+                    "claude --name Kid\\ tabs" if len(arguments) > 0 else "claude"
+                )
                 self.assertEqual(typed, expected)
 
     def test_without_a_brief_a_lockout_starts_an_idle_background_session(

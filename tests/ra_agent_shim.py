@@ -5,35 +5,38 @@ import os
 import subprocess
 import tempfile
 import unittest
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Protocol, cast, override
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from types import ModuleType
-
     type Message = dict[str, object]
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SHIM = REPOSITORY / "scripts" / "ra-agent-shim.py"
 
 
-def load_shim() -> ModuleType:
-    loader = SourceFileLoader("ra_agent_shim", str(SHIM))
-    spec = spec_from_loader("ra_agent_shim", loader)
-    if spec is None:
+class Shim(Protocol):
+    def to_server(self, message: Message, /) -> Message | None: ...
+
+    def read_message(self, stream: io.BytesIO, /) -> Message | None: ...
+
+    def write_message(self, stream: io.BytesIO, message: Message, /) -> None: ...
+
+
+def load_shim() -> Shim:
+    spec = spec_from_file_location("ra_agent_shim", SHIM)
+    if spec is None or spec.loader is None:
         raise ImportError(SHIM)
     module = module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    spec.loader.exec_module(module)
+    return cast("Shim", module)
 
 
 shim = load_shim()
-to_server = cast("Callable[[Message], Message | None]", shim.to_server)
-read_message = cast("Callable[[io.BytesIO], Message | None]", shim.read_message)
-write_message = cast("Callable[[io.BytesIO, Message], None]", shim.write_message)
+to_server = shim.to_server
+read_message = shim.read_message
+write_message = shim.write_message
 
 
 def frames(*messages: Message) -> bytes:

@@ -30,7 +30,7 @@ if prefs is None:
     sys.exit(f"{prefs_path}: expected a JSON object")
 
 created = not config_path.exists()
-config = {} if created else threeway.read_json_object(config_path)
+config: threeway.JSONObject | None = {} if created else threeway.read_json_object(config_path)
 if config is None:
     sys.exit(f"{config_path}: expected a JSON object")
 

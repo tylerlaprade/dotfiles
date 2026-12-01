@@ -8,15 +8,10 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, override
+from typing import Protocol, cast, override
 from unittest import mock
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from types import ModuleType
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 GATE = REPOSITORY / "scripts" / "heavy.py"
@@ -34,21 +29,30 @@ open(sys.argv[1], "w").write(f"{os.getpgrp()} {os.getpid()}")
 """
 
 
-def load_gate() -> ModuleType:
-    loader = SourceFileLoader("heavy", str(GATE))
-    spec = spec_from_loader("heavy", loader)
-    if spec is None:
+class Heavy(Protocol):
+    def slot_count(self) -> int: ...
+
+    def take_slot(self) -> int | None: ...
+
+    def wait_for_turn(self) -> int: ...
+
+    def run(self, command: list[str], slot: int, /) -> int: ...
+
+
+def load_gate() -> Heavy:
+    spec = spec_from_file_location("heavy", GATE)
+    if spec is None or spec.loader is None:
         raise ImportError(GATE)
     module = module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    spec.loader.exec_module(module)
+    return cast("Heavy", module)
 
 
 gate = load_gate()
-slot_count = cast("Callable[[], int]", gate.slot_count)
-take_slot = cast("Callable[[], int | None]", gate.take_slot)
-wait_for_turn = cast("Callable[[], int]", gate.wait_for_turn)
-run = cast("Callable[[list[str], int], int]", gate.run)
+slot_count = gate.slot_count
+take_slot = gate.take_slot
+wait_for_turn = gate.wait_for_turn
+run = gate.run
 
 
 class Gate(unittest.TestCase):
@@ -82,7 +86,9 @@ class Gate(unittest.TestCase):
         )
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
-        self.assertEqual(holder.stdout.readline() if holder.stdout else "", "held\n")
+        self.assertEqual(
+            holder.stdout.readline() if holder.stdout is not None else "", "held\n"
+        )
         self.assertIsNone(take_slot())
         holder.kill()
         holder.wait()

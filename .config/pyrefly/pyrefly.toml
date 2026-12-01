@@ -1,0 +1,12 @@
+preset = "all"
+
+[errors]
+# Ignoring a call's result is ordinary; marking each one adds noise, not safety.
+unused-call-result = false
+# unittest sets fixtures up in setUp, not __init__.
+uninitialized-instance-variable = false
+# The all preset leaves these at hint, which only greys code out in an editor.
+unreachable = "error"
+unused-import = "error"
+unused-parameter = "error"
+unused-variable = "error"

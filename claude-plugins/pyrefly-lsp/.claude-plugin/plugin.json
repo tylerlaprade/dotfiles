@@ -1,0 +1,11 @@
+{
+  "name": "pyrefly-lsp",
+  "version": "1.0.0",
+  "description": "Python type errors from Pyrefly, under the shared policy in .config/pyrefly",
+  "author": {
+    "name": "Tyler Laprade"
+  },
+  "license": "GPL-3.0-only",
+  "keywords": ["python", "lsp", "pyrefly", "type-checking"],
+  "lspServers": "./.lsp.json"
+}

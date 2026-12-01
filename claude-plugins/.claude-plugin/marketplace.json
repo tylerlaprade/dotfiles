@@ -13,6 +13,14 @@
       "tags": ["rust", "lsp", "rust-analyzer", "lspmux"]
     },
     {
+      "name": "pyrefly-lsp",
+      "version": "1.0.0",
+      "source": "./pyrefly-lsp",
+      "description": "Python type errors from Pyrefly, under the shared policy in .config/pyrefly",
+      "category": "development",
+      "tags": ["python", "lsp", "pyrefly", "type-checking"]
+    },
+    {
       "name": "sent-time",
       "version": "0.1.0",
       "source": "./sent-time",

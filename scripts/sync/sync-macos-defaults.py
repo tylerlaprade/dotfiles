@@ -138,16 +138,16 @@ global_key_blacklist: list[str] = []
 with CONF_PATH.open() as f:
     for raw_line in f:
         line = raw_line.strip()
-        if not line or line.startswith("#"):
+        if line == "" or line.startswith("#"):
             continue
 
         if " !" in line:
             domain_part = line[: line.index(" !")]
             pattern_part = line[line.index(" !"):]
-            patterns = [p.strip().lstrip("!") for p in pattern_part.split(" !") if p.strip()]
+            patterns = [p.strip().lstrip("!") for p in pattern_part.split(" !") if p.strip() != ""]
         else:
             domain_part = line
-            patterns = []
+            patterns: list[str] = []
 
         if domain_part == "*":
             global_key_blacklist.extend(patterns)
@@ -202,10 +202,10 @@ def is_churn_scalar(val: PlistValue) -> bool:
     if isinstance(val, (int, float)) and EPOCH_SECONDS_MIN < val < EPOCH_SECONDS_MAX:
         return True
     if isinstance(val, str):
-        if UUID_RE.match(val) or SUFFIXED_UUID_RE.match(val) or ISO_DATETIME_RE.match(val):
-            return True
-        if EPOCH_STRING_RE.match(val) or SIZE_STRING_RE.match(val) or RECT_STRING_RE.match(val):
-            return True
+        return any(
+            pattern.match(val) is not None
+            for pattern in (UUID_RE, SUFFIXED_UUID_RE, ISO_DATETIME_RE, EPOCH_STRING_RE, SIZE_STRING_RE, RECT_STRING_RE)
+        )
     return False
 
 
@@ -233,7 +233,7 @@ def contains_secret_string(val: PlistValue) -> bool:
 
 def is_hex_keyed_dict(val: PlistValue) -> bool:
     """Dict whose keys are all 32+ hex chars — SHA-style digest keys (CloudKit caches)."""
-    if not isinstance(val, dict) or not val:
+    if not isinstance(val, dict) or len(val) == 0:
         return False
     return all(HEX32PLUS_RE.match(k) for k in val)
 
@@ -372,7 +372,7 @@ def read_system_domain(domain: str) -> dict[str, PlistValue] | None:
 def is_excluded(key: str, val: PlistValue, blacklist: list[str]) -> bool:
     if any(fnmatch.fnmatch(key, pat) for pat in blacklist):
         return True
-    if SECRET_KEY_RE.search(key):
+    if SECRET_KEY_RE.search(key) is not None:
         return True
     return (
         is_churn_scalar(val)
@@ -434,7 +434,7 @@ def export_domain(domain: str, blacklist: list[str], existing: Entries) -> Entri
         if entry is not None:
             entries[key] = entry
 
-    return entries or None
+    return entries if len(entries) > 0 else None
 
 
 def run_defaults(args: list[str]) -> bool:
@@ -529,7 +529,7 @@ def displayed_value(entry: Entry) -> object:
 
 
 def write_to_system(domain: str, updates: Entries) -> None:
-    if not updates:
+    if len(updates) == 0:
         return
     if options.dry_run:
         for key, entry in updates.items():
@@ -551,7 +551,7 @@ for domain in sorted(domains_to_export):
                 threeway.save_base(base_name(domain), repo_entries)
         continue
 
-    local_entries = export_domain(domain, blacklist, repo_entries or {})
+    local_entries = export_domain(domain, blacklist, {} if repo_entries is None else repo_entries)
     if local_entries is None and repo_entries is None:
         continue
 
@@ -578,15 +578,17 @@ for domain in sorted(domains_to_export):
     if not OWNS_SETTINGS:
         threeway.save_base(base_name(domain), repo_entries)
         continue
-    if updates:
+    if len(updates) > 0:
         # Re-export to capture what the system actually accepted
-        merged = export_domain(domain, blacklist, merged) or merged
+        accepted = export_domain(domain, blacklist, merged)
+        if accepted is not None:
+            merged = accepted
     if merged != repo_entries:
         write_domain_file(domain, merged)
     threeway.save_base(base_name(domain), merged)
 
 # Restart affected services if we applied anything
-if applied_domains and not options.dry_run:
+if len(applied_domains) > 0 and not options.dry_run:
     needs_restart: set[str] = set()
     for domain in applied_domains:
         if "dock" in domain.lower():
@@ -643,7 +645,7 @@ def read_login_items_file() -> dict[str, str]:
             raise TypeError(f"{LOGIN_ITEMS_PATH}: expected objects, found {item!r}")
         name = item.get("name")
         path = item.get("path")
-        if name in LOGIN_ITEMS_SKIP or not path:
+        if name in LOGIN_ITEMS_SKIP or path in (None, ""):
             continue
         if not isinstance(name, str) or not isinstance(path, str):
             raise TypeError(f"{LOGIN_ITEMS_PATH}: expected a name and path, found {item!r}")
@@ -656,12 +658,12 @@ def read_live_login_items() -> dict[str, str] | None:
     raw = run_osascript(LOGIN_ITEMS_READ)
     if raw.returncode != 0:
         return None
-    if not raw.stdout.strip():
+    if raw.stdout.strip() == "":
         return {}
     lines = raw.stdout.rstrip("\n").split("\n")
     tracked: dict[str, str] = {}
     for name, path in zip(lines[0::2], lines[1::2]):
-        if not name or not path:
+        if name == "" or path == "":
             continue
         if name in LOGIN_ITEMS_SKIP or Path(path).name == "Monologue.app":
             continue
@@ -677,7 +679,7 @@ def keep_uninstalled(local_map: dict[str, str], repo_map: dict[str, str], base: 
     """An app that is not on this Mac is not a local deletion."""
     local = dict(local_map)
     candidates = dict(repo_map)
-    if base:
+    if base is not None:
         candidates.update(base)
     for path, name in candidates.items():
         if path not in local and not is_installed(path):

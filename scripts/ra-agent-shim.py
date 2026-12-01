@@ -29,8 +29,8 @@ RECHECK: Message = {
 
 def read_message(stream: IO[bytes]) -> Message | None:
     length = 0
-    while line := stream.readline():
-        if not line.strip():
+    while (line := stream.readline()) != b"":
+        if line.strip() == b"":
             return cast("Message", json.loads(stream.read(length)))
         name, _, value = line.decode().partition(":")
         if name.strip().lower() == "content-length":
@@ -52,7 +52,7 @@ def workspace_root(directory: Path) -> Path:
         text=True,
         check=False,
     ).stdout.strip()
-    return Path(manifest).parent if manifest else directory
+    return Path(manifest).parent if manifest != "" else directory
 
 
 def declared_root(params: Message) -> Path:

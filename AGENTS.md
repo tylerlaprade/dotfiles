@@ -78,7 +78,8 @@
   `sync-graphite.py`, `apply-macos-defaults.py`, the `threeway.py` they
   import, and `kid_trackpad.py`: they stay on Apple's `/usr/bin/python3` (3.9)
   so macOS Automation, App Data, and Accessibility grants survive Homebrew
-  upgrades, and `ruff.toml` and `pyrightconfig.json` check those files as 3.9.
+  upgrades, and `ruff.toml` checks those files as 3.9. Pyrefly checks them as
+  Homebrew's version, because its config cannot give one file its own version.
 - Run the Python tests in `tests/` from the repo root as
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from

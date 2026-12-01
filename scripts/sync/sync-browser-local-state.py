@@ -146,7 +146,7 @@ for browser, config in BROWSERS.items():
         else:
             merged = threeway.merge(base, local_entries, repo_entries)
         updates, _ = threeway.changes(local_entries, merged)
-        if updates and not apply_entries(browser, config, updates):
+        if len(updates) > 0 and not apply_entries(browser, config, updates):
             continue
         if not OWNS_SETTINGS:
             threeway.save_base(base_name, repo_entries)
@@ -154,6 +154,6 @@ for browser, config in BROWSERS.items():
         if merged != repo_entries:
             write_repo(browser, merged)
         threeway.save_base(base_name, merged)
-    elif local_entries and OWNS_SETTINGS:
+    elif local_entries is not None and len(local_entries) > 0 and OWNS_SETTINGS:
         write_repo(browser, local_entries)
         threeway.save_base(base_name, local_entries)

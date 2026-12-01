@@ -1,0 +1,3 @@
+extends = "../../.config/pyrefly/pyrefly.toml"
+project-includes = ["scripts", "tests"]
+search-path = ["scripts/sync"]

@@ -43,18 +43,24 @@ class PatchableConnection(sqlite3.Connection):
 
 def first_value(conn: sqlite3.Connection, sql: str) -> SqlValue:
     row = fetch_one(conn, sql)
-    return row[0] if row else None
+    return row[0] if row is not None else None
 
 
 class IndexingCase(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+    rebuild_db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "incremental.db")
-        self.rebuild_db: str = str(self.tmp / "rebuild.db")
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "incremental.db")
+        self.rebuild_db = str(self.tmp / "rebuild.db")
 
     def index(self, *, force: bool = False) -> int:
         return index(self.corpus, self.db, force=force)
@@ -516,14 +522,11 @@ class ParserVersion(IndexingCase):
         self.index()
         self.corpus.write(path, [claude_entry("two")])
 
-        original = recall.PARSER_VERSION
-        recall.PARSER_VERSION = original + 1
-        try:
+        bumped = recall.PARSER_VERSION + 1
+        with mock.patch.object(recall, "PARSER_VERSION", bumped):
             self.index()
-            self.assertEqual(self.session_row(path).parser_version, original + 1)
+            self.assertEqual(self.session_row(path).parser_version, bumped)
             self.assertEqual(sorted(self.texts(self.session_row(path).session_id)), ["one", "two"])
-        finally:
-            recall.PARSER_VERSION = original
 
     def test_a_bump_reaches_a_session_that_has_stopped_growing(self) -> None:
         """The point of the version is that a change to what the parsers keep
@@ -534,14 +537,11 @@ class ParserVersion(IndexingCase):
         self.index()
         self.assertEqual(self.index(), 0)
 
-        original = recall.PARSER_VERSION
-        recall.PARSER_VERSION = original + 1
-        try:
+        bumped = recall.PARSER_VERSION + 1
+        with mock.patch.object(recall, "PARSER_VERSION", bumped):
             self.assertEqual(self.index(), 1)
-            self.assertEqual(self.session_row(path).parser_version, original + 1)
+            self.assertEqual(self.session_row(path).parser_version, bumped)
             self.assertEqual(self.texts(self.session_row(path).session_id), ["written once"])
-        finally:
-            recall.PARSER_VERSION = original
 
 
 class NothingIsDeletedBeforeItIsReadAgain(IndexingCase):
@@ -788,11 +788,15 @@ class DatabaseLocationMigration(IndexingCase):
 
 
 class SessionScan(unittest.TestCase):
+    tmp: tempfile.TemporaryDirectory[str]
+    corpus: Corpus
+    db: Path
+
     @override
     def setUp(self) -> None:
-        self.tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.corpus: Corpus = Corpus(self.tmp.name)
-        self.db: Path = Path(self.tmp.name) / "index.db"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = Corpus(self.tmp.name)
+        self.db = Path(self.tmp.name) / "index.db"
         self.addCleanup(self.tmp.cleanup)
 
     def scanned(self) -> set[str]:

@@ -72,6 +72,11 @@ def json_text(value: JSONValue) -> str:
     return value if isinstance(value, str) else ""
 
 
+def first_text(*texts: str) -> str:
+    """The first of these that is not empty, or "" when all are."""
+    return next((text for text in texts if text != ""), "")
+
+
 def json_object(value: JSONValue) -> JSONObject:
     """A JSON object field, with anything else read as empty."""
     return value if isinstance(value, dict) else {}
@@ -88,7 +93,7 @@ def fetch_one(conn: sqlite3.Connection, sql: str,
               params: Sequence[SqlValue] | Mapping[str, SqlValue] = ()) -> Row | None:
     """The first row a query returns, or None."""
     rows: list[Row] = conn.execute(sql, params).fetchmany(1)
-    return rows[0] if rows else None
+    return rows[0] if len(rows) > 0 else None
 
 
 def sql_text(value: SqlValue) -> str:
@@ -127,7 +132,7 @@ def sql_optional_float(value: SqlValue) -> float | None:
 def sql_count(conn: sqlite3.Connection, sql: str) -> int:
     """The single integer a COUNT query returns."""
     row = fetch_one(conn, sql)
-    return sql_int(row[0]) if row else 0
+    return sql_int(row[0]) if row is not None else 0
 
 
 @contextmanager
@@ -224,7 +229,7 @@ def migrate_message_columns(conn: sqlite3.Connection) -> None:
     disk, which matters because many indexed sessions no longer have a file.
     """
     schema = fetch_one(conn, "SELECT sql FROM sqlite_master WHERE name = 'messages'")
-    if not schema or "role UNINDEXED" in sql_text(schema[0]):
+    if schema is None or "role UNINDEXED" in sql_text(schema[0]):
         return
 
     print("Rebuilding the message index so roles are no longer searchable...",
@@ -323,7 +328,7 @@ def iter_entries(path: str, start: int = 0) -> Iterator[tuple[JSONObject, int]]:
     """
     for line, offset in read_complete_lines(path, start):
         stripped = line.strip()
-        if not stripped:
+        if stripped == "":
             continue
         try:
             entry = parse_json(stripped)
@@ -362,7 +367,7 @@ def resume_offset(path: str, offset: int, tail_hash: str | None, parser_version:
     time. One that was truncated, replaced, or had a message removed from the
     middle does not, and gets re-read from the start.
     """
-    if not offset or not tail_hash or parser_version != PARSER_VERSION:
+    if offset == 0 or tail_hash in (None, "") or parser_version != PARSER_VERSION:
         return 0
     return offset if tail_hash_at(path, offset) == tail_hash else 0
 
@@ -394,9 +399,9 @@ def extract_text(content: JSONValue) -> str:
 def parse_iso_timestamp(ts_str: JSONValue) -> int | None:
     """Parse ISO 8601 timestamp string to epoch milliseconds."""
     try:
-        if not ts_str or not isinstance(ts_str, str):
-            if isinstance(ts_str, (int, float)):
-                return int(ts_str)
+        if isinstance(ts_str, (int, float)):
+            return int(ts_str)
+        if not isinstance(ts_str, str) or ts_str == "":
             return None
         dt = datetime.fromisoformat(ts_str)
         return int(dt.timestamp() * 1000)
@@ -406,7 +411,7 @@ def parse_iso_timestamp(ts_str: JSONValue) -> int | None:
 
 def earliest(current: int | None, candidate: int | None) -> int | None:
     """The earlier of two timestamps, where a missing or zero one never wins."""
-    if candidate and (current is None or candidate < current):
+    if candidate is not None and candidate != 0 and (current is None or candidate < current):
         return candidate
     return current
 
@@ -429,7 +434,7 @@ def turn_message(role: JSONValue, content: JSONValue, skip_markers: tuple[str, .
     if not isinstance(role, str) or role not in CONVERSATION_ROLES:
         return None
     text = extract_text(content)
-    if not text or any(marker in text for marker in skip_markers):
+    if text == "" or any(marker in text for marker in skip_markers):
         return None
     return role, text
 
@@ -499,18 +504,19 @@ def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSe
     try:
         for entry, offset in iter_entries(path, start):
             end_offset = offset
-            project = project or json_text(entry.get("cwd", ""))
-            slug = slug or json_text(entry.get("slug", "")) or json_text(entry.get("leafName", ""))
+            project = first_text(project, json_text(entry.get("cwd", "")))
+            slug = first_text(slug, json_text(entry.get("slug", "")), json_text(entry.get("leafName", "")))
             earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("timestamp")))
             turn = claude_turn(entry)
-            message = turn_message(*turn, ()) if turn else None
-            if message:
+            message = turn_message(*turn, ()) if turn is not None else None
+            if message is not None:
                 messages.append(message)
     except OSError as e:
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(Path(path).stem, "claude", path, project, slug, earliest_ts or 0)
+    metadata = SessionMetadata(Path(path).stem, "claude", path, project, slug,
+                               0 if earliest_ts is None else earliest_ts)
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -521,7 +527,7 @@ CODEX_CWD_RE = re.compile(r"Current working directory:\s*(.+)")
 
 def codex_session_id(entry_id: str, session_id: str) -> str:
     """Take the id a Codex session states over the one its rollout file name implies."""
-    return entry_id if entry_id and session_id.startswith("rollout-") else session_id
+    return entry_id if entry_id != "" and session_id.startswith("rollout-") else session_id
 
 
 def codex_turn(entry: JSONObject) -> tuple[JSONValue, JSONValue]:
@@ -543,7 +549,7 @@ def legacy_codex_cwd(content: JSONValue) -> str:
         for block in content:
             if isinstance(block, dict):
                 cwd_match = CODEX_CWD_RE.search(json_text(block.get("text", "")))
-                if cwd_match:
+                if cwd_match is not None:
                     project = cwd_match.group(1).strip()
     return project
 
@@ -583,25 +589,26 @@ def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSes
             if etype == "session_meta":
                 payload = json_object(entry.get("payload", {}))
                 session_id = codex_session_id(json_text(payload.get("id", "")), session_id)
-                project = project or json_text(payload.get("cwd", ""))
+                project = first_text(project, json_text(payload.get("cwd", "")))
                 continue
             if etype in ("event_msg", "turn_context"):
                 continue
-            if not project and is_legacy_codex_header(entry):
+            if project == "" and is_legacy_codex_header(entry):
                 session_id = codex_session_id(json_text(entry.get("id", "")), session_id)
                 continue
 
             role, content = codex_turn(entry)
-            if etype != "response_item" and not project:
+            if etype != "response_item" and project == "":
                 project = legacy_codex_cwd(content)
             message = turn_message(role, content, CODEX_SKIP_MARKERS)
-            if message:
+            if message is not None:
                 messages.append(message)
     except OSError as e:
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(session_id, "codex", path, project, "", earliest_ts or 0)
+    metadata = SessionMetadata(session_id, "codex", path, project, "",
+                               0 if earliest_ts is None else earliest_ts)
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -631,8 +638,8 @@ def read_grok_summary(session_dir: Path) -> GrokSummary:
         return NO_GROK_SUMMARY
     info = json_object(summary.get("info"))
     return GrokSummary(
-        json_text(info.get("cwd")) or json_text(summary.get("git_root_dir")),
-        json_text(summary.get("generated_title")) or json_text(summary.get("session_summary")),
+        first_text(json_text(info.get("cwd")), json_text(summary.get("git_root_dir"))),
+        first_text(json_text(summary.get("generated_title")), json_text(summary.get("session_summary"))),
         parse_iso_timestamp(summary.get("created_at")),
     )
 
@@ -640,7 +647,7 @@ def read_grok_summary(session_dir: Path) -> GrokSummary:
 def grok_turn(entry: JSONObject) -> tuple[str, JSONValue] | None:
     """The role and content of a Grok entry, or None when it is not a real turn."""
     # Injected harness context, not real user turns
-    if entry.get("synthetic_reason"):
+    if entry.get("synthetic_reason") not in (None, ""):
         return None
     role = turn_role(entry.get("type", ""))
     if role is None:
@@ -661,7 +668,7 @@ def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
     session_dir = Path(path).parent
     summary = read_grok_summary(session_dir)
     # Parent dir is percent-encoded absolute cwd, e.g. %2FUsers%2F...
-    project = summary.project or unquote(session_dir.parent.name)
+    project = first_text(summary.project, unquote(session_dir.parent.name))
     messages: list[Message] = []
     end_offset = start
 
@@ -669,15 +676,15 @@ def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
         for entry, offset in iter_entries(path, start):
             end_offset = offset
             turn = grok_turn(entry)
-            message = turn_message(*turn, GROK_SKIP_MARKERS) if turn else None
-            if message:
+            message = turn_message(*turn, GROK_SKIP_MARKERS) if turn is not None else None
+            if message is not None:
                 messages.append(message)
     except OSError as e:
         skipped.append((path, str(e)))
         return None
 
     metadata = SessionMetadata(session_dir.name, "grok", path, project, summary.slug,
-                               summary.timestamp or 0)
+                               0 if summary.timestamp is None else summary.timestamp)
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -700,12 +707,12 @@ def antigravity_message(entry: JSONObject) -> Message | None:
     """
     step = (entry.get("source", ""), entry.get("type", ""))
     content = entry.get("content")
-    if not isinstance(content, str) or not content.strip():
+    if not isinstance(content, str) or content.strip() == "":
         return None
     if step == ANTIGRAVITY_USER_STEP:
         match = ANTIGRAVITY_REQUEST_RE.search(content)
-        text = match.group(1) if match else content.strip()
-        return ("user", text) if text else None
+        text: str = match.group(1) if match is not None else content.strip()
+        return ("user", text) if text != "" else None
     if step == ANTIGRAVITY_ASSISTANT_STEP:
         return "assistant", content.strip()
     return None
@@ -734,13 +741,14 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
             end_offset = offset
             earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("created_at")))
             message = antigravity_message(entry)
-            if message:
+            if message is not None:
                 messages.append(message)
     except OSError as e:
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(session_id, "antigravity", path, "", "", earliest_ts or 0)
+    metadata = SessionMetadata(session_id, "antigravity", path, "", "",
+                               0 if earliest_ts is None else earliest_ts)
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -765,7 +773,7 @@ def opencode_role(message_data: SqlValue) -> str:
 
 def opencode_part_text(part_data: SqlValue) -> str:
     """The text of an OpenCode text part, or "" for any other part."""
-    if not isinstance(part_data, str) or not part_data:
+    if not isinstance(part_data, str) or part_data == "":
         return ""
     try:
         part = parse_json(part_data)
@@ -802,7 +810,7 @@ def opencode_messages(db_path: str, session_id: str) -> list[Message]:
     parts: list[str] = []
     for message_id, message_data, part_data in rows:
         if message_id != current_id:
-            if parts:
+            if len(parts) > 0:
                 messages.append((role, "\n".join(parts)))
             current_id = message_id
             parts = []
@@ -810,9 +818,9 @@ def opencode_messages(db_path: str, session_id: str) -> list[Message]:
         if role not in CONVERSATION_ROLES:
             continue
         text = opencode_part_text(part_data)
-        if text:
+        if text != "":
             parts.append(text)
-    if parts:
+    if len(parts) > 0:
         messages.append((role, "\n".join(parts)))
     return messages
 
@@ -839,11 +847,11 @@ def parse_opencode_session(path: str, skipped: list[Skip]) -> ParsedSession | No
         finally:
             conn.close()
         messages = opencode_messages(db_path, session_id)
-        directory, title, time_created = row or ("", "", 0)
+        directory, title, time_created = ("", "", 0) if row is None else row
         metadata = SessionMetadata(
             session_id, "opencode", path,
-            sql_optional_text(directory) or "",
-            sql_optional_text(title) or "",
+            "" if directory is None else sql_text(directory),
+            "" if title is None else sql_text(title),
             sql_int(time_created),
         )
     except sqlite3.Error as e:
@@ -909,6 +917,12 @@ class ScannedFile(NamedTuple):
     mtime: float | None
 
 
+def opencode_mtime(time_updated: SqlValue, time_created: SqlValue) -> float:
+    """When an OpenCode session last changed, in seconds, or its creation if never."""
+    updated = sql_int(time_updated)
+    return (updated if updated != 0 else sql_int(time_created)) / 1000
+
+
 def scan_opencode_sessions(skipped: list[Skip]) -> list[ScannedFile]:
     """Every session inside the OpenCode database.
 
@@ -930,7 +944,7 @@ def scan_opencode_sessions(skipped: list[Skip]) -> list[ScannedFile]:
             ScannedFile(
                 f"{OPENCODE_DB}{OPENCODE_PATH_SEP}{sql_text(session_id)}",
                 "opencode",
-                (sql_int(time_updated) or sql_int(time_created)) / 1000,
+                opencode_mtime(time_updated, time_created),
             )
             for session_id, time_updated, time_created in rows
         ]
@@ -1030,13 +1044,13 @@ def record_tail_read(conn: sqlite3.Connection, prior: Indexed, metadata: Session
     timestamp is the earliest seen anywhere in the file.
     """
     mtime, end_offset, tail_hash = resume_point
-    stamps = [t for t in (prior.timestamp, metadata.timestamp) if t]
+    stamps = [t for t in (prior.timestamp, metadata.timestamp) if t != 0]
     conn.execute(
         "UPDATE sessions SET project = ?, slug = ?, timestamp = ?, "
         "mtime = ?, byte_offset = ?, tail_hash = ?, parser_version = ? "
         "WHERE session_id = ?",
-        (prior.project or metadata.project, prior.slug or metadata.slug,
-         min(stamps) if stamps else 0,
+        (first_text(prior.project, metadata.project), first_text(prior.slug, metadata.slug),
+         min(stamps) if len(stamps) > 0 else 0,
          mtime, end_offset, tail_hash, PARSER_VERSION, prior.session_id),
     )
 
@@ -1059,13 +1073,13 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     mtime = current_mtime(scanned, skipped)
     if mtime is None:
         return False
-    if prior and prior.mtime == mtime and prior.parser_version == PARSER_VERSION:
+    if prior is not None and prior.mtime == mtime and prior.parser_version == PARSER_VERSION:
         return False
 
     # Read only what is new, where the source is one that only appends and
     # the bytes we left off after are still the ones we hashed.
     start = 0
-    if prior and scanned.source in APPEND_ONLY_SOURCES:
+    if prior is not None and scanned.source in APPEND_ONLY_SOURCES:
         start = resume_offset(scanned.path, prior.byte_offset, prior.tail_hash,
                               prior.parser_version)
 
@@ -1077,7 +1091,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
         return False
 
     # Whatever is not being resumed gets replaced outright.
-    if prior and not start:
+    if prior is not None and start == 0:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (prior.session_id,))
         conn.execute("DELETE FROM messages WHERE session_id = ?", (prior.session_id,))
 
@@ -1085,7 +1099,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     end_offset = result.end_offset if scanned.source in APPEND_ONLY_SOURCES else 0
     resume_point = (mtime, end_offset, tail_hash_at(scanned.path, end_offset))
 
-    if prior is not None and start:
+    if prior is not None and start != 0:
         session_id = prior.session_id
         record_tail_read(conn, prior, result.metadata, resume_point)
     else:
@@ -1183,11 +1197,12 @@ class Result(NamedTuple):
 
 def scope_params(scope: Scope) -> dict[str, SqlValue]:
     """Named parameters for the session filter, NULL where a filter is off."""
-    cutoff = int((time.time() - scope.days * SECONDS_PER_DAY) * 1000) if scope.days else None
+    cutoff = (int((time.time() - scope.days * SECONDS_PER_DAY) * 1000)
+              if scope.days is not None and scope.days != 0 else None)
     return {
-        "project": scope.project or None,
+        "project": scope.project if scope.project != "" else None,
         "cutoff": cutoff,
-        "source": scope.source or None,
+        "source": scope.source if scope.source != "" else None,
     }
 
 
@@ -1262,12 +1277,12 @@ def sanitize_fts_query(query: str) -> str:
         else:
             parts.append(" ".join(quote_term(term) for term in segment.split()))
         quoted = not quoted
-    return " ".join(part for part in parts if part)
+    return " ".join(part for part in parts if part != "")
 
 
 def quote_term(term: str) -> str:
     """Quote one bare term unless FTS5 can already read it as written."""
-    if term in FTS_OPERATORS or re.fullmatch(r"\w+\*?", term):
+    if term in FTS_OPERATORS or re.fullmatch(r"\w+\*?", term) is not None:
         return term
     return '"{}"'.format(term.replace('"', ""))
 
@@ -1285,7 +1300,7 @@ def blended_rank(rank: float, timestamp: int, now_ms: float) -> float:
     negative to move up. Subtracting instead would push it down the page —
     which is what this did until it was measured.
     """
-    if timestamp:
+    if timestamp != 0:
         age_days = max((now_ms - timestamp) / MS_PER_DAY, 0)
         recency_boost = math.exp(-0.693 * age_days / RECENCY_HALF_LIFE_DAYS)
     else:
@@ -1317,7 +1332,7 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
             "SELECT source, file_path, project, slug, timestamp FROM sessions WHERE session_id = ?",
             (session_id,),
         )
-        if not meta:
+        if meta is None:
             continue
         source, file_path, project, slug, timestamp = meta
         results.append(Result(
@@ -1347,12 +1362,12 @@ def excerpt_for(conn: sqlite3.Connection, query: str, session_id: str) -> str:
         "WHERE messages MATCH ? AND session_id = ? LIMIT 1",
         (query, session_id),
     )
-    return sql_text(row[0]) if row else ""
+    return sql_text(row[0]) if row is not None else ""
 
 
 def format_timestamp(ts_ms: float | None) -> str:
     """Format millisecond timestamp to date string."""
-    if not ts_ms:
+    if ts_ms is None or ts_ms == 0:
         return "unknown"
     try:
         ts = float(ts_ms) / 1000  # epoch ms to seconds
@@ -1454,15 +1469,15 @@ def print_results(conn: sqlite3.Connection, header_verb: str, results: list[Resu
 
     for i, result in enumerate(results, 1):
         date = format_timestamp(result.timestamp)
-        src_tag = f"[{result.source}]" if result.source else ""
-        proj_name = Path(result.project).name if result.project else "unknown"
-        print(f"[{i}] {date} | {result.slug or result.session_id[:12]} | {proj_name} {src_tag}")
-        if result.project:
+        src_tag = f"[{result.source}]" if result.source != "" else ""
+        proj_name = Path(result.project).name if result.project != "" else "unknown"
+        print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
+        if result.project != "":
             print(f"    {result.project}")
         print(f"    ID: {result.session_id}")
-        if result.file_path:
+        if result.file_path != "":
             print(f"    File: {result.file_path}")
-        if result.excerpt:
+        if result.excerpt != "":
             # Clean up excerpt for display
             excerpt_clean = result.excerpt.replace("\n", " ").strip()
             if len(excerpt_clean) > MAX_EXCERPT_CHARS:
@@ -1494,7 +1509,7 @@ def main() -> None:
 
     # Search for a query, or list what is there when there is none
     scope = Scope(args.project, args.days, args.source, args.limit)
-    if args.query:
+    if args.query is not None and args.query != "":
         results = search(conn, args.query, scope)
         nothing_found = "No matching sessions found."
         header_verb = "Found"
@@ -1503,7 +1518,7 @@ def main() -> None:
         nothing_found = "No sessions in the time window."
         header_verb = "Listed"
 
-    if not results:
+    if len(results) == 0:
         print(nothing_found)
         conn.close()
         sys.exit(EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS)

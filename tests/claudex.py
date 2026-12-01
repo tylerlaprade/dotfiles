@@ -94,7 +94,8 @@ class ClaudexTest(unittest.TestCase):
         self.cache.write_text(json.dumps({'models': self.rows}))
 
     def launch(self, *arguments: str, launcher: Path | None = None) -> subprocess.CompletedProcess[str]:
-        launcher = launcher or REPOSITORY / 'scripts/bin/claudex.sh'
+        if launcher is None:
+            launcher = REPOSITORY / 'scripts/bin/claudex.sh'
         return subprocess.run([str(launcher), *arguments], env=self.environment,
                               text=True, capture_output=True, timeout=5, check=False)
 

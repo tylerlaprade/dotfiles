@@ -208,7 +208,10 @@ class MacToMacTest(unittest.TestCase):
             {**NEW_CLAUDE_CONFIG, **CLAUDE_CONFIG_CHOICES},
         )
         self.assertEqual(
-            json.loads(carried["claude-config-choices.json"]), CLAUDE_CONFIG_CHOICES
+            cast(
+                "dict[str, object]", json.loads(carried["claude-config-choices.json"])
+            ),
+            CLAUDE_CONFIG_CHOICES,
         )
         for secret in ("old-account@example.com", "old-user-id", "old-machine-id"):
             with self.subTest(secret):

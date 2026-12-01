@@ -41,13 +41,10 @@ parse_json: Callable[[bytes], object] = json.loads
 
 # Python has no name for _CS_DARWIN_USER_CACHE_DIR. Unlike $TMPDIR, it is the same folder in every environment.
 DARWIN_USER_CACHE_DIR = 65538
-SLOTS = (
-    Path(
-        os.confstr(DARWIN_USER_CACHE_DIR)
-        or sys.exit("heavy: confstr has no user cache folder")
-    )
-    / "heavy"
-)
+USER_CACHE = os.confstr(DARWIN_USER_CACHE_DIR)
+if USER_CACHE is None or USER_CACHE == "":
+    sys.exit("heavy: confstr has no user cache folder")
+SLOTS = Path(USER_CACHE) / "heavy"
 MEMORY_PER_SLOT = 8 << 30
 START_FREE_PERCENT = 15
 POLL_SECONDS = 2
@@ -68,7 +65,10 @@ sysctlbyname = cast(
 def kernel_number(name: str) -> int:
     value = ctypes.c_uint64()
     size = ctypes.c_size_t(ctypes.sizeof(value))
-    if sysctlbyname(name.encode(), ctypes.byref(value), ctypes.byref(size), None, 0):
+    if (
+        sysctlbyname(name.encode(), ctypes.byref(value), ctypes.byref(size), None, 0)
+        != 0
+    ):
         raise OSError(ctypes.get_errno(), f"sysctl {name} failed")
     return value.value
 
@@ -202,7 +202,7 @@ def run(command: list[str], slot: int) -> int:
 def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     command = sys.argv[1:]
-    if not command:
+    if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
     if INSIDE_JOB in os.environ:

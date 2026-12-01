@@ -254,6 +254,7 @@
     "hookify@claude-plugins-official": false,
     "plugin-dev@claude-plugins-official": false,
     "pr-review-toolkit@claude-plugins-official": false,
+    "pyrefly-lsp@dotfiles": true,
     "ralph-loop@claude-plugins-official": false,
     "rust-analyzer-lsp@claude-plugins-official": false,
     "rust-analyzer-shared@dotfiles": false,
@@ -266,13 +267,6 @@
     "tool-colors@claude-tool-colors": true
   },
   "extraKnownMarketplaces": {
-    "basedpyright-lsp": {
-      "source": {
-        "source": "github",
-        "repo": "tylerlaprade/basedpyright-lsp"
-      },
-      "autoUpdate": true
-    },
     "claude-plugins-official": {
       "source": {
         "source": "github",

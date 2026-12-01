@@ -50,6 +50,7 @@ class Job(TypedDict):
 
 @final
 class ProcessInfo(ctypes.Structure):
+    start_seconds: int
     _fields_ = (
         [
             (name, ctypes.c_uint32)
@@ -104,12 +105,12 @@ def process_start(pid: int) -> str | None:
         except ProcessLookupError:
             return None
         raise OSError(f"cannot verify the identity of process {pid}")
-    started = dt.datetime.fromtimestamp(cast("int", info.start_seconds), dt.UTC)
+    started = dt.datetime.fromtimestamp(info.start_seconds, dt.UTC)
     return started.strftime("%a %b %-d %H:%M:%S %Y")
 
 
 def session_running(job: Job) -> bool:
-    if not job["session"]:
+    if job["session"] == "":
         return False
     registry = Path.home() / ".config/session-guard/active-sessions.json"
     with registry.open() as handle:
@@ -137,7 +138,7 @@ def session_running(job: Job) -> bool:
 
 def resolve_session(job: Job) -> None:
     requested = job["session"]
-    if not requested:
+    if requested == "":
         return
     if requested.startswith("ses_") and requested[4:].isalnum():
         return
@@ -227,14 +228,14 @@ def disarm(job: Job) -> None:
 
 
 def cancel_wake(job: Job) -> None:
-    if job["wake"] and job["at"] > time.time():
+    if job["wake"] != "" and job["at"] > time.time():
         result = subprocess.run(
             ["sudo", "-n", "pmset", "schedule", "cancel", "wake", job["wake"]],
             capture_output=True,
             text=True,
             check=False,
         )
-        if result.returncode:
+        if result.returncode != 0:
             print(
                 f"resume: canceled the session, but could not cancel its Mac wake: {result.stderr.strip()}",
                 file=sys.stderr,
@@ -316,7 +317,7 @@ def register(job: Job) -> None:
     AGENTS.mkdir(parents=True, exist_ok=True)
     plist_path(job).write_bytes(plistlib.dumps(plist))
     result = launchctl("bootstrap", f"gui/{os.getuid()}", str(plist_path(job)))
-    if result.returncode:
+    if result.returncode != 0:
         raise OSError(f"could not register the schedule: {result.stderr.strip()}")
 
 
@@ -327,7 +328,7 @@ def save_schedule(job: Job) -> None:
     with locked():
         for existing in jobs():
             if (
-                job["session"]
+                job["session"] != ""
                 and (existing["tool"], existing["session"])
                 == (job["tool"], job["session"])
                 and existing["state"] in PENDING
@@ -375,12 +376,13 @@ def list_jobs(*, include_finished: bool) -> None:
             .astimezone()
             .strftime("%b %d %I:%M:%S %p %Z")
         )
+        session = job["session"] if job["session"] != "" else "new session"
         print(
-            f"{job['id']}  {job['state']}  {when}  {job['tool']}  {job['session'] or 'new session'}\n  {job['directory']}"
+            f"{job['id']}  {job['state']}  {when}  {job['tool']}  {session}\n  {job['directory']}"
         )
-        if job["detail"]:
+        if job["detail"] != "":
             print(f"  {job['detail']}")
-    if not listed:
+    if len(listed) == 0:
         print("No schedules.")
 
 
@@ -443,7 +445,7 @@ def check_grok_sign_in(directory: str) -> None:
     if "You are not authenticated." in output and grok_auth_revision() != revision:
         result = grok_models(directory)
         output = result.stdout + result.stderr
-    if result.returncode:
+    if result.returncode != 0:
         raise ValueError(
             f"Grok sign-in check exited {result.returncode}:\n{output.strip()}"
         )
@@ -473,7 +475,7 @@ def open_session(job: Job) -> None:
         text=True,
         check=False,
     )
-    if result.returncode:
+    if result.returncode != 0:
         raise OSError(f"could not open the tab: {result.stderr.strip()}")
     deadline = time.monotonic() + ACK_TIMEOUT
     while time.monotonic() < deadline:
@@ -558,7 +560,7 @@ def dispatch(args: Args) -> int:
             )
         case "add":
             command = args.command[1:] if args.command[:1] == ["--"] else args.command
-            if not command:
+            if len(command) == 0:
                 raise ValueError("no session command supplied")
             add(
                 Job(

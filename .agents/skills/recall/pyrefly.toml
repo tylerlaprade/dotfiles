@@ -1,0 +1,3 @@
+extends = "../../../.config/pyrefly/pyrefly.toml"
+python-version = "3.14"
+search-path = ["scripts", "tests"]

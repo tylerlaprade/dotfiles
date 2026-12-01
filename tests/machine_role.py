@@ -15,11 +15,11 @@ ROLES = {"agent", "personal"}
 
 
 def table_lines(table: str) -> list[list[str]]:
-    return [line.split() for line in table.splitlines() if line.strip() and not line.startswith("#")]
+    return [line.split() for line in table.splitlines() if line.strip() != "" and not line.startswith("#")]
 
 
 def packages(name: str) -> list[str]:
-    return [line for line in (REPOSITORY / name).read_text().splitlines() if line]
+    return [line for line in (REPOSITORY / name).read_text().splitlines() if line != ""]
 
 
 @final
@@ -45,7 +45,7 @@ class RoleLookupTest(unittest.TestCase):
         scutil.chmod(0o755)
         environment = {"PATH": f"{self.fakes}:/usr/bin:/bin", "HOME": os.environ["HOME"]}
         return subprocess.run(
-            [str(command or self.command)],
+            [str(self.command if command is None else command)],
             capture_output=True,
             text=True,
             check=False,

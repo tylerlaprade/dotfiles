@@ -42,14 +42,14 @@ def get_token() -> str:
 
 def redact(content: str, token: str) -> str:
     """Replace real token with placeholder."""
-    if token:
+    if token != "":
         return content.replace(token, PLACEHOLDER)
     return content
 
 
 def inject(content: str, token: str) -> str:
     """Replace placeholder with real token."""
-    if token:
+    if token != "":
         return content.replace(PLACEHOLDER, token)
     return content
 
@@ -58,18 +58,18 @@ token = get_token()
 repo_content = read(repo_path)
 local_content = read(local_path)
 
-local_redacted = redact(local_content, token) if local_content else ""
+local_redacted = redact(local_content, token) if local_content != "" else ""
 base = threeway.load_base("helix-languages")
 # The text is wrapped in a dict, and a dict holding "" is still truthy, so
 # merge_unbased() would adopt an empty repo file and wipe the live one.
-if base is None and repo_content:
+if base is None and repo_content != "":
     merged = repo_content
 elif base is None:
     merged = local_redacted
 else:
     merged = threeway.merge(threeway.strings(base), {"text": local_redacted}, {"text": repo_content})["text"]
 
-if merged and merged != repo_content:
+if merged not in {"", repo_content}:
     write(repo_path, merged)
 
 # Always write live file with real token

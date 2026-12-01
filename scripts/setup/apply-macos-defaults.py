@@ -33,7 +33,7 @@ def run_defaults(args: list[str]) -> None:
     """Run a defaults command. No sudo retry: defaults run as root writes to
     root's preference domain, not the user's."""
     result = subprocess.run(args, capture_output=True, text=True, check=False)
-    if result.stdout:
+    if result.stdout != "":
         print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
     if result.returncode != 0:
         failed.append((args, result.stderr.strip()))
@@ -48,7 +48,7 @@ for setting, value in POWER_ADAPTER_SETTINGS:
 for proc in ["Dock", "Finder", "SystemUIServer"]:
     subprocess.run(["killall", proc], stderr=subprocess.DEVNULL, check=False)
 
-if failed:
+if len(failed) > 0:
     print(f"\n{len(failed)} setting(s) failed:")
     for args, err in failed:
         print(f"  {' '.join(args[1:4])}: {err}")

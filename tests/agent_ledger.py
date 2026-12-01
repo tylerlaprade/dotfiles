@@ -1,49 +1,74 @@
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from datetime import UTC, datetime
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, override
 
 if TYPE_CHECKING:
-    import argparse
-    from collections.abc import Callable, Mapping, Sequence
-    from types import ModuleType
+    from collections.abc import Mapping, Sequence
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LEDGER = REPOSITORY / "scripts" / "agent-ledger.py"
-
-
-def load_ledger() -> ModuleType:
-    loader = SourceFileLoader("agent_ledger", str(LEDGER))
-    spec = spec_from_loader("agent_ledger", loader)
-    if spec is None:
-        raise ImportError(LEDGER)
-    module = module_from_spec(spec)
-    loader.exec_module(module)
-    return module
 
 
 class Session(Protocol):
     name: str
 
 
+class Ledger(Protocol):
+    def find_session(
+        self,
+        as_name: str | None,
+        environ: Mapping[str, str],
+        claude_sessions: Path,
+        codex_threads: Path,
+        /,
+    ) -> Session: ...
+
+    def relabel(
+        self,
+        labels: Sequence[str],
+        *,
+        owner: str | None = None,
+        waiting: bool | None = None,
+    ) -> list[str]: ...
+
+    def entry(self, issue: dict[str, object], /) -> dict[str, object]: ...
+
+    def describe(self, item: dict[str, object], now: datetime, /) -> str: ...
+
+    def one_line(self, text: str, what: str, /) -> str: ...
+
+    def parser(self) -> argparse.ArgumentParser: ...
+
+
+class UpdateArgs(argparse.Namespace):
+    waiting: bool | None = None
+
+
+def load_ledger() -> Ledger:
+    spec = spec_from_file_location("agent_ledger", LEDGER)
+    if spec is None or spec.loader is None:
+        raise ImportError(LEDGER)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return cast("Ledger", module)
+
+
 ledger = load_ledger()
-find_session = cast(
-    "Callable[[str | None, Mapping[str, str], Path, Path], Session]",
-    ledger.find_session,
-)
-relabel = cast("Callable[..., list[str]]", ledger.relabel)
-entry = cast("Callable[[dict[str, object]], dict[str, object]]", ledger.entry)
-describe = cast("Callable[[dict[str, object], datetime], str]", ledger.describe)
-one_line = cast("Callable[[str, str], str]", ledger.one_line)
-parser = cast("Callable[[], argparse.ArgumentParser]", ledger.parser)
+find_session = ledger.find_session
+relabel = ledger.relabel
+entry = ledger.entry
+describe = ledger.describe
+one_line = ledger.one_line
+parser = ledger.parser
 
 
 class SessionName(unittest.TestCase):
@@ -146,13 +171,16 @@ class Format(unittest.TestCase):
                 one_line(text, "reason")
 
     def test_update_changes_status_only_when_asked(self) -> None:
-        for flags, waiting in (
+        cases: tuple[tuple[list[str], bool | None], ...] = (
             ([], None),
             (["--waiting"], True),
             (["--working"], False),
-        ):
-            args = parser().parse_args(["update", "3", "note", *flags])
-            self.assertIs(cast("bool | None", args.waiting), waiting)
+        )
+        for flags, waiting in cases:
+            args = parser().parse_args(
+                ["update", "3", "note", *flags], namespace=UpdateArgs()
+            )
+            self.assertIs(args.waiting, waiting)
 
     def test_feedback_needs_evidence(self) -> None:
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):

@@ -95,7 +95,7 @@ def same(first: Mapping[str, Value], second: Mapping[str, Value], key: str) -> b
 
 def merge_unbased(local: Mapping[str, Value], repo: Mapping[str, Value]) -> dict[str, Value]:
     """No recorded base. Adopt the shared repo when it has content."""
-    if repo:
+    if len(repo) > 0:
         return dict(repo)
     return dict(local)
 
@@ -127,7 +127,7 @@ def changes(local: Mapping[str, Value], merged: Mapping[str, Value]) -> tuple[di
 
 def log_applied(sync: str, target: str, updates: Mapping[str, object], removals: Iterable[str] = ()) -> None:
     removed = list(removals)
-    if not updates and not removed:
+    if len(updates) == 0 and len(removed) == 0:
         return
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")

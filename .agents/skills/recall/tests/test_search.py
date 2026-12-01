@@ -38,7 +38,7 @@ def count(conn: sqlite3.Connection, sql: str) -> int:
 
 def first_text(conn: sqlite3.Connection, sql: str) -> str:
     row = fetch_one(conn, sql)
-    return sql_text(row[0]) if row else ""
+    return sql_text(row[0]) if row is not None else ""
 
 
 class SanitizeQuery(unittest.TestCase):
@@ -84,13 +84,18 @@ class SanitizeQuery(unittest.TestCase):
 
 
 class SearchEndToEnd(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
         self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
             claude_entry("we should look at the claude-code hooks docs"),
             claude_entry("running a pre-commit check now", role="assistant"),
@@ -159,13 +164,17 @@ class Ranking(unittest.TestCase):
     """Recent sessions should come first among equally good matches. The blend
     that exists to do that was pushing them down the page instead."""
 
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
 
     def seed(self, ages_in_days: list[int]) -> None:
         """One session per age, each matching the query exactly as well."""
@@ -205,13 +214,17 @@ class RolesAreNotSearchable(unittest.TestCase):
     """`role` holds the literal words "user" and "assistant". Indexing it made
     both behave as wildcards matching most of the corpus."""
 
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
         self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
             claude_entry("a question about rust"),
             claude_entry("an answer about rust", role="assistant"),
@@ -281,13 +294,17 @@ class Filters(unittest.TestCase):
     """--project, --days and --limit had no test at all, so every one of them
     could have been returning the wrong set of sessions."""
 
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
         now_ms = time.time() * 1000
         for i, (project, age) in enumerate((("/work/alpha", 2),
                                             ("/work/alphabet", 2),
@@ -353,13 +370,17 @@ class Filters(unittest.TestCase):
 class ResultsAreReadable(unittest.TestCase):
     """The excerpt and the date are the whole of what a result shows."""
 
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
         self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
             claude_entry("padding one", ts="2026-03-04T05:06:07.000Z"),
             claude_entry("the distinctivetoken appears in this line"),
@@ -414,13 +435,17 @@ class ListMode(unittest.TestCase):
     """With no query, show what is there by recency rather than demanding a
     keyword. Answers "what was I working on" instead of "where did I say X"."""
 
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
         now_ms = time.time() * 1000
         for i, (project, age) in enumerate((("/work/alpha", 1),
                                             ("/work/beta", 5),

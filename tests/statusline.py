@@ -149,7 +149,7 @@ def scan_csi(line: str, index: int, problems: list[str]) -> tuple[int, list[str]
         problems.append(f'unterminated CSI at {index}: {line[index:end + 1]!r}')
         return end, None
     body = line[index + 2:end]
-    if not re.fullmatch(r'[0-9;?]*', body):
+    if re.fullmatch(r'[0-9;?]*', body) is None:
         problems.append(f'unexpected CSI body {body!r} at {index}')
     if line[end] != 'm':
         return end + 1, None
@@ -343,8 +343,10 @@ class StatuslineTest(unittest.TestCase):
 
     def rates(self, now: datetime, five_hour: int = 6, seven_day: int = 3,
               five_hour_reset: datetime | None = None, seven_day_reset: datetime | None = None) -> dict[str, JSONValue]:
-        five_hour_reset = five_hour_reset or now + timedelta(hours=2)
-        seven_day_reset = seven_day_reset or now + timedelta(days=6, hours=15)
+        if five_hour_reset is None:
+            five_hour_reset = now + timedelta(hours=2)
+        if seven_day_reset is None:
+            seven_day_reset = now + timedelta(days=6, hours=15)
         return {'five_hour': {'used_percentage': five_hour, 'resets_at': int(five_hour_reset.timestamp())},
                 'seven_day': {'used_percentage': seven_day, 'resets_at': int(seven_day_reset.timestamp())}}
 
@@ -418,7 +420,7 @@ class StatuslineTest(unittest.TestCase):
         )
         for name, window, claude_environment, settings, limit in cases:
             with self.subTest(name):
-                user_settings.write_text(json.dumps(settings or {}))
+                user_settings.write_text(json.dumps({} if settings is None else settings))
                 lines = self.render(self.payload(Session(tokens=10000, window=window)), Fakes(claude_environment=claude_environment))
                 self.assertIn(f' · 10k/{limit} · ', visible(lines[0]))
 
@@ -565,7 +567,7 @@ class StatuslineTest(unittest.TestCase):
         rates = self.rates(now, seven_day=seven_day, seven_day_reset=now + left)
         del rates['five_hour']
         usage = dict(USAGE_OK, five_hour=None, seven_day=seven_day, fable=fable, resets_7d=int((now + left).timestamp()),
-                     resets_fable=int((now + (fable_left or left)).timestamp()))
+                     resets_fable=int((now + (left if fable_left is None else fable_left)).timestamp()))
         return self.render(self.payload(Session(rates=rates)), Fakes(now=now, usage=usage))[1]
 
     def test_shared_weekly_reset_puts_one_countdown_next_to_usage(self) -> None:

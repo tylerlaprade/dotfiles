@@ -39,14 +39,20 @@ def lock_held_elsewhere(lock_path: str) -> Generator[None]:
 
 
 class LockBehavior(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+    lock: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
-        self.lock: str = self.db + ".lock"
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
+        self.lock = self.db + ".lock"
 
         original = recall.LOCK_WAIT_SECONDS
         recall.LOCK_WAIT_SECONDS = 0.4
@@ -145,20 +151,25 @@ class ConcurrentIndexing(unittest.TestCase):
     """The reason the lock exists. Two runs indexing the same growing session
     must not each insert the same new messages."""
 
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.tmp: Path = Path(self._tmp.name)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
 
     def marker_count(self, marker: str) -> int:
         conn = sqlite3.connect(self.db)
         try:
             row = recall.fetch_one(
                 conn, "SELECT COUNT(*) FROM messages WHERE text = ?", (marker,))
-            return recall.sql_int(row[0]) if row else 0
+            return recall.sql_int(row[0]) if row is not None else 0
         finally:
             conn.close()
 

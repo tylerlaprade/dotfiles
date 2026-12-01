@@ -22,6 +22,7 @@ HOME = Path.home()
 TAIL_BYTES = 400_000
 RECENT_MESSAGES = 6
 SUBAGENT_WINDOW_HOURS = 6
+LISTED = ("problems", "subagents", "background_tasks")
 
 
 def read_json(path: Path) -> JSON | None:
@@ -69,12 +70,13 @@ def turn_problems(rows: list[JSON]) -> list[str]:
     turns = [
         row
         for row in rows
-        if row.get("type") in {"user", "assistant"} and not row.get("isSidechain")
+        if row.get("type") in {"user", "assistant"}
+        and row.get("isSidechain") is not True
     ]
     problems: set[str] = set()
     for row in turns[-RECENT_MESSAGES:]:
         text = content_text(row)
-        if row.get("isApiErrorMessage") or "API Error" in text[:300]:
+        if row.get("isApiErrorMessage") is True or "API Error" in text[:300]:
             problems.add("went to sleep" if "went to sleep" in text else "api error")
         if "Tool call interrupted" in text or "Request interrupted" in text:
             problems.add("interrupted call")
@@ -95,7 +97,7 @@ def subagents(transcript: Path, now: float) -> list[str]:
             for row in tail_rows(path, 200_000)
             if row.get("type") in {"user", "assistant"}
         ]
-        last = turns[-1] if turns else {}
+        last = turns[-1] if len(turns) > 0 else {}
         message = last.get("message")
         stop = (
             cast("JSON", message).get("stop_reason")
@@ -111,6 +113,13 @@ def subagents(transcript: Path, now: float) -> list[str]:
     return found
 
 
+def task_label(task: JSON) -> str:
+    description = task.get("description")
+    kind = task.get("type")
+    name = description if description not in (None, "") else task.get("id")
+    return f"{name} ({kind if kind not in (None, '') else '?'})"
+
+
 def background_tasks() -> dict[str, list[str]]:
     store = HOME / ".config/session-guard/active-sessions.json"
     try:
@@ -120,11 +129,8 @@ def background_tasks() -> dict[str, list[str]]:
     tasks: dict[str, list[str]] = {}
     for record in cast("list[JSON]", records) if isinstance(records, list) else []:
         listed = record.get("background_tasks")
-        if isinstance(listed, list) and listed:
-            names = [
-                f"{task.get('description') or task.get('id')} ({task.get('type') or '?'})"
-                for task in cast("list[JSON]", listed)
-            ]
+        if isinstance(listed, list) and len(cast("list[JSON]", listed)) > 0:
+            names = [task_label(task) for task in cast("list[JSON]", listed)]
             tasks[str(record.get("session_id"))] = names
     return tasks
 
@@ -138,13 +144,20 @@ def sweep() -> list[JSON]:
         if native is None or not alive(native.get("pid")):
             continue
         session_id = str(native.get("sessionId"))
-        transcripts = list((HOME / ".claude/projects").glob(f"*/{session_id}.jsonl"))
-        rows = tail_rows(transcripts[0]) if transcripts else []
-        stamps = [str(row.get("timestamp")) for row in rows if row.get("timestamp")]
+        transcript = next(
+            (HOME / ".claude/projects").glob(f"*/{session_id}.jsonl"), None
+        )
+        rows = tail_rows(transcript) if transcript is not None else []
+        stamps = [
+            str(row.get("timestamp"))
+            for row in rows
+            if row.get("timestamp") not in (None, "")
+        ]
         updated = native.get("statusUpdatedAt")
+        name = native.get("name")
         report.append(
             {
-                "name": native.get("name") or "-",
+                "name": name if name not in (None, "") else "-",
                 "session": session_id,
                 "cwd": native.get("cwd"),
                 "status": native.get("status"),
@@ -152,13 +165,22 @@ def sweep() -> list[JSON]:
                 "status_minutes": round((now - updated / 1000) / 60)
                 if isinstance(updated, (int, float))
                 else None,
-                "last_entry": stamps[-1] if stamps else None,
+                "last_entry": stamps[-1] if len(stamps) > 0 else None,
                 "problems": turn_problems(rows),
-                "subagents": subagents(transcripts[0], now) if transcripts else [],
+                "subagents": subagents(transcript, now)
+                if transcript is not None
+                else [],
                 "background_tasks": in_flight.get(session_id, []),
             }
         )
     return report
+
+
+def has_news(entry: JSON) -> bool:
+    return (
+        any(len(cast("list[str]", entry[label])) > 0 for label in LISTED)
+        or entry["status"] != "idle"
+    )
 
 
 class Args(argparse.Namespace):
@@ -178,33 +200,22 @@ def main() -> int:
         print(json.dumps(report, indent=1))
         return 0
     for entry in report:
-        notable = (
-            entry["problems"]
-            or entry["subagents"]
-            or entry["background_tasks"]
-            or entry["status"] != "idle"
-        )
-        if not (args.all or notable):
+        if not (args.all or has_news(entry)):
             continue
-        waiting = f" waiting for {entry['waiting_for']}" if entry["waiting_for"] else ""
+        waiting = (
+            f" waiting for {entry['waiting_for']}"
+            if entry["waiting_for"] not in (None, "")
+            else ""
+        )
         print(
             f"{entry['name']} [{str(entry['session'])[:8]}] {entry['status']}{waiting}, "
             f"status {entry['status_minutes']}m old, last entry {entry['last_entry']}"
         )
-        for label in ("problems", "subagents", "background_tasks"):
+        for label in LISTED:
             items = cast("list[str]", entry[label])
-            if items:
+            if len(items) > 0:
                 print(f"  {label.replace('_', ' ')}: {'; '.join(items)}")
-    quiet = sum(
-        1
-        for entry in report
-        if not (
-            entry["problems"]
-            or entry["subagents"]
-            or entry["background_tasks"]
-            or entry["status"] != "idle"
-        )
-    )
+    quiet = sum(1 for entry in report if not has_news(entry))
     print(
         f"{len(report)} live sessions; {quiet} idle with nothing in flight{'' if args.all else ' (hidden; --all shows them)'}."
     )

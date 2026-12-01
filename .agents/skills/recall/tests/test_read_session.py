@@ -21,11 +21,13 @@ if TYPE_CHECKING:
 
 
 class SharedWithTheIndexer(unittest.TestCase):
+    tmp: Path
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
+        self.tmp = Path(tmp.name)
 
     def write(self, name: str, entries: list[JSONObject]) -> Path:
         path = self.tmp / name
@@ -54,7 +56,7 @@ class SharedWithTheIndexer(unittest.TestCase):
         path = self.write("proj/1111.jsonl", entries)
         parsed = recall.parse_claude_session(str(path), 0, [])
         printed = list(read_session.iter_messages(str(path)))
-        self.assertEqual(printed, parsed.messages if parsed else None)
+        self.assertEqual(printed, parsed.messages if parsed is not None else None)
         self.assertEqual(len(printed), 2)
 
     def test_claude_keeps_what_the_user_sent_mid_turn(self) -> None:
@@ -72,7 +74,7 @@ class SharedWithTheIndexer(unittest.TestCase):
         path = self.write("proj/2222.jsonl", entries)
         parsed = recall.parse_claude_session(str(path), 0, [])
         printed = list(read_session.iter_messages(str(path)))
-        self.assertEqual(printed, parsed.messages if parsed else None)
+        self.assertEqual(printed, parsed.messages if parsed is not None else None)
         self.assertEqual(printed, [("user", "write a tagline"), ("user", "too wordy")])
 
     def test_codex_drops_the_same_injected_blocks(self) -> None:
@@ -89,7 +91,7 @@ class SharedWithTheIndexer(unittest.TestCase):
         path = self.write("sessions/rollout-2026-01-01T00-00-00-abc.jsonl", entries)
         parsed = recall.parse_codex_session(str(path), 0, [])
         printed = list(read_session.iter_messages(str(path)))
-        self.assertEqual(printed, parsed.messages if parsed else None)
+        self.assertEqual(printed, parsed.messages if parsed is not None else None)
         self.assertEqual(printed, [("user", "a real question")])
 
     def test_grok_drops_the_same_injected_blocks(self) -> None:
@@ -106,16 +108,18 @@ class SharedWithTheIndexer(unittest.TestCase):
                 handle.write(json.dumps(entry) + "\n")
         parsed = recall.parse_grok_session(str(path), 0, [])
         printed = list(read_session.iter_messages(str(path)))
-        self.assertEqual(printed, parsed.messages if parsed else None)
+        self.assertEqual(printed, parsed.messages if parsed is not None else None)
         self.assertEqual(printed, [("user", "a real question")])
 
 
 class FormatDetection(unittest.TestCase):
+    tmp: Path
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp: Path = Path(tmp.name)
+        self.tmp = Path(tmp.name)
 
     def test_claude(self) -> None:
         path = self.tmp / "s.jsonl"

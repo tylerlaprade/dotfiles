@@ -9,13 +9,13 @@ on:
       - 'LaunchDaemons/com.tylerlaprade.kanata.plist'
       - 'LaunchAgents/personal/com.tylerlaprade.kid-trackpad.plist'
       - 'ruff.toml'
-      - 'pyrightconfig.json'
+      - 'pyrefly.toml'
       - '.config/kanata/kanata.kbd'
       - 'scripts/setup/macos-defaults/com.apple.universalaccess.json'
       - 'scripts/setup/macos-defaults/com.apple.AppleMultitouchTrackpad.json'
       - 'scripts/setup/macos-defaults/com.apple.driver.AppleBluetoothMultitouch.trackpad.json'
       - '.config/ruff/**'
-      - '.config/basedpyright/**'
+      - '.config/pyrefly/**'
       - '.github/workflows/kid-trackpad.yml'
   workflow_dispatch:
 
@@ -32,18 +32,18 @@ jobs:
           python-version: '3.x'
           check-latest: true
       - name: Install linters
-        run: python3 -m pip install ruff basedpyright
+        run: python3 -m pip install ruff pyrefly
       - name: Link the shared lint policy where the project configs extend it
         run: |
           mkdir -p ../../.config
           ln -s "$PWD/.config/ruff" ../../.config/ruff
-          ln -s "$PWD/.config/basedpyright" ../../.config/basedpyright
+          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
       - name: Test controller and lint Python
         run: |
           python3 -m unittest tests/kid_trackpad.py
           /usr/bin/python3 -m unittest tests/kid_trackpad.py
           python3 -m ruff check scripts/kid_trackpad.py tests/kid_trackpad.py
           python3 -m ruff format --check scripts/kid_trackpad.py tests/kid_trackpad.py
-          basedpyright scripts/kid_trackpad.py tests/kid_trackpad.py
+          pyrefly check scripts/kid_trackpad.py tests/kid_trackpad.py
           bash -n install.sh
           plutil -lint LaunchDaemons/com.tylerlaprade.kanata.plist LaunchAgents/personal/com.tylerlaprade.kid-trackpad.plist

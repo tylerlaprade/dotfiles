@@ -19,13 +19,18 @@ from support import Corpus, claude_entry, pointed_at
 
 
 class ExitCodes(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.tmp: Path = Path(self._tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(self._tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
 
     def run_main(self, *argv: str) -> tuple[str, str, int | str | None]:
         """Run main() the way a shell would: stdout, stderr, and the exit code."""
@@ -77,13 +82,18 @@ class DegradedIndex(unittest.TestCase):
     conclusion — "nothing exists" — is exactly what neither may produce.
     """
 
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+
     @override
     def setUp(self) -> None:
-        self._tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.tmp: Path = Path(self._tmp.name)
-        self.corpus: Corpus = Corpus(self.tmp / "corpus")
-        self.db: str = str(self.tmp / "index.db")
+        self.tmp = Path(self._tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
 
     def run_main(self, *argv: str) -> tuple[str, str, int | str | None]:
         """Run main() the way a shell would: stdout, stderr, and the exit code."""

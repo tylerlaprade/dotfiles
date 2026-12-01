@@ -26,11 +26,15 @@ from support import (
 
 
 class AntigravityIndexing(unittest.TestCase):
+    tmp: tempfile.TemporaryDirectory[str]
+    corpus: Corpus
+    db: Path
+
     @override
     def setUp(self) -> None:
-        self.tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.corpus: Corpus = Corpus(self.tmp.name)
-        self.db: Path = Path(self.tmp.name) / "index.db"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = Corpus(self.tmp.name)
+        self.db = Path(self.tmp.name) / "index.db"
         self.addCleanup(self.tmp.cleanup)
 
     def indexed_messages(self, session_id: str) -> Counter[Message]:
@@ -86,11 +90,15 @@ class AntigravityIndexing(unittest.TestCase):
 
 
 class OpenCodeIndexing(unittest.TestCase):
+    tmp: tempfile.TemporaryDirectory[str]
+    corpus: Corpus
+    db: Path
+
     @override
     def setUp(self) -> None:
-        self.tmp: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
-        self.corpus: Corpus = Corpus(self.tmp.name)
-        self.db: Path = Path(self.tmp.name) / "index.db"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.corpus = Corpus(self.tmp.name)
+        self.db = Path(self.tmp.name) / "index.db"
         self.addCleanup(self.tmp.cleanup)
 
     def indexed_messages(self, session_id: str) -> Counter[Message]:

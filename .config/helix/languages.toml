@@ -23,9 +23,9 @@ command = "sh"
 args = ["-c", "exec node ~/Code/flint/packages/lsp/dist/bin/index.mjs --stdio"]
 required-root-patterns = ["flint.config.*"]
 
-[language-server.basedpyright]
-command = "basedpyright-langserver"
-args = ["--stdio"]
+[language-server.pyrefly]
+command = "pyrefly"
+args = ["lsp"]
 
 [language-server.ruff]
 command = "ruff"
@@ -44,7 +44,6 @@ config = { token = "SOURCERY_TOKEN", extension_version = "helix.lsp", editor_ver
 ]
 "https://json.schemastore.org/biome.json" = ["biome.json", "biome.jsonc"]
 "https://json.schemastore.org/eslintrc.json" = [".eslintrc", ".eslintrc.json"]
-"https://json.schemastore.org/pyrightconfig.json" = ["pyrightconfig.json"]
 
 [language-server.yaml-language-server.config.yaml]
 schemas = { "https://json.schemastore.org/github-workflow.json" = ".github/workflows/*.yml" }
@@ -144,7 +143,7 @@ language-servers = [
 name = "python"
 auto-format = true
 language-servers = [
-  { name = "basedpyright", except-features = [
+  { name = "pyrefly", except-features = [
     "format",
   ] },
   "ruff",

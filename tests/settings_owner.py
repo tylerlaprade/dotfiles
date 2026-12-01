@@ -280,7 +280,7 @@ class OwnerTest(SettingsTest):
         self.laptop.set_live(DOMAIN, blob={"data": b"laptop"})
         self.laptop.sync()
         exported = self.laptop.repo / f"scripts/setup/macos-plists/{DOMAIN}.blob.plist"
-        self.assertEqual(plistlib.loads(exported.read_bytes()), {"blob": {"data": b"laptop"}})
+        self.assertEqual(cast("dict[str, object]", plistlib.loads(exported.read_bytes())), {"blob": {"data": b"laptop"}})
 
     def test_a_dry_run_writes_nothing(self) -> None:
         self.laptop.set_live(DOMAIN, size="14", blob={"data": b"laptop"})
@@ -307,7 +307,7 @@ class BrowserTest(SettingsTest):
         self.write_chrome(self.laptop, saver=False)
         self.laptop.sync("sync-browser-local-state.py")
         exported = self.laptop.repo / "scripts/setup/browser-local-state/chrome.json"
-        self.assertEqual(json.loads(exported.read_text()), {"hardware_acceleration_mode.enabled": False})
+        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {"hardware_acceleration_mode.enabled": False})
 
         shutil.copy(exported, self.host.repo / "scripts/setup/browser-local-state/chrome.json")
         before = self.host.working_copy()
