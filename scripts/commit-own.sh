@@ -53,4 +53,8 @@ if [[ "$new_parent" != "$head_before" ]]; then
 fi
 
 unset GIT_INDEX_FILE
-git add -A -- "${paths[@]}"
+for path in "${paths[@]}"; do
+  if [[ -e "$path" || -L "$path" ]] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+    git add -A -- "$path"
+  fi
+done
