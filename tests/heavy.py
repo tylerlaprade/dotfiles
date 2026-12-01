@@ -34,7 +34,9 @@ class Heavy(Protocol):
 
     def take_slot(self) -> int | None: ...
 
-    def wait_for_turn(self) -> int: ...
+    def wait_for_turn(self, command: list[str], /) -> int: ...
+
+    def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
     def run(self, command: list[str], slot: int, /) -> int: ...
 
@@ -53,6 +55,7 @@ slot_count = gate.slot_count
 take_slot = gate.take_slot
 wait_for_turn = gate.wait_for_turn
 run = gate.run
+build_for_run = gate.build_for_run
 
 
 class Gate(unittest.TestCase):
@@ -105,7 +108,7 @@ class Gate(unittest.TestCase):
             mock.patch("time.sleep", return_value=None),
             redirect_stderr(said),
         ):
-            slot = wait_for_turn()
+            slot = wait_for_turn(["cargo", "build"])
         os.close(slot)
         self.assertEqual(
             said.getvalue(),
@@ -142,6 +145,81 @@ class Gate(unittest.TestCase):
         run([sys.executable, "-I", "-c", REPORT_GROUP, str(seen)], slot)
         group, pid = seen.read_text().split()
         self.assertEqual(group, pid)
+
+    def test_waiter_is_recorded_until_it_gets_its_turn(self) -> None:
+        seen: list[dict[str, object]] = []
+
+        calls: list[int] = []
+
+        def free_memory() -> int:
+            calls.append(len(calls))
+            if len(calls) == 1:
+                return 10
+            seen.extend(
+                cast("dict[str, object]", json.loads(waiting.read_text()))
+                for waiting in self.slots.glob("waiting-*")
+            )
+            return 50
+
+        with (
+            mock.patch.object(gate, "free_memory_percent", side_effect=free_memory),
+            mock.patch("time.sleep", return_value=None),
+            redirect_stderr(io.StringIO()),
+        ):
+            os.close(wait_for_turn(["cargo", "build"]))
+        self.assertEqual(seen[0]["command"], "cargo build")
+        self.assertEqual(list(self.slots.glob("waiting-*")), [])
+
+    def test_waiting_for_a_slot_names_the_holder_and_its_age(self) -> None:
+        slot = cast("int", take_slot())
+        self.addCleanup(os.close, slot)
+        os.pwrite(
+            slot,
+            json.dumps(
+                {
+                    "started": "2026-12-01T10:00:00+00:00",
+                    "command": "ollama serve",
+                    "folder": "~",
+                }
+            ).encode(),
+            0,
+        )
+        said = io.StringIO()
+        with (
+            mock.patch.object(gate, "take_slot", side_effect=[None, slot]),
+            mock.patch("time.sleep", return_value=None),
+            redirect_stderr(said),
+        ):
+            wait_for_turn(["cargo", "build"])
+        self.assertRegex(
+            said.getvalue(), r"`ollama serve` in ~ since \d\d:\d\d, \d+ min ago"
+        )
+
+    def test_run_is_built_under_the_gate_and_the_program_runs_outside(self) -> None:
+        for command, build in (
+            (
+                ["cargo", "run", "-p", "app", "--", "--port", "1"],
+                ["cargo", "build", "-p", "app"],
+            ),
+            (
+                ["cargo", "+nightly", "-q", "r", "--release"],
+                ["cargo", "+nightly", "-q", "build", "--release"],
+            ),
+            (
+                ["swift", "run", "-c", "release", "server", "--port", "1"],
+                ["swift", "build", "-c", "release"],
+            ),
+            (["swift", "run"], ["swift", "build"]),
+        ):
+            self.assertEqual(build_for_run(command), build)
+        for command in (
+            ["cargo", "build"],
+            ["cargo", "test"],
+            ["swift", "build"],
+            ["ollama", "serve"],
+            ["llama-server"],
+        ):
+            self.assertIsNone(build_for_run(command))
 
 
 if __name__ == "__main__":

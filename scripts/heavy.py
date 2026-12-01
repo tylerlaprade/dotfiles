@@ -9,7 +9,9 @@ does. A command run from inside a heavy job starts at once.
 The Mac has one slot per 8 GB of memory. A job starts while at least 15% of
 memory is free, by the kernel's own count (kern.memorystatus_level, the free
 percentage memory_pressure prints), which leaves out wired and compressed
-memory. Each slot is a file in the per-user cache folder, locked while its
+memory. A `cargo run` or `swift run` holds its slot only while it builds, then
+becomes the program outside the gate, so a server started that way never
+holds up other builds. Each slot is a file in the per-user cache folder, locked while its
 job runs and naming the job's process group, so a brake can stop the job
 and resume it.
 """
@@ -28,6 +30,7 @@ import sys
 import time
 from contextlib import closing, suppress
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, cast
 
@@ -49,6 +52,18 @@ MEMORY_PER_SLOT = 8 << 30
 START_FREE_PERCENT = 15
 POLL_SECONDS = 2
 INSIDE_JOB = "HEAVY_JOB"
+WAITING_PREFIX = "waiting-"
+RUN_SUBCOMMANDS = {"cargo": {"run", "r"}, "swift": {"run"}}
+SWIFT_OPTIONS_WITH_VALUE = {
+    "-c",
+    "--configuration",
+    "--package-path",
+    "--scratch-path",
+    "--build-path",
+    "--arch",
+    "--sdk",
+    "--triple",
+}
 FORWARDED = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 UNCATCHABLE = (signal.SIGKILL, signal.SIGSTOP)
 COMMAND_NOT_FOUND = 127
@@ -95,10 +110,19 @@ def take_slot() -> int | None:
     return None
 
 
+def job_record(command: list[str]) -> JSON:
+    return {
+        "started": datetime.now(UTC).isoformat(),
+        "command": shlex.join(command),
+        "folder": str(Path.cwd()).replace(str(Path.home()), "~", 1),
+    }
+
+
 def described(record: JSON) -> str:
     started = record.get("started")
     since = (
-        datetime.fromisoformat(started).astimezone().strftime("%H:%M")
+        f"{datetime.fromisoformat(started).astimezone():%H:%M}, "
+        f"{(datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60:.0f} min ago"
         if isinstance(started, str)
         else "?"
     )
@@ -118,7 +142,15 @@ def busy_slots() -> str:
     return "; ".join(jobs)
 
 
-def wait_for_turn() -> int:
+def wait_for_turn(command: list[str]) -> int:
+    waiting = SLOTS / f"{WAITING_PREFIX}{os.getpid()}"
+    try:
+        return wait_for_turn_as(command, waiting)
+    finally:
+        waiting.unlink(missing_ok=True)
+
+
+def wait_for_turn_as(command: list[str], waiting: Path) -> int:
     said: set[str] = set()
 
     def say_once(reason: str, text: str) -> None:
@@ -126,10 +158,15 @@ def wait_for_turn() -> int:
             said.add(reason)
             print(f"heavy: {text}", file=sys.stderr, flush=True)
 
+    def mark_waiting() -> None:
+        if not waiting.exists():
+            waiting.write_text(json.dumps(job_record(command)))
+
     slot = None
     while True:
         slot = take_slot() if slot is None else slot
         if slot is None:
+            mark_waiting()
             say_once(
                 "slot",
                 f"waiting for a free slot; this Mac runs {slot_count()} heavy job(s) at a time: {busy_slots()}",
@@ -138,6 +175,7 @@ def wait_for_turn() -> int:
             free = free_memory_percent()
             if free >= START_FREE_PERCENT:
                 return slot
+            mark_waiting()
             say_once(
                 "memory",
                 f"waiting for memory: {free}% is free, and a heavy job starts at {START_FREE_PERCENT}%",
@@ -186,17 +224,48 @@ def run(command: list[str], slot: int) -> int:
 
     for signum in FORWARDED:
         signal.signal(signum, forward_to_job)
-    record = {
-        "gate": os.getpid(),
-        "group": job.pid,
-        "started": datetime.now(UTC).isoformat(),
-        "command": shlex.join(command),
-        "folder": str(Path.cwd()).replace(str(Path.home()), "~", 1),
-    }
+    record = {"gate": os.getpid(), "group": job.pid, **job_record(command)}
     os.pwrite(slot, json.dumps(record).encode(), 0)
     wait_for_exit(job.pid)
     os.ftruncate(slot, 0)
     return job.wait()
+
+
+def build_for_run(command: list[str]) -> list[str] | None:
+    run_words = RUN_SUBCOMMANDS.get(Path(command[0]).name)
+    if run_words is None:
+        return None
+    if Path(command[0]).name == "swift":
+        if command[1:2] != ["run"]:
+            return None
+        options: list[str] = []
+        rest = iter(command[2:])
+        for word in rest:
+            if not word.startswith("-"):
+                break
+            options.append(word)
+            if word in SWIFT_OPTIONS_WITH_VALUE:
+                options.extend(list(islice(rest, 1)))
+        return [command[0], "build", *options]
+    for index, word in enumerate(command[1:], 1):
+        if word.startswith(("-", "+")):
+            continue
+        if word not in run_words:
+            return None
+        arguments = command[index + 1 :]
+        build_arguments = (
+            arguments[: arguments.index("--")] if "--" in arguments else arguments
+        )
+        return [*command[:index], "build", *build_arguments]
+    return None
+
+
+def replace_with(command: list[str]) -> NoReturn:
+    try:
+        os.execvp(command[0], command)
+    except FileNotFoundError:
+        print(f"heavy: command not found: {command[0]}", file=sys.stderr)
+        sys.exit(COMMAND_NOT_FOUND)
 
 
 def main() -> None:
@@ -206,12 +275,16 @@ def main() -> None:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
     if INSIDE_JOB in os.environ:
-        try:
-            os.execvp(command[0], command)
-        except FileNotFoundError:
-            print(f"heavy: command not found: {command[0]}", file=sys.stderr)
-            sys.exit(COMMAND_NOT_FOUND)
-    exit_as(run(command, wait_for_turn()))
+        replace_with(command)
+    build = build_for_run(command)
+    if build is None:
+        exit_as(run(command, wait_for_turn(command)))
+    slot = wait_for_turn(build)
+    status = run(build, slot)
+    os.close(slot)
+    if status != 0:
+        exit_as(status)
+    replace_with(command)
 
 
 if __name__ == "__main__":
