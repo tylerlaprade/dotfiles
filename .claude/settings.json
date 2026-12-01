@@ -8,6 +8,7 @@
     "CLAUDE_CODE_IDLE_TOKEN_THRESHOLD": "350000"
   },
   "includeGitInstructions": false,
+  "autoMemoryEnabled": false,
   "permissions": {
     "allow": [
       "Bash(gh pr list *)",

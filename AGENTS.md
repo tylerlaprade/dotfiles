@@ -27,6 +27,12 @@
   holds one on purpose, for `kid_trackpad.py`; if it disappears, ask again with
   that reason. Never ask for `/bin/bash`, and never run a probe that makes macOS
   prompt for a shell or interpreter: a grant to one covers every script it runs.
+- `sfltool dumpbtm` opens a macOS password dialog on Tyler's screen every time
+  it runs, even with its output redirected. On 2026-11-06 he saw them repeat
+  during a login item investigation and asked who was spamming them. Read login
+  items through System Events with `osascript`, and an app's own
+  launch-at-login setting through its CLI or settings. If only `sfltool
+  dumpbtm` can answer, ask Tyler first and run it once.
 - `kanata-setup` (`scripts/bin/kanata-setup.sh`, also run by `install.sh` on
   the personal Mac) installs Homebrew's Kanata with the Karabiner driver
   package that Kanata release supports, read from the socket the binary expects

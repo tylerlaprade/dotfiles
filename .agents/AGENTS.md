@@ -72,7 +72,7 @@
 - Do not pressure an iteration toward closure with phrases such as "last call" or "one more and we're done." I decide when the work is finished.
 - Before making anything non-trivial, from a song, painting or game to a report or a feature, find out how the people who make that thing well get there: the research, design, sketches and drafts that come before the finished piece. Do those steps, then make the finished thing. They are part of the build, never a reason to defer it. Copying a finished product directly skips everything that made it work, so the copy falls flat. On Nov 15 a session made a Christmas remix by running the vocal through a copy of the original's harmonizer, and stopped there. My verdict on Nov 30: "a song is more than just a filter, right? A song is a work of art," because "the people who make that aren't just sitting down and making that. They're sitting down and doing a dozen different steps before that to lead up to it, and you're just seeing the finished product."
 - When I spitball in a design conversation, I am exploring, not committing. Label what is decided, leaning, or open; never restate an idea as the settled design, and never use a term as agreed vocabulary unless I said it or we agreed on it. Push back when an idea lands, not only after I object.
-- When I float a design idea, explore it in mockups: sweep the levers yourself, critique the results, and bring back only candidates you think are good, with your pick. No tests or commits until I choose.
+- When I float a design idea, explore it in mockups: sweep the levers yourself, critique the results, and bring back only candidates you think are good, with your pick. No tests or commits until I choose. A small tweak, such as one color, is not a design idea: make the obvious change and say in a line or two what I will see. On Nov 14 a one-line color for the status line's weekly usage bar ran across several long replies and a mockup page I never opened.
 - Show visual comparisons in one combined view or image. When subjective work keeps missing the mark, get independent critiques with distinct aims. Always inspect the result yourself before presenting it.
 - Before opening an issue, pull request, discussion or comment in a project that isn't mine, read its contribution rules (CONTRIBUTING, AI policy, templates, discussion categories) and follow them.
 - Review replies in my name are short and casual, with no winking or cute emoji, and never commit me to more work: no new issue, no promised follow-up, no offer to change it later. A point outside the PR gets a plain "out of scope for this PR." A thread whose only reply would be "done" is resolved without a reply.
@@ -83,7 +83,9 @@
 - When a command is piped or wrapped, verify the underlying command's exit status rather than the last helper's status, and check its output too: a command can exit 0 having printed nothing.
 - Scale review and parallel-agent fan-out to the change and the laptop's shared
   CPU. Recheck only what changed; do not launch several cold builds for the same
-  proof.
+  proof. A research brief tells its agent to work alone, without helper
+  agents: on Nov 14 one research agent fanned out to six helpers for 40
+  minutes and left the Mac unusable until I asked for it to be paused.
 - Many agents share this one machine, so a tool that by default uses every
   core, or one worker per core (`node --test`, pytest-xdist `-n auto`, cargo
   and make jobs, Jest and Vitest workers, Bun, Gradle, Maven, `go test -p`,
@@ -91,6 +93,9 @@
   Set its worker count to fit beside everything else running, in every
   language and test framework. On Nov 5, `node --test` with 7 Playwright files at once got killed on
   the 8 GB Mac; 4 at a time, with 2 for browser tests, peaked at 1.24 GB.
+  Memory and speed trade-offs like these are yours to make, never a question
+  for me: "It's not really my job to manage the memory. It's your job to make
+  sure stuff gets completed quickly and doesn't crash" (Nov 7).
 - Never stash or revert another session's work. Preserve foreign edits and stage only your intended hunks. Another session may already have staged its own work, so commit only when the staged list is exactly yours.
 - To commit only your files while another session has staged its own, commit through a temporary index (`GIT_INDEX_FILE`), then `git add` those same paths so the real index stops holding their old versions. A commit's `Claude-Session:` trailer names the session that made it.
 - Recheck `HEAD` before amending.
@@ -102,6 +107,8 @@
 - Sign up for services with the address in my git config. Use the alias tyler@tylerlaprade.com only where other people will see the address: store listings, policy pages, site contacts.
 - Before checkout in a Porkbun cart, find the current $1-off coupon and apply it.
 - Ship anything bought for me under my name, not Bidusha's, so the delivery notices come to me ("You should actually do that anytime you're buying anything for me," Nov 25).
+- Never drive my signed-in X account by automation, even just to read it, unless I ask for that at the moment: "I'm just afraid of getting my account banned on Twitter for being accessed by a bot" (Nov 5). Read public posts through a signed-out source such as api.fxtwitter.com.
+- Don't suggest entering a contest or giveaway: "it was too much effort to even do the contest. I don't want to do it anymore" (Nov 12, after a contest entry took days of my attention).
 - Never use my private email or strings derived from it as test data. "Tyler" is
   fine as a sample name.
 - Do not override the repository's Git identity with `-c user.name` or
