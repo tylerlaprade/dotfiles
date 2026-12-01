@@ -511,9 +511,6 @@
 	"workbench.startupEditor": "welcomePageInEmptyWorkbench",
 	"dance.activeModeDisplayTextTransform": "uppercase",
 	"rust-analyzer.semanticHighlighting.punctuation.separate.macro.bang": true,
-	"basedpyright.analysis.autoImportCompletions": true,
-	"basedpyright.analysis.inlayHints.functionReturnTypes": true,
-	"basedpyright.analysis.diagnosticMode": "workspace",
 	"accessibility.signals.terminalBell": {
 		"sound": "on"
 	},
