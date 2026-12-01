@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# commit-own [-m msg]... | [-F file|-] <path>... — commit exactly these paths from the working tree,
+# through a temporary index built from HEAD, so files another session staged stay staged and uncommitted.
+# Then stage the same paths in the real index. Message comes from -m, -F, or stdin.
+set -euo pipefail
+
+usage() {
+  echo "usage: commit-own [-m message]... [-F file|-] <path>..." >&2
+  exit 2
+}
+
+message_args=()
+paths=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -m) [[ $# -ge 2 ]] || usage; message_args+=(-m "$2"); shift 2 ;;
+    -F) [[ $# -ge 2 ]] || usage; message_args+=(-F "$2"); shift 2 ;;
+    --) shift; paths+=("$@"); break ;;
+    -*) usage ;;
+    *) paths+=("$1"); shift ;;
+  esac
+done
+[[ ${#paths[@]} -gt 0 ]] || usage
+[[ ${#message_args[@]} -gt 0 ]] || message_args=(-F -)
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+export GIT_INDEX_FILE="$scratch/index"
+
+head_before=$(git rev-parse --verify HEAD)
+git read-tree "$head_before"
+git add -A -- "${paths[@]}"
+
+for path in "${paths[@]}"; do
+  if git diff --cached --quiet "$head_before" -- "$path"; then
+    echo "commit-own: no changes in $path" >&2
+    exit 1
+  fi
+done
+
+head_now=$(git rev-parse --verify HEAD)
+if [[ "$head_now" != "$head_before" ]]; then
+  echo "commit-own: HEAD moved before the commit; nothing committed" >&2
+  exit 1
+fi
+
+git commit "${message_args[@]}"
+
+new_parent=$(git rev-parse --verify HEAD^)
+if [[ "$new_parent" != "$head_before" ]]; then
+  echo "commit-own: HEAD moved during the commit; the new commit may not sit on $head_before" >&2
+  exit 1
+fi
+
+unset GIT_INDEX_FILE
+git add -A -- "${paths[@]}"

@@ -98,7 +98,7 @@
 - Run each heavy command (a build, a test suite, a browser test run, a model) as `heavy <command>`, which waits for a free slot and enough free memory; a hook denies the unwrapped form.
 - Open apps with `open -g -a <App>` so they start in the background, and name a server in `rex -S HOST server stop` or `restart`, which cut off every session running in Rex's local server; a hook denies both without them.
 - Never stash or revert another session's work. Preserve foreign edits and stage only your intended hunks. Another session may already have staged its own work, so commit only when the staged list is exactly yours.
-- To commit only your files while another session has staged its own, commit through a temporary index (`GIT_INDEX_FILE`), then `git add` those same paths so the real index stops holding their old versions. A commit's `Claude-Session:` trailer names the session that made it.
+- To commit only your files while another session has staged its own, run `commit-own [-m msg | -F file] <path>...`. It commits just those paths through a temporary index, then stages them in the real index so it stops holding their old versions. A commit's `Claude-Session:` trailer names the session that made it.
 - Recheck `HEAD` before amending.
 - When renaming or moving something other repositories depend on, land the dependents' changes first, or all together; never push the move ahead of the code that still points at the old path.
 - Never commit with `--no-verify` unless I ask. If a hook fails, report the exact failure and leave the staged changes intact.
