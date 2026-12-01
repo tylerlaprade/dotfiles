@@ -96,6 +96,7 @@
   Memory and speed trade-offs like these are yours to make, never a question
   for me: "It's not really my job to manage the memory. It's your job to make
   sure stuff gets completed quickly and doesn't crash" (Nov 7).
+- Run each heavy command (a build, a test suite, a browser test run, a model) as `heavy <command>`, which waits for a free slot and enough free memory; a hook denies the unwrapped form.
 - Never stash or revert another session's work. Preserve foreign edits and stage only your intended hunks. Another session may already have staged its own work, so commit only when the staged list is exactly yours.
 - To commit only your files while another session has staged its own, commit through a temporary index (`GIT_INDEX_FILE`), then `git add` those same paths so the real index stops holding their old versions. A commit's `Claude-Session:` trailer names the session that made it.
 - Recheck `HEAD` before amending.

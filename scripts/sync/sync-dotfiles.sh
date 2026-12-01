@@ -133,6 +133,7 @@ link "$DOTFILES/.agents/AGENTS.md" "$HOME/.grok/rules/agents.md"
 link "$DOTFILES/.grok/config.toml" "$HOME/.grok/config.toml"
 mkdir -p "$HOME/.grok/hooks"
 link "$DOTFILES/.grok/hooks/git-signing-guard.json" "$HOME/.grok/hooks/git-signing-guard.json"
+link "$DOTFILES/.grok/hooks/heavy-guard.json" "$HOME/.grok/hooks/heavy-guard.json"
 
 # Agent Skills (agentskills.io standard) — symlink each skill folder as a whole
 # so the dir stays a single link instead of a per-file mirror.

@@ -64,6 +64,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/git-autostash-guard.sh"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/heavy-guard.sh"
           }
         ]
       },
