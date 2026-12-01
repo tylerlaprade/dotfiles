@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import plistlib
 import re
-import time
+import subprocess
 import unittest
 from pathlib import Path
 from typing import final
+from unittest import mock
 
 from scripts.kid_trackpad import (
     CLICK_EVENTS,
@@ -220,12 +221,12 @@ class DroppedClickTest(unittest.TestCase):
         self.assertEqual(result, event)
         self.assertEqual(sound.plays, 0)
 
-    def test_the_real_sound_loads_and_starts_fast_at_zero_volume(self) -> None:
+    def test_the_real_sound_loads_and_plays_in_process_at_zero_volume(self) -> None:
         self.assertTrue(Path(DROPPED_CLICK_SOUND).is_file())
         sound = DroppedClickSound(volume=0)
-        started = time.perf_counter()
-        sound.play()
-        self.assertLess(time.perf_counter() - started, 0.5)
+        with mock.patch.object(subprocess, "Popen") as popen:
+            sound.play()
+        popen.assert_not_called()
 
     def test_lock_chimes_keep_their_exact_command(self) -> None:
         self.assertEqual(
