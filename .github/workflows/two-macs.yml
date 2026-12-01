@@ -21,14 +21,18 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.x'
           check-latest: true
-      - name: Install rsync, which pre-wipe.sh runs from Homebrew
-        run: brew install rsync
+      # pre-wipe.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
+      - name: Install rsync where pre-wipe.sh runs it from Homebrew
+        run: |
+          brew install rsync
+          sudo mkdir -p /opt/homebrew/bin
+          sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
       - name: Test roles, the settings syncs, and the Mac-to-Mac copy
         run: python3 -m unittest tests/machine_role.py tests/settings_owner.py tests/threeway.py tests/mac_to_mac.py
