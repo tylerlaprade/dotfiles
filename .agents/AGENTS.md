@@ -41,11 +41,7 @@
 - Treat examples as illustrations unless I set them as exact requirements.
   Check their parameters and structure against the stated goal. Evaluate hedged
   ideas such as “maybe” or “not a strict requirement” and give them an explicit
-  verdict; do not silently drop or defer them. A verdict is advice, never the
-  action. When I've decided, even conditionally ("if that's possible, keep
-  it"), do what I decided and give any disagreement in one line. On Dec 1 an
-  agent told me cross-posting was possible, then had my old blog made private
-  anyway, against the condition I'd set.
+  verdict; do not silently drop or defer them.
 - My voice notes are Markdown files in `~/Library/Mobile Documents/com~apple~CloudDocs/Voice Notes/`; read each Transcript, not just the Summary. `hex history` holds my recent dictation.
 - Treat work from another agent or prior session as part of the same project. Verify it and fix it; do not deflect responsibility to the session that wrote it.
 - Plans, comments, memories, and old reports are leads, not proof. Check the current code, live state, and existing mechanisms before acting on them. Retire a problem note when the problem is fixed.
