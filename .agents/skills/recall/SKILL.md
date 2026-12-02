@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.8.1"
+  version: "0.8.2"
   license: MIT
 ---
 
@@ -83,6 +83,10 @@ to show:
   index. A caller that gets a 4 must not conclude "nothing exists" either.
   The skipped files are named on stderr, ten at most, then a count of the
   rest.
+- `5` — `read_session.py` only: the transcript file behind a search result no
+  longer exists. The index still holds the session's text, so `recall.py`
+  keeps listing it, marking its `File:` line `(transcript gone)`. A caller
+  that gets a 5 should not conclude the session never happened.
 
 ## After Finding a Match
 

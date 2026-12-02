@@ -6,9 +6,12 @@ could return an excerpt from a message read_session refused to show.
 """
 from __future__ import annotations
 
+import io
 import json
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 from urllib.parse import quote
@@ -140,6 +143,32 @@ class FormatDetection(unittest.TestCase):
         path.write_text(json.dumps({"type": "user", "content": "hi"}) + "\n",
                         encoding="utf-8")
         self.assertEqual(read_session.detect_format(str(path)), "grok")
+
+
+class MissingTranscript(unittest.TestCase):
+    def run_main(self, path: str) -> tuple[str, int | str | None]:
+        saved = sys.argv
+        sys.argv = ["read_session.py", path]
+        err = io.StringIO()
+        try:
+            with redirect_stderr(err):
+                try:
+                    read_session.main()
+                except SystemExit as e:
+                    return err.getvalue(), e.code
+                return err.getvalue(), 0
+        finally:
+            sys.argv = saved
+
+    def test_a_gone_file_exits_five_with_a_reason(self) -> None:
+        err, code = self.run_main("/nonexistent/folder/session.jsonl")
+        self.assertEqual(code, recall.EXIT_TRANSCRIPT_GONE)
+        self.assertEqual(recall.EXIT_TRANSCRIPT_GONE, 5)
+        self.assertIn("Transcript gone: /nonexistent/folder/session.jsonl", err)
+
+    def test_a_gone_opencode_database_exits_five(self) -> None:
+        _, code = self.run_main(f"/nonexistent/opencode.db{recall.OPENCODE_PATH_SEP}ses_1")
+        self.assertEqual(code, recall.EXIT_TRANSCRIPT_GONE)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,7 @@ LOCK_WAIT_SECONDS: float = 20
 EXIT_NO_RESULTS = 1
 EXIT_BROKEN_INDEX = 3
 EXIT_DEGRADED_INDEX = 4
+EXIT_TRANSCRIPT_GONE = 5
 
 type JSONValue = bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
 JSONObject = dict[str, JSONValue]
@@ -753,6 +754,12 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
 
 
 # — OpenCode session parser ————————————————————————————————————————————————
+
+def transcript_exists(path: str) -> bool:
+    """Whether the file behind a result's File: path is still on disk."""
+    file_part = split_opencode_path(path)[0] if OPENCODE_PATH_SEP in path else path
+    return Path(file_part).exists()
+
 
 def split_opencode_path(path: str) -> tuple[str, str]:
     """Split "<database>#<session id>" into its two halves."""
@@ -1476,7 +1483,8 @@ def print_results(conn: sqlite3.Connection, header_verb: str, results: list[Resu
             print(f"    {result.project}")
         print(f"    ID: {result.session_id}")
         if result.file_path != "":
-            print(f"    File: {result.file_path}")
+            gone = "" if transcript_exists(result.file_path) else "  (transcript gone)"
+            print(f"    File: {result.file_path}{gone}")
         if result.excerpt != "":
             # Clean up excerpt for display
             excerpt_clean = result.excerpt.replace("\n", " ").strip()

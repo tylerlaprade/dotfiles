@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING
 # so this prints exactly the messages /recall can return.
 from recall import (
     CODEX_SKIP_MARKERS,
+    EXIT_TRANSCRIPT_GONE,
     GROK_SKIP_MARKERS,
     OPENCODE_PATH_SEP,
     JSONObject,
@@ -24,6 +26,7 @@ from recall import (
     opencode_messages,
     parse_json,
     split_opencode_path,
+    transcript_exists,
     turn_message,
 )
 
@@ -136,6 +139,10 @@ def main() -> None:
     parser.add_argument("path", help="Path to a session .jsonl file, or <opencode.db>#<session id>")
     parser.add_argument("--pretty", action="store_true", help="Human-readable output instead of JSON")
     args = parser.parse_args(namespace=Arguments())
+
+    if not transcript_exists(args.path):
+        print(f"Transcript gone: {args.path} no longer exists; only the search index remembers this session.", file=sys.stderr)
+        sys.exit(EXIT_TRANSCRIPT_GONE)
 
     if args.pretty:
         for role, text in iter_messages(args.path):

@@ -5,6 +5,13 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.8.2 — 2026-12-02
+
+- A search result whose transcript file has been deleted now shows
+  `(transcript gone)` beside `File:`, and `read_session.py` says so on stderr
+  and exits 5 instead of a bare 1. The index entry stays: it is the only
+  record left of that session.
+
 ## 0.8.1 — 2026-10-02
 
 - A message sent while Claude Code was still working is now indexed and

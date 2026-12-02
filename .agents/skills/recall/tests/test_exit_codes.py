@@ -74,6 +74,22 @@ class ExitCodes(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("Cannot use the index", err)
 
+    def test_a_deleted_transcript_stays_listed_and_is_marked_gone(self) -> None:
+        path = self.corpus.claude_session("33333333-3333-3333-3333-333333333333",
+                                          [claude_entry("a vanishing turn")])
+        self.run_main("vanishing")
+        path.unlink()
+        out, _, code = self.run_main("vanishing")
+        self.assertEqual(code, 0)
+        self.assertIn(f"File: {path}  (transcript gone)", out)
+
+    def test_a_present_transcript_is_not_marked_gone(self) -> None:
+        path = self.corpus.claude_session("44444444-4444-4444-4444-444444444444",
+                                          [claude_entry("a lasting turn")])
+        out, _, _ = self.run_main("lasting")
+        self.assertIn(f"File: {path}\n", out)
+        self.assertNotIn("transcript gone", out)
+
 
 class DegradedIndex(unittest.TestCase):
     """Exit 4: files were skipped while indexing, so the index is partial.
