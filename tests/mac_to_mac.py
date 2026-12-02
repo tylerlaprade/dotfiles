@@ -400,6 +400,37 @@ class MacToMacTest(unittest.TestCase):
         self.copy()
         self.assertTrue((self.new / "machine-backup/Keys/AuthKey_TEST.p8").exists())
 
+    def test_a_file_that_disappears_during_the_copy_does_not_stop_it(self) -> None:
+        self.fake(
+            "rsync-with-a-vanished-file",
+            '/opt/homebrew/bin/rsync "$@" || exit\n[[ "$*" == */Code/* ]] && exit 24\nexit 0',
+        )
+        script = self.setup / "pre-wipe.sh"
+        script.write_text(
+            script.read_text().replace(
+                "RSYNC=/opt/homebrew/bin/rsync",
+                f"RSYNC={self.fakes}/rsync-with-a-vanished-file",
+            )
+        )
+        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("disappeared during the copy", result.stdout)
+        self.assertEqual(
+            (self.new / "machine-backup/Documents/letter.txt").read_text(), "letter"
+        )
+
+    def test_a_copy_that_fails_stops(self) -> None:
+        self.fake("failing-rsync", "exit 23")
+        script = self.setup / "pre-wipe.sh"
+        script.write_text(
+            script.read_text().replace(
+                "RSYNC=/opt/homebrew/bin/rsync", f"RSYNC={self.fakes}/failing-rsync"
+            )
+        )
+        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        self.assertEqual(result.returncode, 23)
+        self.assertNotIn("~/Documents", result.stdout)
+
     def test_the_archive_folder_restores_too(self) -> None:
         self.copy()
         shutil.move(self.new / "machine-backup", self.root / "unpacked")

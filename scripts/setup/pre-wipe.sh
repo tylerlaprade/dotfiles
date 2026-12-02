@@ -15,14 +15,26 @@ rsync_options=(-aX --no-D --mkpath)
 destination="$BACKUP_DIR"
 rebuilt_folders=(--exclude=target --exclude=.cargo-target --exclude=node_modules --exclude=.build --exclude=DerivedData --exclude=.venv --exclude=__pycache__)
 
+# rsync exits 24 when a file it listed is gone by the time it copies it, which
+# running sessions cause all the time in ~/Code. Everything still there is copied.
+copy() {
+  local status=0
+  "$RSYNC" "${rsync_options[@]}" "$@" || status=$?
+  if [[ $status -eq 24 ]]; then
+    echo "    (files that disappeared during the copy were skipped)"
+  elif [[ $status -ne 0 ]]; then
+    exit "$status"
+  fi
+}
+
 carry() {
   local source="$1" name="$2"
   shift 2
   echo "  ~/${source#"$HOME"/}"
   if [[ -d "$source" ]]; then
-    "$RSYNC" "${rsync_options[@]}" "$@" "$source/" "$destination/$name/"
+    copy "$@" "$source/" "$destination/$name/"
   elif [[ -e "$source" ]]; then
-    "$RSYNC" "${rsync_options[@]}" "$@" "$source" "$destination/$name"
+    copy "$@" "$source" "$destination/$name"
   else
     echo "    (not found, skipping)"
   fi
