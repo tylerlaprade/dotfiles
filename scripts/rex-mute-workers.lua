@@ -52,7 +52,8 @@ local function sync_session(session_id, client_ids)
 		rex.log("error", "session.view " .. session_id .. " failed: " .. tostring(err))
 		return
 	end
-	for _, window in ipairs(view.windows) do
+	-- A session created or destroyed moments ago comes back with no windows field.
+	for _, window in ipairs(view.windows or {}) do
 		for _, client_id in ipairs(client_ids) do
 			set_muted(client_id, session_id, window.window_id, view.label ~= bosses)
 		end
