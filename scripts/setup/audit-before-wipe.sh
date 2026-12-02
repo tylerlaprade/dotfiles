@@ -85,7 +85,10 @@ if [[ -d "$HOME/.config" ]]; then
        [[ "$name" == "gh" ]] || \
        [[ "$name" == "graphite" ]] || \
        [[ "$name" == "acli" ]] || \
-       [[ "$name" == "sourcery" ]]; then
+       [[ "$name" == "sourcery" ]] || \
+       [[ "$name" == "screenbuddy" ]] || \
+       [[ "$name" == "qg" ]] || \
+       [[ "$name" == "opencode" ]]; then
       continue
     fi
     size=$(du -sh "$dir" 2>/dev/null | cut -f1) || true

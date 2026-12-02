@@ -55,8 +55,26 @@ put_back_file() {
 }
 
 echo ""
-echo "--- Restoring Fondly ---"
+echo "--- Restoring app signing and Fondly ---"
+echo "  Signing identities"
+if [[ -f "$RESTORE_DIR/signing/identities.p12" ]]; then
+  login_keychain="$HOME/Library/Keychains/login.keychain-db"
+  signing_passphrase=$(<"$RESTORE_DIR/signing/passphrase")
+  for bundle in authorities identities; do
+    [[ -f "$RESTORE_DIR/signing/$bundle.p12" ]] || continue
+    security import "$RESTORE_DIR/signing/$bundle.p12" -k "$login_keychain" -P "$signing_passphrase" -T /usr/bin/codesign -T /usr/bin/security
+  done
+  # Without this, codesign's first use of each key opens a dialog, which a build run over SSH cannot show.
+  echo "    Type this Mac's password so codesign can use them without asking."
+  if ! security set-key-partition-list -S apple-tool:,apple: -s "$login_keychain" >/dev/null; then
+    echo "    ✗ Not allowed yet, so signing over SSH will fail. Run this again later:"
+    echo "      security set-key-partition-list -S apple-tool:,apple: -s $login_keychain"
+  fi
+else
+  echo "    (not in the backup, skipping)"
+fi
 put_back Keys "$HOME/Keys"
+put_back appstoreconnect "$HOME/.appstoreconnect"
 put_back "Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 put_back Fondly "$HOME/Pictures/Fondly"
 
@@ -101,6 +119,8 @@ put_back_file sourcery/auth.yaml "$HOME/.config/sourcery/auth.yaml"
 put_back_file netrc "$HOME/.netrc"
 [[ -f "$RESTORE_DIR/netrc" ]] && chmod 600 "$HOME/.netrc"
 put_back_file zshenv.local "$HOME/.zshenv.local"
+put_back screenbuddy "$HOME/.config/screenbuddy"
+put_back qg "$HOME/.config/qg"
 
 old_home=""
 if [[ -f "$RESTORE_DIR/claude-memories/.home" ]]; then
@@ -163,6 +183,27 @@ else
   echo "    (not in the backup, skipping)"
 fi
 
+echo ""
+echo "--- Restoring Hex and OpenCode settings ---"
+put_back_file hex/settings.json "$HOME/Library/Application Support/hex/settings.json"
+put_back_file hex/personal-commands.json "$HOME/Library/Application Support/hex/personal-commands.json"
+put_back_file opencode/opencode.jsonc "$HOME/.config/opencode/opencode.jsonc"
+put_back_file opencode/service.json "$HOME/.config/opencode/service.json"
+
+echo ""
+echo "--- Restoring projects ---"
+mkdir -p "$HOME/Code"
+for project in "$RESTORE_DIR/Code"/* "$RESTORE_DIR/Code"/.[!.]*; do
+  [[ -e "$project" ]] || continue
+  name=${project##*/}
+  if [[ -e "$HOME/Code/$name" ]]; then
+    echo "  ~/Code/$name is already here, so the carried one stays in the backup"
+  else
+    mv "$project" "$HOME/Code/$name"
+    echo "  ~/Code/$name"
+  fi
+done
+
 # Personal files
 echo ""
 echo "--- Restoring personal files ---"
@@ -193,17 +234,9 @@ cp -R "$RESTORE_DIR/Fonts/"* "$HOME/Library/Fonts/"
 fonts=("$RESTORE_DIR/Fonts/"*)
 echo "  ${#fonts[@]} fonts restored"
 
-# Code signing
-if [[ -f "$RESTORE_DIR/xcode.developerprofile" ]]; then
-  echo ""
-  echo "--- Code signing ---"
-  echo "  Import the Apple ID and signing identities into Xcode: double-click"
-  echo "  $RESTORE_DIR/xcode.developerprofile"
-fi
-
 # Cleanup
 echo ""
-read -p "Remove $RESTORE_DIR, signing file included? [y/N] " -r
+read -p "Remove $RESTORE_DIR, signing identities included? [y/N] " -r
 [[ "$REPLY" =~ ^[Yy]$ ]] && { chmod -RN "$RESTORE_DIR" 2>/dev/null; rm -rf "$RESTORE_DIR"; }
 
 echo ""
@@ -215,10 +248,14 @@ steps=(
 )
 case "$role" in
   agent)
-    steps+=("Fondly: install Xcode as its DISTRIBUTION.md says, then run Distribution/check-testflight-signing.sh there")
+    steps+=(
+      "If install.sh ran before this restore, build the Resume Scheduler it could not sign: /opt/homebrew/bin/python3 $DOTFILES/scripts/resume_schedule.py install"
+      "Fondly: install Xcode as its DISTRIBUTION.md says, then run Distribution/check-testflight-signing.sh there"
+    )
     ;;
   personal)
     steps+=(
+      "If install.sh ran before this restore, run it again: it signs Kanata and the Resume Scheduler with the Developer ID identity"
       "Verify Brave Sync pulled everything down"
       "Grant Input Monitoring and Accessibility for $HOME/.local/bin/kanata (do NOT install Karabiner-Elements: kanata-setup installs only the Karabiner driver release that Kanata supports)"
       "Re-add login items if needed: Discord, Google Calendar (do NOT add Monologue: it opens itself at login, so a login item here makes it open twice)"

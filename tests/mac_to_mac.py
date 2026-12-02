@@ -15,6 +15,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 PROFILES = "Library/Developer/Xcode/UserData/Provisioning Profiles"
 CARRIED = {
     "Keys/AuthKey_TEST.p8": "app store key",
+    ".appstoreconnect/private_keys/AuthKey_TEST.p8": "app store key for altool",
     f"{PROFILES}/app.mobileprovision": "profile",
     "Pictures/Fondly/photos/one photo.heic": "photo",
     "Pictures/Fondly/preview-take.mov": "take",
@@ -24,12 +25,22 @@ CARRIED = {
     ".config/gh/hosts.yml": "github",
     ".config/sourcery/auth.yaml": "sourcery",
     ".netrc": "netrc",
+    ".config/screenbuddy/AuthKey_TEST.p8": "screenbuddy key",
+    ".config/qg/identity.json": "queenspawn identity",
     ".zshenv.local": "shell",
     ".zsh_history": "history",
     ".codex/config.toml": "codex settings",
     ".codex/keybindings.json": "codex keys",
     ".codex/rules/default.rules": "codex rules",
     ".grok/pager.toml": "grok pager",
+    "Library/Application Support/hex/settings.json": "hex vocabulary",
+    "Library/Application Support/hex/personal-commands.json": "hex commands",
+    ".config/opencode/opencode.jsonc": "opencode settings",
+    ".config/opencode/service.json": "opencode service",
+    "Code/app/src/main.rs": "source",
+    "Code/app/.env": "ignored local settings",
+    "Code/app/.git/hooks/pre-commit": "hook",
+    "Code/reference/MANIFEST.json": "not a repository",
     "Documents/letter.txt": "letter",
     "Desktop/note.txt": "note",
     "Library/Fonts/Font.ttf": "font",
@@ -52,6 +63,42 @@ NEW_CLAUDE_CONFIG: dict[str, object] = {
     "respectGitignore": True,
     "theme": "light",
 }
+IDENTITY = "Developer ID Application: Test (TEAM123456)"
+FAKE_SECURITY = f"""keychain="$HOME/Library/Keychains"
+command=$1
+shift
+option() {{
+  local wanted=$1
+  shift
+  while [[ $# -gt 1 ]]; do [[ $1 == "$wanted" ]] && echo "$2"; shift; done
+}}
+case "$command" in
+  find-identity)
+    if [[ -e "$keychain/identity" ]]; then echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "{IDENTITY}"'; fi
+    ;;
+  find-certificate)
+    if [[ -e "$keychain/authority.pem" ]]; then cat "$keychain/authority.pem"; fi
+    ;;
+  export)
+    if [[ -e "$keychain/refuse" ]]; then exit 1; fi
+    passphrase=$(option -P "$@")
+    echo "identity locked with $passphrase" >"$(option -o "$@")"
+    ;;
+  import)
+    passphrase=$(option -P "$@")
+    case "$1" in
+      */identities.p12) [[ $(<"$1") == "identity locked with $passphrase" ]] || exit 1 ;;
+      */authorities.p12) /usr/bin/openssl pkcs12 -in "$1" -nokeys -passin "pass:$passphrase" >/dev/null 2>&1 || exit 1 ;;
+      *) exit 2 ;;
+    esac
+    mkdir -p "$keychain"
+    echo "import ${{1##*/}}" >>"$keychain/calls"
+    ;;
+  set-key-partition-list)
+    echo "codesign may use the keys" >>"$keychain/calls"
+    ;;
+  *) exit 2 ;;
+esac"""
 LEFT_BEHIND = (
     ".gnupg/public-keys.d/pubring.db.lock",
     ".gnupg/public-keys.d/.#lk0x1.Old-Mac.1",
@@ -60,6 +107,11 @@ LEFT_BEHIND = (
     ".codex/sessions/2026/11/25/rollout.jsonl",
     ".grok/auth.json",
     ".gemini/oauth_creds.json",
+    "Code/app/target/debug/app",
+    "Code/app/web/node_modules/library/index.js",
+    "Code/dotfiles/install.sh",
+    ".config/screenbuddy/daemon.log",
+    ".config/screenbuddy/device.json",
     "Documents/Zoom/call.mp4",
     "Documents/Screen Recording 1.mov",
 )
@@ -95,6 +147,7 @@ class MacToMacTest(unittest.TestCase):
         (self.setup / "machines.conf").write_text("Host agent\n")
         subprocess.run(["git", "init", "-q", str(self.root / "dotfiles")], check=True)
         self.fake("scutil", "echo Host")
+        self.fake("security", FAKE_SECURITY)
         self.fake(
             "ssh",
             "login=''\n"
@@ -145,7 +198,7 @@ class MacToMacTest(unittest.TestCase):
         )
 
     def copy(self) -> None:
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="yy")
+        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_everything_lands_where_it_was(self) -> None:
@@ -166,6 +219,73 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual((self.new / ".ssh").stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.new / ".ssh/id_ed25519").stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.new / "machine-backup").exists())
+
+    def test_signing_identities_reach_the_new_keychain(self) -> None:
+        keychain = self.old / "Library/Keychains"
+        self.write(keychain / "identity", "")
+        subprocess.run(
+            [
+                "/usr/bin/openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=Test Authority",
+                "-keyout",
+                "/dev/null",
+                "-out",
+                str(keychain / "authority.pem"),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        copied = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
+        self.assertIn(IDENTITY, copied.stdout)
+        passphrase = (
+            (self.new / "machine-backup/signing/passphrase").read_text().strip()
+        )
+        self.assertNotIn(passphrase, copied.stdout + copied.stderr)
+        for _ in range(2):
+            restored = self.run_script(self.new, "restore.sh", answers="n")
+            self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+            self.assertNotIn(passphrase, restored.stdout + restored.stderr)
+        calls = (self.new / "Library/Keychains/calls").read_text().splitlines()
+        self.assertEqual(
+            calls,
+            [
+                "import authorities.p12",
+                "import identities.p12",
+                "codesign may use the keys",
+            ]
+            * 2,
+        )
+
+    def test_a_mac_without_signing_identities_carries_none(self) -> None:
+        self.copy()
+        self.assertFalse((self.new / "machine-backup/signing").exists())
+        result = self.run_script(self.new, "restore.sh", answers="y")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.new / "Library/Keychains/calls").exists())
+
+    def test_a_project_already_on_the_new_mac_is_left_as_it_is(self) -> None:
+        self.write(self.new / "Code/app/src/main.rs", "newer source")
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            (self.new / "Code/app/src/main.rs").read_text(), "newer source"
+        )
+        self.assertEqual(
+            (self.new / "machine-backup/Code/app/src/main.rs").read_text(), "source"
+        )
+        self.assertEqual(
+            (self.new / "Code/reference/MANIFEST.json").read_text(), "not a repository"
+        )
 
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
         self.write(self.new / ".codex/config.toml", "signed in here")
@@ -194,7 +314,7 @@ class MacToMacTest(unittest.TestCase):
             self.old, {**OLD_CLAUDE_ACCOUNT, **CLAUDE_CONFIG_CHOICES}
         )
         self.write_claude_config(self.new, NEW_CLAUDE_CONFIG)
-        copied = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="yy")
+        copied = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
         self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
         carried = {
             path.name: path.read_bytes()
@@ -280,25 +400,6 @@ class MacToMacTest(unittest.TestCase):
         self.copy()
         self.assertTrue((self.new / "machine-backup/Keys/AuthKey_TEST.p8").exists())
 
-    def test_the_signing_export_is_carried(self) -> None:
-        export = self.old / "Desktop/machine-backup/xcode.developerprofile"
-        self.fake(
-            "chmod",
-            f'[[ "$*" == *machine-backup* ]] && mkdir -p "{export.parent}"; /bin/chmod "$@"',
-        )
-        self.fake(
-            "mkdir",
-            f'/bin/mkdir "$@"; [[ -d "{export.parent}" ]] && echo signing > "{export}"; exit 0',
-        )
-        self.copy()
-        self.assertEqual(
-            (self.new / "machine-backup/xcode.developerprofile").read_text(),
-            "signing\n",
-        )
-        result = self.run_script(self.new, "restore.sh", answers="n")
-        self.assertIn("machine-backup/xcode.developerprofile", result.stdout)
-        self.assertTrue((self.new / "machine-backup/xcode.developerprofile").exists())
-
     def test_the_archive_folder_restores_too(self) -> None:
         self.copy()
         shutil.move(self.new / "machine-backup", self.root / "unpacked")
@@ -312,15 +413,19 @@ class MacToMacTest(unittest.TestCase):
 
     def test_a_mac_that_cannot_be_reached_stops_before_copying(self) -> None:
         result = self.run_script(
-            self.old, "pre-wipe.sh", "tyler@elsewhere", answers="yy"
+            self.old, "pre-wipe.sh", "tyler@elsewhere", answers="y"
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("Remote Login", result.stdout)
         self.assertFalse((self.old / "Desktop/machine-backup").exists())
 
-    def test_declining_the_signing_export_stops(self) -> None:
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="yn")
+    def test_a_refused_keychain_dialog_stops_the_copy(self) -> None:
+        self.write(self.old / "Library/Keychains/identity", "")
+        self.write(self.old / "Library/Keychains/refuse", "")
+        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
         self.assertEqual(result.returncode, 1)
+        self.assertIn("were not exported", result.stdout)
+        self.assertFalse((self.new / "machine-backup/Keys").exists())
 
     def test_restoring_nothing_explains_itself(self) -> None:
         result = self.run_script(self.new, "restore.sh", answers="n")

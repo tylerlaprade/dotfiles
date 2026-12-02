@@ -161,7 +161,7 @@ fi
 
 if ! gh auth status >/dev/null 2>&1; then
   echo "GitHub CLI auth required..."
-  gh auth login
+  gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard
 fi
 
 while IFS= read -r entry || [[ -n "$entry" ]]; do
@@ -183,6 +183,11 @@ echo ""
 echo "Applying macOS defaults..."
 "$DOTFILES/scripts/setup/apply-macos-defaults.py"
 
+# resume_schedule.py and kanata-setup sign with this identity, which only restore.sh brings to a new Mac.
+can_sign=0
+signing_identities=$(security find-identity -v -p codesigning)
+grep -qF '"Developer ID Application' <<<"$signing_identities" && can_sign=1
+
 case "$role" in
   agent)
     next_steps=(
@@ -194,11 +199,19 @@ case "$role" in
     )
     ;;
   personal)
-    "$DOTFILES/scripts/bin/kanata-setup.sh" || failed=1
+    if [[ $can_sign -eq 1 ]]; then
+      "$DOTFILES/scripts/bin/kanata-setup.sh" || failed=1
+    fi
+    if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
+      echo "Installing OpenCode..."
+      freeze_shell_configs
+      curl -fsSL https://opencode.ai/install | bash || failed=1
+    fi
     next_steps=(
       "Kanata:             Allow ~/.local/bin/kanata in Input Monitoring and Accessibility, and the Karabiner driver in Login Items & Extensions → Driver Extensions"
       "Kid trackpad lock:  Allow python3 (/usr/bin/python3) in Accessibility"
       "By hand:            Install Rex Beta from its invite, Avec, and Hex; the sync adds their login items"
+      "OpenCode:           Sign in to Claude Agent, OpenAI and xAI (SuperGrok) with opencode auth login; Hex's rewrite runs through them"
     )
     ;;
   *)
@@ -206,7 +219,11 @@ case "$role" in
     exit 1
     ;;
 esac
-/opt/homebrew/bin/python3 "$DOTFILES/scripts/resume_schedule.py" install || failed=1
+if [[ $can_sign -eq 1 ]]; then
+  /opt/homebrew/bin/python3 "$DOTFILES/scripts/resume_schedule.py" install || failed=1
+else
+  next_steps+=("Signing:            The Developer ID identity is not in the keychain, so nothing was signed. Run scripts/setup/restore.sh, then the step it names")
+fi
 
 launch_domain="gui/$(id -u)"
 for plist in "$HOME/Library/LaunchAgents"/com.tylerlaprade.*.plist; do

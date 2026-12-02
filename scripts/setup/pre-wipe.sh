@@ -13,6 +13,7 @@ DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RSYNC=/opt/homebrew/bin/rsync
 rsync_options=(-aX --no-D --mkpath)
 destination="$BACKUP_DIR"
+rebuilt_folders=(--exclude=target --exclude=.cargo-target --exclude=node_modules --exclude=.build --exclude=DerivedData --exclude=.venv --exclude=__pycache__)
 
 carry() {
   local source="$1" name="$2"
@@ -24,6 +25,39 @@ carry() {
     "$RSYNC" "${rsync_options[@]}" "$@" "$source" "$destination/$name"
   else
     echo "    (not found, skipping)"
+  fi
+}
+
+login_keychain="$HOME/Library/Keychains/login.keychain-db"
+
+# The private keys of the signing identities exist only in the keychain, and
+# macOS asks for the login password before it lets each one out.
+carry_signing_identities() {
+  local listing identities passphrase certificates authority
+  echo "  Signing identities in the login keychain"
+  listing=$(security find-identity -v -p codesigning "$login_keychain")
+  identities=$(sed -nE 's/^ +[0-9]+\) [0-9A-F]+ "(.*)"$/\1/p' <<<"$listing")
+  if [[ -z "$identities" ]]; then
+    echo "    (none, skipping)"
+    return
+  fi
+  echo "    ${identities//$'\n'/$'\n'    }"
+  mkdir -p "$BACKUP_DIR/signing"
+  passphrase=$(/usr/bin/openssl rand -hex 24)
+  printf '%s\n' "$passphrase" >"$BACKUP_DIR/signing/passphrase"
+  echo "    Type this Mac's password in each keychain dialog that opens."
+  if ! security export -k "$login_keychain" -t identities -f pkcs12 -P "$passphrase" -o "$BACKUP_DIR/signing/identities.p12"; then
+    echo "  ✗ The signing identities were not exported, so nothing was copied after them. Run this again and allow each dialog."
+    exit 1
+  fi
+  # An identity is valid only beside the Apple certificates that issued it, which Xcode adds and a new Mac lacks.
+  certificates=$(
+    for authority in "Developer ID Certification Authority" "Apple Worldwide Developer Relations Certification Authority"; do
+      security find-certificate -a -c "$authority" -p "$login_keychain"
+    done
+  )
+  if [[ -n "$certificates" ]]; then
+    /usr/bin/openssl pkcs12 -export -nokeys -passout "pass:$passphrase" -out "$BACKUP_DIR/signing/authorities.p12" <<<"$certificates"
   fi
 }
 
@@ -125,8 +159,10 @@ chmod 700 "$BACKUP_DIR"
 echo ""
 echo "--- Copying files ---"
 
-# Fondly
+# App signing and Fondly
+carry_signing_identities
 carry "$HOME/Keys" Keys
+carry "$HOME/.appstoreconnect" appstoreconnect
 carry "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "Provisioning Profiles"
 carry "$HOME/Pictures/Fondly" Fondly
 
@@ -143,13 +179,9 @@ carry "$HOME/.config/acli" acli
 carry "$HOME/.config/sourcery/auth.yaml" sourcery/auth.yaml
 carry "$HOME/.netrc" netrc
 carry "$HOME/.zshenv.local" zshenv.local
-
-echo ""
-echo "  Code-signing identities live only in the keychain. In Xcode: Settings >"
-echo "  Accounts > your Apple ID > Export Apple ID and Code Signing Assets..."
-echo "  Save it as $BACKUP_DIR/xcode.developerprofile"
-read -p "  Exported (or skipping)? [y/N] " -r
-[[ "$REPLY" =~ ^[Yy]$ ]] || exit 1
+# Credentials two projects keep outside their repos: ScreenBuddy's App Store Connect key and the Queenspawn developer identity.
+carry "$HOME/.config/screenbuddy" screenbuddy --include='AuthKey_*.p8' --include=config.toml --exclude='*'
+carry "$HOME/.config/qg" qg
 
 # Claude memories
 mkdir -p "$BACKUP_DIR/claude-memories"
@@ -178,6 +210,16 @@ if [[ -f "$HOME/.claude.json" ]]; then
 else
   echo "    (not found, skipping)"
 fi
+
+# Hex's settings, vocabulary and labs, and the OpenCode service its rewrite runs through
+carry "$HOME/Library/Application Support/hex/settings.json" hex/settings.json
+carry "$HOME/Library/Application Support/hex/personal-commands.json" hex/personal-commands.json
+carry "$HOME/.config/opencode/opencode.jsonc" opencode/opencode.jsonc
+carry "$HOME/.config/opencode/service.json" opencode/service.json
+
+# Every project, with the files git does not hold: folders that are not repositories,
+# ignored local settings and hooks. Build output is made again, and bootstrap.sh clones dotfiles.
+carry "$HOME/Code" Code --exclude=/dotfiles "${rebuilt_folders[@]}"
 
 # Personal files
 carry "$HOME/Documents" Documents --exclude=/Zoom --exclude='/Screen Recording*'
