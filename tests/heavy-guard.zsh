@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # Tests for .claude/hooks/heavy-guard.sh (heavy commands, open -a without -g,
-# rex server stop or restart without -S): pipes shell-tool PreToolUse events
+# rex server stop or restart without -S, claude purge): pipes shell-tool PreToolUse events
 # in the Claude/Codex and Grok shapes into the hook and checks the decision
 # and the wrapped command it offers. Run by hand: tests/heavy-guard.zsh —
 # exit 0 for pass, 1 for fail.
@@ -116,5 +116,43 @@ check allow 'echo "open -a Ghostty; rex server stop"'
 check allow 'rg "open -a" docs'
 check allow $'cat > notes.md <<\'EOF\'\nopen -a Ghostty\nrex server stop\nEOF'
 check allow 'git commit -m "Refuse rex server restart"'
+
+check_purge() {
+  local expected="$1" command="$2" got event
+  for event in \
+    "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,description:"Purge the probe"}}')" \
+    "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c}}')"; do
+    got="$(print -r -- "$event" | "$hook")"
+    if [[ "$got" == *probe-purge* ]]; then got=deny; elif [[ -z "$got" ]]; then got=allow; fi
+    [[ "$got" == "$expected" ]] && continue
+    print -u2 -- "not ok - expected [$expected], got [$got]: $command"
+    (( failures++ ))
+    return
+  done
+  print -- "ok - $expected: $command"
+}
+
+check_purge deny 'claude purge -y /tmp/probe'
+check_purge deny 'claude purge'
+check_purge deny 'claude purge --all -y'
+check_purge deny '~/.local/bin/claude purge --yes "$p" < /dev/null 2>&1 | tail -2'
+check_purge deny '"$HOME/.local/bin/claude" purge -y "$P"'
+check_purge deny 'command claude purge "$P" -y 2>&1 | tail -3'
+check_purge deny 'cd "$S/probe" && print y | claude purge . 2>&1 | tail -1'
+check_purge deny 'HOME="$H" /Users/tyler/.local/bin/claude purge "$E/proj" -y'
+check_purge deny 'claude purge --dry-run a; claude purge -y b'
+check_purge deny $'cat > clean.sh <<\'EOF\'\nclaude purge -y "$1"\nEOF\nbash clean.sh /tmp/probe'
+check_purge deny $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["claude", "purge", "-y", probe])\nEOF'
+check_purge deny $'python3 - <<\'EOF\'\nsubprocess.run([CLAUDE_BINARY, "purge", "-y", str(NEUTRAL_CWD)])\nEOF'
+check_purge deny "bash -c 'claude purge -y /tmp/probe'"
+check_purge deny 'git commit -m "Explain claude purge"'
+check_purge allow 'claude purge --dry-run /tmp/probe'
+check_purge allow 'claude purge --help'
+check_purge allow 'claude purge -h'
+check_purge allow $'python3 - <<\'EOF\'\nsubprocess.run(["claude", "purge", "--dry-run", probe])\nEOF'
+check_purge allow 'probe-purge "$P"'
+check_purge allow 'claude-title purge'
+check_purge allow 'echo purge'
+check_purge allow 'git status --short'
 
 (( failures == 0 )) || exit 1

@@ -8,12 +8,36 @@
 # (the app would jump in front of Tyler) and rex server stop or restart without
 # -S (an unannounced restart cuts off every session running in Rex). It reads
 # the raw event with builtins only, since it runs before every shell command.
+# It also denies claude purge, because purging a folder deletes the project
+# entry of the git repo around it; probe-purge is the checked route. That check
+# lives here rather than in a hook of its own so no extra process starts before
+# every shell command, and it cuts text with regex captures, since bash's
+# pattern cuts take seconds on a long command.
 
 IFS= read -r -d '' input
 
 command_field='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 [[ "$input" =~ $command_field ]] || exit 0
 command=${BASH_REMATCH[1]}
+
+if [[ "$command" == *purge* ]]; then
+  quote=$'(\\\\?[\'"])?'
+  purge_call="((^|[^[:alnum:]_.-]|\\\\[nt])claude${quote}([[:space:]]+-[^[:space:]]+)*[[:space:]]+purge"
+  purge_call+="|[Cc][Ll][Aa][Uu][Dd][Ee][[:alnum:]_]*${quote}[[:space:]]*,[[:space:]]*${quote}purge)(.*)$"
+  arguments_field=$'^(([^];&|)`\\\\\n]|\\\\[^n])*)'
+  read_only=$'(^|[[:space:],"\'\\\\])(--dry-run|--help|-h)([[:space:],"\'\\\\]|$)'
+  unchecked=$command
+  while [[ "$unchecked" =~ $purge_call ]]; do
+    unchecked=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
+    [[ "$unchecked" =~ ^[[:alnum:]_-] ]] && continue
+    [[ "$unchecked" =~ $arguments_field ]]
+    [[ "${BASH_REMATCH[1]}" =~ $read_only ]] && continue
+    reason='claude purge deletes more than its folder: the project entry of the git repo around it (trust, allowed tools, MCP servers) and the transcripts of every project under it. Purge a throwaway probe with probe-purge <folder>, which purges only a folder in a temp directory, outside every git repo, once claude purge'"'"'s own plan names nothing but that folder'"'"'s data. claude purge --dry-run and --help still run. A command that only mentions it, such as a search or a commit message, can read that text from a file.'
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+    exit 0
+  done
+fi
+
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-'
 [[ "$command" =~ $mentions ]] || exit 0
 
