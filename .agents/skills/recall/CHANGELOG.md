@@ -265,6 +265,7 @@ Everything here was found by testing the 0.3.0 work rather than reading it.
 - Concise `extract_text` using list comprehension and `TEXT_BLOCK_TYPES` set
 
 ### Backward compatibility
+
 - DB auto-migrated from `~/.claude/recall.db` to `~/.recall.db` on first run
 - `source` column defaults to `"claude"` for existing rows
 - If results are missing `File:` paths, run `--reindex` to backfill

@@ -20,7 +20,7 @@ Then use `/recall` in any of those agents, or ask "find a past session where we 
 
 ## How it works
 
-```
+```text
   ~/.claude/projects/**/*.jsonl ─────────────┐
   ~/.codex/sessions/**/*.jsonl               │
   ~/.grok/sessions/**/chat_history.jsonl ────┼─▶ Index ──▶ ~/.recall.db (SQLite FTS5, 0600)

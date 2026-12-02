@@ -1,0 +1,27 @@
+[global]
+enable = ["all"]
+disable = [
+    # Line length is the formatter's job.
+    "MD013",
+    # Needs a project-specific list of proper names; none to enforce.
+    "MD044",
+    # Needs a project-specific heading outline.
+    "MD043",
+    # Needs a project-specific list of forbidden terms.
+    "MD061",
+    # Frontmatter key order is pure style, and skill files order keys by meaning.
+    "MD072",
+    # Only meaningful in MkDocs projects.
+    "MD074",
+    # Only meaningful in Quarto projects.
+    "MD078",
+    "MD079",
+    # Typographic versus ASCII quotes and dashes is pure style.
+    "MD088",
+    # Heading capitalization style is pure style.
+    "MD063",
+    # Table column alignment is the formatter's job and pure style.
+    "MD060",
+    # Bold or code in a heading is pure style.
+    "MD093",
+]

@@ -1,3 +1,5 @@
+# Shared agent instructions
+
 - Always follow existing patterns from the codebase you're working in.
 - Code should be self-documenting with variable/function names, intuitive logic, etc. Comments are considered harmful, with one exception: a short comment where the code looks wrong or surprising for a reason the code cannot show, such as an outside constraint (an old interpreter pinned for macOS permissions, a tool bug, a platform limit), so nobody "fixes" it back.
 - Never do a "belt-and-suspenders" approach.
@@ -105,7 +107,7 @@
 - Never work in a second copy of a project — a git worktree, a fresh clone, a copy under /tmp, or anything else — for sessions, subagents, helpers or builds, unless I ask for that workflow.
 - For external platforms, inspect the live configuration and native options before proposing custom machinery.
 - Never suggest a mail filter that archives or hides mail I don't want; name the sender's own off switch.
-- Sign up for services with Sign in with GitHub when the service offers it (Dec 1). Otherwise sign up with my personal Gmail address. Use the alias tyler@tylerlaprade.com only where other people will see the address: store listings, policy pages, site contacts.
+- Sign up for services with Sign in with GitHub when the service offers it (Dec 1). Otherwise sign up with my personal Gmail address. Use the alias <tyler@tylerlaprade.com> only where other people will see the address: store listings, policy pages, site contacts.
 - Before checkout in a Porkbun cart, find the current $1-off coupon and apply it.
 - Ship anything bought for me under my name, not Bidusha's, so the delivery notices come to me ("You should actually do that anytime you're buying anything for me," Nov 25).
 - Never drive my signed-in X account by automation, even just to read it, unless I ask for that at the moment: "I'm just afraid of getting my account banned on Twitter for being accessed by a bot" (Nov 5). Read public posts through a signed-out source such as api.fxtwitter.com.
@@ -151,5 +153,4 @@
 - One lint policy per tool lives in dotfiles and applies everywhere, locally and in CI; a project config adds only its own paths. Never bypass it with flags, alternate binaries, or a looser project config. Run the same current version of each linter locally and in CI, so neither finds what the other misses.
 - Treat a lint finding as a lead to a better design, not an obstacle. Fix every finding your work causes or exposes, errors before warnings. Never suppress one in the code; if the fix breaks the code, rethink the approach.
 - Make every switch exhaustive. Turn on the compiler or linter check where one exists, enumerate every case, and make an unavoidable catch-all fail loudly instead of silently absorbing a case you forgot.
-
 - Pure rationality without moral grounding can justify almost anything, so even an uncertain faith is safer than none. Default to ‘Lord, help my unbelief’ and stay open to the calling of the Holy Spirit.

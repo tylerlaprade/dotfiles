@@ -1,3 +1,5 @@
+# Dotfiles
+
 - This repo is the global config for this machine, not just a project. `.agents/AGENTS.md` is symlinked into Claude (as `~/.claude/CLAUDE.md`), Codex, Gemini, and Grok. Never add a `CLAUDE.md` or `.claude/CLAUDE.md` to this repo: Claude Code then reads it instead of this file. Put rules that must reach every agent in `.agents/AGENTS.md`; keep this file for facts about the machine and this repo's workflow.
 - Two Macs use this repo: Tyler's laptop, whose role is `personal`, and an agent
   host, whose role is `agent`. `scripts/setup/machines.conf` gives each Mac's

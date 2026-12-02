@@ -5,11 +5,13 @@ argument-hint: "[pickup] [slug]"
 disable-model-invocation: true
 ---
 
+# Handoff
+
 One job: after this session ends, no pending work is lost. A handoff is not
 documentation; durable decisions belong in the repo, not here. Open items
 are unfinished work, not dropped requests or those decisions.
 
-# Write mode: `/handoff [slug]`
+## Write mode: `/handoff [slug]`
 
 Harvest pending work into numbered open items:
 
@@ -62,7 +64,7 @@ the next session or machine. Outside a repo, write to
 Reply with the numbered open items and the file path. If nothing is in
 flight, say so and write nothing.
 
-# Pickup mode: `/handoff pickup [slug]`
+## Pickup mode: `/handoff pickup [slug]`
 
 - Fetch, then list `.handoffs/` as the upstream branch has it (`git pull
   --ff-only` when the tree allows, else read through `git show`). With
@@ -76,7 +78,7 @@ flight, say so and write nothing.
 - Reply with the unfinished work you now own, and the path you will delete
   when that work is gone.
 
-# Close-out
+## Close-out
 
 This skill is not a mode that stays loaded. After pickup, close-out is the
 duty named in that reply. A handoff is read, never added to: progress goes
