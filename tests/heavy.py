@@ -23,10 +23,25 @@ fcntl.lockf(slot, fcntl.LOCK_EX)
 print("held", flush=True)
 time.sleep(60)
 """
+PROBE_LOCK = """
+import fcntl, os, sys
+descriptor = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.lockf(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+"""
 REPORT_GROUP = """
 import os, sys
 open(sys.argv[1], "w").write(f"{os.getpgrp()} {os.getpid()}")
 """
+
+
+def lock_held_by_another_process(path: Path) -> bool:
+    probe = subprocess.run(
+        [sys.executable, "-I", "-c", PROBE_LOCK, str(path)], check=False
+    )
+    return probe.returncode == 1
 
 
 class Heavy(Protocol):
@@ -162,6 +177,7 @@ class Gate(unittest.TestCase):
 
     def test_waiter_is_recorded_until_it_gets_its_turn(self) -> None:
         seen: list[dict[str, object]] = []
+        held_elsewhere: list[bool] = []
 
         calls: list[int] = []
 
@@ -169,6 +185,11 @@ class Gate(unittest.TestCase):
             calls.append(len(calls))
             if len(calls) == 1:
                 return 10
+            # Reading closes a descriptor, which drops this process's own POSIX lock, so probe first.
+            held_elsewhere.extend(
+                lock_held_by_another_process(waiting)
+                for waiting in self.slots.glob("waiting-*")
+            )
             seen.extend(
                 cast("dict[str, object]", json.loads(waiting.read_text()))
                 for waiting in self.slots.glob("waiting-*")
@@ -182,6 +203,7 @@ class Gate(unittest.TestCase):
         ):
             os.close(wait_for_turn(["cargo", "build"]))
         self.assertEqual(seen[0]["command"], "cargo build")
+        self.assertEqual(held_elsewhere, [True])
         self.assertEqual(list(self.slots.glob("waiting-*")), [])
 
     def test_waiting_for_a_slot_names_the_holder_and_its_age(self) -> None:

@@ -159,9 +159,15 @@ def wait_for_turn_as(command: list[str], waiting: Path) -> int:
             said.add(reason)
             print(f"heavy: {text}", file=sys.stderr, flush=True)
 
+    marks: list[int] = []
+
     def mark_waiting() -> None:
-        if not waiting.exists():
-            waiting.write_text(json.dumps(job_record(command)))
+        if marks:
+            return
+        mark = os.open(waiting, os.O_RDWR | os.O_CREAT, 0o600)
+        marks.append(mark)
+        fcntl.lockf(mark, fcntl.LOCK_EX)
+        os.write(mark, json.dumps(job_record(command)).encode())
 
     slot = None
     while True:
@@ -175,6 +181,8 @@ def wait_for_turn_as(command: list[str], waiting: Path) -> int:
         else:
             free = free_memory_percent()
             if free >= START_FREE_PERCENT:
+                for mark in marks:
+                    os.close(mark)
                 return slot
             mark_waiting()
             say_once(
