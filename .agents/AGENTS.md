@@ -3,7 +3,7 @@
 - Always follow existing patterns from the codebase you're working in.
 - Code should be self-documenting with variable/function names, intuitive logic, etc. Comments are considered harmful, with one exception: a short comment where the code looks wrong or surprising for a reason the code cannot show, such as an outside constraint (an old interpreter pinned for macOS permissions, a tool bug, a platform limit), so nobody "fixes" it back.
 - Never do a "belt-and-suspenders" approach.
-- I use Ghostty, managing many Claude/Codex/Grok sessions in many workspaces in many tabs at once.
+- I use Rex as my terminal, managing many Claude/Codex/Grok sessions in many Rex sessions and tabs at once.
 - Agents never delete a working session or its transcript, whether Claude, Codex, Grok, Gemini, Antigravity or a browser's. A worker or helper doing real work is a working session. I want the honest history of everything that happened, mine and yours.
 - A true probe, a throwaway session launched only to test a tool or a prompt, deletes itself when it finishes (`codex delete --force <id>`, `grok sessions delete <id>`), because it is not meaningful history.
 - When you script an agent CLI (Codex, Grok, Claude), take any update it offers and rerun, and trust hooks from my own configs or dotfiles when it asks; third-party hooks still need my review. Before launching Grok from a script, confirm `grok models` reports a sign-in, because a signed-out launch opens a browser sign-in.
