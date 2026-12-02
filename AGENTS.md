@@ -120,3 +120,10 @@
 - Never set Ghostty's `window-theme = dark`. With separate light and dark
   terminal themes it recolored the terminal itself, not just the tab bar, and
   Tyler had it removed (2026-11-05).
+- Rex plays its done, blocked and error sounds only for tabs in its Bosses
+  session: "I don't really want to know if anyone that's not a boss finishes"
+  (2026-12-02). Rex mutes only single tabs, and keeps each mute under the tab's
+  session, so `scripts/rex-mute-workers.lua`, kept running by the
+  `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
+  each connected Rex app as it opens or moves, and unmutes a tab moved into
+  Bosses. Its log is `/tmp/rex-mute-workers.log`.

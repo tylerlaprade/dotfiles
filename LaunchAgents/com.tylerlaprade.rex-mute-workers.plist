@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Mutes every Rex tab outside the Bosses session (scripts/rex-mute-workers.lua).
+  It never starts a Rex server itself: the Rex app runs its own, and this
+  reconnects when launchd restarts it after the server goes away.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.rex-mute-workers</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" do --all --autostart=false "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/rex-mute-workers.lua"</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>StandardOutPath</key>
+	<string>/tmp/rex-mute-workers.log</string>
+	<key>StandardErrorPath</key>
+	<string>/tmp/rex-mute-workers.log</string>
+</dict>
+</plist>
