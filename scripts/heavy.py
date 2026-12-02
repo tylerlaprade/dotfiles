@@ -24,6 +24,7 @@ import json
 import os
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -274,6 +275,12 @@ def main() -> None:
     if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
+    if command[0] in {"-h", "--help"}:
+        print(__doc__)
+        sys.exit(0)
+    if shutil.which(command[0]) is None:
+        print(f"heavy: command not found: {command[0]}", file=sys.stderr)
+        sys.exit(COMMAND_NOT_FOUND)
     if INSIDE_JOB in os.environ:
         replace_with(command)
     build = build_for_run(command)

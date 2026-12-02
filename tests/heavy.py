@@ -40,6 +40,8 @@ class Heavy(Protocol):
 
     def run(self, command: list[str], slot: int, /) -> int: ...
 
+    def main(self) -> None: ...
+
 
 def load_gate() -> Heavy:
     spec = spec_from_file_location("heavy", GATE)
@@ -114,6 +116,18 @@ class Gate(unittest.TestCase):
             said.getvalue(),
             "heavy: waiting for memory: 10% is free, and a heavy job starts at 15%\n",
         )
+
+    def test_unknown_command_fails_before_waiting_for_a_slot(self) -> None:
+        def no_turn(_command: list[str]) -> int:
+            raise AssertionError("waited for a slot")
+
+        with (
+            mock.patch.object(gate, "wait_for_turn", no_turn),
+            mock.patch.object(sys, "argv", ["heavy", "--no-such-command-here"]),
+            self.assertRaises(SystemExit) as exit_raised,
+        ):
+            gate.main()
+        self.assertEqual(exit_raised.exception.code, 127)
 
     def test_job_is_recorded_while_it_runs_and_its_status_returned(self) -> None:
         slot = cast("int", take_slot())
