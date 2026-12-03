@@ -63,7 +63,9 @@
 - Prefer an exact signal to a time window or other timing heuristic.
 - Save a command's output against the file it depends on, and keep machine-specific results in machine-local storage such as `$TMPDIR`, never in a home directory that can be copied to another machine.
 - Before writing a local install, deploy, or device helper, check
-  `~/Code/dotfiles/scripts/bin` for an existing personal command.
+  `~/Code/dotfiles/scripts/bin` for an existing personal command. Before
+  running one of my scripts for a purpose it wasn't written for, read what it
+  will do and raise any step that doesn't fit that purpose.
 - Before removing a gate or check, state the invariant it protects and update any
   paired upstream gate and downstream resolver together.
 - Before uninstalling an app or shutting down a service, find what runs through it, such as scheduled tasks, routines, bridges and helpers, and tell me what will stop. On Nov 6 the Claude desktop app was uninstalled after a check only that it wasn't running; the weekly grocery task needed it, and nobody said so.
