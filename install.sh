@@ -83,21 +83,35 @@ if [[ $first_setup -eq 1 ]]; then
   done
 fi
 
+# Software Update lists the macOS updates, which wait for Tyler, and the Command Line Tools made for this macOS, which
+# Homebrew needs after each macOS update.
+software_updates=$(softwareupdate --list 2>&1) || true
+tools_update=$(sed -n 's/^\* Label: \(Command Line Tools for Xcode.*\)$/\1/p' <<<"$software_updates" | sort -V | tail -1)
+if [[ -n $tools_update ]]; then
+  echo "Installing $tools_update..."
+  step "Command Line Tools" sudo softwareupdate --install "$tools_update"
+fi
+
 echo "Upgrading what is installed..."
 step "Upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
 step "Homebrew packages" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 
 # admin:public_key lets setup add this Mac's own SSH key to GitHub below, without the sign-in asking about keys.
 github_sign_in=(gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --scopes admin:public_key --web)
-if ! gh auth status >/dev/null 2>&1; then
-  if [[ $terminal -eq 1 ]]; then
-    echo "GitHub CLI auth required..."
-    step "GitHub sign-in" "${github_sign_in[@]}" --clipboard
-  else
-    next_steps+=("GitHub:             Sign in with ${github_sign_in[*]}, then run install.sh again")
-  fi
+github_ready=0
+github_status=$(gh auth status 2>&1) && github_ready=1
+session_kind=$(launchctl managername)
+# Outside the logged-in desktop, as over SSH, gh cannot read its token from the login keychain and reports it invalid.
+if [[ $github_ready -eq 0 && $github_status == *"Failed to log in"* && $session_kind != Aqua ]]; then
+  next_steps+=("GitHub:             gh cannot read its sign-in from the login keychain outside the desktop session, as over SSH. Run install.sh in Rex on this Mac")
+elif [[ $github_ready -eq 0 && $terminal -eq 1 ]]; then
+  echo "GitHub CLI auth required..."
+  step "GitHub sign-in" "${github_sign_in[@]}" --clipboard
+  gh auth status >/dev/null 2>&1 && github_ready=1
+elif [[ $github_ready -eq 0 ]]; then
+  next_steps+=("GitHub:             Sign in with ${github_sign_in[*]}, then run install.sh again")
 fi
-if gh auth status >/dev/null 2>&1; then
+if [[ $github_ready -eq 1 ]]; then
   ssh_key="$HOME/.ssh/id_ed25519"
   host=$(scutil --get LocalHostName)
   [[ -f "$ssh_key.pub" ]] || step "SSH key" ssh-keygen -q -t ed25519 -N "" -C "$host" -f "$ssh_key"
@@ -113,7 +127,7 @@ fi
 
 # The private repos come over HTTPS with the GitHub CLI's sign-in: the global git config's insteadOf rule would send
 # them over SSH, which a new Mac cannot use until restore.sh adds GitHub's host keys.
-if gh auth status >/dev/null 2>&1; then
+if [[ $github_ready -eq 1 ]]; then
   for private_repo in dotfiles-private tylerbench; do
     [[ -d "$HOME/Code/$private_repo" ]] || step "Clone $private_repo" env GIT_CONFIG_GLOBAL=/dev/null \
       git -c credential.helper= -c "credential.helper=!gh auth git-credential" \
@@ -343,7 +357,7 @@ else
   next_steps+=("Signing:            The Developer ID identity is not in the keychain, so Kanata and the Resume Scheduler were not set up. Run scripts/setup/restore.sh, then install.sh again")
 fi
 
-macos_updates=$(softwareupdate --list 2>&1 | sed -n 's/.*Title: \(macOS[^,]*\),.*/\1/p' | paste -sd ',' -) || true
+macos_updates=$(sed -n 's/.*Title: \(macOS[^,]*\),.*/\1/p' <<<"$software_updates" | paste -sd ',' -)
 if [[ -n $macos_updates ]]; then
   next_steps+=("macOS update:       $macos_updates is available in Software Update, for when it suits you")
 fi
