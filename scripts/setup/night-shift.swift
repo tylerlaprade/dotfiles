@@ -5,6 +5,7 @@
 // mode is 0 for off, 1 for sunset to sunrise, 2 for the custom from and to times.
 import Foundation
 
+typealias SupportCall = @convention(c) (AnyClass, Selector) -> Bool
 typealias StatusCall = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer) -> Bool
 typealias StrengthReadCall = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<Float>) -> Bool
 typealias ScheduleCall = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<Int32>) -> Bool
@@ -39,8 +40,11 @@ func parseClock(_ text: Any?) -> (Int32, Int32) {
     return (parts[0], parts[1])
 }
 
+let supportSelector = NSSelectorFromString("supportsBlueLightReduction")
 guard let framework = Bundle(path: "/System/Library/PrivateFrameworks/CoreBrightness.framework"), framework.load(),
-      let clientClass = NSClassFromString("CBBlueLightClient") as? NSObject.Type else {
+      let clientClass = NSClassFromString("CBBlueLightClient") as? NSObject.Type,
+      let supportMethod = class_getClassMethod(clientClass, supportSelector),
+      unsafeBitCast(method_getImplementation(supportMethod), to: SupportCall.self)(clientClass, supportSelector) else {
     fail("Night Shift is not available on this Mac")
 }
 let client = clientClass.init()
