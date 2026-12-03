@@ -127,3 +127,13 @@
   `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
   each connected Rex app as it opens or moves, and unmutes a tab moved into
   Bosses. Its log is `/tmp/rex-mute-workers.log`.
+- A Bosses tab chimes for the done that answers Tyler, the first after his own
+  input, and for a question or plan approval shown to him, not for turns
+  that peers or background jobs start: "if it's like mostly just talking to
+  the other sessions I don't wanna hear the alert" (2026-12-02).
+  `.claude/hooks/rex-bosses-chime.sh` sets the tab's mute from Claude Code's
+  Stop hook, which finishes before Claude Code reports done to Rex, after
+  reading the turn's origin from the transcript, and unmutes it from the
+  PreToolUse hook of AskUserQuestion and ExitPlanMode, before their dialog
+  opens. Nothing unmutes a tab between turns: an unmute sent just after a muted
+  done can reach the Rex app first and make that done chime.
