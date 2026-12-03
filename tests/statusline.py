@@ -599,8 +599,8 @@ class StatuslineTest(unittest.TestCase):
 
     def test_clock_and_resets_follow_the_local_time_zone(self) -> None:
         now = at(15, 0)
-        lines = self.render(self.payload(Session(rates=self.rates(now))), Fakes(now=now, claude_environment={'TZ': 'Asia/Kathmandu'}))
-        self.assert_context_line(lines[0], ContextLine(29, '50k/167k', '1:45 AM'))
+        lines = self.render(self.payload(Session(rates=self.rates(now))), Fakes(now=now, claude_environment={'TZ': 'Australia/Eucla'}))
+        self.assert_context_line(lines[0], ContextLine(29, '50k/167k', '4:45 AM'))
         self.assertEqual(visible(lines[1]), 'Usage · 5h 6% (resets in 2h 0m) · 7d 3% (resets in 6d 15h) · Fable 4%')
 
     def test_exhausted_five_hour_window_shows_cost(self) -> None:
