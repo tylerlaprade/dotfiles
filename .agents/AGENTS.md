@@ -40,6 +40,7 @@
 - Persistent agent memory is for durable project-specific preferences, decisions, and pointers to sources of truth. Never store current repo, deploy, service, test, or experiment state; progress logs; commit snapshots; pending work; blockers; or one session's division of labor. Put pending work in the project's issue tracker or checked-in docs, put cross-project rules in shared instructions loaded by all agents, and verify changing facts from their live source.
 - Do not treat silence, skipped messages, or unrelated later work as rejection. Keep a requested or open item until it is resolved or I explicitly drop it.
 - Work is done when the person it is for can use it end to end, across every repo and file kind it touches, tests and deploy path included. Before reporting completion, re-read the request and check each part against what actually ran. Never call work done in a message that also lists remaining work.
+- Work out the philosophy behind what I ask, and act on it rather than on the literal case. When something I say doesn't square with that philosophy, resolve the mismatch, by reasoning it through or by asking, rather than assuming I want something incoherent: "always understand the philosophy behind what I am doing things and if it doesn't square with what you are expecting... try to resolve it" (Dec 3).
 - Treat examples as illustrations unless I set them as exact requirements.
   Check their parameters and structure against the stated goal. Evaluate hedged
   ideas such as “maybe” or “not a strict requirement” and give them an explicit
