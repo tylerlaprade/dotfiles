@@ -34,6 +34,82 @@ REX_HOSTS = {
         {"host": {"label": "pro", "endpoints": ["https://pro.example", "ssh://pro"]}}
     ]
 }
+NO_AUTOMATION = "execution error: Error: the app this runs in has no Automation grant for System Events (-1744), and asking would show a prompt (-2700)"
+type Window = tuple[str, str, int, int, bool, bool]
+type App = tuple[str, int, bool, list[Window]]
+FULL_SCREEN_REX = 4604
+DESKTOP: dict[str, object] = {"ManagedSpaceID": 1, "type": 0}
+OTHER_DESKTOP: dict[str, object] = {"ManagedSpaceID": 3, "type": 0}
+REX_FULL_SCREEN: dict[str, object] = {
+    "ManagedSpaceID": 172,
+    "type": 4,
+    "TileLayoutManager": {
+        "TileSpaces": [
+            {
+                "TileWindowID": FULL_SCREEN_REX,
+                "appName": "Rex",
+                "name": "Big Boss - Bosses",
+                "pid": 202,
+                "TileRect": {"X": 0, "Y": 0, "Width": 1512, "Height": 982},
+            }
+        ]
+    },
+}
+TERMINAL: App = (
+    "Terminal",
+    101,
+    True,
+    [("zsh", "AXStandardWindow", 877, 499, False, False)],
+)
+FINDER: App = (
+    "Finder",
+    303,
+    False,
+    [("Downloads", "AXStandardWindow", 800, 600, False, True)],
+)
+REX_ON_DESKTOP: App = (
+    "Rex",
+    202,
+    True,
+    [
+        ("", "AXUnknown", 1512, 33, False, False),
+        ("Settings - Server", "AXDialog", 740, 572, False, False),
+    ],
+)
+REX_ON_SCREEN_FULL: App = (
+    "Rex",
+    202,
+    True,
+    [("Big Boss - Bosses", "AXStandardWindow", 1512, 949, True, False)],
+)
+
+
+def screen(
+    apps: list[App], spaces: list[dict[str, object]], current: int = 1
+) -> dict[str, object]:
+    def each(index: int) -> list[list[object]]:
+        return [[window[index] for window in app[3]] for app in apps]
+
+    return {
+        "names": [app[0] for app in apps],
+        "pids": [app[1] for app in apps],
+        "visible": [app[2] for app in apps],
+        "titles": each(0),
+        "subroles": each(1),
+        "sizes": [[[window[2], window[3]] for window in app[3]] for app in apps],
+        "fullScreen": each(4),
+        "minimized": each(5),
+        "displays": [{"Current Space": {"ManagedSpaceID": current}, "Spaces": spaces}],
+        "bounds": [
+            [5571, {"X": 1481, "Y": 3, "Width": 28, "Height": 28}],
+            [FULL_SCREEN_REX, {"X": 0, "Y": 33, "Width": 1512, "Height": 949}],
+        ],
+    }
+
+
+ON_DESKTOP = screen(
+    [TERMINAL, REX_ON_DESKTOP, FINDER], [DESKTOP, REX_FULL_SCREEN, OTHER_DESKTOP]
+)
 
 
 def release(number: str, requires: str, kind: str = "release") -> dict[str, object]:
@@ -127,6 +203,7 @@ class MachineFacts(unittest.TestCase):
             ),
             ("rex", "server", "status", "--json"): json.dumps(REX_STATUS),
             ("rex", "hosts", "--json"): json.dumps(REX_HOSTS),
+            ("osascript", "-l", "JavaScript", "-e", "WINDOWS"): json.dumps(ON_DESKTOP),
             ("osascript", "-e", "FIND_APP", "com.superlogical.rex"): str(
                 applications / "Rex.app"
             ),
@@ -149,6 +226,7 @@ class MachineFacts(unittest.TestCase):
             ("SYSTEM_VERSION", system),
             ("APPLICATIONS", applications),
             ("FIND_APP", "FIND_APP"),
+            ("WINDOWS", "WINDOWS"),
             ("output", self.output),
         ):
             self.enterContext(mock.patch.object(facts, name, value))
@@ -187,8 +265,36 @@ class MachineFacts(unittest.TestCase):
                 "Rex hosts: pro (https://pro.example, ssh://pro)",
                 f"Xcode: 26.0.1 (17A400) at {facts_path('Xcode.app')}, needs macOS 15.6; xcode-select points at /Applications/Xcode.app/Contents/Developer",
                 "Newest Xcode this macOS runs: 26.3, which needs macOS 15.6, by xcodereleases.com",
+                "Windows of Terminal: “zsh” 877x499",
+                "Windows of Rex: “Settings - Server” 740x572; “Big Boss - Bosses” 1512x949, full screen in a Space not on screen",
+                "Windows of Finder (hidden): “Downloads” 800x600, minimized",
+                "Windows on 1 desktop Space not on screen: unknown (System Events reads only the Spaces on screen)",
             ],
         )
+
+    def test_a_full_screen_window_on_screen_is_listed_once(self) -> None:
+        self.answers["osascript", "-l", "JavaScript", "-e", "WINDOWS"] = json.dumps(
+            screen([REX_ON_SCREEN_FULL], [DESKTOP, REX_FULL_SCREEN], current=172)
+        )
+        self.assertEqual(
+            [line for line in self.printed() if line.startswith("Windows")],
+            [
+                "Windows of Rex: “Big Boss - Bosses” 1512x949, full screen",
+                "Windows on 1 desktop Space not on screen: unknown (System Events reads only the Spaces on screen)",
+            ],
+        )
+
+    def test_no_window_on_any_space_says_none(self) -> None:
+        self.answers["osascript", "-l", "JavaScript", "-e", "WINDOWS"] = json.dumps(
+            screen([("Finder", 303, True, [])], [DESKTOP])
+        )
+        self.assertIn("Windows: none", self.printed())
+
+    def test_a_space_of_a_kind_it_does_not_know_makes_windows_unknown(self) -> None:
+        self.answers["osascript", "-l", "JavaScript", "-e", "WINDOWS"] = json.dumps(
+            screen([TERMINAL], [DESKTOP, {"ManagedSpaceID": 9, "type": 7}])
+        )
+        self.assertIn("Windows: unknown (7 is not a valid SpaceType)", self.printed())
 
     def test_a_named_network_and_mains_power_show_as_they_are(self) -> None:
         self.answers["ipconfig", "getsummary", "en0"] = JOINED.replace(
@@ -210,7 +316,11 @@ class MachineFacts(unittest.TestCase):
         self.answers["rex", "server", "status", "--json"] = facts_error(
             "Error: no Rex server is running"
         )
+        self.answers["osascript", "-l", "JavaScript", "-e", "WINDOWS"] = facts_error(
+            NO_AUTOMATION
+        )
         printed = self.printed()
+        self.assertIn(f"Windows: unknown ({NO_AUTOMATION})", printed)
         self.assertIn(
             "Newest Xcode this macOS runs: unknown (curl: (6) Could not resolve host: xcodereleases.com)",
             printed,

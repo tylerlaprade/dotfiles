@@ -96,16 +96,18 @@ system_appearance() {
 
 # Each resolver sets theme_colors to the foreground, blue, green, yellow, red, and background as hex.
 resolve_rex_palette() {
-  local appearance theme_id app themes colors
+  local appearance theme_id instance app themes colors
   palette_sources+=("$HOME/Library/Preferences/com.superlogical.rex.plist")
   appearance=$(defaults read com.superlogical.rex Workspace.appearance 2>/dev/null)
   case "$appearance" in
     light|dark) ;;
-    auto|'') system_appearance ;;
+    auto|[Ss]ystem|'') system_appearance ;;
     *) return 1 ;;
   esac
   theme_id=$(defaults read com.superlogical.rex "Workspace.${appearance}ThemeID" 2>/dev/null) || return
-  app=$(lsappinfo info -only bundlepath com.superlogical.rex 2>/dev/null)
+  # lsappinfo info prints nothing for a bundle ID two running apps share, as when a reopened Rex leaves the old one running.
+  instance=$(lsappinfo find bundleid=com.superlogical.rex 2>/dev/null)
+  app=$(lsappinfo info -only bundlepath "${instance%%-\"*}" 2>/dev/null)
   if [[ "$app" != *'"LSBundlePath"="'* ]]; then
     palette_cacheable=false
     return 1

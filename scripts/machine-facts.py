@@ -6,9 +6,13 @@ them instead of recalling or guessing them: its names, macOS version, chip,
 memory and cores, whether it runs on battery or power, the Wi-Fi network it
 joined when macOS shows that without a prompt, Tailscale as Rex's own node and
 the Tailscale app each see it, Rex's app, version, release channel, running
-server and host labels, the installed Xcode, and the newest Xcode this macOS
-can run by xcodereleases.com's list. A fact no source answers prints as
-unknown, with the reason. It asks for nothing and opens no app.
+server and host labels, the installed Xcode, the newest Xcode this macOS can
+run by xcodereleases.com's list, and each app's windows: title, size, and
+whether each is full screen or minimized. A window full screen in a Space not
+on screen is listed too, but one on a desktop Space not on screen isn't, since
+System Events reads only the Spaces on screen. A fact no source answers prints
+as unknown, with the reason. It asks for nothing and opens no window; System
+Events starts in the background when it isn't running.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from enum import IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -45,12 +50,53 @@ on run {bundleId}
   if appUrl is missing value then return ""
   return (appUrl's |path|()) as text
 end run"""
+# System Events reads windows only on the Spaces on screen, so a window full screen in another Space comes from the window server's private list of Spaces.
+# The Automation check can't answer for an app that isn't running, so System Events is launched before it, which sends no Apple Event.
+WINDOWS = """ObjC.import("Foundation");
+ObjC.import("ApplicationServices");
+ObjC.import("CoreGraphics");
+ObjC.bindFunction("AEDeterminePermissionToAutomateTarget", ["int", ["pointer", "unsigned int", "unsigned int", "bool"]]);
+ObjC.bindFunction("CGSMainConnectionID", ["int", []]);
+ObjC.bindFunction("CGSCopyManagedDisplaySpaces", ["id", ["int"]]);
+const ANY_EVENT = 0x2a2a2a2a;
+function run() {
+  if (!$.AXIsProcessTrusted()) {
+    throw new Error("the app this runs in has no Accessibility grant, and asking would show a prompt");
+  }
+  const events = Application("System Events");
+  events.launch();
+  const target = $.NSAppleEventDescriptor.descriptorWithBundleIdentifier("com.apple.systemevents");
+  const consent = $.AEDeterminePermissionToAutomateTarget(target.aeDesc, ANY_EVENT, ANY_EVENT, false);
+  if (consent !== 0) {
+    throw new Error(`the app this runs in has no Automation grant for System Events (${consent}), and asking would show a prompt`);
+  }
+  const apps = events.processes.whose({ backgroundOnly: false });
+  return JSON.stringify({
+    names: apps.name(),
+    pids: apps.unixId(),
+    visible: apps.visible(),
+    titles: apps.windows.name(),
+    subroles: apps.windows.subrole(),
+    sizes: apps.windows.size(),
+    fullScreen: apps.windows.attributes.byName("AXFullScreen").value(),
+    minimized: apps.windows.attributes.byName("AXMinimized").value(),
+    displays: ObjC.deepUnwrap($.CGSCopyManagedDisplaySpaces($.CGSMainConnectionID())),
+    bounds: ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0)))
+      .map((window) => [window.kCGWindowNumber, window.kCGWindowBounds]),
+  });
+}"""
+WINDOW_SUBROLES = {"AXStandardWindow", "AXDialog", "AXFloatingWindow"}
 HELP = {"-h", "--help"}
 USAGE_ERROR = 2
 
 
 class CommandFailedError(Exception):
     pass
+
+
+class SpaceType(IntEnum):
+    DESKTOP = 0
+    FULL_SCREEN = 4
 
 
 FAILURES = (
@@ -278,6 +324,108 @@ def newest_xcode() -> list[str]:
     ]
 
 
+def whole(value: object) -> int:
+    if not isinstance(value, int | float):
+        raise TypeError(f"expected a number, got {value!r}")
+    return int(value)
+
+
+def window_name(title: object) -> str:
+    return f"“{title}”" if isinstance(title, str) and title != "" else "untitled"
+
+
+def on_screen_windows(
+    titles: object,
+    subroles: object,
+    sizes: object,
+    full_screen: object,
+    minimized: object,
+) -> list[str]:
+    described: list[str] = []
+    for title, subrole, size, full, small in zip(
+        as_list(titles),
+        as_list(subroles),
+        as_list(sizes),
+        as_list(full_screen),
+        as_list(minimized),
+        strict=True,
+    ):
+        if subrole not in WINDOW_SUBROLES:
+            continue
+        width, height = map(whole, as_list(size))
+        states = [
+            state
+            for state, holds in (("full screen", full), ("minimized", small))
+            if holds is True
+        ]
+        described.append(", ".join([f"{window_name(title)} {width}x{height}", *states]))
+    return described
+
+
+def off_screen_spaces(displays: list[object]) -> tuple[list[JSON], int]:
+    tiles: list[JSON] = []
+    desktops = 0
+    for display in map(as_json, displays):
+        current = as_json(display["Current Space"])["ManagedSpaceID"]
+        for space in map(as_json, as_list(display["Spaces"])):
+            if space["ManagedSpaceID"] == current:
+                continue
+            match SpaceType(whole(space["type"])):
+                case SpaceType.DESKTOP:
+                    desktops += 1
+                case SpaceType.FULL_SCREEN:
+                    layout = as_json(space["TileLayoutManager"])
+                    tiles += map(as_json, as_list(layout["TileSpaces"]))
+    return tiles, desktops
+
+
+def windows() -> list[str]:
+    seen = as_json(parse_json(output("osascript", "-l", "JavaScript", "-e", WINDOWS)))
+    apps: dict[int, tuple[str, list[str]]] = {}
+    processes = zip(
+        as_list(seen["names"]),
+        as_list(seen["pids"]),
+        as_list(seen["visible"]),
+        strict=True,
+    )
+    their_windows = zip(
+        as_list(seen["titles"]),
+        as_list(seen["subroles"]),
+        as_list(seen["sizes"]),
+        as_list(seen["fullScreen"]),
+        as_list(seen["minimized"]),
+        strict=True,
+    )
+    for (name, pid, visible), described in zip(
+        processes, (on_screen_windows(*each) for each in their_windows), strict=True
+    ):
+        apps[whole(pid)] = (
+            f"{name}" if visible is True else f"{name} (hidden)",
+            described,
+        )
+    tiles, desktops = off_screen_spaces(as_list(seen["displays"]))
+    bounds = {
+        whole(number): as_json(rect)
+        for number, rect in map(as_list, as_list(seen["bounds"]))
+    }
+    for tile in tiles:
+        rect = bounds[whole(tile["TileWindowID"])]
+        _, shown = apps.setdefault(whole(tile["pid"]), (str(tile["appName"]), []))
+        shown.append(
+            f"{window_name(tile.get('name'))} {whole(rect['Width'])}x{whole(rect['Height'])}, full screen in a Space not on screen"
+        )
+    lines = [
+        f"Windows of {app}: {'; '.join(shown)}"
+        for app, shown in apps.values()
+        if len(shown) > 0
+    ]
+    if desktops > 0:
+        lines.append(
+            f"Windows on {desktops} desktop Space{'s' if desktops > 1 else ''} not on screen: unknown (System Events reads only the Spaces on screen)"
+        )
+    return lines if len(lines) > 0 else ["Windows: none"]
+
+
 FACTS: dict[str, Callable[[], list[str]]] = {
     "Names": names,
     "macOS": macos,
@@ -290,6 +438,7 @@ FACTS: dict[str, Callable[[], list[str]]] = {
     "Rex hosts": rex_hosts,
     "Xcode": xcode,
     "Newest Xcode this macOS runs": newest_xcode,
+    "Windows": windows,
 }
 
 
