@@ -1,64 +1,69 @@
 #!/bin/bash
+# Sets up this Mac, or brings it up to date, and is safe to run again on any Mac at any time: it installs what is
+# missing, upgrades everything to its latest release, keeps the settings already live, and ends with what needs Tyler.
+# With no terminal to answer in, it asks nothing and lists those steps instead. macOS updates are Tyler's to start.
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=== Dotfiles Setup ==="
 
-if [[ -z ${DOTFILES_PERMISSIONS_CHECKED:-} ]]; then
-  "$DOTFILES/scripts/setup/check-permissions.sh" "$DOTFILES/install.sh"
+terminal=0
+if { : </dev/tty; } 2>/dev/null; then
+  terminal=1
+else
+  echo "No terminal is attached, so install.sh asks nothing: what needs you is listed at the end."
+fi
+touch_id_sudo=0
+grep -q '^auth[[:space:]]*sufficient[[:space:]]*pam_tid\.so' /etc/pam.d/sudo_local 2>/dev/null && touch_id_sudo=1
+if [[ $terminal -eq 0 ]] && ! sudo -n true 2>/dev/null && [[ $touch_id_sudo -eq 0 || -n ${SSH_CONNECTION:-} ]]; then
+  echo "sudo cannot ask here: there is no terminal for a password, and no Touch ID for sudo in this session."
+  echo "Each step that needs it, such as a cask that installs a package, fails and is listed at the end."
+  echo "Run install.sh once in a terminal on this Mac; it sets up Touch ID for sudo."
 fi
 
-sudo -v
-while true; do sudo -n true; sleep 50; kill -0 "$$" || exit; done 2>/dev/null &
+# A Mac this setup has never run on has no sync state yet.
+first_setup=0
+[[ -d "$HOME/.local/state/dotfiles-sync" ]] || first_setup=1
 
-sudo sh -c 'echo "Defaults !tty_tickets" > /etc/sudoers.d/dotfiles-install'
+next_steps=()
+next_steps_file=$(mktemp)
+export DOTFILES_NEXT_STEPS="$next_steps_file"
+trap 'rm -f "$next_steps_file"' EXIT
 
-sudo_local=/etc/pam.d/sudo_local
-if ! grep -q '^auth[[:space:]]*sufficient[[:space:]]*pam_tid\.so' "$sudo_local" 2>/dev/null; then
-  sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template | sudo tee "$sudo_local" >/dev/null
+if [[ -z ${DOTFILES_PERMISSIONS_CHECKED:-} ]]; then
+  "$DOTFILES/scripts/setup/check-permissions.sh" "$DOTFILES/install.sh"
 fi
 
 failed_steps=()
 step() {
   local name=$1
   shift
-  "$@" && return 0
+  "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" && return 0
   failed_steps+=("$name: $(printf '%q ' "$@")")
 }
 install_script() {
   local name=$1 url=$2 script
   shift 2
-  script=$(curl -fsSL "$url") && "$@" -c "$script" && return 0
-  failed_steps+=("$name: curl -fsSL $url | $*")
+  if script=$(curl -fsSL "$url"); then
+    step "$name" "$@" -c "$script"
+  else
+    failed_steps+=("$name: curl -fsSL $url")
+  fi
 }
-freeze_shell=0
-freeze_shell_configs() {
-  [[ $freeze_shell -eq 1 ]] && return 0
-  local f
-  for f in "$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.zprofile"; do
-    [[ -e "$f" ]] && chmod a-w "$f" 2>/dev/null || true
-  done
-  freeze_shell=1
-}
-thaw_shell_configs() {
-  [[ $freeze_shell -eq 0 ]] && return 0
-  local f
-  for f in "$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.zprofile"; do
-    [[ -e "$f" ]] && chmod u+w "$f" 2>/dev/null || true
-  done
-}
-cleanup() {
-  thaw_shell_configs
-  sudo rm -f /etc/sudoers.d/dotfiles-install
-}
-trap cleanup EXIT
+
+if [[ $touch_id_sudo -eq 0 ]]; then
+  touch_id=$(mktemp)
+  sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template >"$touch_id"
+  step "Touch ID for sudo" sudo cp "$touch_id" /etc/pam.d/sudo_local
+  rm -f "$touch_id"
+fi
 
 # A hostname that flips breaks GPG's stale-lock reclamation (a dead-process lock
 # is only auto-broken when its recorded hostname matches the current one).
 if ! scutil --get HostName &>/dev/null; then
   local_host_name=$(scutil --get LocalHostName)
-  sudo scutil --set HostName "$local_host_name"
+  step "Host name" sudo scutil --set HostName "$local_host_name"
 fi
 
 role=$("$DOTFILES/scripts/bin/machine-role.sh")
@@ -67,23 +72,31 @@ echo "Setting up this Mac for the $role role."
 if ! command -v brew >/dev/null 2>&1; then
   echo "Installing Homebrew..."
   homebrew_installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
-  /bin/bash -c "$homebrew_installer"
+  "$DOTFILES/scripts/setup/keep-shell-files.sh" Homebrew /bin/bash -c "$homebrew_installer"
   homebrew_env=$(/opt/homebrew/bin/brew shellenv)
   eval "$homebrew_env"
 fi
 
 export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-# One-time on a new Mac. A later install of one of these on one machine should stay.
-for app in GarageBand iMovie Keynote Numbers Pages; do
-  [[ -d "/Applications/$app.app" ]] && step "Remove $app" sudo rm -rf "/Applications/$app.app"
-done
+# Apple's bundled apps go only on a new Mac; one installed later stays.
+if [[ $first_setup -eq 1 ]]; then
+  for app in GarageBand iMovie Keynote Numbers Pages; do
+    [[ -d "/Applications/$app.app" ]] && step "Remove $app" sudo rm -rf "/Applications/$app.app"
+  done
+fi
 
+echo "Upgrading what is installed..."
+step "Upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
 step "Homebrew packages" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 
 if ! command -v rustup >/dev/null 2>&1; then
   echo "Installing Rust..."
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal
+  if rustup_installer=$(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs); then
+    step "Rust" sh -c "$rustup_installer" rustup-init -y --no-modify-path --profile minimal
+  else
+    failed_steps+=("Rust: curl https://sh.rustup.rs")
+  fi
 fi
 if command -v rustup >/dev/null 2>&1; then
   rustup set profile minimal >/dev/null
@@ -100,6 +113,12 @@ if command -v rustup >/dev/null 2>&1; then
   rustup completions zsh cargo >"$HOME/.local/share/zsh/site-functions/_cargo"
 fi
 
+# Linked after Rust, whose installs and updates put rustup's own proxy where the cargo-clippy link goes, and before
+# the installers below, so each sees the shell files it would otherwise add to.
+echo "Linking dotfiles..."
+RUN_BY_INSTALL=1 "$DOTFILES/scripts/sync/sync-dotfiles.sh" \
+  || failed_steps+=("Dotfiles links: RUN_BY_INSTALL=1 $DOTFILES/scripts/sync/sync-dotfiles.sh")
+
 binstall_crates=(
   cargo-insta
   cargo-update
@@ -109,7 +128,7 @@ if command -v cargo >/dev/null 2>&1; then
   installed_crates=$(cargo install --list 2>/dev/null | awk '{print $1}')
   if ! grep -qxF cargo-binstall <<<"$installed_crates"; then
     echo "Installing cargo-binstall..."
-    step "cargo-binstall" cargo install cargo-binstall
+    step "cargo-binstall" "$DOTFILES/scripts/bin/heavy" cargo install cargo-binstall
     installed_crates+=$'\ncargo-binstall'
   fi
   missing_binstall=()
@@ -122,17 +141,14 @@ if command -v cargo >/dev/null 2>&1; then
   fi
   if ! grep -qxF session-guard <<<"$installed_crates"; then
     echo "Installing session-guard..."
-    step "session-guard" cargo install --git https://github.com/tylerlaprade/session-guard
+    step "session-guard" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
     if command -v session-guard >/dev/null 2>&1; then
       step "session-guard for Rex" session-guard install --terminal rex
     fi
   fi
 fi
 
-if ! command -v hx >/dev/null 2>&1; then
-  echo "Installing Helix..."
-  step "Helix" "$DOTFILES/scripts/sync/update-helix.sh"
-fi
+step "Helix" "$DOTFILES/scripts/sync/update-helix.sh"
 
 theme_link="$HOME/.config/helix/themes/quiet_light.toml"
 if [[ ! -e "$theme_link" ]]; then
@@ -151,7 +167,6 @@ fi
 
 if ! command -v bun >/dev/null 2>&1; then
   echo "Installing Bun..."
-  freeze_shell_configs
   install_script "Bun" https://bun.sh/install bash
 fi
 
@@ -162,25 +177,22 @@ fi
 
 if ! command -v claude >/dev/null 2>&1; then
   echo "Installing Claude Code..."
-  freeze_shell_configs
   install_script "Claude Code" https://claude.ai/install.sh bash
 fi
 
 if ! command -v grok >/dev/null 2>&1; then
   echo "Installing Grok..."
-  freeze_shell_configs
   install_script "Grok" https://x.ai/cli/install.sh bash
 fi
 
 if ! command -v codex >/dev/null 2>&1; then
   echo "Installing Codex CLI..."
-  freeze_shell_configs
   install_script "Codex CLI" https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh
 fi
 
 if ! command -v agy >/dev/null 2>&1; then
   echo "Installing the Antigravity CLI..."
-  # Its installer adds a PATH line to .zshrc and .zprofile even when they are read-only, so it runs in a throwaway home.
+  # Its installer adds a PATH line to .zshrc and .zprofile, so it runs in a throwaway home.
   agy_home=$(mktemp -d)
   if agy_installer=$(curl -fsSL https://antigravity.google/cli/install.sh); then
     step "Antigravity CLI" env HOME="$agy_home" bash -c "$agy_installer" agy-install --dir "$HOME/.local/bin"
@@ -190,41 +202,84 @@ if ! command -v agy >/dev/null 2>&1; then
   rm -rf "$agy_home"
 fi
 
-xcode=/Applications/Xcode.app
-if [[ ! -d $xcode ]]; then
-  echo "Installing Xcode from the App Store..."
-  step "Xcode" mas get 497799835
+if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
+  echo "Installing OpenCode..."
+  install_script "OpenCode" https://opencode.ai/install bash
 fi
-if [[ -d $xcode ]]; then
-  step "Xcode license" sudo env DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -license accept
-  step "Xcode first launch" sudo env DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -runFirstLaunch
+
+# The App Store offers only its current Xcode, and to a Mac too old for it, only on a fresh install, the newest that
+# Mac can run. So the gate reads the current Xcode's minimum macOS before it installs or upgrades anything.
+xcode=/Applications/Xcode.app
+macos=$(sw_vers -productVersion)
+installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
+if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=us"); then
+  current_xcode=$(jq -r '.results[0].version' <<<"$app_store")
+  xcode_needs=$(jq -r '.results[0].minimumOsVersion' <<<"$app_store")
+  macos_runs_current=0
+  printf '%s\n%s\n' "$xcode_needs" "$macos" | sort -V -C && macos_runs_current=1
+  if [[ -z $installed_xcode ]]; then
+    echo "Installing Xcode from the App Store..."
+    "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas get 497799835 || true
+  elif [[ $installed_xcode != "$current_xcode" && $macos_runs_current -eq 1 ]]; then
+    echo "Upgrading Xcode $installed_xcode to $current_xcode..."
+    "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas upgrade 497799835 || true
+  fi
+  installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
+  if [[ -z $installed_xcode ]]; then
+    next_steps+=("Xcode:              The App Store did not install it (mas says why above). Sign in to the App Store, then run install.sh again")
+  elif [[ $installed_xcode == "$current_xcode" ]]; then
+    echo "Xcode $installed_xcode is the current release."
+  elif [[ $macos_runs_current -eq 1 ]]; then
+    next_steps+=("Xcode:              The App Store did not upgrade Xcode $installed_xcode to $current_xcode (mas says why above). Sign in to the App Store, then run install.sh again")
+  else
+    newest=$(curl -fsSL https://xcodereleases.com/data.json | jq -r --arg macos "$macos" '
+      def v: split(".") | map(tonumber);
+      [.[] | select(.version.release.release == true and .requires != null and (.requires | v) <= ($macos | v))]
+      | max_by(.version.number | v) | "\(.version.number) \(.links.download.url)"') || newest=""
+    newest_xcode=${newest%% *}
+    newer_runs_here=0
+    if [[ -n $newest_xcode && $newest_xcode != "$installed_xcode" ]]; then
+      printf '%s\n%s\n' "$installed_xcode" "$newest_xcode" | sort -V -C && newer_runs_here=1
+    fi
+    if [[ $newer_runs_here -eq 1 ]]; then
+      next_steps+=("Xcode:              This Mac has Xcode $installed_xcode, and macOS $macos runs up to Xcode $newest_xcode, which the App Store does not offer as an update. Download it from ${newest#* } with your Apple ID, or update macOS to $xcode_needs for Xcode $current_xcode")
+    else
+      echo "Xcode $installed_xcode is the newest that runs on macOS $macos."
+      next_steps+=("Xcode:              Xcode $current_xcode needs macOS $xcode_needs; this Mac runs $macos, so it keeps Xcode $installed_xcode, the newest that runs here")
+    fi
+  fi
+else
+  failed_steps+=("Xcode: curl https://itunes.apple.com/lookup?id=497799835")
+fi
+if [[ -n $installed_xcode ]]; then
+  developer="$xcode/Contents/Developer"
+  if ! DEVELOPER_DIR="$developer" xcodebuild -license check >/dev/null 2>&1; then
+    step "Xcode license" sudo env DEVELOPER_DIR="$developer" xcodebuild -license accept
+  fi
+  if ! DEVELOPER_DIR="$developer" xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+    step "Xcode first launch" sudo env DEVELOPER_DIR="$developer" xcodebuild -runFirstLaunch
+  fi
 fi
 
 step "Rex" "$DOTFILES/scripts/setup/install-rex.sh"
 step "Hex" "$DOTFILES/scripts/setup/install-hex.sh"
 
 if ! gh auth status >/dev/null 2>&1; then
-  echo "GitHub CLI auth required..."
-  step "GitHub sign-in" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard
+  if [[ $terminal -eq 1 ]]; then
+    echo "GitHub CLI auth required..."
+    step "GitHub sign-in" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard
+  else
+    next_steps+=("GitHub:             Sign in with gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web, then run install.sh again")
+  fi
 fi
 
 while IFS= read -r entry || [[ -n "$entry" ]]; do
   [[ -z "$entry" ]] && continue
-  grep -qxF "$entry" /etc/hosts || echo "$entry" | sudo tee -a /etc/hosts >/dev/null
+  grep -qxF "$entry" /etc/hosts || step "Hosts entry" sudo tee -a /etc/hosts >/dev/null <<<"$entry"
 done < "$DOTFILES/scripts/setup/hosts"
 
-if [[ -f "$HOME/.npmrc" && ! -L "$HOME/.npmrc" ]]; then
-  rm "$HOME/.npmrc"
-fi
-for f in gpg.conf gpg-agent.conf dirmngr.conf; do
-  [[ -f "$HOME/.gnupg/$f" && ! -L "$HOME/.gnupg/$f" ]] && rm "$HOME/.gnupg/$f"
-done
-
-echo "Syncing dotfiles..."
-step "Dotfiles links" env SKIP_DEFAULTS_SYNC=1 "$DOTFILES/scripts/sync/sync-dotfiles.sh"
-
 echo ""
-echo "Applying macOS defaults..."
+echo "Applying macOS settings..."
 step "macOS settings" "$DOTFILES/scripts/setup/apply-macos-defaults.py"
 
 # resume_schedule.py and kanata-setup sign with this identity, which only restore.sh brings to a new Mac.
@@ -232,25 +287,24 @@ can_sign=0
 signing_identities=$(security find-identity -v -p codesigning)
 grep -qF '"Developer ID Application' <<<"$signing_identities" && can_sign=1
 
-if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
-  echo "Installing OpenCode..."
-  freeze_shell_configs
-  install_script "OpenCode" https://opencode.ai/install bash
+if [[ $first_setup -eq 1 ]]; then
+  next_steps+=(
+    "Sourcery auth:      sourcery login"
+    "Apps:               Open AltTab, Homerow, Hex, Monologue and Avec once; each asks for its own permissions and starts at login after that"
+    "Sign in:            Avec, Discord, Zoom, Monologue, Grok Bot, agy and coderabbit auth login; in Brave, join Brave Sync with the code from your other Mac"
+    "Chrome:             Sign in, then add the Claude, ChatGPT, Avec, Muse from Meta, Refined GitHub, Knockoff and uBlock Origin Lite extensions"
+    "OpenCode:           Sign in to Claude Agent, OpenAI and xAI (SuperGrok) with opencode auth login; Hex's rewrite runs through them"
+    "Default browser:    When macOS asks whether Brave should be the default browser, choose Use Brave"
+    "Settings sync:      When macOS asks whether osascript may control System Events, allow it; the daily sync sets login items through it"
+    "Lock screen:        Set Lock Screen → Require password after screen saver begins or display is turned off as on your other Mac; only your password can read or change it"
+  )
 fi
-
-next_steps=(
-  "Xcode:              If setup could not install it, sign in to the App Store and run install.sh again; for iPhone builds, run xcodebuild -downloadPlatform iOS"
-  "Apps:               Open AltTab, Homerow, Hex, Monologue and Avec once; each asks for its own permissions and starts at login after that"
-  "Sign in:            Avec, Discord, Zoom, Monologue, Grok Bot, agy and coderabbit auth login; in Brave, join Brave Sync with the code from your other Mac"
-  "Chrome:             Sign in, then add the Claude, ChatGPT, Avec, Muse from Meta, Refined GitHub, Knockoff and uBlock Origin Lite extensions"
-  "Kanata:             If kanata-setup stopped at the Karabiner driver, allow it in Login Items & Extensions → Driver Extensions, then run install.sh again"
-  "OpenCode:           Sign in to Claude Agent, OpenAI and xAI (SuperGrok) with opencode auth login; Hex's rewrite runs through them"
-  "Default browser:    When macOS asks whether Brave should be the default browser, choose Use Brave"
-  "Settings sync:      When macOS asks whether osascript may control System Events, allow it; the daily sync sets login items through it"
-  "Lock screen:        Set Lock Screen → Require password after screen saver begins or display is turned off as on your other Mac; only your password can read or change it"
-)
 if [[ $can_sign -eq 1 ]]; then
+  failures_before_kanata=${#failed_steps[@]}
   step "Kanata" "$DOTFILES/scripts/bin/kanata-setup.sh"
+  if [[ ${#failed_steps[@]} -gt $failures_before_kanata ]]; then
+    next_steps+=("Kanata:             If kanata-setup stopped at the Karabiner driver, allow it in Login Items & Extensions → Driver Extensions, then run install.sh again")
+  fi
   if [[ -x "$HOME/.local/bin/kanata" ]]; then
     "$DOTFILES/scripts/setup/check-permissions.sh" --for "$HOME/.local/bin/kanata" "Kanata, the keyboard remapper" input-monitoring accessibility
   fi
@@ -276,15 +330,27 @@ case "$role" in
     ;;
 esac
 
+# Every job the sync links, shared and this role's, whatever its label. One already loaded keeps running, and one
+# turned off with launchctl disable stays off.
 launch_domain="gui/$(id -u)"
-for plist in "$HOME/Library/LaunchAgents"/com.tylerlaprade.*.plist; do
-  [[ -e "$plist" ]] || continue
-  launchctl bootstrap "$launch_domain" "$plist" 2>/dev/null || true
+disabled_jobs=$(launchctl print-disabled "$launch_domain" 2>/dev/null) || disabled_jobs=""
+for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$role"/*.plist; do
+  [[ -f "$plist" ]] || continue
+  label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist")
+  grep -qE "^[[:space:]]*\"${label//./\\.}\" => (disabled|true)$" <<<"$disabled_jobs" && continue
+  launchctl print "$launch_domain/$label" >/dev/null 2>&1 && continue
+  step "Launch agent $label" launchctl bootstrap "$launch_domain" "$HOME/Library/LaunchAgents/${plist##*/}"
 done
 
-echo ""
-echo "=== Next steps ==="
-printf '  - %s\n' "Sourcery auth:      sourcery login" "${next_steps[@]}"
+while IFS= read -r line; do
+  next_steps+=("$line")
+done <"$next_steps_file"
+
+if [[ ${#next_steps[@]} -gt 0 ]]; then
+  echo ""
+  echo "=== Next steps ==="
+  printf '  - %s\n' "${next_steps[@]}"
+fi
 echo ""
 if [[ ${#failed_steps[@]} -gt 0 ]]; then
   echo "These steps failed. Their output is above; fix the cause, then run install.sh again:"

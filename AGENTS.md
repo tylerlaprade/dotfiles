@@ -53,12 +53,24 @@
 - GPG uses Homebrew's `pinentry-mac` and macOS Keychain for its passphrase.
   Claude startup does not prewarm GPG. Reload changed agent settings with
   `gpgconf --reload gpg-agent`; do not kill the agent during signed work.
-- The daily sync only links config and merges defaults. It does not install
-  tools. `install.sh` is the one installer. On an existing Mac it installs
-  only what is missing: `brew bundle --no-upgrade`, the three-way defaults
-  sync (live settings win), and `kanata-setup`.
-  Before asking Tyler to run it, read what it will do and prefer the one
-  step that needs his password. Monologue is the Homebrew cask.
+- `install.sh` is the one installer, and is safe to run on any Mac at any
+  time: it installs what is missing, upgrades every tool to its latest release
+  through `scripts/sync/upgrade-tools.sh`, keeps live settings through the
+  three-way sync, and runs sudo only for a change that needs it, which asks for
+  Touch ID on the Mac's screen. With no terminal attached it asks nothing and
+  lists what needs Tyler at the end, so an agent can run it. A second run
+  changes nothing: the Clean Mac workflow sets up a fresh runner from
+  `bootstrap.sh` for each role, runs `install.sh` again and compares
+  `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
+  setup. The daily sync links config, merges settings and runs the same
+  upgrades; it installs nothing new. Monologue is the Homebrew cask.
+- Third-party installers and updaters run under
+  `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file
+  they change and fails naming them. When it names one, change how
+  `install.sh` calls that installer, as it does for agy.
+- The settings sync reads back every change it writes. One that did not land
+  is listed, retried on the next run, and fails the run; the daily sync files
+  each new failure to the agent ledger.
 - The bidirectional syncs (macOS defaults, browser Local State, Graphite,
   Helix) merge three ways against the last synced state in
   `~/.local/state/dotfiles-sync/`; the live machine wins a conflict. With no
@@ -83,7 +95,10 @@
   `<name>.pre-restore-<time>`. Neither script asks a question beyond the
   unavoidable passwords: `restore.sh` checks every carried file, signing
   identity and GPG secret key, then removes the copy, or keeps it and says
-  why. Projects, `~/Documents`, `~/Desktop`, Claude memories and each Mac's
+  why. It ends by proving each carried thing works: `codesign` with each
+  identity, `git ls-remote` to GitHub over SSH, a GPG-signed commit that git
+  verifies, and the GitHub CLI's sign-in, and exits 1 naming any that fails.
+  Projects, `~/Documents`, `~/Desktop`, Claude memories and each Mac's
   own SSH key and `known_hosts` stay where they are; only `~/.ssh/config`
   travels, and `restore.sh` adds GitHub's published host keys for the
   `ssh.github.com:443` route it uses. The signing identities leave the login keychain
