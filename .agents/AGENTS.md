@@ -111,7 +111,7 @@
 - When renaming or moving something other repositories depend on, land the dependents' changes first, or all together; never push the move ahead of the code that still points at the old path.
 - Never commit with `--no-verify` unless I ask. If a hook fails, report the exact failure and leave the staged changes intact.
 - Never work in a second copy of a project — a git worktree, a fresh clone, a copy under /tmp, or anything else — for sessions, subagents, helpers or builds, unless I ask for that workflow.
-- For external platforms, inspect the live configuration and native options before proposing custom machinery.
+- For external platforms, inspect the live configuration and native options before proposing custom machinery. When a product seems to need a step its own design never asks for, read its docs, its community and its staff's answers before testing around it.
 - Never suggest a mail filter that archives or hides mail I don't want; name the sender's own off switch.
 - Sign up for services with Sign in with GitHub when the service offers it (Dec 1). Otherwise sign up with my personal Gmail address. Use the alias <tyler@tylerlaprade.com> only where other people will see the address: store listings, policy pages, site contacts.
 - Before checkout in a Porkbun cart, find the current $1-off coupon and apply it.
