@@ -134,7 +134,7 @@ if [[ $github_ready -eq 1 ]]; then
       clone "https://github.com/tylerlaprade/$private_repo.git" "$HOME/Code/$private_repo"
   done
 else
-  next_steps+=("Private repos:      After the GitHub sign-in, run install.sh again; it clones dotfiles-private and tylerbench into ~/Code")
+  next_steps+=("Private repos:      Once the GitHub step above is done, run install.sh again; it clones dotfiles-private and tylerbench into ~/Code")
 fi
 
 if ! command -v rustup >/dev/null 2>&1; then
