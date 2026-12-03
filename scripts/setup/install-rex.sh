@@ -1,0 +1,43 @@
+#!/bin/bash
+# Installs Rex's newest preview build from its public update feed, the channel the Air runs, which Rex then keeps
+# current itself. Safe to run again. Runs on macOS's Bash 3.2, before Homebrew.
+set -euo pipefail
+
+app=/Applications/Rex.app
+team=AG92C3PT77
+feed=https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml
+
+[[ -d $app ]] && exit 0
+
+appcast=$(curl -fsSL "$feed")
+download=$(awk '
+  /<item>/ { build = ""; url = "" }
+  /<sparkle:version>/ { gsub(/.*<sparkle:version>|<\/sparkle:version>.*/, ""); build = $0 }
+  /<enclosure / { sub(/.*url="/, ""); sub(/".*/, ""); url = $0 }
+  /<\/item>/ && build + 0 > newest { newest = build + 0; latest = url }
+  END { print latest }
+' <<<"$appcast")
+if [[ -z $download ]]; then
+  echo "Rex's update feed lists no build, so Rex was not installed." >&2
+  exit 1
+fi
+
+workdir=$(mktemp -d)
+mounted=""
+cleanup() {
+  [[ -z $mounted ]] || hdiutil detach -quiet "$mounted" || true
+  rm -rf "$workdir"
+}
+trap cleanup EXIT
+
+echo "Installing Rex from ${download##*/}..."
+curl -fsSL -o "$workdir/Rex.dmg" "$download"
+mounted="$workdir/mount"
+hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$workdir/Rex.dmg"
+signature=$(codesign -dv "$mounted/Rex.app" 2>&1)
+if [[ $signature != *"TeamIdentifier=$team"* ]] || ! codesign --verify --deep --strict "$mounted/Rex.app" \
+  || ! spctl --assess --type execute "$mounted/Rex.app"; then
+  echo "Rex.app is not signed by Rex's team ($team) and notarized, so it was not installed." >&2
+  exit 1
+fi
+ditto "$mounted/Rex.app" "$app"

@@ -6,6 +6,12 @@ set -e
 DOTFILES_DIR="$HOME/Code/dotfiles"
 REPO="https://github.com/tylerlaprade/dotfiles.git"
 
+for check in install-rex check-permissions; do
+  check_script=$(curl -fsSL "https://raw.githubusercontent.com/tylerlaprade/dotfiles/master/scripts/setup/$check.sh")
+  /bin/bash -c "$check_script" "$check" "the one-liner"
+done
+export DOTFILES_PERMISSIONS_CHECKED=1
+
 # Homebrew's installer clears a password it asked for itself when it exits, and the Command Line Tools download
 # can outlast sudo's five minutes, so the password is asked once here and kept alive through install.sh, which this
 # script becomes with exec.
@@ -26,7 +32,8 @@ if [[ ! -d "$DOTFILES_DIR" ]]; then
   mkdir -p "$(dirname "$DOTFILES_DIR")"
   git clone "$REPO" "$DOTFILES_DIR"
 else
-  echo "Dotfiles already cloned at $DOTFILES_DIR"
+  echo "Dotfiles already cloned at $DOTFILES_DIR; updating it..."
+  git -C "$DOTFILES_DIR" pull --ff-only || echo "Could not update $DOTFILES_DIR, so this runs the install.sh already there."
 fi
 
 # Run install

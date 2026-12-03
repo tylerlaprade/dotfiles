@@ -21,13 +21,15 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 role=$("$DOTFILES/scripts/bin/machine-role.sh")
-brewfile=$(cat "$DOTFILES/Brewfile" "$DOTFILES/Brewfile.$role")
+brewfiles=("$DOTFILES/Brewfile")
+[[ -f "$DOTFILES/Brewfile.$role" ]] && brewfiles+=("$DOTFILES/Brewfile.$role")
+brewfile=$(cat "${brewfiles[@]}")
 hash=$(shasum -a 256 <<<"$brewfile" | awk '{print $1}')
 if [[ -f "$STAMP" ]] && [[ "$(<"$STAMP")" == "$hash" ]]; then
   exit 0
 fi
 
-echo "Applying Brewfile and Brewfile.$role..."
+echo "Applying ${brewfiles[*]##*/}..."
 # Bare `tap "user/repo"` lines are remote taps. Formulae from them are
 # refused until trusted, and that trust is per machine.
 while IFS= read -r tap; do

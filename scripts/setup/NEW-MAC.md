@@ -8,21 +8,19 @@ the old Mac runs over SSH once Remote Login is on.
 ## Which role the new Mac gets
 
 `machines.conf` gives each Mac one role, and exactly one Mac is `personal`.
+Every Mac gets the same setup: the apps, settings, keyboard remapping and
+dictation Tyler uses at any Mac he sits at. The roles differ only where the
+Macs do:
 
-- `agent` hosts the agent sessions and the builds: Xcode and Fondly, Rex,
-  session-guard, Claude Code, Codex, Grok, the `heavy` gate and every command in
-  `scripts/bin`. It leaves out what only the Mac Tyler types on needs.
-- `personal` adds Hex and its OpenCode service, Kanata, the kid trackpad lock,
-  Brave, AltTab, Homerow, Monologue, Discord, Zoom and Ghostty, and it is the
-  only Mac that writes its live macOS settings into this repo.
+- `personal` is the only Mac that writes its live settings into this repo; the
+  other follows them. It also keeps the kid trackpad lock, the weekly Messages
+  attachment prune for its small disk, Limbic's consolidation job, and the
+  ChatGPT app.
+- `agent` adds nothing of its own.
 
-The steps below give the new Mac `agent`, as the two-Mac split was designed on
-November 25, 2026, and the old Mac stays `personal`. To make the new Mac the
-one Tyler types on instead, swap the two roles in `machines.conf` and run
-`install.sh` on it again, then do the steps under "Only on the personal Mac".
-`Brewfile.personal` has no caddy, cargo-nextest, hk or pkl, so a personal Mac
-that also runs QueenspawnGames and Rust builds needs those four installed by
-hand or moved to the shared `Brewfile` first.
+The steps below give the new Mac `agent`, and the old Mac stays `personal`. To
+make the new Mac the one that owns the settings instead, swap the two roles in
+`machines.conf` and run `install.sh` on it again.
 
 ## The steps
 
@@ -34,7 +32,10 @@ hand or moved to the shared `Brewfile` first.
    `<LocalHostName>   agent` to `machines.conf`, commit and push. `install.sh`
    stops on a Mac the table does not list.
 3. **His.** In Terminal on the new Mac, paste both lines. The first lets the
-   old Mac's SSH key in, and the second installs everything.
+   old Mac's SSH key in, and the second installs Rex, then asks to be run
+   again inside Rex, so the macOS permissions it walks through (Full Disk
+   Access, App Management, Automation for System Events) go to the terminal
+   he'll keep using. It opens each pane in turn beside the app to drag in.
 
    ```sh
    mkdir -p ~/.ssh && curl -fsSL https://github.com/tylerlaprade.keys >> ~/.ssh/authorized_keys
@@ -74,14 +75,12 @@ hand or moved to the shared `Brewfile` first.
    - Claude Code: run `claude`, then `/login`.
    - Codex: `codex login`.
    - Grok: run `grok` and sign in in the browser.
-   - ChatGPT app: sign in, then pair the phone for Codex in Settings >
-     Connections > Control this Mac or PC.
    - Chrome: sign in, then add the Claude and ChatGPT extensions.
-   - Rex Beta: install it from its invite and sign in.
-   - Antigravity (`agy`), CodeRabbit (`coderabbit auth login`) and Muse:
-     install each by hand and sign in.
-   - App Store: install Xcode and open it once. Signing needs no Apple ID in
-     Xcode until a build goes onto the phone.
+   - Rex: sign in. Setup installs it from its public update feed.
+   - Antigravity (`agy`) and CodeRabbit (`coderabbit auth login`): sign in;
+     setup installs both. Muse: install it by hand and sign in.
+   - App Store: sign in, so setup can install Xcode with `mas`. Signing needs no
+     Apple ID in Xcode until a build goes onto the phone.
 8. **Automatic.** Over SSH, finish and check:
    - `/opt/homebrew/bin/python3 ~/Code/dotfiles/scripts/resume_schedule.py install`,
      which step 3 could not sign.
@@ -90,9 +89,11 @@ hand or moved to the shared `Brewfile` first.
      because `bootstrap.sh` clones over HTTPS.
    - `session-guard status`, after Rex Beta is installed; `install.sh` already
      ran `session-guard install --terminal rex`.
-   - `claude plugin list` shows `pyrefly-lsp@dotfiles`, `sent-time@dotfiles`
-     and `tool-colors@claude-tool-colors`, which `settings.json` enables. Install
-     a missing one with `claude plugin install <name>`.
+   - `claude plugin details <name>` prints the components of
+     `pyrefly-lsp@dotfiles`, `sent-time@dotfiles` and
+     `tool-colors@claude-tool-colors`, which `settings.json` enables; a plugin
+     that did not load says it is not found. `claude plugin list` no longer
+     lists them. Install a missing one with `claude plugin install <name>`.
    - Start Codex once. If it asks to review hooks, approve the ones from
      `~/.codex/hooks.json`, heavy-guard among them.
    - `xcodebuild -downloadPlatform iOS`, then Fondly's
@@ -117,21 +118,26 @@ hand or moved to the shared `Brewfile` first.
   script exports any photo again from the Photos library once iCloud Photos has
   synced there.
 
-## Only on the personal Mac
+## After setup, on every Mac
 
-These apply when a Mac takes the `personal` role.
-
-- **Automatic.** `install.sh` installs OpenCode and the launch agent that
-  keeps its service up, and `restore.sh` puts back Hex's `settings.json`
-  (settings, vocabulary and labs) and OpenCode's `opencode.jsonc` and
-  `service.json`, which holds `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
-- **His.** Install Hex and Avec by hand, and give Hex the microphone and
-  Accessibility when it asks.
+- **Automatic.** `install.sh` installs Hex from its dev channel, OpenCode and
+  the launch agent that keeps its service up, and Kanata, and walks through
+  Kanata's Input Monitoring and Accessibility. The daily sync carries Hex's
+  settings and `~/.config/hex`, and `restore.sh` puts back Hex's
+  `settings.json` (settings, vocabulary and labs) and OpenCode's
+  `opencode.jsonc` and `service.json`, which holds
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- **His.** Open AltTab, Homerow, Hex, Monologue and Avec once. Each asks for
+  its own permissions, Hex for the microphone and Accessibility, and starts
+  at login after that.
 - **His.** Sign OpenCode in to its three providers with `opencode auth login`:
   Claude Agent, OpenAI and xAI (SuperGrok). Hex's rewrite runs through them.
-- **His.** Allow `~/.local/bin/kanata` in Input Monitoring and Accessibility,
-  and the Karabiner driver in Login Items & Extensions > Driver Extensions.
-- **His.** Allow `python3` (`/usr/bin/python3`) in Accessibility. It is the
-  kid trackpad lock.
+- **His.** Allow the Karabiner driver in Login Items & Extensions > Driver
+  Extensions when `kanata-setup` stops for it, then run `install.sh` again.
 - **His.** Enter the Brave sync code, and sign in to Monologue. Its notes
   export stays in the old Mac's `~/Documents/monologue-notes-export`.
+
+## Only on the personal Mac
+
+- **Automatic.** `install.sh` walks through Accessibility for `python3`
+  (`/usr/bin/python3`), which the kid trackpad lock runs on.

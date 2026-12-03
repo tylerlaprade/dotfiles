@@ -113,16 +113,16 @@ class RoleTableTest(unittest.TestCase):
         lines = table_lines((REPOSITORY / "scripts/setup/machines.conf").read_text())
         self.assertEqual([line[1] for line in lines].count("personal"), 1)
 
-    def test_each_role_has_a_brewfile(self) -> None:
+    def test_role_brewfiles_name_roles(self) -> None:
         found = {path.name.removeprefix("Brewfile.") for path in REPOSITORY.glob("Brewfile.*")}
-        self.assertEqual(found, ROLES)
+        self.assertLessEqual(found, ROLES)
 
     def test_no_package_is_both_shared_and_in_a_role(self) -> None:
         shared = packages("Brewfile")
         self.assertEqual(len(shared), len(set(shared)))
-        for role in ROLES:
-            with self.subTest(role):
-                extras = packages(f"Brewfile.{role}")
+        for brewfile in REPOSITORY.glob("Brewfile.*"):
+            with self.subTest(brewfile.name):
+                extras = packages(brewfile.name)
                 self.assertEqual(len(extras), len(set(extras)))
                 self.assertEqual(set(shared) & set(extras), set())
 
