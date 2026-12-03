@@ -9,9 +9,6 @@ if [[ -z ${DOTFILES_PERMISSIONS_CHECKED:-} ]]; then
   "$DOTFILES/scripts/setup/check-permissions.sh" "$DOTFILES/install.sh"
 fi
 
-if [[ ! -t 0 ]]; then
-  export SUDO_ASKPASS="$DOTFILES/scripts/bin/sudo-askpass.sh" DISPLAY="${DISPLAY:-:0}"
-fi
 sudo -v
 while true; do sudo -n true; sleep 50; kill -0 "$$" || exit; done 2>/dev/null &
 
