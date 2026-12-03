@@ -1,4 +1,6 @@
 tap "tylerlaprade/tap"
+# Bash 5: Queenspawn Games scripts set inherit_errexit, which macOS's /bin/bash 3.2 lacks.
+brew "bash"
 brew "bat"
 brew "bottom"
 brew "claude-title"
