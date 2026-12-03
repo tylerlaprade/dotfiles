@@ -32,7 +32,7 @@ if [[ "$tool" = "Agent" ]]; then
     fork) exit 0 ;;
     web-fetch)
       jq '{hookSpecificOutput: {hookEventName: "PreToolUse",
-                                updatedInput: (.tool_input + {model: "haiku"})}}' <<< "$input"
+                                updatedInput: (.tool_input + {model: "sonnet"})}}' <<< "$input"
       exit 0 ;;
     *) ;;
   esac
