@@ -1,0 +1,52 @@
+name: Tests
+
+on:
+  push:
+    paths:
+      - 'tests/**'
+      - 'scripts/**'
+      - '.claude/**'
+      - '.config/**'
+      - '.zshrc'
+      - 'install.sh'
+      - 'Brewfile*'
+      - 'LaunchAgents/**'
+      - 'LaunchDaemons/**'
+      - '.github/workflows/tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+          check-latest: true
+      # carry-keys-and-settings.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
+      - name: Install rsync where carry-keys-and-settings.sh runs it from Homebrew
+        run: |
+          brew install rsync
+          sudo mkdir -p /opt/homebrew/bin
+          sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
+      - name: Run every test in tests/
+        run: |
+          failed=()
+          for test in tests/*.py; do
+            echo "::group::$test"
+            python3 -m unittest "$test" || failed+=("$test")
+            echo "::endgroup::"
+          done
+          for test in tests/*.zsh; do
+            echo "::group::$test"
+            zsh "$test" || failed+=("$test")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Failed: ${failed[*]}"
+            exit 1
+          fi
