@@ -100,6 +100,14 @@ for key in "$HOME"/.gnupg/private-keys-v1.d/*.key; do
   [[ -e $key ]] && echo "fpr:::::::::${name%.key}:"
 done
 exit 0"""
+FAKE_GIT = """echo "git $*" >>"$HOME/proofs"
+case " $* " in
+  *" ls-remote "*) if [[ -e "$HOME/github-refuses" ]]; then echo "git@ssh.github.com: Permission denied (publickey)." >&2; exit 128; fi ;;
+  *" commit "*) if [[ -e "$HOME/gpg-cannot-sign" ]]; then echo "error: gpg failed to sign the data" >&2; exit 128; fi ;;
+esac
+exit 0"""
+FAKE_CODESIGN = """echo "codesign $*" >>"$HOME/proofs"
+if [[ -e "$HOME/Library/Keychains/no-partition-list" ]]; then echo "errSecInternalComponent" >&2; exit 1; fi"""
 GITHUB_META = {"ssh_keys": ["ssh-ed25519 AAAAgithub", "ssh-rsa AAAAgithub"]}
 GITHUB_OVER_HTTPS = "Host github.com\n    Hostname ssh.github.com\n    Port 443\n"
 LEFT_BEHIND = (
@@ -152,6 +160,9 @@ class MacToMacTest(unittest.TestCase):
         self.fake("scutil", "echo Host")
         self.fake("security", FAKE_SECURITY)
         self.fake("gpg", FAKE_GPG)
+        self.fake("git", FAKE_GIT)
+        self.fake("codesign", FAKE_CODESIGN)
+        self.fake("gh", 'echo "gh $*" >>"$HOME/proofs"')
         self.fake("curl", f"echo '{json.dumps(GITHUB_META)}'")
         self.fake(
             "ssh",
@@ -282,6 +293,42 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("GPG has no secret key one", result.stdout)
         self.assertTrue((self.new / "machine-backup").exists())
+
+    def test_each_carried_thing_is_proven_to_work(self) -> None:
+        self.write(self.old / "Library/Keychains/identity", "")
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for proof in (
+            f"codesign signs with {IDENTITY}",
+            "GitHub over SSH",
+            "A GPG-signed commit",
+            "The GitHub CLI's sign-in",
+        ):
+            self.assertIn(f"✓ {proof}", result.stdout)
+        proofs = (self.new / "proofs").read_text()
+        self.assertIn(f"--sign {IDENTITY}", proofs)
+        self.assertIn("git ls-remote git@github.com:tylerlaprade/dotfiles.git HEAD", proofs)
+        self.assertIn("verify-commit HEAD", proofs)
+
+    def test_a_carried_thing_that_does_not_work_is_named_after_everything_is_placed(self) -> None:
+        for marker, proof, said in (
+            ("github-refuses", "GitHub over SSH", "Permission denied (publickey)"),
+            ("gpg-cannot-sign", "A GPG-signed commit", "gpg failed to sign the data"),
+            ("Library/Keychains/no-partition-list", f"codesign signs with {IDENTITY}", "errSecInternalComponent"),
+        ):
+            with self.subTest(proof):
+                self.write(self.old / "Library/Keychains/identity", "")
+                self.write(self.new / marker, "")
+                self.copy()
+                result = self.run_script(self.new, "restore.sh", answers="")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"✗ {proof}", result.stdout)
+                self.assertIn(said, result.stdout)
+                self.assertIn(f"do not work yet; each one's output is above:\n  - {proof}", result.stdout)
+                self.assertEqual((self.new / ".ssh/config").read_text(), CARRIED[".ssh/config"])
+                self.assertFalse((self.new / "machine-backup").exists())
+                (self.new / marker).unlink()
 
     def test_a_mac_without_signing_identities_carries_none(self) -> None:
         self.copy()
