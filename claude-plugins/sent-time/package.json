@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
+  "engines": {
+    "claude-code": ">=2.1.312"
+  },
   "peerDependencies": {
     "claude-code": "*"
   }

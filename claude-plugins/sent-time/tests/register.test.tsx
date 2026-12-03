@@ -1,6 +1,6 @@
 import type { On, PromptOrigin } from "claude-code";
 import type { Engine } from "claude-code/testing";
-import { expect, test as it } from "claude-code/testing";
+import { expect, test } from "claude-code/testing";
 
 const SURFACES = ["terminal", "desktop", "vscode", "mobile"] as const;
 const ENGINE_ROW = "engine row";
@@ -88,8 +88,8 @@ const otherRowsShowNoTime = async ($: Engine, on: On): Promise<void> => {
   expect(shown).toEqual(kinds.map(() => [true, undefined]));
 };
 
-it(
+test(
   "shows the send time under a message the person sent, on every surface",
   personRowsShowTheTime,
 );
-it("shows no time under a message from anyone else", otherRowsShowNoTime);
+test("shows no time under a message from anyone else", otherRowsShowNoTime);
