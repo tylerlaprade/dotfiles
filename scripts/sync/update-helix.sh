@@ -19,9 +19,10 @@ esac
 
 run_started=$(date)
 echo "=== $run_started ==="
-tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-  | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p')
-[[ -n "$tag" ]] || { echo "No release tag found for $REPO"; exit 1; }
+# The release page's redirect names the tag without GitHub's API, whose unauthenticated limit shared addresses hit.
+latest=$(curl -fsSLI --retry 3 --retry-all-errors -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
+tag=${latest##*/releases/tag/}
+[[ -n "$tag" && "$tag" != "$latest" ]] || { echo "No release tag found for $REPO"; exit 1; }
 
 name="helix-$tag-$ARCH-macos"
 current_name=$(readlink "$SHARE/current") || true
@@ -34,7 +35,7 @@ echo "Installing $name"
 mkdir -p "$SHARE" "$BIN" "$ZSH_COMPLETIONS"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "https://github.com/$REPO/releases/download/$tag/$name.tar.xz" -o "$tmp/$name.tar.xz"
+curl -fsSL --retry 3 --retry-all-errors "https://github.com/$REPO/releases/download/$tag/$name.tar.xz" -o "$tmp/$name.tar.xz"
 tar xJf "$tmp/$name.tar.xz" -C "$SHARE"
 ln -sfn "$name" "$SHARE/current"
 ln -sfn "$SHARE/current/hx" "$BIN/hx"

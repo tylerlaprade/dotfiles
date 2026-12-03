@@ -14,7 +14,7 @@ if [[ ! -d $app ]]; then
   workdir=$(mktemp -d)
   trap 'rm -rf "$workdir"' EXIT
   echo "Installing Hex $version..."
-  curl -fsSL -o "$workdir/Hex.zip" "https://anoma.ly$download"
+  curl -fsSL --retry 3 --retry-all-errors -o "$workdir/Hex.zip" "https://anoma.ly$download"
   downloaded=$(shasum -a 256 "$workdir/Hex.zip")
   if [[ ${downloaded%% *} != "$checksum" ]]; then
     echo "Hex.zip does not match the checksum Hex published, so it was not installed." >&2
