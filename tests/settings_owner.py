@@ -71,11 +71,17 @@ live.write_text("\\n".join(items))
 
 
 FAKE_DUTI = f"""#!{sys.executable}
-import os, plistlib, sys
+import json, os, plistlib, sys
 from pathlib import Path
 path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
 _, app, target, *role = sys.argv[1:]
 if target in os.environ.get("DUTI_UNCONFIRMED", "").split():
+    sys.exit()
+if os.environ.get("LAUNCHSERVICES_FILE_LAGS"):
+    now = path.parent / "taken-now.json"
+    taken = json.loads(now.read_text()) if now.exists() else {{}}
+    taken[f"type {{target}} {{role[0]}}" if role else f"scheme {{target}}"] = app
+    now.write_text(json.dumps(taken))
     sys.exit()
 values = plistlib.loads(path.read_bytes()) if path.exists() else {{}}
 if role:
@@ -124,11 +130,31 @@ else:
     state.write_text(json.dumps(values))
 """
 
+FAKE_DEFAULT_APPS = f"""#!{sys.executable}
+import json, os, plistlib, sys
+from pathlib import Path
+path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+handlers = plistlib.loads(path.read_bytes()).get("LSHandlers", []) if path.exists() else []
+roles = {{"all": "LSHandlerRoleAll", "viewer": "LSHandlerRoleViewer", "editor": "LSHandlerRoleEditor"}}
+answers = {{}}
+for key in sys.argv[1:]:
+    kind, target, *role = key.split(" ")
+    for handler in handlers:
+        if kind == "scheme" and handler.get("LSHandlerURLScheme") == target:
+            answers[key] = handler["LSHandlerRoleAll"]
+        elif kind == "type" and handler.get("LSHandlerContentType") == target and roles[role[0]] in handler:
+            answers[key] = handler[roles[role[0]]]
+now = path.parent / "taken-now.json"
+taken = json.loads(now.read_text()) if now.exists() else {{}}
+answers.update({{key: app for key, app in taken.items() if key in sys.argv[1:]}})
+print(json.dumps(answers))
+"""
+
 FAKE_SWIFTC = f"""#!{sys.executable}
 import sys
 from pathlib import Path
 tool = Path(sys.argv[sys.argv.index("-o") + 1])
-tool.write_text({FAKE_NIGHT_SHIFT!r})
+tool.write_text({FAKE_DEFAULT_APPS!r} if sys.argv[-1].endswith("default-apps.swift") else {FAKE_NIGHT_SHIFT!r})
 tool.chmod(0o755)
 """
 
@@ -148,7 +174,8 @@ class Mac:
             shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         (setup / "macos-defaults").mkdir(parents=True)
-        shutil.copy(REPOSITORY / "scripts/setup/night-shift.swift", setup / "night-shift.swift")
+        for tool in ("night-shift.swift", "default-apps.swift"):
+            shutil.copy(REPOSITORY / "scripts/setup" / tool, setup / tool)
         temporary = root / host_name / "tmp"
         temporary.mkdir()
         (setup / "browser-local-state").mkdir()
@@ -517,6 +544,14 @@ class DesktopTest(SettingsTest):
         self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
         said = self.host.failing_sync(DUTI_UNCONFIRMED="editor")
         self.assertIn("default app for scheme editor: set com.example.editor, reads back nothing", said)
+
+    def test_launch_services_answers_before_its_file_catches_up(self) -> None:
+        self.host.install("Editor", "com.example.Editor")
+        self.host.set_default_apps(editor="com.apple.textedit")
+        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
+        self.host.sync(LAUNCHSERVICES_FILE_LAGS="1")
+        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
+        self.assertEqual(self.host.sync("sync-macos-defaults.py", "--dry-run", LAUNCHSERVICES_FILE_LAGS="1"), "")
 
     def test_default_apps_wait_for_a_session_in_the_desktop(self) -> None:
         self.host.install("Editor", "com.example.Editor")

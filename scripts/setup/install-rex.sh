@@ -31,7 +31,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Installing Rex from ${download##*/}..."
-curl -fsSL -o "$workdir/Rex.dmg" "$download"
+curl -fsSL --retry 3 --retry-all-errors -o "$workdir/Rex.dmg" "$download"
 mounted="$workdir/mount"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mounted" "$workdir/Rex.dmg"
 signature=$(codesign -dv "$mounted/Rex.app" 2>&1)
