@@ -65,6 +65,9 @@ rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
 xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showdestinations|showTestPlans|help|usage|license)([[:space:]]|$)'
 
+cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
+cargo_help='^[[:space:]]+(--help|-h)([[:space:]]|$|[;&|)])'
+
 heredoc=$'<<-?[[:space:]]*(\\\\?[\'"])?([[:alnum:]_.-]+)'
 newline='\n'
 
@@ -91,6 +94,10 @@ wrap_code() {
     tail=${masked:offset}
     if [[ "$tool" == *xcodebuild* && "$tail" =~ $xcodebuild_query ]]; then
       continue
+    fi
+    if [[ "$tool" == *cargo* ]]; then
+      [[ "$tool" == *install && "$tail" =~ $cargo_listing ]] && continue
+      [[ "$tail" =~ $cargo_help ]] && continue
     fi
     if [[ "$tool" =~ $open_tool ]]; then
       segment=${tail%%[;&|)\`]*}
