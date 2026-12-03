@@ -29,7 +29,9 @@ carry() {
   local source="$1" name="$2"
   shift 2
   echo "  ~/${source#"$HOME"/}"
-  if [[ -d "$source" ]]; then
+  if [[ -e "$source" && ! -r "$source" ]]; then
+    echo "    (not readable, skipping)"
+  elif [[ -d "$source" ]]; then
     copy "$@" "$source/" "$destination/$name/"
   elif [[ -e "$source" ]]; then
     copy "$@" "$source" "$destination/$name"
@@ -60,6 +62,7 @@ carry_signing_identities() {
     echo "  ✗ The signing identities were not exported, so nothing was copied after them. Run this again and allow each dialog."
     exit 1
   fi
+  printf '%s\n' "$identities" >"$BACKUP_DIR/signing/names"
   # An identity is valid only beside the Apple certificates that issued it, which Xcode adds and a new Mac lacks.
   certificates=$(
     for authority in "Developer ID Certification Authority" "Apple Worldwide Developer Relations Certification Authority"; do
@@ -108,6 +111,10 @@ carry "$HOME/Pictures/Fondly" Fondly
 carry "$HOME/.ssh/config" ssh/config
 # A lock file names the Mac that made it, so on another Mac GPG waits on it forever.
 carry "$HOME/.gnupg" gnupg --exclude='*.lock' --exclude='.#lk*'
+if [[ -d "$HOME/.gnupg" ]]; then
+  secret_keys=$(gpg --list-secret-keys --with-colons)
+  awk -F: '$1 == "fpr" {print $10}' <<<"$secret_keys" >"$BACKUP_DIR/gnupg-secret-keys"
+fi
 carry "$HOME/.aws" aws
 carry "$HOME/.config/AWSVPNClient" AWSVPNClient
 carry "$HOME/.zshrc.local" zshrc.local

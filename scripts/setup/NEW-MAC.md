@@ -70,8 +70,11 @@ make the new Mac the one that owns the settings instead, swap the two roles in
    ~/Code/dotfiles/scripts/setup/restore.sh
    ```
 
-   Type the new Mac's password once, at `password to unlock`, and answer `y`
-   to remove the copy.
+   Type the new Mac's password once, at `password to unlock`. It asks nothing
+   else: it checks that every file, signing identity and GPG secret key is in
+   place, adds GitHub's published host keys for `ssh.github.com:443`, and then
+   removes the copy, which holds private keys in plain files. If a check fails,
+   it keeps the copy and says why.
 7. **His.** Sign in, in one sitting:
    - Claude Code: run `claude`, then `/login`.
    - Codex: `codex login`.

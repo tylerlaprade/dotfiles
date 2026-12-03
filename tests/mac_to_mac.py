@@ -68,7 +68,7 @@ option() {{
 }}
 case "$command" in
   find-identity)
-    if [[ -e "$keychain/identity" ]]; then echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "{IDENTITY}"'; fi
+    if [[ -e "$keychain/identity" && ! -e "$keychain/untrusted" ]]; then echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "{IDENTITY}"'; fi
     ;;
   find-certificate)
     if [[ -e "$keychain/authority.pem" ]]; then cat "$keychain/authority.pem"; fi
@@ -86,6 +86,7 @@ case "$command" in
       *) exit 2 ;;
     esac
     mkdir -p "$keychain"
+    if [[ $1 == */identities.p12 ]]; then touch "$keychain/identity"; fi
     echo "import ${{1##*/}}" >>"$keychain/calls"
     ;;
   set-key-partition-list)
@@ -93,6 +94,14 @@ case "$command" in
     ;;
   *) exit 2 ;;
 esac"""
+FAKE_GPG = """[[ -e "$HOME/gpg-lost-its-keys" ]] && exit 0
+for key in "$HOME"/.gnupg/private-keys-v1.d/*.key; do
+  name=${key##*/}
+  [[ -e $key ]] && echo "fpr:::::::::${name%.key}:"
+done
+exit 0"""
+GITHUB_META = {"ssh_keys": ["ssh-ed25519 AAAAgithub", "ssh-rsa AAAAgithub"]}
+GITHUB_OVER_HTTPS = "Host github.com\n    Hostname ssh.github.com\n    Port 443\n"
 LEFT_BEHIND = (
     ".ssh/id_ed25519",
     ".ssh/known_hosts",
@@ -142,6 +151,8 @@ class MacToMacTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.root / "dotfiles")], check=True)
         self.fake("scutil", "echo Host")
         self.fake("security", FAKE_SECURITY)
+        self.fake("gpg", FAKE_GPG)
+        self.fake("curl", f"echo '{json.dumps(GITHUB_META)}'")
         self.fake(
             "ssh",
             "login=''\n"
@@ -198,7 +209,7 @@ class MacToMacTest(unittest.TestCase):
 
     def test_everything_lands_where_it_was(self) -> None:
         self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for path, body in CARRIED.items():
             with self.subTest(path):
@@ -241,10 +252,9 @@ class MacToMacTest(unittest.TestCase):
             (self.new / "machine-backup/signing/passphrase").read_text().strip()
         )
         self.assertNotIn(passphrase, copied.stdout + copied.stderr)
-        for _ in range(2):
-            restored = self.run_script(self.new, "restore.sh", answers="n")
-            self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
-            self.assertNotIn(passphrase, restored.stdout + restored.stderr)
+        restored = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+        self.assertNotIn(passphrase, restored.stdout + restored.stderr)
         calls = (self.new / "Library/Keychains/calls").read_text().splitlines()
         self.assertEqual(
             calls,
@@ -252,21 +262,38 @@ class MacToMacTest(unittest.TestCase):
                 "import authorities.p12",
                 "import identities.p12",
                 "codesign may use the keys",
-            ]
-            * 2,
+            ],
         )
+        self.assertFalse((self.new / "machine-backup").exists())
+
+    def test_an_identity_that_is_not_valid_keeps_the_copy(self) -> None:
+        self.write(self.old / "Library/Keychains/identity", "")
+        self.write(self.new / "Library/Keychains/untrusted", "")
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{IDENTITY} is not valid", result.stdout)
+        self.assertTrue((self.new / "machine-backup/signing/identities.p12").exists())
+
+    def test_a_missing_gpg_key_keeps_the_copy(self) -> None:
+        self.write(self.new / "gpg-lost-its-keys", "")
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("GPG has no secret key one", result.stdout)
+        self.assertTrue((self.new / "machine-backup").exists())
 
     def test_a_mac_without_signing_identities_carries_none(self) -> None:
         self.copy()
         self.assertFalse((self.new / "machine-backup/signing").exists())
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.new / "Library/Keychains/calls").exists())
 
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
         self.write(self.new / ".codex/config.toml", "signed in here")
         self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             (self.new / ".codex/config.toml").read_text(), CARRIED[".codex/config.toml"]
@@ -299,7 +326,7 @@ class MacToMacTest(unittest.TestCase):
             for path in (self.new / "machine-backup").rglob("*")
             if path.is_file()
         }
-        restored = self.run_script(self.new, "restore.sh", answers="y")
+        restored = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
         self.assertEqual(
             self.claude_config(self.new),
@@ -323,7 +350,7 @@ class MacToMacTest(unittest.TestCase):
             self.old, {**OLD_CLAUDE_ACCOUNT, **CLAUDE_CONFIG_CHOICES}
         )
         self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.claude_config(self.new), CLAUDE_CONFIG_CHOICES)
 
@@ -333,7 +360,7 @@ class MacToMacTest(unittest.TestCase):
         )
         self.write_claude_config(self.new, NEW_CLAUDE_CONFIG)
         self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             self.claude_config(self.new),
@@ -343,7 +370,7 @@ class MacToMacTest(unittest.TestCase):
     def test_codex_trusts_the_same_folders_in_the_new_home(self) -> None:
         self.write(self.old / ".codex/config.toml", self.trust_app_folder(self.old))
         self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="y")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             (self.new / ".codex/config.toml").read_text(),
@@ -352,11 +379,22 @@ class MacToMacTest(unittest.TestCase):
 
     def test_restoring_again_keeps_no_extra_copies(self) -> None:
         self.write(self.old / ".codex/config.toml", self.trust_app_folder(self.old))
-        self.copy()
         for _ in range(2):
-            result = self.run_script(self.new, "restore.sh", answers="n")
+            self.copy()
+            result = self.run_script(self.new, "restore.sh", answers="")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(list(self.new.rglob("*.pre-restore-*")), [])
+
+    def test_github_over_port_443_is_known_once(self) -> None:
+        self.write(self.old / ".ssh/config", GITHUB_OVER_HTTPS)
+        for _ in range(2):
+            self.copy()
+            result = self.run_script(self.new, "restore.sh", answers="")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            (self.new / ".ssh/known_hosts").read_text().splitlines(),
+            [f"[ssh.github.com]:443 {key}" for key in GITHUB_META["ssh_keys"]],
+        )
 
     def test_the_copy_on_the_new_mac_is_private(self) -> None:
         self.copy()
@@ -399,6 +437,17 @@ class MacToMacTest(unittest.TestCase):
             (self.new / "machine-backup/Fonts/Font.ttf").read_text(), "font"
         )
 
+    def test_a_file_another_user_owns_is_skipped(self) -> None:
+        self.write(self.old / ".node_repl_history", "root's history")
+        (self.old / ".node_repl_history").chmod(0)
+        self.copy()
+        self.assertFalse(
+            (self.new / "machine-backup/histories/.node_repl_history").exists()
+        )
+        self.assertEqual(
+            (self.new / "machine-backup/Fonts/Font.ttf").read_text(), "font"
+        )
+
     def test_a_copy_that_fails_stops(self) -> None:
         self.fake("failing-rsync", "exit 23")
         script = self.setup / "carry-keys-and-settings.sh"
@@ -417,7 +466,7 @@ class MacToMacTest(unittest.TestCase):
         self.copy()
         shutil.move(self.new / "machine-backup", self.root / "unpacked")
         result = self.run_script(
-            self.new, "restore.sh", str(self.root / "unpacked"), answers="n"
+            self.new, "restore.sh", str(self.root / "unpacked"), answers=""
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
@@ -443,14 +492,14 @@ class MacToMacTest(unittest.TestCase):
         self.assertFalse((self.new / "machine-backup/Keys").exists())
 
     def test_restoring_nothing_explains_itself(self) -> None:
-        result = self.run_script(self.new, "restore.sh", answers="n")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Usage: restore.sh", result.stdout)
 
     def test_restoring_on_a_mac_with_no_role_stops_first(self) -> None:
         self.copy()
         (self.setup / "machines.conf").write_text("Other agent\n")
-        result = self.run_script(self.new, "restore.sh", answers="n")
+        result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 1)
         self.assertFalse((self.new / "Keys").exists())
 

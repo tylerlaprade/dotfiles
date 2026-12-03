@@ -25,12 +25,16 @@ else
 fi
 echo "Restoring from $RESTORE_DIR"
 
+login_keychain="$HOME/Library/Keychains/login.keychain-db"
+placed=()
+
 put_back() {
   local name="$1" destination="$2"
   echo "  ~/${destination#"$HOME"/}/"
   if [[ -d "$RESTORE_DIR/$name" ]]; then
     mkdir -p "$destination"
     cp -a "$RESTORE_DIR/$name/." "$destination/"
+    placed+=("$name|$destination")
   else
     echo "    (not in the backup, skipping)"
   fi
@@ -43,6 +47,7 @@ put_back_file() {
     echo "    (not in the backup, skipping)"
     return
   fi
+  placed+=("$name|$destination")
   cmp -s "$RESTORE_DIR/$name" "$destination" && return
   if [[ -e "$destination" ]]; then
     local kept
@@ -58,7 +63,6 @@ echo ""
 echo "--- Restoring app signing and Fondly ---"
 echo "  Signing identities"
 if [[ -f "$RESTORE_DIR/signing/identities.p12" ]]; then
-  login_keychain="$HOME/Library/Keychains/login.keychain-db"
   signing_passphrase=$(<"$RESTORE_DIR/signing/passphrase")
   for bundle in authorities identities; do
     [[ -f "$RESTORE_DIR/signing/$bundle.p12" ]] || continue
@@ -83,6 +87,17 @@ echo ""
 echo "--- Restoring secrets ---"
 
 put_back_file ssh/config "$HOME/.ssh/config"
+if [[ -f "$RESTORE_DIR/ssh/config" ]] && grep -qF ssh.github.com "$RESTORE_DIR/ssh/config"; then
+  echo "  GitHub's published SSH host keys for ssh.github.com:443"
+  github_meta=$(curl -fsSL https://api.github.com/meta)
+  github_host_keys=$(jq -r '.ssh_keys[]' <<<"$github_meta")
+  known_hosts="$HOME/.ssh/known_hosts"
+  touch "$known_hosts"
+  while IFS= read -r host_key; do
+    entry="[ssh.github.com]:443 $host_key"
+    grep -qxF "$entry" "$known_hosts" || printf '%s\n' "$entry" >>"$known_hosts"
+  done <<<"$github_host_keys"
+fi
 
 echo "  ~/.gnupg/"
 mkdir -p "$HOME/.gnupg"
@@ -90,24 +105,17 @@ find "$HOME/.gnupg" -maxdepth 1 -type l -delete 2>/dev/null || true
 chmod -R u+w "$HOME/.gnupg" 2>/dev/null || true
 cp -a "$RESTORE_DIR/gnupg/"* "$HOME/.gnupg/"
 chmod 700 "$HOME/.gnupg"
+placed+=("gnupg|$HOME/.gnupg")
 
 put_back aws "$HOME/.aws"
 
-echo "  ~/.config/AWSVPNClient/"
-if [[ -d "$RESTORE_DIR/AWSVPNClient" ]]; then
-  mkdir -p "$HOME/.config/AWSVPNClient"
-  cp -a "$RESTORE_DIR/AWSVPNClient/"* "$HOME/.config/AWSVPNClient/"
-fi
+put_back AWSVPNClient "$HOME/.config/AWSVPNClient"
 
 put_back_file zshrc.local "$HOME/.zshrc.local"
 put_back_file gh/hosts.yml "$HOME/.config/gh/hosts.yml"
 put_back_file graphite/user_config "$HOME/.config/graphite/user_config"
 
-echo "  Atlassian CLI config"
-if [[ -d "$RESTORE_DIR/acli" ]]; then
-  mkdir -p "$HOME/.config/acli"
-  cp -a "$RESTORE_DIR/acli/"* "$HOME/.config/acli/"
-fi
+put_back acli "$HOME/.config/acli"
 
 put_back_file sourcery/auth.yaml "$HOME/.config/sourcery/auth.yaml"
 put_back_file netrc "$HOME/.netrc"
@@ -167,21 +175,52 @@ for f in "$RESTORE_DIR/histories"/.*; do
   name=$(basename "$f")
   [[ "$name" == "." || "$name" == ".." ]] && continue
   cp "$f" "$HOME/$name"
+  placed+=("histories/$name|$HOME/$name")
   echo "  $name"
 done
 
 # Fonts
 echo ""
 echo "--- Restoring fonts ---"
-mkdir -p "$HOME/Library/Fonts"
-cp -R "$RESTORE_DIR/Fonts/"* "$HOME/Library/Fonts/"
-fonts=("$RESTORE_DIR/Fonts/"*)
-echo "  ${#fonts[@]} fonts restored"
+put_back Fonts "$HOME/Library/Fonts"
 
-# Cleanup
 echo ""
-read -p "Remove $RESTORE_DIR, signing identities included? [y/N] " -r
-[[ "$REPLY" =~ ^[Yy]$ ]] && { chmod -RN "$RESTORE_DIR" 2>/dev/null; rm -rf "$RESTORE_DIR"; }
+echo "--- Checking the restore ---"
+problems=()
+for placement in "${placed[@]}"; do
+  name=${placement%%|*}
+  destination=${placement#*|}
+  carried_files=$(find "$RESTORE_DIR/$name" -type f)
+  while IFS= read -r carried; do
+    relative=${carried#"$RESTORE_DIR/$name"}
+    cmp -s "$carried" "$destination$relative" || problems+=("$destination$relative does not match the copy")
+  done <<<"$carried_files"
+done
+if [[ -f "$RESTORE_DIR/signing/names" ]]; then
+  valid_identities=$(security find-identity -v -p codesigning "$login_keychain")
+  while IFS= read -r identity; do
+    grep -qF "\"$identity\"" <<<"$valid_identities" || problems+=("The signing identity $identity is not valid in the login keychain")
+  done <"$RESTORE_DIR/signing/names"
+fi
+if [[ -f "$RESTORE_DIR/gnupg-secret-keys" ]]; then
+  if secret_keys=$(gpg --list-secret-keys --with-colons); then
+    while IFS= read -r fingerprint; do
+      grep -qF ":$fingerprint:" <<<"$secret_keys" || problems+=("GPG has no secret key $fingerprint")
+    done <"$RESTORE_DIR/gnupg-secret-keys"
+  else
+    problems+=("gpg could not list the secret keys")
+  fi
+fi
+if [[ -f "$config_choices" ]] && ! jq -e --slurpfile choices "$config_choices" '. as $config | $choices[0] | to_entries | all(.value == $config[.key])' "$HOME/.claude.json" >/dev/null; then
+  problems+=("$HOME/.claude.json lacks the carried /config choices")
+fi
+if [[ ${#problems[@]} -gt 0 ]]; then
+  echo "  ✗ The copy stays in $RESTORE_DIR, because:"
+  printf '    %s\n' "${problems[@]}"
+  exit 1
+fi
+chmod -RN "$RESTORE_DIR" 2>/dev/null; rm -rf "$RESTORE_DIR"
+echo "  Everything is in place. The copy held private keys in plain files, so it is removed."
 
 echo ""
 echo "=== Restore complete ==="

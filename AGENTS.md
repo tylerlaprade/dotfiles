@@ -80,9 +80,13 @@
   `carry-keys-and-settings.sh user@other-mac` copies over Remote Login, and
   with no argument it makes an encrypted archive. `restore.sh` puts either in
   place on the other Mac, and moves a different settings file already there to
-  `<name>.pre-restore-<time>`. Projects, `~/Documents`, `~/Desktop`, Claude
-  memories and each Mac's own SSH key stay where they are; only
-  `~/.ssh/config` travels. The signing identities leave the login keychain
+  `<name>.pre-restore-<time>`. Neither script asks a question beyond the
+  unavoidable passwords: `restore.sh` checks every carried file, signing
+  identity and GPG secret key, then removes the copy, or keeps it and says
+  why. Projects, `~/Documents`, `~/Desktop`, Claude memories and each Mac's
+  own SSH key and `known_hosts` stay where they are; only `~/.ssh/config`
+  travels, and `restore.sh` adds GitHub's published host keys for the
+  `ssh.github.com:443` route it uses. The signing identities leave the login keychain
   through `security export`, which opens a password dialog for each private
   key, and `restore.sh` imports them and lets `codesign` use them without a
   dialog, so a build run over SSH can sign. It takes only three `/config`
