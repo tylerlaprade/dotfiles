@@ -70,34 +70,6 @@ live.write_text("\\n".join(items))
 """
 
 
-FAKE_DUTI = f"""#!{sys.executable}
-import json, os, plistlib, sys
-from pathlib import Path
-path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
-_, app, target, *role = sys.argv[1:]
-if target in os.environ.get("DUTI_UNCONFIRMED", "").split() + os.environ.get("MACOS_KEEPS", "").split():
-    sys.exit()
-if target in os.environ.get("DUTI_REFUSES", "").split():
-    sys.exit(f"failed to set {{app}} as handler for {{target}}")
-if os.environ.get("LAUNCHSERVICES_FILE_LAGS"):
-    now = path.parent / "taken-now.json"
-    taken = json.loads(now.read_text()) if now.exists() else {{}}
-    taken[f"type {{target}} {{role[0]}}" if role else f"scheme {{target}}"] = app
-    now.write_text(json.dumps(taken))
-    sys.exit()
-values = plistlib.loads(path.read_bytes()) if path.exists() else {{}}
-if role:
-    key = {{"all": "LSHandlerRoleAll", "viewer": "LSHandlerRoleViewer", "editor": "LSHandlerRoleEditor"}}[role[0]]
-    handlers = [handler for handler in values.get("LSHandlers", []) if handler.get("LSHandlerContentType") != target]
-    handlers.append({{"LSHandlerContentType": target, key: app}})
-else:
-    handlers = [handler for handler in values.get("LSHandlers", []) if handler.get("LSHandlerURLScheme") != target]
-    handlers.append({{"LSHandlerURLScheme": target, "LSHandlerRoleAll": app}})
-values["LSHandlers"] = handlers
-path.parent.mkdir(parents=True, exist_ok=True)
-path.write_bytes(plistlib.dumps(values))
-"""
-
 FAKE_NIGHT_SHIFT = f"""#!{sys.executable}
 import os, sys
 from pathlib import Path
@@ -135,8 +107,28 @@ else:
 FAKE_DEFAULT_APPS = f"""#!{sys.executable}
 import json, os, plistlib, sys
 from pathlib import Path
-path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
-handlers = plistlib.loads(path.read_bytes()).get("LSHandlers", []) if path.exists() else []
+live = Path(os.environ["LIVE"])
+path = live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+values = plistlib.loads(path.read_bytes()) if path.exists() else {{}}
+handlers = values.get("LSHandlers", [])
+if sys.argv[1:2] == ["set"]:
+    _, key, app = sys.argv[1:]
+    target = key.split(" ")[1]
+    with (live / "asked").open("a") as asked:
+        asked.write(key + "\\n")
+    if target in os.environ.get("NOT_CONFIRMED", "").split():
+        print("The user declined the change. (NSCocoaErrorDomain 3072)", file=sys.stderr)
+        sys.exit(3)
+    if target in os.environ.get("REFUSED", "").split():
+        sys.exit("default-apps: no app on this Mac is " + app)
+    changed = [target] + [later for pair in os.environ.get("CHANGES_WITH", "").split() for first, later in [pair.split(":")] if first == target]
+    for name in changed:
+        field = "LSHandlerContentType" if "." in name else "LSHandlerURLScheme"
+        handlers = [handler for handler in handlers if handler.get(field) != name]
+        handlers.append({{field: name, "LSHandlerRoleAll": app}})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(plistlib.dumps({{**values, "LSHandlers": handlers}}))
+    sys.exit()
 roles = {{"all": "LSHandlerRoleAll", "viewer": "LSHandlerRoleViewer", "editor": "LSHandlerRoleEditor"}}
 answers = {{}}
 for key in sys.argv[1:]:
@@ -146,10 +138,14 @@ for key in sys.argv[1:]:
             answers[key] = handler["LSHandlerRoleAll"]
         elif kind == "type" and handler.get("LSHandlerContentType") == target and roles[role[0]] in handler:
             answers[key] = handler[roles[role[0]]]
-now = path.parent / "taken-now.json"
-taken = json.loads(now.read_text()) if now.exists() else {{}}
-answers.update({{key: app for key, app in taken.items() if key in sys.argv[1:]}})
 print(json.dumps(answers))
+"""
+
+FAKE_AGENT_LEDGER = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+with (Path(os.environ["LIVE"]) / "ledger").open("a") as ledger:
+    ledger.write(json.dumps(sys.argv[1:]) + "\\n")
 """
 
 FAKE_SWIFTC = f"""#!{sys.executable}
@@ -175,6 +171,9 @@ class Mac:
         for name in ("sync-macos-defaults.py", "sync-browser-local-state.py", "threeway.py"):
             shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
+        ledger = self.repo / "scripts/bin/agent-ledger"
+        ledger.write_text(FAKE_AGENT_LEDGER)
+        ledger.chmod(0o755)
         (setup / "macos-defaults").mkdir(parents=True)
         for tool in ("night-shift.swift", "default-apps.swift"):
             shutil.copy(REPOSITORY / "scripts/setup" / tool, setup / tool)
@@ -189,7 +188,6 @@ class Mac:
             ("scutil", f"#!/bin/bash\necho {host_name}\n"),
             ("pgrep", "#!/bin/bash\nexit 1\n"),
             ("killall", "#!/bin/bash\nexit 0\n"),
-            ("duti", FAKE_DUTI),
             ("swiftc", FAKE_SWIFTC),
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
@@ -276,10 +274,22 @@ class Mac:
         return json.loads((self.repo / "scripts/setup" / name).read_text())
 
     def set_default_apps(self, **apps: str) -> None:
+        """Keyed by URL scheme, or by file type when the name has a dot."""
         path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
         path.parent.mkdir(exist_ok=True)
-        handlers = [{"LSHandlerURLScheme": scheme, "LSHandlerRoleAll": app} for scheme, app in apps.items()]
+        handlers = [{"LSHandlerContentType" if "." in name else "LSHandlerURLScheme": name, "LSHandlerRoleAll": app} for name, app in apps.items()]
         path.write_bytes(plistlib.dumps({"LSHandlers": handlers}))
+
+    def asked(self) -> list[str]:
+        """The default app changes macOS asked the person at the Mac about."""
+        path = self.live / "asked"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def ledger(self) -> list[str]:
+        """The evidence of each report filed to the agent ledger."""
+        path = self.live / "ledger"
+        reports = [cast("list[str]", json.loads(line)) for line in path.read_text().splitlines()] if path.exists() else []
+        return [report[report.index("--evidence") + 1] for report in reports]
 
     def default_apps(self) -> dict[str, str]:
         path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
@@ -518,75 +528,113 @@ class OwnerTest(SettingsTest):
 
 @final
 class DesktopTest(SettingsTest):
-    def test_a_follower_takes_the_default_apps_it_has(self) -> None:
-        self.host.install("Brave Browser", "com.brave.Browser")
-        self.host.set_default_apps(http="com.apple.safari", mailto="com.apple.mail")
-        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "scheme mailto": "com.example.mailer"})
-        before = self.host.working_copy()
-        self.host.sync()
-        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.apple.mail"})
-        self.host.install("Mailer", "com.example.Mailer")
-        self.host.sync()
-        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.example.mailer"})
-        self.assertEqual(self.host.working_copy(), before)
-
-    def test_an_unconfirmed_default_browser_is_asked_again(self) -> None:
+    def pending_browser(self) -> None:
         self.host.install("Brave Browser", "com.brave.Browser")
         self.host.set_default_apps(http="com.apple.safari")
         self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser"})
-        said = self.host.sync(DUTI_UNCONFIRMED="http")
-        self.assertIn("needs you: When macOS asks whether com.brave.browser should open http links", said)
+
+    def test_a_follower_lists_the_default_apps_that_wait_and_asks_nothing(self) -> None:
+        self.pending_browser()
+        before = self.host.working_copy()
+        said = self.host.sync()
+        self.assertIn("needs you: Default app changes wait for you to confirm them: http links open with com.brave.browser instead of com.apple.safari", said)
+        self.assertIn("--confirm-default-apps", said)
+        self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
+        self.assertEqual(self.host.asked(), [])
+        self.assertEqual(self.host.working_copy(), before)
+
+    def test_what_waits_reaches_the_ledger_once(self) -> None:
+        self.pending_browser()
+        self.host.sync()
+        self.host.sync()
+        self.assertEqual(len(self.host.ledger()), 1)
+        self.host.install("Mailer", "com.example.Mailer")
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "scheme mailto": "com.example.mailer"})
+        self.host.sync()
+        reports = self.host.ledger()
+        self.assertEqual(len(reports), 2)
+        self.assertIn("mailto links open with com.example.mailer", reports[1])
+        self.assertNotIn("http links", reports[1])
+
+    def test_confirming_makes_each_change_that_waits_for_an_installed_app(self) -> None:
+        self.pending_browser()
+        self.host.set_default_apps(http="com.apple.safari", mailto="com.apple.mail")
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "scheme mailto": "com.example.mailer"})
+        before = self.host.working_copy()
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.apple.mail"})
+        self.host.install("Mailer", "com.example.Mailer")
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.example.mailer"})
+        self.assertEqual(self.host.asked(), ["scheme http", "scheme mailto"])
+        self.assertNotIn("needs you", self.host.sync())
+        self.assertEqual(self.host.working_copy(), before)
+
+    def test_a_dismissed_change_waits_and_is_offered_again(self) -> None:
+        self.pending_browser()
+        self.host.sync()
+        said = self.host.sync("sync-macos-defaults.py", "--confirm-default-apps", NOT_CONFIRMED="http")
+        self.assertIn("default app for scheme http: not confirmed, so it waits to be offered again: The user declined", said)
+        self.assertIn("needs you: Default app changes wait for you to confirm them: http links", said)
         self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
         self.host.sync()
+        self.assertEqual(len(self.host.ledger()), 2)
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
+        self.assertEqual(self.host.asked(), ["scheme http", "scheme http"])
         self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
 
-    def test_a_default_app_duti_refuses_is_named(self) -> None:
-        self.host.install("Editor", "com.example.Editor")
-        self.host.set_default_apps(http="com.apple.safari")
-        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
-        said = self.host.failing_sync(DUTI_REFUSES="editor")
-        self.assertIn("default app for scheme editor: com.example.editor refused: failed to set", said)
+    def test_a_browser_is_asked_about_before_the_types_it_brings(self) -> None:
+        self.pending_browser()
+        self.host.set_default_apps(http="com.apple.safari", **{"public.html": "com.apple.safari"})
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "type public.html all": "com.brave.browser"})
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps", CHANGES_WITH="http:public.html")
+        self.assertEqual(self.host.asked(), ["scheme http"])
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "public.html": "com.brave.browser"})
 
-    def test_a_type_macos_keeps_is_a_step_for_the_person_at_the_mac(self) -> None:
+    def test_a_change_macos_refuses_is_named_and_still_waits(self) -> None:
         self.host.install("Editor", "com.example.Editor")
-        self.host.set_default_apps(editor="com.apple.textedit")
         self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
-        said = self.host.sync(MACOS_KEEPS="editor")
-        self.assertIn("needs you: macOS kept its own app when the sync set these", said)
-        self.assertIn("editor with com.example.editor", said)
-        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
+        said = self.host.failing_sync("--confirm-default-apps", REFUSED="editor")
+        self.assertIn("default app for scheme editor: com.example.editor: default-apps: no app on this Mac is com.example.editor", said)
+        self.assertIn("editor links open with com.example.editor instead of no app", self.host.sync())
 
-    def test_launch_services_answers_before_its_file_catches_up(self) -> None:
-        self.host.install("Editor", "com.example.Editor")
-        self.host.set_default_apps(editor="com.apple.textedit")
-        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
-        self.host.sync(LAUNCHSERVICES_FILE_LAGS="1")
-        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
-        self.assertEqual(self.host.sync("sync-macos-defaults.py", "--dry-run", LAUNCHSERVICES_FILE_LAGS="1"), "")
-
-    def test_default_apps_wait_for_a_session_in_the_desktop(self) -> None:
-        self.host.install("Editor", "com.example.Editor")
-        self.host.set_default_apps(editor="com.apple.textedit")
-        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
-        said = self.host.sync(SESSION_KIND="Background")
-        self.assertIn("default apps: 1 wait for the daily sync", said)
-        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
-        self.host.sync()
-        self.assertEqual(self.host.default_apps(), {"editor": "com.example.editor"})
+    def test_confirming_waits_for_a_session_in_the_desktop(self) -> None:
+        self.pending_browser()
+        said = self.host.failing_sync("--confirm-default-apps", SESSION_KIND="Background")
+        self.assertIn("default apps: 1 wait for a terminal in this Mac's desktop session", said)
+        self.assertEqual(self.host.asked(), [])
+        self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
 
     def test_the_types_macos_derives_are_left_alone(self) -> None:
         self.host.install("Brave Browser", "com.brave.Browser")
         self.host.set_default_apps(http="com.brave.browser")
         self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "type com.apple.default-app.web-browser all": "com.brave.browser"})
         before = self.host.working_copy()
-        self.host.sync()
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
         self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
+        self.assertEqual(self.host.asked(), [])
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_the_owners_default_apps_reach_the_repo(self) -> None:
-        self.laptop.set_default_apps(http="com.brave.browser")
+    def test_the_owner_carries_only_the_default_apps_listed(self) -> None:
+        self.laptop.install("Safari", "com.apple.Safari")
+        self.laptop.install("Brave Browser", "com.brave.Browser")
+        self.laptop.set_default_apps(http="com.apple.safari")
+        self.laptop.set_repo_file("default-apps.json", {"scheme http": "com.apple.safari"})
+        self.laptop.sync()
+        self.laptop.set_default_apps(http="com.brave.browser", steam="com.valvesoftware.steam", **{"public.url": "com.google.chrome"})
         self.laptop.sync()
         self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
+
+    def test_a_change_the_owners_person_dismissed_stays_in_the_repo_and_waits(self) -> None:
+        self.laptop.install("Safari", "com.apple.Safari")
+        self.laptop.install("Brave Browser", "com.brave.Browser")
+        self.laptop.set_default_apps(http="com.apple.safari")
+        self.laptop.set_repo_file("default-apps.json", {"scheme http": "com.apple.safari"})
+        self.laptop.sync()
+        self.laptop.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser"})
+        self.laptop.sync("sync-macos-defaults.py", "--confirm-default-apps", NOT_CONFIRMED="http")
+        self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
+        self.assertIn("http links open with com.brave.browser instead of com.apple.safari", self.laptop.sync())
 
     def test_a_follower_keeps_the_dock_apps_it_has(self) -> None:
         notes = self.host.app("Notes")

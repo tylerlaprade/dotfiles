@@ -77,6 +77,17 @@
 - The settings sync reads back every change it writes. One that did not land
   is listed, retried on the next run, and fails the run; the daily sync files
   each new failure to the agent ledger.
+- Since macOS 26, macOS shows the person at the Mac a dialog for every
+  default app change, and duti's old LaunchServices call returns at once
+  while nothing changes. So the settings sync never sets a default app on its
+  own: it files the changes that wait to the agent ledger once, and they land
+  when Tyler, at a moment he chooses, runs `sync-macos-defaults.py
+  --confirm-default-apps`, which asks through NSWorkspace and gets his answer
+  back. A dismissed dialog is not a decision: the change waits and is offered
+  again until it lands or its entry leaves `scripts/setup/default-apps.json`.
+  That file lists only the schemes and file types Tyler chose apps for; apps
+  claim others for themselves, and the personal Mac's export does not add
+  them.
 - The bidirectional syncs (macOS defaults, browser Local State, Graphite,
   Helix) merge three ways against the last synced state in
   `~/.local/state/dotfiles-sync/`; the live machine wins a conflict. With no

@@ -19,6 +19,9 @@ Called by sync-dotfiles.sh (LaunchAgent: at login and daily).
              as the base, and export nothing
   --power    also apply POWER_SETTINGS, which needs sudo (install.sh)
   --dry-run  print what would be written to the system and change nothing
+  --confirm-default-apps
+             also make the default app changes that wait for the person at the
+             Mac, who answers a macOS dialog for each one
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ import json
 import os
 import plistlib
 import re
-import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -114,6 +117,7 @@ class Options(argparse.Namespace):
     adopt: bool = False
     power: bool = False
     dry_run: bool = False
+    confirm_default_apps: bool = False
 
 
 SCRIPT_DIR = Path(__file__).absolute().parent
@@ -122,6 +126,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--adopt", action="store_true")
 parser.add_argument("--power", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
+parser.add_argument("--confirm-default-apps", action="store_true")
 options = parser.parse_args(namespace=Options())
 
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -918,8 +923,10 @@ def sync_login_items() -> None:
 
 DEFAULT_APPS_PATH = SETUP_DIR / "default-apps.json"
 DEFAULT_APPS_BASE = "default-apps"
-# macOS asks the person at the Mac before it changes the default web browser.
-CONFIRMED_IN_A_DIALOG = {"scheme http", "scheme https"}
+DEFAULT_APPS_REPORTED = threeway.BASE_DIR / "default-apps-reported.json"
+CONFIRM_DEFAULT_APPS = f"{SCRIPT_DIR / 'sync-macos-defaults.py'} --confirm-default-apps"
+# The default-apps tool's exit status when macOS reports that the person at the Mac did not confirm a change.
+NOT_CONFIRMED = 3
 
 
 def swift_tool(name: str) -> Path | None:
@@ -946,76 +953,14 @@ def needs_you(step: str) -> None:
             f.write(f"{'Default apps:':<20}{step}\n")
 
 
-def confirm_in_dialog(key: str, app: str) -> None:
-    needs_you(f"When macOS asks whether {app} should open {key.partition(' ')[2]} links, choose to use it")
-
-
 def in_desktop_session() -> bool:
     """LaunchServices takes a default app only from a process in the logged-in desktop session, which launchctl calls Aqua."""
     result = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, check=False)
     return result.stdout.strip() == "Aqua"
 
 
-# macOS records these itself when the default browser or mail app changes, and duti cannot set them.
+# macOS records these itself when the default browser or mail app changes, so the sync never sets them.
 DERIVED_TYPES = "type com.apple.default-app."
-HANDLER_ROLES = (("LSHandlerRoleAll", "all"), ("LSHandlerRoleViewer", "viewer"), ("LSHandlerRoleEditor", "editor"))
-
-
-def read_live_default_apps() -> dict[str, str] | None:
-    """Keyed "scheme http" or "type public.json all", for the app LaunchServices opens it with."""
-    exported = read_system_domain("com.apple.LaunchServices/com.apple.launchservices.secure")
-    if exported is None:
-        return None
-    handlers = exported.get("LSHandlers")
-    live: dict[str, str] = {}
-    if not isinstance(handlers, list):
-        return live
-    for handler in handlers:
-        if not isinstance(handler, dict):
-            continue
-        scheme = handler.get("LSHandlerURLScheme")
-        content_type = handler.get("LSHandlerContentType")
-        for role_key, role in HANDLER_ROLES:
-            app = handler.get(role_key)
-            if not isinstance(app, str) or app == "-":
-                continue
-            if isinstance(scheme, str) and role == "all":
-                live[f"scheme {scheme}"] = app
-            elif isinstance(content_type, str) and not f"type {content_type}".startswith(DERIVED_TYPES):
-                live[f"type {content_type} {role}"] = app
-    return live
-
-
-def set_default_app(key: str, app: str) -> bool:
-    kind, _, target = key.partition(" ")
-    if kind == "scheme":
-        command = ["duti", "-s", app, target]
-    elif kind == "type":
-        content_type, _, role = target.rpartition(" ")
-        command = ["duti", "-s", app, content_type, role]
-    else:
-        raise ValueError(f"{DEFAULT_APPS_PATH}: unknown kind in {key!r}")
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0 and key in CONFIRMED_IN_A_DIALOG:
-        confirm_in_dialog(key, app)
-    elif result.returncode != 0:
-        not_landed.append(f"default app for {key}: {app} refused: {result.stderr.strip()}")
-    return result.returncode == 0
-
-
-def report_default_apps(waiting: list[str], merged: dict[str, str], before: dict[str, str], after: dict[str, str]) -> None:
-    """A change duti accepted while LaunchServices kept the same app is macOS keeping its own choice, which newer
-    macOS does for a script; only the person at the Mac can change those."""
-    kept: list[str] = []
-    for key in waiting:
-        if key in CONFIRMED_IN_A_DIALOG:
-            confirm_in_dialog(key, merged[key])
-        elif after.get(key, "") == before.get(key, ""):
-            kept.append(f"{key.split(' ')[1]} with {merged[key]}")
-        else:
-            not_landed.append(f"default app for {key}: set {merged[key]}, reads back {after.get(key, 'nothing')}")
-    if len(kept) > 0:
-        needs_you(f"macOS kept its own app when the sync set these; change each in Finder's Get Info, Open with, Change All: {', '.join(kept)}")
 
 
 def read_repo_default_apps() -> dict[str, str]:
@@ -1023,19 +968,6 @@ def read_repo_default_apps() -> dict[str, str]:
     if repo_raw is None:
         return {}
     return {key: app for key, app in threeway.strings(repo_raw).items() if not key.startswith(DERIVED_TYPES)}
-
-
-def settable(ready: list[str], merged: dict[str, str]) -> list[str]:
-    """The default apps this run can set: none without duti, or outside the logged-in desktop."""
-    if len(ready) == 0:
-        return ready
-    if shutil.which("duti") is None:
-        not_landed.extend(f"default app for {key}: {merged[key]} waits for duti, which is not installed" for key in ready)
-        return []
-    if not in_desktop_session():
-        print(f"default apps: {len(ready)} wait for the daily sync, since this session is outside the logged-in desktop")
-        return []
-    return ready
 
 
 def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
@@ -1053,29 +985,92 @@ def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
     return {key: app.lower() for key, app in threeway.strings(loaded).items()}
 
 
-def read_default_apps(tracked: Iterable[str]) -> dict[str, str] | None:
-    """LaunchServices' file lists the defaults chosen on this Mac, but takes a change later than LaunchServices
-    itself, so for each key the sync tracks, LaunchServices' own answer wins."""
-    read = read_live_default_apps()
-    listed: dict[str, str] = {} if read is None else read
-    answers = ask_launch_services(sorted(set(listed) | set(tracked)))
-    if answers is None:
-        return None
-    return {**listed, **answers}
+def change_wording(key: str, app: str, now: str | None) -> str:
+    kind, _, target = key.partition(" ")
+    what = f"{target} links" if kind == "scheme" else f"{target.rpartition(' ')[0]} files"
+    return f"{what} open with {app} instead of {'no app' if now is None else now}"
+
+
+def file_to_ledger(changes: list[str]) -> bool:
+    host = socket.gethostname().split(".")[0]
+    evidence = "\n".join(changes) + (
+        f"\n\nWhen Tyler is ready, run {CONFIRM_DEFAULT_APPS} in a terminal on {host}. macOS shows him a dialog on"
+        " that Mac's screen for each change, and an answer of Don't Change stays as that Mac's choice."
+    )
+    summary = f"Default apps on {host} wait for Tyler to confirm: {len(changes)} new"
+    command = [str(REPO_ROOT / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings sync", "--project", "dotfiles", "--evidence", evidence, summary]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print(f"default apps: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
+    return result.returncode == 0
+
+
+def reported_changes() -> list[str]:
+    if not DEFAULT_APPS_REPORTED.exists():
+        return []
+    with DEFAULT_APPS_REPORTED.open() as f:
+        loaded = threeway.load_json(f)
+    return [change for change in loaded if isinstance(change, str)] if isinstance(loaded, list) else []
+
+
+def report_waiting(waiting: list[str], merged: dict[str, str], live: dict[str, str], dismissed: list[str]) -> None:
+    """The changes still waiting reach the person at the Mac as one list, and the ledger once each, so they confirm
+    them when they choose instead of in a dialog the sync opens. One they dismissed in macOS's dialog goes to the
+    ledger again, since a dismissal is not a decision: a change waits until it lands or its entry leaves
+    default-apps.json."""
+    changes = [change_wording(key, merged[key], live.get(key)) for key in waiting]
+    if len(changes) > 0:
+        needs_you(f"Default app changes wait for you to confirm them: {'; '.join(changes)}. When you're ready, run {CONFIRM_DEFAULT_APPS}")
+    offered_again = {change_wording(key, merged[key], live.get(key)) for key in dismissed}
+    before = reported_changes()
+    reported = [change for change in before if change in changes and change not in offered_again]
+    new = [change for change in changes if change not in reported]
+    if len(new) > 0 and file_to_ledger(new):
+        reported.extend(new)
+    if sorted(reported) != sorted(before):
+        DEFAULT_APPS_REPORTED.parent.mkdir(parents=True, exist_ok=True)
+        threeway.write_json(DEFAULT_APPS_REPORTED, sorted(reported))
+
+
+def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, bool]:
+    """Asks macOS for each change in turn, which shows the person at the Mac a dialog, and returns whether each was
+    confirmed. Schemes come first, since confirming a new browser or mail app also changes the types that go with it."""
+    if not in_desktop_session():
+        not_landed.append(f"default apps: {len(ready)} wait for a terminal in this Mac's desktop session, where macOS can ask about them")
+        return {}
+    tool = swift_tool("default-apps")
+    if tool is None:
+        return {}
+    answers: dict[str, bool] = {}
+    for key in sorted(ready, key=lambda key: (not key.startswith("scheme "), key)):
+        now = ask_launch_services([key])
+        if now is not None and now.get(key) == merged[key].lower():
+            answers[key] = True
+            continue
+        result = subprocess.run([str(tool), "set", key, merged[key]], capture_output=True, text=True, check=False)
+        if result.returncode == 0:
+            answers[key] = True
+        elif result.returncode == NOT_CONFIRMED:
+            print(f"default app for {key}: not confirmed, so it waits to be offered again: {result.stderr.strip()}")
+            answers[key] = False
+        else:
+            not_landed.append(f"default app for {key}: {merged[key]}: {result.stderr.strip()}")
+    return answers
 
 
 def sync_default_apps() -> None:
+    """default-apps.json names the URL schemes and file types Tyler chose apps for. Any other default is left alone,
+    because an app claims schemes and types for itself when it installs or first runs."""
     repo_map = read_repo_default_apps()
     recorded = None if options.adopt else threeway.load_base(DEFAULT_APPS_BASE)
     base = None if recorded is None else threeway.strings(recorded)
     installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
-    sources = [repo_map] if base is None else [repo_map, base]
-    local_map = read_default_apps([key for source in sources for key, app in source.items() if app.lower() in installed])
+    local_map = ask_launch_services(sorted(repo_map))
     if local_map is None:
         not_landed.append("default apps: LaunchServices could not be read")
         return
     # An app that is not on this Mac is not a local change.
-    absent = {key: app for source in reversed(sources) for key, app in source.items() if key not in local_map and app.lower() not in installed}
+    absent = {key: app for key, app in repo_map.items() if key not in local_map and app.lower() not in installed}
     comparable = {**local_map, **absent}
     if base is None:
         merged = threeway.merge_unbased(comparable, repo_map)
@@ -1086,19 +1081,22 @@ def sync_default_apps() -> None:
 
     if options.dry_run:
         for key in ready:
-            print(f"would open {key} with {merged[key]}")
+            print(f"would ask to open {key} with {merged[key]}")
         return
 
-    attempted = [key for key in settable(ready, merged) if set_default_app(key, merged[key])]
-    answers = ask_launch_services(attempted) if len(attempted) > 0 else local_map
-    after = {} if answers is None else answers
-    landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
-    report_default_apps([key for key in attempted if key not in landed], merged, local_map, after)
+    answers = confirm_default_apps(ready, merged) if options.confirm_default_apps and len(ready) > 0 else {}
+    confirmed = [key for key, answer in answers.items() if answer]
+    read_back = ask_launch_services(confirmed) if len(confirmed) > 0 else {}
+    after = {} if read_back is None else read_back
+    landed = {key: merged[key] for key in confirmed if after.get(key) == merged[key].lower()}
+    not_landed.extend(f"default app for {key}: {merged[key]} was confirmed, reads back {after.get(key, 'nothing')}" for key in confirmed if key not in landed)
     threeway.log_applied("default-apps", "LaunchServices", landed)
+    dismissed = [key for key, answer in answers.items() if not answer]
+    report_waiting([key for key in ready if key not in landed], merged, comparable, dismissed)
 
     if OWNS_SETTINGS and merged != repo_map:
         threeway.write_json(DEFAULT_APPS_PATH, merged, sort_keys=True)
-    followed = settled(local_map, merged, [key for key in pending if key not in landed])
+    followed = settled(comparable, merged, [key for key in pending if key not in landed])
     threeway.save_base(DEFAULT_APPS_BASE, followed)
 
 

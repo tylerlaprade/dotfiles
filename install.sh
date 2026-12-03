@@ -338,7 +338,6 @@ if [[ $first_setup -eq 1 ]]; then
     "Sign in:            Avec, Discord, Zoom, Monologue, Grok Bot, agy and coderabbit auth login; in Brave, join Brave Sync with the code from your other Mac"
     "Chrome:             Sign in, then add the Claude, ChatGPT, Avec, Muse from Meta, Refined GitHub, Knockoff and uBlock Origin Lite extensions"
     "OpenCode:           Sign in to Claude Agent, OpenAI and xAI (SuperGrok) with opencode auth login; Hex's rewrite runs through them"
-    "Default browser:    When macOS asks whether Brave should be the default browser, choose Use Brave"
     "Settings sync:      When macOS asks whether osascript may control System Events, allow it; the daily sync sets login items through it"
     "Lock screen:        Set Lock Screen → Require password after screen saver begins or display is turned off as on your other Mac; only your password can read or change it"
   )
