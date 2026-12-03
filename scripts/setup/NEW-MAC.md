@@ -44,7 +44,8 @@ make the new Mac the one that owns the settings instead, swap the two roles in
 
    It asks for the Mac's password, for Return when Homebrew starts, and for the
    GitHub sign-in in the browser, with the one-time code already copied, then
-   adds this Mac's own SSH key to GitHub. After that first password, sudo asks
+   adds this Mac's own SSH key to GitHub and clones the private repos,
+   `dotfiles-private` and `tylerbench`, into `~/Code`. After that first password, sudo asks
    for Touch ID instead. Its closing list says
    the Developer ID identity is missing; step 6 brings it.
 4. **Automatic.** As soon as `/opt/homebrew/bin/rsync` exists on the new Mac,
@@ -136,7 +137,8 @@ make the new Mac the one that owns the settings instead, swap the two roles in
 - **Automatic.** `install.sh` installs Hex from its dev channel, OpenCode and
   the launch agent that keeps its service up, and Kanata, and walks through
   Kanata's Input Monitoring and Accessibility. The daily sync carries Hex's
-  settings and `~/.config/hex`, and `restore.sh` puts back Hex's
+  settings and `~/.config/hex`, and its vocabulary through `dotfiles-private`,
+  and `restore.sh` puts back Hex's
   `settings.json` (settings, vocabulary and labs) and OpenCode's
   `opencode.jsonc` and `service.json`, which holds
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.

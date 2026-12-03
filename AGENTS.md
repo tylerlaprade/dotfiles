@@ -1,6 +1,12 @@
 # Dotfiles
 
 - This repo is the global config for this machine, not just a project. `.agents/AGENTS.md` is symlinked into Claude (as `~/.claude/CLAUDE.md`), Codex, Gemini, and Grok. Never add a `CLAUDE.md` or `.claude/CLAUDE.md` to this repo: Claude Code then reads it instead of this file. Put rules that must reach every agent in `.agents/AGENTS.md`; keep this file for facts about the machine and this repo's workflow.
+- This repo is public. Personal data, such as anything that names Tyler's
+  family, goes in the private `tylerlaprade/dotfiles-private` repo at
+  `~/Code/dotfiles-private`, and the code that reads it stays here.
+  `install.sh` clones it after the GitHub sign-in. It holds Hex's vocabulary as
+  `hex/vocabulary.json`, which `sync-hex.py` merges three ways like the other
+  syncs.
 - Two Macs use this repo: Tyler's laptop, whose role is `personal`, and an agent
   host, whose role is `agent`. `scripts/setup/machines.conf` gives each Mac's
   HostName its role, and `machine-role` prints this Mac's. Every Mac gets one

@@ -1,0 +1,200 @@
+# Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
+"""Runs the Hex sync's vocabulary half on fake Macs, so nothing reads or writes this one's Hex."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import final, override
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+FAKE_HEX = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+arguments = sys.argv[1:]
+if arguments[:2] == ["settings", "list"]:
+    print(json.dumps({{"settings": []}}))
+    sys.exit()
+path = Path(os.environ["LIVE"]) / "vocabulary.json"
+entries = json.loads(path.read_text()) if path.exists() else []
+command = arguments[1]
+if command == "list":
+    print(json.dumps({{"version": 6, "status": "vocabulary", "entries": entries}}))
+    sys.exit()
+term = arguments[2]
+if term in os.environ.get("REFUSE_TERMS", "").split():
+    sys.exit("Hex refused " + term)
+if command == "remove":
+    entries = [entry for entry in entries if entry["term"] != term]
+else:
+    found = next((entry for entry in entries if entry["term"] == term), None)
+    if found is None:
+        found = {{"term": term}}
+        entries.append(found)
+    if len(arguments) > 4:
+        known = found.get("sounds_like", [])
+        found["sounds_like"] = known + [spelling for spelling in arguments[4].split(",") if spelling not in known]
+path.write_text(json.dumps(entries))
+"""
+
+
+@final
+class Mac:
+    def __init__(self, root: Path, host_name: str, role: str) -> None:
+        self.repo = root / host_name / "repo"
+        self.home = root / host_name / "home"
+        self.live = root / host_name / "live"
+        self.fakes = root / host_name / "fakes"
+        self.private = self.home / "Code/dotfiles-private"
+        for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin", self.repo / "scripts/setup"):
+            folder.mkdir(parents=True)
+        for name in ("sync-hex.py", "threeway.py"):
+            shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
+        shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
+        (self.repo / "scripts/setup/machines.conf").write_text(f"{host_name} {role}\n")
+        for name, body in (("hex", FAKE_HEX), ("scutil", f"#!/bin/bash\necho {host_name}\n")):
+            (self.fakes / name).write_text(body)
+            (self.fakes / name).chmod(0o755)
+
+    def clone_private(self) -> None:
+        self.private.mkdir(parents=True)
+
+    def run_sync(self, **environment: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(self.repo / "scripts/sync/sync-hex.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={"PATH": f"{self.fakes}:/usr/bin:/bin", "HOME": str(self.home), "LIVE": str(self.live), "PYTHONDONTWRITEBYTECODE": "1", **environment},
+        )
+
+    def sync(self) -> None:
+        result = self.run_sync()
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+
+    def set_live(self, vocabulary: dict[str, list[str]]) -> None:
+        entries = [{"term": term} | ({"sounds_like": spellings} if len(spellings) > 0 else {}) for term, spellings in vocabulary.items()]
+        (self.live / "vocabulary.json").write_text(json.dumps(entries))
+
+    def live_vocabulary(self) -> dict[str, list[str]]:
+        path = self.live / "vocabulary.json"
+        entries: list[dict[str, str | list[str]]] = json.loads(path.read_text()) if path.exists() else []
+        return {str(entry["term"]): sorted(entry.get("sounds_like", [])) for entry in entries}
+
+    def repo_file(self) -> Path:
+        return self.private / "hex/vocabulary.json"
+
+    def repo_vocabulary(self) -> dict[str, list[str]] | None:
+        path = self.repo_file()
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def pull_from(self, other: Mac) -> None:
+        self.repo_file().parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(other.repo_file(), self.repo_file())
+
+
+class VocabularyTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.laptop: Mac = Mac(root, "Laptop", "personal")
+        self.host: Mac = Mac(root, "Host", "agent")
+        self.laptop.clone_private()
+        self.host.clone_private()
+
+
+@final
+class WithoutThePrivateRepoTest(unittest.TestCase):
+    def test_nothing_syncs_and_nothing_is_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            laptop = Mac(Path(directory), "Laptop", "personal")
+            laptop.set_live({"Aria": []})
+            laptop.sync()
+            self.assertIsNone(laptop.repo_vocabulary())
+            self.assertFalse((laptop.home / ".local/state/dotfiles-sync/hex-vocabulary.json").exists())
+
+
+@final
+class OwnerTest(VocabularyTest):
+    def test_its_vocabulary_goes_to_the_private_repo(self) -> None:
+        self.laptop.set_live({"Aria": [], "Codex": ["codecs"]})
+        self.laptop.sync()
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Aria": [], "Codex": ["codecs"]})
+
+    def test_a_term_it_adds_later_reaches_the_repo(self) -> None:
+        self.laptop.set_live({"Aria": []})
+        self.laptop.sync()
+        self.laptop.set_live({"Aria": [], "Muse": []})
+        self.laptop.sync()
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Aria": [], "Muse": []})
+
+
+@final
+class FollowerTest(VocabularyTest):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.laptop.set_live({"Aria": [], "Codex": ["codecs"], "dotfiles": [".files", "dot files"]})
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+
+    def test_a_new_follower_keeps_its_own_terms_and_takes_the_repos(self) -> None:
+        self.host.set_live({"Ghostty": ["ghosty"]})
+        self.host.sync()
+        expected: dict[str, list[str]] = {"Aria": [], "Codex": ["codecs"], "Ghostty": ["ghosty"], "dotfiles": [".files", "dot files"]}
+        self.assertEqual(self.host.live_vocabulary(), expected)
+        self.assertEqual(self.host.repo_vocabulary(), self.laptop.repo_vocabulary())
+
+    def test_a_term_added_on_the_owner_arrives(self) -> None:
+        self.host.sync()
+        self.laptop.set_live({**self.laptop.live_vocabulary(), "Queenspawn": ["queen spawn"]})
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary()["Queenspawn"], ["queen spawn"])
+
+    def test_a_term_removed_on_the_owner_goes(self) -> None:
+        self.host.sync()
+        self.laptop.set_live({"Aria": [], "Codex": ["codecs"]})
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary(), {"Aria": [], "Codex": ["codecs"]})
+
+    def test_a_spelling_dropped_on_the_owner_goes(self) -> None:
+        self.host.sync()
+        self.laptop.set_live({**self.laptop.live_vocabulary(), "dotfiles": ["dot files"]})
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary()["dotfiles"], ["dot files"])
+
+    def test_its_own_change_stays_and_never_reaches_the_repo(self) -> None:
+        self.host.sync()
+        self.host.set_live({**self.host.live_vocabulary(), "Codex": ["codecs", "code X"], "Rex": []})
+        self.host.sync()
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary()["Codex"], ["code X", "codecs"])
+        self.assertIn("Rex", self.host.live_vocabulary())
+        self.assertEqual(self.host.repo_vocabulary(), self.laptop.repo_vocabulary())
+
+    def test_a_refused_term_fails_the_run_and_lands_on_the_next(self) -> None:
+        result = self.host.run_sync(REFUSE_TERMS="Aria")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("vocabulary term Aria: not written: Hex refused Aria", result.stderr)
+        self.assertNotIn("Aria", self.host.live_vocabulary())
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary()["Aria"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

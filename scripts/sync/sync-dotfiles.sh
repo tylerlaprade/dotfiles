@@ -298,8 +298,10 @@ if [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
   "$DOTFILES/scripts/sync/sync-graphite.py" "$gt_prefs" "$gt_config"
 fi
 
-# Hex — bidirectional settings sync through its own command.
-"$DOTFILES/scripts/sync/sync-hex.py"
+# Hex — bidirectional settings sync through its own command, and its vocabulary, which lives in the private
+# dotfiles-private repo because it names people.
+[[ -d "$HOME/Code/dotfiles-private" ]] || echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
+reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
 
 # install.sh runs the defaults sync and the upgrades itself.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then

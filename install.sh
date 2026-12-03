@@ -111,6 +111,18 @@ if gh auth status >/dev/null 2>&1; then
   fi
 fi
 
+# The private repos come over HTTPS with the GitHub CLI's sign-in: the global git config's insteadOf rule would send
+# them over SSH, which a new Mac cannot use until restore.sh adds GitHub's host keys.
+if gh auth status >/dev/null 2>&1; then
+  for private_repo in dotfiles-private tylerbench; do
+    [[ -d "$HOME/Code/$private_repo" ]] || step "Clone $private_repo" env GIT_CONFIG_GLOBAL=/dev/null \
+      git -c credential.helper= -c "credential.helper=!gh auth git-credential" \
+      clone "https://github.com/tylerlaprade/$private_repo.git" "$HOME/Code/$private_repo"
+  done
+else
+  next_steps+=("Private repos:      After the GitHub sign-in, run install.sh again; it clones dotfiles-private and tylerbench into ~/Code")
+fi
+
 if ! command -v rustup >/dev/null 2>&1; then
   echo "Installing Rust..."
   if rustup_installer=$(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs); then
