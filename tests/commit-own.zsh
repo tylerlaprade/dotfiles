@@ -14,7 +14,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch" || exit 1
 git init -q . && git config user.name Test && git config user.email test@example.com
-print base > mine.txt; print base > doomed.txt; print base > theirs.txt
+print base > mine.txt; print base > doomed.txt; print base > theirs.txt; print base > 'ride along.txt'
 git add . && git commit -qm base
 
 print edited > mine.txt
@@ -45,5 +45,18 @@ print hooked > mine.txt
 "$commit_own" -m blocked mine.txt 2> /dev/null
 expect "failing hook fails the command" test $? -ne 0
 expect "hook failure commits nothing" test "$(git log -1 --format=%s)" = "from stdin"
+
+cat > .git/hooks/pre-commit <<'EOF'
+#!/bin/sh
+printf 'fixed\n' > 'ride along.txt'
+git add 'ride along.txt'
+git update-index --cacheinfo "100644,$(printf 'formatted\n' | git hash-object -w --stdin),mine.txt"
+EOF
+print unformatted > mine.txt
+"$commit_own" -m "fixer at work" mine.txt
+expect "fixer's extra file is committed" test "$(git show 'HEAD:ride along.txt')" = fixed
+expect "real index matches the commit for every path it changed" test -z "$(git diff --cached --name-only HEAD -- mine.txt 'ride along.txt')"
+expect "real index holds the committed fix, not the working copy" test "$(git show :mine.txt)" = formatted
+expect "other session's staged file stays staged past a fixer" test "$(git diff --cached --name-only)" = "theirs.txt"
 
 (( failures == 0 ))

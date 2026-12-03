@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # commit-own [-m msg]... | [-F file|-] <path>... — commit exactly these paths from the working tree,
 # through a temporary index built from HEAD, so files another session staged stay staged and uncommitted.
-# Then stage the same paths in the real index. Message comes from -m, -F, or stdin.
+# Then point the real index at what was committed for every path the commit changed, including files
+# a pre-commit fixer added. Message comes from -m, -F, or stdin.
 set -euo pipefail
 
 usage() {
@@ -53,8 +54,9 @@ if [[ "$new_parent" != "$head_before" ]]; then
 fi
 
 unset GIT_INDEX_FILE
-for path in "${paths[@]}"; do
-  if [[ -e "$path" || -L "$path" ]] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
-    git add -A -- "$path"
-  fi
-done
+git diff-tree -r -z "$head_before" HEAD |
+  while IFS= read -r -d '' change && IFS= read -r -d '' path; do
+    read -r _ mode _ object _ <<<"${change#:}"
+    printf '%s %s\t%s\0' "$mode" "$object" "$path"
+  done |
+  git update-index -z --index-info
