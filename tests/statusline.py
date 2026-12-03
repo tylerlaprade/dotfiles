@@ -54,8 +54,16 @@ DEFAULTS_SHIM = ('#!/bin/bash\n'
                  '  *) exit 1 ;;\n'
                  'esac\n')
 LSAPPINFO_SHIM = ('#!/bin/bash\n'
-                  '[ "$*" = "info -only bundlepath com.superlogical.rex" ] && [ -n "${FAKE_REX_APP:-}" ] '
-                  '&& printf \'"LSBundlePath"="%s"\\n\' "$FAKE_REX_APP"\n')
+                  'instances=0\n'
+                  '[ -n "${FAKE_REX_APP:-}" ] && instances=${FAKE_REX_INSTANCES:-1}\n'
+                  'bundle_path() { printf \'"LSBundlePath"="%s"\\n\' "$FAKE_REX_APP"; }\n'
+                  'case "$*" in\n'
+                  '  "find bundleid=com.superlogical.rex")\n'
+                  '    for (( i = 1; i <= instances; i++ )); do printf \'ASN:0x0-0xa%d-"Rex": \' "$i"; done; echo ;;\n'
+                  '  "info -only bundlepath com.superlogical.rex") [ "$instances" = 1 ] && bundle_path ;;\n'
+                  '  "info -only bundlepath ASN:0x0-0xa"*) [ "${4#ASN:0x0-0xa}" -le "$instances" ] && bundle_path ;;\n'
+                  '  *) exit 1 ;;\n'
+                  'esac\n')
 type RGB = tuple[int, int, int]
 TOMORROW_BLUE: RGB = (129, 162, 190)
 TOMORROW_BACKGROUND: RGB = (40, 44, 52)
@@ -663,6 +671,8 @@ class StatuslineTest(unittest.TestCase):
     def test_rex_theme_follows_the_appearance(self) -> None:
         rex = self.install_rex()
         cases = (('system light', '', '', PAPER), ('system dark', '', 'Dark', NIGHT),
+                 ('Rex auto, system dark', 'auto', 'Dark', NIGHT), ('Rex system, system dark', 'system', 'Dark', NIGHT),
+                 ('Rex System, system light', 'System', '', PAPER),
                  ('Rex light over system dark', 'light', 'Dark', PAPER), ('Rex dark over system light', 'dark', '', NIGHT))
         for name, rex_appearance, style, theme in cases:
             with self.subTest(name):
@@ -734,6 +744,11 @@ class StatuslineTest(unittest.TestCase):
         (moved / REX_THEMES).write_text(json.dumps([PAPER.rex_entry('night'), NIGHT.rex_entry('paper')]))
         self.age(moved / REX_THEMES)
         self.assert_theme_colors(self.palette_line(dict(rex, FAKE_REX_APP=str(moved), FAKE_STYLE='')), NIGHT)
+
+    def test_two_running_rex_apps_keep_the_theme(self) -> None:
+        rex = self.install_rex()
+        self.assert_theme_colors(self.palette_line(dict(rex, FAKE_REX_INSTANCES='2', FAKE_STYLE='')), PAPER)
+        self.assertTrue((self.root / 'statusline-palette-rex').exists())
 
     def test_folder_outside_git_abbreviates_home(self) -> None:
         folder = self.home / 'Code'
