@@ -246,9 +246,15 @@ link "$DOTFILES/scripts/cargo-clippy.py" "$HOME/.cargo/bin/cargo-clippy"
 # The rust-analyzer-shared Claude plugin starts this by name.
 link "$DOTFILES/scripts/ra-agent-shim.py" "$HOME/.local/bin/ra-agent-shim"
 
-# Links whose repo file was removed or renamed
+# Hex's command, as its Homebrew cask would link it; install-hex.sh installs Hex from its dev channel instead.
+hex_command=/Applications/Hex.app/Contents/MacOS/hex
+[[ -x "$hex_command" ]] && link "$hex_command" "$HOME/.local/bin/hex"
+
+# Links whose repo file was removed or renamed. macOS asks before any app reads Desktop, Documents or
+# Downloads, and no link lives in the folders macOS keeps for a person's own files, so the search skips them.
 find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 5 \
-  \( -path "$HOME/Library" -o -path "$HOME/Code" -o -path "$HOME/.Trash" -o -path "$HOME/.cache" -o -path "$HOME/.rustup" -o -path "$HOME/.cargo/registry" \) -prune \
+  \( -path "$HOME/Library" -o -path "$HOME/Code" -o -path "$HOME/.Trash" -o -path "$HOME/.cache" -o -path "$HOME/.rustup" -o -path "$HOME/.cargo/registry" \
+  -o -path "$HOME/Desktop" -o -path "$HOME/Documents" -o -path "$HOME/Downloads" -o -path "$HOME/Movies" -o -path "$HOME/Music" -o -path "$HOME/Pictures" -o -path "$HOME/Public" \) -prune \
   -o -type l -lname "$DOTFILES/*" ! -exec test -e {} \; -exec rm -v {} +
 
 # Graphite — bidirectional preferences sync (authToken stays local).
@@ -259,6 +265,10 @@ gt_config="$HOME/.config/graphite/user_config"
 if [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
   "$DOTFILES/scripts/sync/sync-graphite.py" "$gt_prefs" "$gt_config"
 fi
+
+# Hex — bidirectional settings sync through its own command.
+"$DOTFILES/scripts/sync/sync-hex.py"
+
 # Tool upgrades — at most once a week, even when login-triggered runs stack up.
 upgrade_stamp="$HOME/.cache/sync-dotfiles-upgrade-stamp"
 recent_upgrade_stamp=$(find "$upgrade_stamp" -mtime -7 2>/dev/null)
@@ -284,3 +294,6 @@ if [[ -z "${SKIP_DEFAULTS_SYNC:-}" ]]; then
   # which neither Brave Sync nor the defaults snapshot covers.
   "$DOTFILES/scripts/sync/sync-browser-local-state.py"
 fi
+
+# Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
+"$DOTFILES/scripts/sync/check-app-settings.py"

@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,12 +32,13 @@ from datetime import datetime
 from math import isclose
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, Union
+from urllib.parse import quote, unquote, urlparse
 from xml.parsers.expat import ExpatError
 
 import threeway
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 SUFFIXED_UUID_RE = re.compile(r"^[A-Z]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(-\d+)?$")
@@ -178,6 +181,50 @@ for domain, patterns in apple_whitelist.items():
 
 if "NSGlobalDomain" in apple_whitelist:
     domains_to_export["NSGlobalDomain"] = apple_whitelist["NSGlobalDomain"]
+
+APP_FOLDERS = (
+    Path("/Applications"),
+    Path("/Applications/Utilities"),
+    Path("/System/Applications"),
+    Path("/System/Applications/Utilities"),
+    Path("~/Applications").expanduser(),
+)
+
+
+def installed_bundle_ids() -> set[str]:
+    found: set[str] = set()
+    for folder in APP_FOLDERS:
+        for app in folder.glob("*.app"):
+            try:
+                info = parse_plist((app / "Contents" / "Info.plist").read_bytes())
+            except (OSError, ValueError, ExpatError):
+                continue
+            bundle_id = info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+            if isinstance(bundle_id, str):
+                found.add(bundle_id)
+    return found
+
+
+def domain_from_file(file: Path) -> str:
+    name = file.stem.replace("--", "/")
+    if name.startswith("ByHost."):
+        return "host:" + name[len("ByHost.") :]
+    return name
+
+
+INSTALLED_BUNDLE_IDS = installed_bundle_ids()
+
+# An installed app that has never run has no domain yet; its settings still land, before its first launch.
+# Apple's apps keep theirs in sandbox containers, which the sync reaches only when macOS lets it.
+installed_app_domains = {
+    domain
+    for domain in (domain_from_file(file) for file in DOMAIN_DIR.glob("*.json"))
+    if domain in INSTALLED_BUNDLE_IDS
+    and not domain.startswith("com.apple.")
+    and not any(fnmatch.fnmatchcase(domain, pattern) for pattern in domain_blacklist)
+}
+for domain in installed_app_domains:
+    domains_to_export.setdefault(domain, key_blacklists.get(domain, []))
 
 
 # ---------------------------------------------------------------------------
@@ -419,10 +466,15 @@ def export_entry(domain: str, key: str, val: PlistValue, existing: Entries) -> E
     return {"type": "datetime", "value": val.isoformat()}
 
 
+def no_entries() -> Entries:
+    return {}
+
+
 def export_domain(domain: str, blacklist: list[str], existing: Entries) -> Entries | None:
-    """Export a single domain from system, returning entries dict or None."""
+    """The domain's tracked entries, which may be none, or None when this Mac has no such domain.
+    `defaults export` prints an empty domain for a missing or unreadable one."""
     exported = read_system_domain(domain)
-    if exported is None:
+    if exported is None or len(exported) == 0:
         return None
 
     entries: Entries = {}
@@ -434,7 +486,7 @@ def export_domain(domain: str, blacklist: list[str], existing: Entries) -> Entri
         if entry is not None:
             entries[key] = entry
 
-    return entries if len(entries) > 0 else None
+    return entries
 
 
 def run_defaults(args: list[str]) -> bool:
@@ -551,13 +603,16 @@ for domain in sorted(domains_to_export):
                 threeway.save_base(base_name(domain), repo_entries)
         continue
 
+    base = load_domain_base(domain)
     local_entries = export_domain(domain, blacklist, {} if repo_entries is None else repo_entries)
+    if local_entries is None and base is None and domain in installed_app_domains:
+        local_entries = no_entries()
     if local_entries is None and repo_entries is None:
         continue
 
     if repo_entries is None:
         # New domain, no repo file yet
-        if WRITES_REPO and local_entries is not None:
+        if WRITES_REPO and local_entries is not None and len(local_entries) > 0:
             write_domain_file(domain, local_entries)
             threeway.save_base(base_name(domain), local_entries)
         continue
@@ -566,7 +621,6 @@ for domain in sorted(domains_to_export):
         # file and the base, so a repo change still lands once the domain appears.
         continue
 
-    base = load_domain_base(domain)
     if base is None:
         merged = threeway.merge_unbased(local_entries, repo_entries)
     else:
@@ -581,7 +635,7 @@ for domain in sorted(domains_to_export):
     if len(updates) > 0:
         # Re-export to capture what the system actually accepted
         accepted = export_domain(domain, blacklist, merged)
-        if accepted is not None:
+        if accepted is not None and len(accepted) > 0:
             merged = accepted
     if merged != repo_entries:
         write_domain_file(domain, merged)
@@ -714,7 +768,8 @@ def preview_login_items(local_map: dict[str, str], merged: dict[str, str]) -> No
     for path in sorted(set(local_map) - set(merged)):
         print(f"would remove login item {local_map[path]}")
     for path in sorted(set(merged) - set(local_map)):
-        print(f"would add login item {merged[path]}")
+        if is_installed(path):
+            print(f"would add login item {merged[path]}")
 
 
 def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> dict[str, str]:
@@ -777,4 +832,286 @@ def sync_login_items() -> None:
     threeway.save_base(LOGIN_ITEMS_BASE, landed)
 
 
+def settled(live: Mapping[str, threeway.JSONValue], merged: Mapping[str, threeway.JSONValue], failed: Iterable[str]) -> dict[str, threeway.JSONValue]:
+    """The merge, less each change that did not land, so the next run tries it again."""
+    result = dict(merged)
+    for key in failed:
+        if key in live:
+            result[key] = live[key]
+        else:
+            result.pop(key, None)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Default apps: the app that opens each URL scheme and file type
+# ---------------------------------------------------------------------------
+
+DEFAULT_APPS_PATH = SETUP_DIR / "default-apps.json"
+DEFAULT_APPS_BASE = "default-apps"
+HANDLER_ROLES = (("LSHandlerRoleAll", "all"), ("LSHandlerRoleViewer", "viewer"), ("LSHandlerRoleEditor", "editor"))
+
+
+def read_live_default_apps() -> dict[str, str] | None:
+    """Keyed "scheme http" or "type public.json all", for the app LaunchServices opens it with."""
+    exported = read_system_domain("com.apple.LaunchServices/com.apple.launchservices.secure")
+    if exported is None:
+        return None
+    handlers = exported.get("LSHandlers")
+    live: dict[str, str] = {}
+    if not isinstance(handlers, list):
+        return live
+    for handler in handlers:
+        if not isinstance(handler, dict):
+            continue
+        scheme = handler.get("LSHandlerURLScheme")
+        content_type = handler.get("LSHandlerContentType")
+        for role_key, role in HANDLER_ROLES:
+            app = handler.get(role_key)
+            if not isinstance(app, str) or app == "-":
+                continue
+            if isinstance(scheme, str) and role == "all":
+                live[f"scheme {scheme}"] = app
+            elif isinstance(content_type, str):
+                live[f"type {content_type} {role}"] = app
+    return live
+
+
+def set_default_app(key: str, app: str) -> bool:
+    kind, _, target = key.partition(" ")
+    if kind == "scheme":
+        command = ["duti", "-s", app, target]
+    elif kind == "type":
+        content_type, _, role = target.rpartition(" ")
+        command = ["duti", "-s", app, content_type, role]
+    else:
+        raise ValueError(f"{DEFAULT_APPS_PATH}: unknown kind in {key!r}")
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print(f"default apps: {key} with {app}: {result.stderr.strip()}", file=sys.stderr)
+    return result.returncode == 0
+
+
+def sync_default_apps() -> None:
+    local_map = read_live_default_apps()
+    if local_map is None:
+        print("default apps: could not read LaunchServices; leaving them alone", file=sys.stderr)
+        return
+    repo_raw = threeway.read_json_object(DEFAULT_APPS_PATH)
+    repo_map: dict[str, str] = {} if repo_raw is None else threeway.strings(repo_raw)
+    recorded = None if options.adopt else threeway.load_base(DEFAULT_APPS_BASE)
+    base = None if recorded is None else threeway.strings(recorded)
+    installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
+    # An app that is not on this Mac is not a local change.
+    comparable = dict(local_map)
+    for source in [repo_map] if base is None else [repo_map, base]:
+        for key, app in source.items():
+            if key not in comparable and app.lower() not in installed:
+                comparable[key] = app
+    if base is None:
+        merged = threeway.merge_unbased(comparable, repo_map)
+    else:
+        merged = threeway.merge(base, comparable, repo_map, repo_can_delete=False)
+    pending: list[str] = sorted(key for key, app in merged.items() if comparable.get(key, "").lower() != app.lower())
+    ready: list[str] = [key for key in pending if merged[key].lower() in installed]
+
+    if options.dry_run:
+        for key in ready:
+            print(f"would open {key} with {merged[key]}")
+        return
+
+    if len(ready) > 0 and shutil.which("duti") is None:
+        print("default apps: duti is not installed, so they wait for the next run", file=sys.stderr)
+        ready = []
+    attempted = [key for key in ready if set_default_app(key, merged[key])]
+    after = read_live_default_apps() if len(attempted) > 0 else local_map
+    after = local_map if after is None else after
+    landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
+    threeway.log_applied("default-apps", "LaunchServices", landed)
+
+    if OWNS_SETTINGS and merged != repo_map:
+        threeway.write_json(DEFAULT_APPS_PATH, merged, sort_keys=True)
+    followed = settled(local_map, merged, [key for key in pending if key not in landed])
+    threeway.save_base(DEFAULT_APPS_BASE, followed)
+
+
+# ---------------------------------------------------------------------------
+# Dock: the apps and folders it keeps, in order
+# ---------------------------------------------------------------------------
+
+DOCK_PATH = SETUP_DIR / "dock.json"
+DOCK_BASE = "dock"
+DOCK_APPS = "persistent-apps"
+DOCK_FOLDERS = "persistent-others"
+FOLDER_VIEW_KEYS = ("arrangement", "displayas", "showas")
+HOME = str(Path.home())
+
+
+def tile_data(tile: PlistValue) -> dict[str, PlistValue]:
+    data = tile.get("tile-data") if isinstance(tile, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def tile_path(data: dict[str, PlistValue]) -> str | None:
+    file_data = data.get("file-data")
+    url = file_data.get("_CFURLString") if isinstance(file_data, dict) else None
+    if not isinstance(url, str) or not url.startswith("file://"):
+        return None
+    path = unquote(urlparse(url).path).rstrip("/")
+    return "~" + path[len(HOME) :] if path.startswith(HOME + "/") else path
+
+
+def read_live_dock() -> dict[str, threeway.JSONValue] | None:
+    exported = read_system_domain("com.apple.dock")
+    if exported is None:
+        return None
+    apps: list[threeway.JSONValue] = []
+    folders: list[threeway.JSONValue] = []
+    for key, collected in ((DOCK_APPS, apps), (DOCK_FOLDERS, folders)):
+        tiles = exported.get(key)
+        for tile in tiles if isinstance(tiles, list) else []:
+            data = tile_data(tile)
+            path = tile_path(data)
+            if path is None:
+                continue
+            if key == DOCK_APPS:
+                collected.append(path)
+                continue
+            folder: dict[str, threeway.JSONValue] = {"path": path}
+            for view_key in FOLDER_VIEW_KEYS:
+                value = data.get(view_key)
+                if isinstance(value, int):
+                    folder[view_key] = value
+            collected.append(folder)
+    return {DOCK_APPS: apps, DOCK_FOLDERS: folders}
+
+
+def item_path(item: threeway.JSONValue) -> str | None:
+    if isinstance(item, str):
+        return item
+    path = item.get("path") if isinstance(item, dict) else None
+    return path if isinstance(path, str) else None
+
+
+def on_this_mac(items: threeway.JSONValue) -> list[threeway.JSONValue]:
+    if not isinstance(items, list):
+        return []
+    present: list[threeway.JSONValue] = []
+    for item in items:
+        path = item_path(item)
+        if path is not None and Path(path).expanduser().exists():
+            present.append(item)
+    return present
+
+
+def dock_tile(item: threeway.JSONValue) -> dict[str, threeway.JSONValue]:
+    path = Path(str(item_path(item))).expanduser()
+    data: dict[str, threeway.JSONValue] = {
+        "file-data": {"_CFURLString": "file://" + quote(str(path)) + "/", "_CFURLStringType": 15},
+        "file-label": path.stem,
+    }
+    if not isinstance(item, dict):
+        return {"tile-data": data, "tile-type": "file-tile"}
+    data["file-type"] = 2
+    data.update({key: item[key] for key in FOLDER_VIEW_KEYS if key in item})
+    return {"tile-data": data, "tile-type": "directory-tile"}
+
+
+def sync_dock() -> None:
+    local = read_live_dock()
+    if local is None:
+        print("dock: could not read the Dock's settings; leaving them alone", file=sys.stderr)
+        return
+    repo_raw = threeway.read_json_object(DOCK_PATH)
+    repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
+    # An app or folder that is not on this Mac is left out here, and lands once it is.
+    usable: dict[str, threeway.JSONValue] = {key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo}
+    recorded = None if options.adopt else threeway.load_base(DOCK_BASE)
+    merged = threeway.merge_unbased(local, usable) if recorded is None else threeway.merge(recorded, local, usable)
+    updates, _ = threeway.changes(local, merged)
+
+    if options.dry_run:
+        for key, items in updates.items():
+            print(f"would set the Dock's {key} = {json.dumps(items)}")
+        return
+
+    for key, items in updates.items():
+        tiles: list[threeway.JSONValue] = [dock_tile(item) for item in items] if isinstance(items, list) else []
+        import_plist_value(["defaults"], "com.apple.dock", key, tiles)
+    if len(updates) > 0:
+        subprocess.run(["killall", "Dock"], stderr=subprocess.DEVNULL, check=False)
+        threeway.log_applied("dock", "com.apple.dock", updates)
+
+    if OWNS_SETTINGS and merged != repo:
+        threeway.write_json(DOCK_PATH, merged)
+    threeway.save_base(DOCK_BASE, merged)
+
+
+# ---------------------------------------------------------------------------
+# Night Shift: its schedule and warmth, which macOS keeps where `defaults` cannot reach
+# ---------------------------------------------------------------------------
+
+NIGHT_SHIFT_PATH = SETUP_DIR / "night-shift.json"
+NIGHT_SHIFT_BASE = "night-shift"
+NIGHT_SHIFT_SOURCE = SETUP_DIR / "night-shift.swift"
+
+
+def night_shift_tool() -> Path | None:
+    """The tool built from night-shift.swift, once per version of it, in this Mac's own temporary folder."""
+    temporary = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True)
+    digest = hashlib.sha256(NIGHT_SHIFT_SOURCE.read_bytes()).hexdigest()[:16]
+    tool = Path(temporary.stdout.strip()) / f"dotfiles-night-shift-{digest}"
+    if tool.exists():
+        return tool
+    built = subprocess.run(["swiftc", "-O", "-o", str(tool), str(NIGHT_SHIFT_SOURCE)], capture_output=True, text=True, check=False)
+    if built.returncode != 0:
+        print(f"night shift: could not build its tool: {built.stderr.strip()}", file=sys.stderr)
+        return None
+    return tool
+
+
+def read_night_shift(tool: Path) -> threeway.JSONObject | None:
+    result = subprocess.run([str(tool), "read"], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        return None
+    loaded = threeway.parse_json(result.stdout)
+    return loaded if isinstance(loaded, dict) else None
+
+
+def sync_night_shift() -> None:
+    tool = night_shift_tool()
+    if tool is None:
+        return
+    local = read_night_shift(tool)
+    if local is None:
+        print("night shift: this Mac did not report it; leaving it alone", file=sys.stderr)
+        return
+    repo_raw = threeway.read_json_object(NIGHT_SHIFT_PATH)
+    repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
+    recorded = None if options.adopt else threeway.load_base(NIGHT_SHIFT_BASE)
+    merged = threeway.merge_unbased(local, repo) if recorded is None else threeway.merge(recorded, local, repo)
+    updates, _ = threeway.changes(local, merged)
+
+    if options.dry_run:
+        for key, value in updates.items():
+            print(f"would set Night Shift {key} = {json.dumps(value)}")
+        return
+
+    landed = merged
+    if len(updates) > 0:
+        written = subprocess.run([str(tool), "write", json.dumps(merged, sort_keys=True)], capture_output=True, text=True, check=False)
+        if written.returncode != 0:
+            print(f"night shift: {written.stderr.strip()}", file=sys.stderr)
+        reread = read_night_shift(tool)
+        landed = local if reread is None else reread
+        threeway.log_applied("night-shift", "CoreBrightness", {key: value for key, value in updates.items() if landed.get(key) == value})
+
+    if OWNS_SETTINGS and merged != repo:
+        threeway.write_json(NIGHT_SHIFT_PATH, merged, sort_keys=True)
+    threeway.save_base(NIGHT_SHIFT_BASE, landed)
+
+
 sync_login_items()
+sync_default_apps()
+sync_dock()
+sync_night_shift()

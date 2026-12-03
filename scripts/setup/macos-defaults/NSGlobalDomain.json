@@ -75,6 +75,14 @@
     "type": "bool",
     "value": true
   },
+  "com.apple.sound.beep.feedback": {
+    "type": "int",
+    "value": 1
+  },
+  "com.apple.sound.beep.flash": {
+    "type": "int",
+    "value": 0
+  },
   "com.apple.springing.delay": {
     "type": "float",
     "value": 0.5

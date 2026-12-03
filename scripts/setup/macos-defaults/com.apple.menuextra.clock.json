@@ -1,0 +1,14 @@
+{
+  "ShowAMPM": {
+    "type": "bool",
+    "value": true
+  },
+  "ShowDate": {
+    "type": "int",
+    "value": 0
+  },
+  "ShowDayOfWeek": {
+    "type": "bool",
+    "value": true
+  }
+}

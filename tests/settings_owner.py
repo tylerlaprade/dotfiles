@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import cast, final, override
+from urllib.parse import quote, unquote
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 APPLE_PYTHON = "/usr/bin/python3"
@@ -65,6 +66,47 @@ live.write_text("\\n".join(items))
 """
 
 
+FAKE_DUTI = f"""#!{sys.executable}
+import os, plistlib, sys
+from pathlib import Path
+path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+_, app, target, *role = sys.argv[1:]
+if target in os.environ.get("DUTI_UNCONFIRMED", "").split():
+    sys.exit()
+values = plistlib.loads(path.read_bytes()) if path.exists() else {{}}
+if role:
+    key = {{"all": "LSHandlerRoleAll", "viewer": "LSHandlerRoleViewer", "editor": "LSHandlerRoleEditor"}}[role[0]]
+    handlers = [handler for handler in values.get("LSHandlers", []) if handler.get("LSHandlerContentType") != target]
+    handlers.append({{"LSHandlerContentType": target, key: app}})
+else:
+    handlers = [handler for handler in values.get("LSHandlers", []) if handler.get("LSHandlerURLScheme") != target]
+    handlers.append({{"LSHandlerURLScheme": target, "LSHandlerRoleAll": app}})
+values["LSHandlers"] = handlers
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_bytes(plistlib.dumps(values))
+"""
+
+FAKE_NIGHT_SHIFT = f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+state = Path(os.environ["LIVE"]) / "night-shift.json"
+if sys.argv[1] == "read":
+    if not state.exists():
+        sys.exit("not available")
+    print(state.read_text())
+else:
+    state.write_text(sys.argv[2])
+"""
+
+FAKE_SWIFTC = f"""#!{sys.executable}
+import sys
+from pathlib import Path
+tool = Path(sys.argv[sys.argv.index("-o") + 1])
+tool.write_text({FAKE_NIGHT_SHIFT!r})
+tool.chmod(0o755)
+"""
+
+
 @final
 class Mac:
     def __init__(self, root: Path, host_name: str, role: str) -> None:
@@ -80,6 +122,9 @@ class Mac:
             shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         (setup / "macos-defaults").mkdir(parents=True)
+        shutil.copy(REPOSITORY / "scripts/setup/night-shift.swift", setup / "night-shift.swift")
+        temporary = root / host_name / "tmp"
+        temporary.mkdir()
         (setup / "browser-local-state").mkdir()
         (setup / "macos-defaults.conf").write_text("# rules\n")
         (setup / "machines.conf").write_text(f"{host_name} {role}\n")
@@ -89,6 +134,9 @@ class Mac:
             ("scutil", f"#!/bin/bash\necho {host_name}\n"),
             ("pgrep", "#!/bin/bash\nexit 1\n"),
             ("killall", "#!/bin/bash\nexit 0\n"),
+            ("duti", FAKE_DUTI),
+            ("swiftc", FAKE_SWIFTC),
+            ("getconf", f"#!/bin/bash\necho {temporary}\n"),
         ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
@@ -146,6 +194,47 @@ class Mac:
         path = self.apps / f"{name}.app"
         path.mkdir(parents=True, exist_ok=True)
         return str(path)
+
+    def install(self, name: str, bundle_id: str) -> str:
+        contents = self.home / "Applications" / f"{name}.app" / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle_id}))
+        return str(contents.parent)
+
+    def set_repo_file(self, name: str, value: object) -> None:
+        (self.repo / "scripts/setup" / name).write_text(json.dumps(value, indent=2) + "\n")
+
+    def get_repo_file(self, name: str) -> object:
+        return json.loads((self.repo / "scripts/setup" / name).read_text())
+
+    def set_default_apps(self, **apps: str) -> None:
+        path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+        path.parent.mkdir(exist_ok=True)
+        handlers = [{"LSHandlerURLScheme": scheme, "LSHandlerRoleAll": app} for scheme, app in apps.items()]
+        path.write_bytes(plistlib.dumps({"LSHandlers": handlers}))
+
+    def default_apps(self) -> dict[str, str]:
+        path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+        handlers = cast("list[dict[str, str]]", plistlib.loads(path.read_bytes())["LSHandlers"])
+        found: dict[str, str] = {}
+        for handler in handlers:
+            target = handler["LSHandlerURLScheme"] if "LSHandlerURLScheme" in handler else handler["LSHandlerContentType"]
+            found[target] = next(app for key, app in handler.items() if key.startswith("LSHandlerRole"))
+        return found
+
+    def set_dock(self, *paths: str) -> None:
+        tiles = [{"tile-data": {"file-data": {"_CFURLString": f"file://{quote(path)}/"}}, "tile-type": "file-tile"} for path in paths]
+        self.set_live("com.apple.dock", **{"persistent-apps": tiles})
+
+    def dock(self) -> list[str]:
+        tiles = cast("list[dict[str, dict[str, dict[str, str]]]]", self.get_live("com.apple.dock")["persistent-apps"])
+        return [unquote(tile["tile-data"]["file-data"]["_CFURLString"]).removeprefix("file://").rstrip("/") for tile in tiles]
+
+    def set_night_shift(self, **settings: object) -> None:
+        (self.live / "night-shift.json").write_text(json.dumps(settings))
+
+    def night_shift(self) -> object:
+        return json.loads((self.live / "night-shift.json").read_text())
 
     def working_copy(self) -> dict[str, bytes]:
         return {str(path.relative_to(self.repo)): path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
@@ -238,6 +327,28 @@ class FollowerTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Chrome"])
 
+    def test_an_app_with_only_bookkeeping_keys_takes_every_repo_value(self) -> None:
+        self.host.set_repo("com.example.fresh", theme="dark")
+        self.host.set_live("com.example.fresh", authToken="kept")
+        self.host.sync()
+        self.assertEqual(self.host.get_live("com.example.fresh"), {"authToken": "kept", "theme": "dark"})
+
+    def test_an_installed_app_takes_its_settings_before_its_first_launch(self) -> None:
+        self.host.install("Fresh", "com.example.fresh")
+        self.host.set_repo("com.example.fresh", theme="dark")
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.get_live("com.example.fresh"), {"theme": "dark"})
+        self.assertEqual(self.host.working_copy(), before)
+
+    def test_a_dry_run_previews_only_login_items_it_can_add(self) -> None:
+        missing = str(self.host.apps / "Missing.app")
+        items = [{"name": "Rex", "path": self.host.app("Rex")}, {"name": "Missing", "path": missing}]
+        (self.host.repo / "scripts/setup/login-items.json").write_text(json.dumps(items))
+        output = self.host.sync("sync-macos-defaults.py", "--dry-run")
+        self.assertIn("would add login item Rex", output)
+        self.assertNotIn("Missing", output)
+
     def test_a_refused_login_item_change_is_retried(self) -> None:
         self.host.sync(REFUSE_LOGIN_ITEMS="1")
         self.assertEqual(self.host.login_items(), [])
@@ -282,6 +393,11 @@ class OwnerTest(SettingsTest):
         exported = self.laptop.repo / f"scripts/setup/macos-plists/{DOMAIN}.blob.plist"
         self.assertEqual(cast("dict[str, object]", plistlib.loads(exported.read_bytes())), {"blob": {"data": b"laptop"}})
 
+    def test_an_app_with_only_bookkeeping_keys_starts_no_repo_file(self) -> None:
+        self.laptop.set_live("com.example.fresh", authToken="kept")
+        self.laptop.sync()
+        self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.fresh.json").exists())
+
     def test_a_dry_run_writes_nothing(self) -> None:
         self.laptop.set_live(DOMAIN, size="14", blob={"data": b"laptop"})
         self.laptop.set_live("com.example.other", theme="light")
@@ -289,6 +405,66 @@ class OwnerTest(SettingsTest):
         before = self.laptop.working_copy()
         self.laptop.sync("sync-macos-defaults.py", "--dry-run")
         self.assertEqual(self.laptop.working_copy(), before)
+
+
+@final
+class DesktopTest(SettingsTest):
+    def test_a_follower_takes_the_default_apps_it_has(self) -> None:
+        self.host.install("Brave Browser", "com.brave.Browser")
+        self.host.set_default_apps(http="com.apple.safari", mailto="com.apple.mail")
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "scheme mailto": "com.example.mailer"})
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.apple.mail"})
+        self.host.install("Mailer", "com.example.Mailer")
+        self.host.sync()
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser", "mailto": "com.example.mailer"})
+        self.assertEqual(self.host.working_copy(), before)
+
+    def test_an_unconfirmed_default_browser_is_asked_again(self) -> None:
+        self.host.install("Brave Browser", "com.brave.Browser")
+        self.host.set_default_apps(http="com.apple.safari")
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser"})
+        self.host.sync(DUTI_UNCONFIRMED="http")
+        self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
+        self.host.sync()
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
+
+    def test_the_owners_default_apps_reach_the_repo(self) -> None:
+        self.laptop.set_default_apps(http="com.brave.browser")
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
+
+    def test_a_follower_keeps_the_dock_apps_it_has(self) -> None:
+        notes = self.host.app("Notes")
+        later = str(self.host.apps / "Later.app")
+        self.host.set_dock(self.host.app("Safari"))
+        self.host.set_repo_file("dock.json", {"persistent-apps": [notes, later], "persistent-others": []})
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.dock(), [notes])
+        self.host.app("Later")
+        self.host.sync()
+        self.assertEqual(self.host.dock(), [notes, later])
+        self.assertEqual(self.host.working_copy(), before)
+
+    def test_the_owners_dock_reaches_the_repo(self) -> None:
+        notes = self.laptop.app("Notes")
+        self.laptop.set_dock(notes)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo_file("dock.json"), {"persistent-apps": [notes], "persistent-others": []})
+
+    def test_night_shift_follows_the_owner(self) -> None:
+        schedule = {"from": "20:00", "mode": 2, "strength": 0.2, "to": "06:30"}
+        self.laptop.set_night_shift(**schedule)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo_file("night-shift.json"), schedule)
+        self.host.set_repo_file("night-shift.json", schedule)
+        self.host.set_night_shift(**{**schedule, "mode": 0})
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.night_shift(), schedule)
+        self.assertEqual(self.host.working_copy(), before)
 
 
 @final

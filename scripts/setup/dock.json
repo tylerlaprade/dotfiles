@@ -1,0 +1,20 @@
+{
+  "persistent-apps": [
+    "/System/Applications/Launchpad.app",
+    "/System/Applications/Messages.app",
+    "/System/Applications/Calendar.app",
+    "/Applications/Brave Browser.app",
+    "/System/Applications/System Settings.app",
+    "/System/Applications/Notes.app",
+    "/Applications/Google Chrome.app",
+    "/Applications/ChatGPT.app"
+  ],
+  "persistent-others": [
+    {
+      "path": "~/Downloads",
+      "arrangement": 2,
+      "displayas": 0,
+      "showas": 1
+    }
+  ]
+}

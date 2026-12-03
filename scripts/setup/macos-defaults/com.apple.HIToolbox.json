@@ -3,6 +3,33 @@
     "type": "int",
     "value": 1
   },
+  "AppleEnabledInputSources": {
+    "type": "plist",
+    "value": [
+      {
+        "InputSourceKind": "Keyboard Layout",
+        "KeyboardLayout ID": 0,
+        "KeyboardLayout Name": "U.S."
+      },
+      {
+        "Bundle ID": "com.apple.CharacterPaletteIM",
+        "InputSourceKind": "Non Keyboard Input Method"
+      },
+      {
+        "Bundle ID": "com.apple.PressAndHold",
+        "InputSourceKind": "Non Keyboard Input Method"
+      },
+      {
+        "InputSourceKind": "Keyboard Layout",
+        "KeyboardLayout ID": -1,
+        "KeyboardLayout Name": "Unicode Hex Input"
+      },
+      {
+        "Bundle ID": "com.apple.inputmethod.ironwood",
+        "InputSourceKind": "Non Keyboard Input Method"
+      }
+    ]
+  },
   "AppleFnUsageType": {
     "type": "int",
     "value": 1
