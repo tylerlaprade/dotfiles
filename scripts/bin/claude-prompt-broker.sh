@@ -1,7 +1,9 @@
 #!/bin/zsh
 # PermissionRequest hook. Holds each prompt for the lead that handles the asking session, as
 # ~/Code/agents/bossman/bin/leads names it (Queen for a Queenspawn session, Bossman for the rest and for a lead's own
-# prompts), and prints that lead's decision. When that lead ends mid-hold, the hold moves to whoever covers for it.
+# prompts), and prints that lead's decision. A lead whose session runs on another Mac holds through its deputy here
+# (~/Code/agents/lib/deputies.py), and each held prompt records its holder's pid, so that deputy knows which are its
+# own. When that lead ends mid-hold, the hold moves to whoever covers for it.
 # With no lead on duty for the session, it prints nothing, so the normal dialog shows. The hold ends without a
 # decision once the dialog is gone: the asking thread's transcript records the result of a tool call with this
 # prompt's tool and input, or Claude Code itself has ended.
@@ -21,7 +23,7 @@ start=$size[1]
 seen=$start
 holder=$($leads holder $session)
 request() {
-  print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" '. + {prompt_id: $id} + (if $holder == "" then {} else {holder: $holder} end)'
+  print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" '. + {prompt_id: $id} + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
 request >> $log
 [[ -n $holder ]] || exit 0
