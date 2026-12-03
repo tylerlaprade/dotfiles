@@ -28,7 +28,8 @@ upgrade "Homebrew" brew update --quiet
 upgrade "Homebrew packages" brew upgrade
 upgrade "Rust" rustup update
 if command -v cargo-install-update >/dev/null 2>&1; then
-  upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
+  # The crates cargo installed from git are public, and come over HTTPS without the global git config's SSH rule.
+  upgrade "Cargo crates" env GIT_CONFIG_GLOBAL=/dev/null "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
 fi
 upgrade "uv tools" uv tool upgrade --all
 upgrade "Bun" bun upgrade

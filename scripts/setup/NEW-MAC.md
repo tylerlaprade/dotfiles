@@ -43,8 +43,9 @@ make the new Mac the one that owns the settings instead, swap the two roles in
    ```
 
    It asks for the Mac's password, for Return when Homebrew starts, and for the
-   GitHub sign-in in the browser, with the one-time code already copied. After
-   that first password, sudo asks for Touch ID instead. Its closing list says
+   GitHub sign-in in the browser, with the one-time code already copied, then
+   adds this Mac's own SSH key to GitHub. After that first password, sudo asks
+   for Touch ID instead. Its closing list says
    the Developer ID identity is missing; step 6 brings it.
 4. **Automatic.** As soon as `/opt/homebrew/bin/rsync` exists on the new Mac,
    run on the old Mac:

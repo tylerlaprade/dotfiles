@@ -87,6 +87,30 @@ echo "Upgrading what is installed..."
 step "Upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
 step "Homebrew packages" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 
+# admin:public_key lets setup add this Mac's own SSH key to GitHub below, without the sign-in asking about keys.
+github_sign_in=(gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --scopes admin:public_key --web)
+if ! gh auth status >/dev/null 2>&1; then
+  if [[ $terminal -eq 1 ]]; then
+    echo "GitHub CLI auth required..."
+    step "GitHub sign-in" "${github_sign_in[@]}" --clipboard
+  else
+    next_steps+=("GitHub:             Sign in with ${github_sign_in[*]}, then run install.sh again")
+  fi
+fi
+if gh auth status >/dev/null 2>&1; then
+  ssh_key="$HOME/.ssh/id_ed25519"
+  host=$(scutil --get LocalHostName)
+  [[ -f "$ssh_key.pub" ]] || step "SSH key" ssh-keygen -q -t ed25519 -N "" -C "$host" -f "$ssh_key"
+  if [[ -f "$ssh_key.pub" ]]; then
+    read -r _ public_key _ <"$ssh_key.pub"
+    if github_keys=$(gh ssh-key list 2>&1); then
+      grep -qF "$public_key" <<<"$github_keys" || step "SSH key on GitHub" gh ssh-key add "$ssh_key.pub" --title "$host"
+    else
+      next_steps+=("SSH key:            GitHub did not list this Mac's SSH keys (${github_keys%%$'\n'*}). Run gh auth refresh -h github.com -s admin:public_key, then install.sh again")
+    fi
+  fi
+fi
+
 if ! command -v rustup >/dev/null 2>&1; then
   echo "Installing Rust..."
   if rustup_installer=$(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs); then
@@ -116,6 +140,8 @@ echo "Linking dotfiles..."
 RUN_BY_INSTALL=1 "$DOTFILES/scripts/sync/sync-dotfiles.sh" \
   || failed_steps+=("Dotfiles links: RUN_BY_INSTALL=1 $DOTFILES/scripts/sync/sync-dotfiles.sh")
 
+# Public code comes over HTTPS without the global git config, whose insteadOf rule would send it over SSH, which a
+# Mac with no GitHub sign-in yet cannot use.
 binstall_crates=(
   cargo-insta
   cargo-update
@@ -138,7 +164,7 @@ if command -v cargo >/dev/null 2>&1; then
   fi
   if ! grep -qxF session-guard <<<"$installed_crates"; then
     echo "Installing session-guard..."
-    step "session-guard" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
+    step "session-guard" env GIT_CONFIG_GLOBAL=/dev/null "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
     if command -v session-guard >/dev/null 2>&1; then
       step "session-guard for Rex" session-guard install --terminal rex
     fi
@@ -153,8 +179,7 @@ if [[ ! -e "$theme_link" ]]; then
   if [[ ! -f "$theme_repo/quiet_light.toml" ]]; then
     echo "Installing Quiet Light theme..."
     mkdir -p "$(dirname "$theme_repo")"
-    git clone git@github.com:tylerlaprade/helix-quiet-light-theme.git "$theme_repo" \
-      || step "Quiet Light theme" git clone https://github.com/tylerlaprade/helix-quiet-light-theme.git "$theme_repo"
+    step "Quiet Light theme" env GIT_CONFIG_GLOBAL=/dev/null git clone https://github.com/tylerlaprade/helix-quiet-light-theme.git "$theme_repo"
   fi
   if [[ -f "$theme_repo/quiet_light.toml" ]]; then
     mkdir -p "$(dirname "$theme_link")"
@@ -162,9 +187,10 @@ if [[ ! -e "$theme_link" ]]; then
   fi
 fi
 
+# Bun's and Grok's installers choose the shell file to add a PATH line to from $SHELL, and add none for sh.
 if ! command -v bun >/dev/null 2>&1; then
   echo "Installing Bun..."
-  install_script "Bun" https://bun.sh/install bash
+  install_script "Bun" https://bun.sh/install env SHELL=/bin/sh bash
 fi
 
 if ! command -v sourcery >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
@@ -179,7 +205,7 @@ fi
 
 if ! command -v grok >/dev/null 2>&1; then
   echo "Installing Grok..."
-  install_script "Grok" https://x.ai/cli/install.sh bash
+  install_script "Grok" https://x.ai/cli/install.sh env SHELL=/bin/sh bash
 fi
 
 if ! command -v codex >/dev/null 2>&1; then
@@ -201,7 +227,11 @@ fi
 
 if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
   echo "Installing OpenCode..."
-  install_script "OpenCode" https://opencode.ai/install bash
+  if opencode_installer=$(curl -fsSL https://opencode.ai/install); then
+    step "OpenCode" bash -c "$opencode_installer" opencode-install --no-modify-path
+  else
+    failed_steps+=("OpenCode: curl -fsSL https://opencode.ai/install")
+  fi
 fi
 
 # The App Store offers only its current Xcode, and to a Mac too old for it, only on a fresh install, the newest that
@@ -260,15 +290,6 @@ fi
 
 step "Rex" "$DOTFILES/scripts/setup/install-rex.sh"
 step "Hex" "$DOTFILES/scripts/setup/install-hex.sh"
-
-if ! gh auth status >/dev/null 2>&1; then
-  if [[ $terminal -eq 1 ]]; then
-    echo "GitHub CLI auth required..."
-    step "GitHub sign-in" gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web --clipboard
-  else
-    next_steps+=("GitHub:             Sign in with gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web, then run install.sh again")
-  fi
-fi
 
 while IFS= read -r entry || [[ -n "$entry" ]]; do
   [[ -z "$entry" ]] && continue

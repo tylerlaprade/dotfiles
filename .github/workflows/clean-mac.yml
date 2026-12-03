@@ -28,6 +28,8 @@ jobs:
   setup:
     strategy:
       fail-fast: false
+      # One macOS runner at a time, since GitHub's arm64 Macs are often short.
+      max-parallel: 1
       matrix:
         role: [agent, personal]
     runs-on: macos-26
