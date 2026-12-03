@@ -75,8 +75,10 @@ import json, os, plistlib, sys
 from pathlib import Path
 path = Path(os.environ["LIVE"]) / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
 _, app, target, *role = sys.argv[1:]
-if target in os.environ.get("DUTI_UNCONFIRMED", "").split():
+if target in os.environ.get("DUTI_UNCONFIRMED", "").split() + os.environ.get("MACOS_KEEPS", "").split():
     sys.exit()
+if target in os.environ.get("DUTI_REFUSES", "").split():
+    sys.exit(f"failed to set {{app}} as handler for {{target}}")
 if os.environ.get("LAUNCHSERVICES_FILE_LAGS"):
     now = path.parent / "taken-now.json"
     taken = json.loads(now.read_text()) if now.exists() else {{}}
@@ -538,12 +540,21 @@ class DesktopTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
 
-    def test_a_default_app_that_does_not_stick_is_named(self) -> None:
+    def test_a_default_app_duti_refuses_is_named(self) -> None:
         self.host.install("Editor", "com.example.Editor")
         self.host.set_default_apps(http="com.apple.safari")
         self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
-        said = self.host.failing_sync(DUTI_UNCONFIRMED="editor")
-        self.assertIn("default app for scheme editor: set com.example.editor, reads back nothing", said)
+        said = self.host.failing_sync(DUTI_REFUSES="editor")
+        self.assertIn("default app for scheme editor: com.example.editor refused: failed to set", said)
+
+    def test_a_type_macos_keeps_is_a_step_for_the_person_at_the_mac(self) -> None:
+        self.host.install("Editor", "com.example.Editor")
+        self.host.set_default_apps(editor="com.apple.textedit")
+        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
+        said = self.host.sync(MACOS_KEEPS="editor")
+        self.assertIn("needs you: macOS kept its own app when the sync set these", said)
+        self.assertIn("editor with com.example.editor", said)
+        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
 
     def test_launch_services_answers_before_its_file_catches_up(self) -> None:
         self.host.install("Editor", "com.example.Editor")

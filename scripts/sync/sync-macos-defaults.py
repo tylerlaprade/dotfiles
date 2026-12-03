@@ -1003,12 +1003,19 @@ def set_default_app(key: str, app: str) -> bool:
     return result.returncode == 0
 
 
-def report_default_apps(waiting: list[str], merged: dict[str, str], after: dict[str, str]) -> None:
+def report_default_apps(waiting: list[str], merged: dict[str, str], before: dict[str, str], after: dict[str, str]) -> None:
+    """A change duti accepted while LaunchServices kept the same app is macOS keeping its own choice, which newer
+    macOS does for a script; only the person at the Mac can change those."""
+    kept: list[str] = []
     for key in waiting:
         if key in CONFIRMED_IN_A_DIALOG:
             confirm_in_dialog(key, merged[key])
+        elif after.get(key, "") == before.get(key, ""):
+            kept.append(f"{key.split(' ')[1]} with {merged[key]}")
         else:
             not_landed.append(f"default app for {key}: set {merged[key]}, reads back {after.get(key, 'nothing')}")
+    if len(kept) > 0:
+        needs_you(f"macOS kept its own app when the sync set these; change each in Finder's Get Info, Open with, Change All: {', '.join(kept)}")
 
 
 def read_repo_default_apps() -> dict[str, str]:
@@ -1086,7 +1093,7 @@ def sync_default_apps() -> None:
     answers = ask_launch_services(attempted) if len(attempted) > 0 else local_map
     after = {} if answers is None else answers
     landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
-    report_default_apps([key for key in attempted if key not in landed], merged, after)
+    report_default_apps([key for key in attempted if key not in landed], merged, local_map, after)
     threeway.log_applied("default-apps", "LaunchServices", landed)
 
     if OWNS_SETTINGS and merged != repo_map:
