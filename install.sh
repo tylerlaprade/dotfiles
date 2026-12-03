@@ -14,6 +14,11 @@ while true; do sudo -n true; sleep 50; kill -0 "$$" || exit; done 2>/dev/null &
 
 sudo sh -c 'echo "Defaults !tty_tickets" > /etc/sudoers.d/dotfiles-install'
 
+sudo_local=/etc/pam.d/sudo_local
+if ! grep -q '^auth[[:space:]]*sufficient[[:space:]]*pam_tid\.so' "$sudo_local" 2>/dev/null; then
+  sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template | sudo tee "$sudo_local" >/dev/null
+fi
+
 failed_steps=()
 step() {
   local name=$1
