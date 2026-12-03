@@ -53,10 +53,7 @@ install_script() {
 }
 
 if [[ $touch_id_sudo -eq 0 ]]; then
-  touch_id=$(mktemp)
-  sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template >"$touch_id"
-  step "Touch ID for sudo" sudo cp "$touch_id" /etc/pam.d/sudo_local
-  rm -f "$touch_id"
+  step "Touch ID for sudo" sudo sh -c "sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template >/etc/pam.d/sudo_local"
 fi
 
 # A hostname that flips breaks GPG's stale-lock reclamation (a dead-process lock
@@ -242,10 +239,10 @@ if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=
       printf '%s\n%s\n' "$installed_xcode" "$newest_xcode" | sort -V -C && newer_runs_here=1
     fi
     if [[ $newer_runs_here -eq 1 ]]; then
-      next_steps+=("Xcode:              This Mac has Xcode $installed_xcode, and macOS $macos runs up to Xcode $newest_xcode, which the App Store does not offer as an update. Download it from ${newest#* } with your Apple ID, or update macOS to $xcode_needs for Xcode $current_xcode")
+      next_steps+=("Xcode:              This Mac has Xcode $installed_xcode, and macOS $macos runs up to Xcode $newest_xcode, which the App Store does not offer as an update. Download it from ${newest#* } with your Apple ID, or update macOS to $xcode_needs or later for Xcode $current_xcode")
     else
       echo "Xcode $installed_xcode is the newest that runs on macOS $macos."
-      next_steps+=("Xcode:              Xcode $current_xcode needs macOS $xcode_needs; this Mac runs $macos, so it keeps Xcode $installed_xcode, the newest that runs here")
+      next_steps+=("Xcode:              Xcode $current_xcode needs macOS $xcode_needs or later; this Mac runs $macos, so it keeps Xcode $installed_xcode, the newest that runs here")
     fi
   fi
 else
