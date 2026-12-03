@@ -118,7 +118,10 @@ def main() -> None:
     address = text(as_json(as_json(own.get("tailscale")).get("https")).get("url"))
     server = unquote(text(own.get("endpoint")).removeprefix("unix://"))
     local_name = subprocess.run(
-        ["scutil", "--get", "LocalHostName"], capture_output=True, text=True, check=True
+        ["/usr/sbin/scutil", "--get", "LocalHostName"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     socket = f"{SOCKETS}/via-{local_name}.sock"
     held: dict[str, subprocess.Popen[bytes]] = {}
