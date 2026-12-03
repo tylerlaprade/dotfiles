@@ -701,10 +701,7 @@ for domain in sorted(domains_to_export):
         # file and the base, so a repo change still lands once the domain appears.
         continue
 
-    if base is None:
-        merged = threeway.merge_unbased(local_entries, repo_entries)
-    else:
-        merged = threeway.merge(base, local_entries, repo_entries, repo_can_delete=False)
+    merged = threeway.reconcile(base, local_entries, repo_entries, repo_can_delete=False)
     updates, _ = threeway.changes(local_entries, merged)
     missed = write_to_system(domain, updates)
     if options.dry_run:
@@ -870,7 +867,10 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> dict
         removed.append(path)
     added: dict[str, str] = {}
     for path, name in sorted(merged.items()):
-        if path in local_map or not is_installed(path):
+        if path in local_map:
+            continue
+        if not is_installed(path):
+            del landed[path]
             continue
         result = add_login_item(path)
         if result.returncode != 0:
@@ -898,10 +898,7 @@ def sync_login_items() -> None:
     recorded_base = None if options.adopt else threeway.load_base(LOGIN_ITEMS_BASE)
     base = None if recorded_base is None else threeway.strings(recorded_base)
     comparable = keep_uninstalled(local_map, repo_map, base)
-    if base is None:
-        merged = threeway.merge_unbased(comparable, repo_map)
-    else:
-        merged = threeway.merge(base, comparable, repo_map)
+    merged = threeway.reconcile(base, comparable, repo_map)
 
     if options.dry_run:
         preview_login_items(local_map, merged)
@@ -1072,10 +1069,7 @@ def sync_default_apps() -> None:
     # An app that is not on this Mac is not a local change.
     absent = {key: app for key, app in repo_map.items() if key not in local_map and app.lower() not in installed}
     comparable = {**local_map, **absent}
-    if base is None:
-        merged = threeway.merge_unbased(comparable, repo_map)
-    else:
-        merged = threeway.merge(base, comparable, repo_map, repo_can_delete=False)
+    merged = threeway.reconcile(base, comparable, repo_map, repo_can_delete=False)
     pending: list[str] = sorted(key for key, app in merged.items() if comparable.get(key, "").lower() != app.lower())
     ready: list[str] = [key for key in pending if merged[key].lower() in installed]
 
@@ -1192,7 +1186,7 @@ def sync_dock() -> None:
     # An app or folder that is not on this Mac is left out here, and lands once it is.
     usable: dict[str, threeway.JSONValue] = {key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo}
     recorded = None if options.adopt else threeway.load_base(DOCK_BASE)
-    merged = threeway.merge_unbased(local, usable) if recorded is None else threeway.merge(recorded, local, usable)
+    merged = threeway.reconcile(recorded, local, usable)
     updates, _ = threeway.changes(local, merged)
 
     if options.dry_run:
@@ -1247,7 +1241,7 @@ def sync_night_shift() -> None:
     repo_raw = threeway.read_json_object(NIGHT_SHIFT_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     recorded = None if options.adopt else threeway.load_base(NIGHT_SHIFT_BASE)
-    merged = threeway.merge_unbased(local, repo) if recorded is None else threeway.merge(recorded, local, repo)
+    merged = threeway.reconcile(recorded, local, repo)
     updates, _ = threeway.changes(local, merged)
 
     if options.dry_run:

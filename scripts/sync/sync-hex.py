@@ -179,7 +179,7 @@ def main() -> None:
     repo_raw = threeway.read_json_object(SETTINGS_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     base = threeway.load_base(BASE_NAME)
-    merged = threeway.merge_unbased(local, repo) if base is None else threeway.merge(base, local, repo)
+    merged = threeway.reconcile(base, local, repo)
     updates, _ = threeway.changes(local, merged)
     landed = merged
     if len(updates) > 0:

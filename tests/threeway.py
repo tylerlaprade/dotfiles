@@ -51,6 +51,16 @@ class MergeTest(unittest.TestCase):
     def test_key_removed_in_repo_is_kept_when_deletion_is_off(self) -> None:
         self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {}, repo_can_delete=False), {'a': 1})
 
+    def test_a_follower_takes_a_key_the_repo_starts_carrying(self) -> None:
+        self.assertEqual(threeway.merge({}, {'a': 1}, {'a': 2}, follows=True), {'a': 2})
+        self.assertEqual(threeway.merge({}, {'a': 1}, {'a': 2}), {'a': 1})
+
+    def test_a_follower_keeps_its_own_change_to_a_key_it_took(self) -> None:
+        self.assertEqual(threeway.merge({'a': 2}, {'a': 3}, {'a': 2}, follows=True), {'a': 3})
+
+    def test_a_follower_keeps_a_key_only_it_has(self) -> None:
+        self.assertEqual(threeway.merge({}, {'b': 1}, {'a': 2}, follows=True), {'a': 2, 'b': 1})
+
     def test_nested_values_compare_by_content(self) -> None:
         base = {'a': {'type': 'int', 'value': 1}}
         local = {'a': {'type': 'int', 'value': 1}}

@@ -100,7 +100,9 @@
   settings into the repo. The agent Mac takes the repo's changes and never
   writes those files, so the two working copies cannot drift or conflict. A
   setting changed on the agent Mac stays changed there and goes nowhere else;
-  change a shared setting on the personal Mac.
+  change a shared setting on the personal Mac. A setting the repo starts
+  carrying lands on the agent Mac even where it already had its own value,
+  since that value was never a change made there.
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in
   the order Tyler does it, with each step marked as his or automatic. Keep it
   current when `install.sh`, `carry-keys-and-settings.sh` or `restore.sh` changes.

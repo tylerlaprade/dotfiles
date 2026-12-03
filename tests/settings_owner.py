@@ -377,6 +377,29 @@ class FollowerTest(SettingsTest):
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
         self.assertEqual(self.host.working_copy(), before)
 
+    def test_a_key_the_repo_starts_carrying_lands_over_its_own_value(self) -> None:
+        self.host.sync()
+        self.host.set_live(DOMAIN, font="Menlo")
+        self.host.sync()
+        self.host.set_repo(DOMAIN, theme="dark", size="18", font="Mono")
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"})
+
+    def test_a_new_follower_keeps_the_login_items_only_it_has(self) -> None:
+        self.host.set_login_items("Tailscale")
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
+
+    def test_a_login_item_lands_once_its_app_is_installed(self) -> None:
+        later = str(self.host.apps / "Later.app")
+        items = [{"name": "Rex", "path": self.host.app("Rex")}, {"name": "Later", "path": later}]
+        (self.host.repo / "scripts/setup/login-items.json").write_text(json.dumps(items))
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Rex"])
+        self.host.app("Later")
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Later", "Rex"])
+
     def test_an_app_only_it_has_is_not_exported(self) -> None:
         before = self.host.working_copy()
         self.host.set_live("com.example.other", theme="light")

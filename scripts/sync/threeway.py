@@ -7,14 +7,20 @@ no part, so a git checkout, stash, or rebase cannot make the repo look newer
 than it is.
 
 merge() with no base returns the live side. That is not a fresh machine:
-callers use merge_unbased(), which adopts a repo that already has content
-and does not export the live machine over it. An empty repo still takes the
-live side, so the first export from the original machine works.
+callers use reconcile(), which picks the merge for this Mac's role.
 
-The personal Mac owns the shared settings: its changes go to the repo. The agent
-Mac follows: it takes the repo's changes and never writes the repo, so two
-working copies cannot drift or conflict. Its base is the repo as it last saw it,
-so a setting changed on the agent Mac stays as changed there.
+The personal Mac owns the shared settings: its changes go to the repo. With no
+base it adopts a repo that already has content and does not export the live
+machine over it; an empty repo still takes the live side, so the first export
+from the original machine works.
+
+The agent Mac follows: it takes the repo's changes and never writes the repo,
+so two working copies cannot drift or conflict. Its base is the repo as it last
+saw it, so a setting changed on the agent Mac stays as changed there. A key the
+repo carries and its base lacks takes the repo's value, even where the agent
+Mac has its own: that value was there before the repo carried the key, so it
+was never a change made on the agent Mac. With no base it takes every repo
+value and keeps the keys only it has.
 """
 
 # Python 3.9 syntax on purpose: the syncs that need macOS Automation and App Data grants
@@ -24,6 +30,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, Union
 
@@ -78,6 +85,7 @@ def save_base(name: str, value: Mapping[str, object]) -> None:
     write_json(path, value, sort_keys=True)
 
 
+@cache
 def machine_role() -> str:
     return subprocess.run([str(MACHINE_ROLE)], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
 
@@ -110,16 +118,31 @@ def merge(
     repo: Mapping[str, Value],
     *,
     repo_can_delete: bool = True,
+    follows: bool = False,
 ) -> dict[str, Value]:
     if base is None:
         return dict(local)
     merged: dict[str, Value] = {}
     for key in sorted(set(base) | set(local) | set(repo)):
-        repo_moved = not same(local, repo, key) and same(local, base, key)
+        newly_carried = follows and key in repo and key not in base
+        repo_moved = not same(local, repo, key) and (same(local, base, key) or newly_carried)
         source = repo if repo_moved and (key in repo or repo_can_delete) else local
         if key in source:
             merged[key] = source[key]
     return merged
+
+
+def reconcile(
+    base: Mapping[str, Value] | None,
+    local: Mapping[str, Value],
+    repo: Mapping[str, Value],
+    *,
+    repo_can_delete: bool = True,
+) -> dict[str, Value]:
+    """The merge for this Mac's role, as the module docstring describes it."""
+    if owns_settings():
+        return merge_unbased(local, repo) if base is None else merge(base, local, repo, repo_can_delete=repo_can_delete)
+    return merge({} if base is None else base, local, repo, repo_can_delete=repo_can_delete, follows=True)
 
 
 def changes(local: Mapping[str, Value], merged: Mapping[str, Value]) -> tuple[dict[str, Value], list[str]]:
