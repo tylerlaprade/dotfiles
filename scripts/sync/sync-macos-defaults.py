@@ -793,7 +793,11 @@ def read_live_login_items() -> dict[str, str] | None:
     lines = raw.stdout.rstrip("\n").split("\n")
     tracked: dict[str, str] = {}
     for name, path in zip(lines[0::2], lines[1::2]):
-        if name == "" or path == "":
+        if name == "":
+            continue
+        if path == "" or not Path(path).exists():
+            app = path if path != "" else "(none)"
+            print(f"login item {name}: its app {app} is not on this Mac, so the sync leaves it out")
             continue
         if name in LOGIN_ITEMS_SKIP or Path(path).name == "Monologue.app":
             continue
@@ -925,6 +929,20 @@ def needs_you(step: str) -> None:
     if next_steps is not None:
         with Path(next_steps).open("a") as f:
             f.write(f"{'Default apps:':<20}{step}\n")
+
+
+def confirm_in_dialog(key: str, app: str) -> None:
+    needs_you(f"When macOS asks whether {app} should open {key.partition(' ')[2]} links, choose to use it")
+
+
+def in_desktop_session() -> bool:
+    """LaunchServices takes a default app only from a process in the logged-in desktop session, which launchctl calls Aqua."""
+    result = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() == "Aqua"
+
+
+# macOS records these itself when the default browser or mail app changes, and duti cannot set them.
+DERIVED_TYPES = "type com.apple.default-app."
 HANDLER_ROLES = (("LSHandlerRoleAll", "all"), ("LSHandlerRoleViewer", "viewer"), ("LSHandlerRoleEditor", "editor"))
 
 
@@ -948,7 +966,7 @@ def read_live_default_apps() -> dict[str, str] | None:
                 continue
             if isinstance(scheme, str) and role == "all":
                 live[f"scheme {scheme}"] = app
-            elif isinstance(content_type, str):
+            elif isinstance(content_type, str) and not f"type {content_type}".startswith(DERIVED_TYPES):
                 live[f"type {content_type} {role}"] = app
     return live
 
@@ -963,7 +981,9 @@ def set_default_app(key: str, app: str) -> bool:
     else:
         raise ValueError(f"{DEFAULT_APPS_PATH}: unknown kind in {key!r}")
     result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
+    if result.returncode != 0 and key in CONFIRMED_IN_A_DIALOG:
+        confirm_in_dialog(key, app)
+    elif result.returncode != 0:
         not_landed.append(f"default app for {key}: {app} refused: {result.stderr.strip()}")
     return result.returncode == 0
 
@@ -971,9 +991,29 @@ def set_default_app(key: str, app: str) -> bool:
 def report_default_apps(waiting: list[str], merged: dict[str, str], after: dict[str, str]) -> None:
     for key in waiting:
         if key in CONFIRMED_IN_A_DIALOG:
-            needs_you(f"When macOS asks whether {merged[key]} should open {key.partition(' ')[2]} links, choose to use it")
+            confirm_in_dialog(key, merged[key])
         else:
             not_landed.append(f"default app for {key}: set {merged[key]}, reads back {after.get(key, 'nothing')}")
+
+
+def read_repo_default_apps() -> dict[str, str]:
+    repo_raw = threeway.read_json_object(DEFAULT_APPS_PATH)
+    if repo_raw is None:
+        return {}
+    return {key: app for key, app in threeway.strings(repo_raw).items() if not key.startswith(DERIVED_TYPES)}
+
+
+def settable(ready: list[str], merged: dict[str, str]) -> list[str]:
+    """The default apps this run can set: none without duti, or outside the logged-in desktop."""
+    if len(ready) == 0:
+        return ready
+    if shutil.which("duti") is None:
+        not_landed.extend(f"default app for {key}: {merged[key]} waits for duti, which is not installed" for key in ready)
+        return []
+    if not in_desktop_session():
+        print(f"default apps: {len(ready)} wait for the daily sync, since this session is outside the logged-in desktop")
+        return []
+    return ready
 
 
 def sync_default_apps() -> None:
@@ -981,8 +1021,7 @@ def sync_default_apps() -> None:
     if local_map is None:
         print("default apps: could not read LaunchServices; leaving them alone", file=sys.stderr)
         return
-    repo_raw = threeway.read_json_object(DEFAULT_APPS_PATH)
-    repo_map: dict[str, str] = {} if repo_raw is None else threeway.strings(repo_raw)
+    repo_map = read_repo_default_apps()
     recorded = None if options.adopt else threeway.load_base(DEFAULT_APPS_BASE)
     base = None if recorded is None else threeway.strings(recorded)
     installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
@@ -1004,10 +1043,7 @@ def sync_default_apps() -> None:
             print(f"would open {key} with {merged[key]}")
         return
 
-    if len(ready) > 0 and shutil.which("duti") is None:
-        not_landed.extend(f"default app for {key}: {merged[key]} waits for duti, which is not installed" for key in ready)
-        ready = []
-    attempted = [key for key in ready if set_default_app(key, merged[key])]
+    attempted = [key for key in settable(ready, merged) if set_default_app(key, merged[key])]
     after = read_live_default_apps() if len(attempted) > 0 else local_map
     after = local_map if after is None else after
     landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
@@ -1245,11 +1281,14 @@ def read_power() -> dict[str, str] | None:
 
 
 def sync_power() -> None:
-    wanted = {**POWER_SETTINGS["every Mac"], **POWER_SETTINGS[threeway.machine_role()]}
     before = read_power()
     if before is None:
         not_landed.append("power settings: pmset could not read them")
         return
+    # A setting for a power source this Mac lacks, such as a battery, does not apply here.
+    scopes = {"-a"} | {key.split(" ")[0] for key in before}
+    role_settings = {**POWER_SETTINGS["every Mac"], **POWER_SETTINGS[threeway.machine_role()]}
+    wanted = {key: value for key, value in role_settings.items() if key.split(" ")[0] in scopes}
     local = {key: before[key] for key in wanted if key in before}
     recorded = None if options.adopt else threeway.load_base(POWER_BASE)
     base = None if recorded is None else threeway.strings(recorded)

@@ -164,6 +164,7 @@ class Mac:
             ("swiftc", FAKE_SWIFTC),
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
+            ("launchctl", '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n'),
             ("sudo", '#!/bin/bash\nexec "$@"\n'),
         ):
             (self.fakes / name).write_text(body)
@@ -447,6 +448,12 @@ class OwnerTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(self.laptop.get_repo("com.example.other"), {"theme": "light"})
 
+    def test_a_login_item_whose_app_is_gone_is_left_out(self) -> None:
+        (self.laptop.live / "login-items").write_text(f"{self.laptop.app('Rex')}\n{self.laptop.apps / 'Gone.app'}")
+        said = self.laptop.sync()
+        self.assertIn("login item Gone: its app", said)
+        self.assertEqual(self.laptop.repo_login_items(), ["Rex"])
+
     def test_its_login_item_changes_reach_the_repo(self) -> None:
         self.laptop.set_login_items("Chrome")
         self.laptop.sync()
@@ -511,6 +518,25 @@ class DesktopTest(SettingsTest):
         said = self.host.failing_sync(DUTI_UNCONFIRMED="editor")
         self.assertIn("default app for scheme editor: set com.example.editor, reads back nothing", said)
 
+    def test_default_apps_wait_for_a_session_in_the_desktop(self) -> None:
+        self.host.install("Editor", "com.example.Editor")
+        self.host.set_default_apps(editor="com.apple.textedit")
+        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
+        said = self.host.sync(SESSION_KIND="Background")
+        self.assertIn("default apps: 1 wait for the daily sync", said)
+        self.assertEqual(self.host.default_apps(), {"editor": "com.apple.textedit"})
+        self.host.sync()
+        self.assertEqual(self.host.default_apps(), {"editor": "com.example.editor"})
+
+    def test_the_types_macos_derives_are_left_alone(self) -> None:
+        self.host.install("Brave Browser", "com.brave.Browser")
+        self.host.set_default_apps(http="com.brave.browser")
+        self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser", "type com.apple.default-app.web-browser all": "com.brave.browser"})
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
+        self.assertEqual(self.host.working_copy(), before)
+
     def test_the_owners_default_apps_reach_the_repo(self) -> None:
         self.laptop.set_default_apps(http="com.brave.browser")
         self.laptop.sync()
@@ -571,6 +597,11 @@ class PowerTest(SettingsTest):
                 mac.set_power({**mac.power(), "-c displaysleep": "20"})
                 mac.sync("sync-macos-defaults.py", "--power")
                 self.assertEqual(mac.power(), {**shared, **role_settings, "-c displaysleep": "20"})
+
+    def test_a_mac_without_a_battery_skips_its_settings(self) -> None:
+        self.host.set_power({"-c sleep": "1", "-c displaysleep": "2"})
+        self.host.sync("sync-macos-defaults.py", "--power")
+        self.assertEqual(self.host.power(), {"-c sleep": "0", "-c displaysleep": "10", "-a disablesleep": "1"})
 
     def test_the_daily_sync_leaves_power_alone(self) -> None:
         self.host.set_power({"-c sleep": "1"})
