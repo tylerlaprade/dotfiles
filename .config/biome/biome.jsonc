@@ -221,11 +221,11 @@
       }
     },
     {
-      "includes": ["**/tests/**", "**/scripts/**"],
+      "includes": ["**/tests/**", "**/e2e/**", "**/*.test.*", "**/*.spec.*", "**/scripts/**", "**/bin/**"],
       "linter": {
         "rules": {
           "correctness": {
-            // Tests and scripts run under Node or Bun, so the runtime's builtins are their tools.
+            // Tests, scripts and bin/ command-line tools run under Node or Bun, so the runtime's builtins are their tools.
             "noNodejsModules": "off"
           },
           "nursery": {
