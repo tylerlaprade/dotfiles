@@ -27,13 +27,19 @@ jobs:
         with:
           python-version: '3.x'
           check-latest: true
-      # carry-keys-and-settings.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
-      - name: Install rsync where carry-keys-and-settings.sh runs it from Homebrew
+      # The scripts run python3 and rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
+      - name: Install the tools the scripts run, where they run them from
         run: |
-          brew install rsync
+          brew install rsync ripgrep shfmt coreutils
           sudo mkdir -p /opt/homebrew/bin
           sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
+          sudo ln -s "$(command -v python3)" /opt/homebrew/bin/python3
+      - name: Install Claude Code, whose purge command probe-purge runs
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run every test in tests/
+        timeout-minutes: 20
         run: |
           failed=()
           for test in tests/*.py; do

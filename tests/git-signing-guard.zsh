@@ -54,6 +54,20 @@ check deny  'echo "$(git log -1)"; GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
 check deny  $'git add a\nGIT_CONFIG_GLOBAL=/dev/null git commit -m x'
 check deny  $'python3 - <<\'EOF\'\nprint("staged")\nEOF\nGIT_CONFIG_GLOBAL=/dev/null git commit -m x'
 check deny  $'cat > a.txt <<EOF\na\nEOF\ncat > b.txt <<EOF\nb\nEOF\nGIT_CONFIG_GLOBAL=/dev/null git commit -m x'
+check deny  "env 'GIT_CONFIG_GLOBAL=/dev/null' git commit -m x"
+check deny  "bash -c 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'"
+check deny  'sh -c "GIT_CONFIG_GLOBAL=/dev/null git commit -m x"'
+check deny  "zsh -lc 'cd repo && GIT_CONFIG_GLOBAL=/dev/null git commit -m x'"
+check deny  "find . -name .git -execdir sh -c 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' \\;"
+check deny  "bash -c \"sh -c 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'\""
+check deny  "eval 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'"
+check deny  'echo "$(GIT_CONFIG_GLOBAL=/dev/null git commit -m x)"'
+check deny  'echo "`GIT_CONFIG_GLOBAL=/dev/null git commit -m x`"'
+check deny  $'bash <<\'EOF\'\nGIT_CONFIG_GLOBAL=/dev/null git commit -m x\nEOF'
+check deny  $'cat > log.txt <<EOF\n$(GIT_CONFIG_GLOBAL=/dev/null git commit -m x)\nEOF'
+check deny  "echo 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' | sh"
+check deny  "ssh agent-mac 'cd ~/Code/dotfiles && GIT_CONFIG_GLOBAL=/dev/null git commit -m x'"
+check deny  'echo "unterminated GIT_CONFIG_GLOBAL=/dev/null'
 check deny  $'git add a\ngit -c commit.gpgsign=false commit -m x'
 
 check allow 'git commit -m "Fix the feed"'
@@ -73,5 +87,10 @@ check allow $'grep -c clone <<< "$steps"\ncat > clone-theme.sh <<END.SH\nGIT_CON
 check allow "rg -n 'GIT_CONFIG_GLOBAL=' install.sh"
 check allow 'git commit -m "Clone the theme with GIT_CONFIG_GLOBAL=/dev/null"'
 check allow 'unset GIT_CONFIG_GLOBAL && git commit -m x'
+check allow 'rg -n GIT_CONFIG_GLOBAL= install.sh'
+check allow "sd 'git clone' 'env GIT_CONFIG_GLOBAL=/dev/null git clone' install.sh"
+check allow $'agent-ledger feedback --project dotfiles <<\'EOF\'\nGIT_CONFIG_GLOBAL=/dev/null git clone was refused\nEOF'
+check allow "bash -c 'echo \"GIT_CONFIG_GLOBAL=/dev/null drops the global config\"'"
+check allow "ssh agent-mac 'rg -n \"GIT_CONFIG_GLOBAL=\" ~/Code/dotfiles/install.sh'"
 
 (( failures == 0 )) || exit 1
