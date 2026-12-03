@@ -4,3 +4,5 @@ external-sources=true
 disable=SC2250
 # A function run only from a trap is reported as never invoked. Re-enable when https://github.com/koalaman/shellcheck/issues/2542 is fixed.
 disable=SC2329
+# A Bash test compares the same way with = and ==, so which one to write is style.
+disable=SC2338

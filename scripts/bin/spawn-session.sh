@@ -106,7 +106,7 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
     session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
     set -- "$@" --session-id "$session_id"
   fi
-  spawns="$(user_cache_folder)spawned-sessions.jsonl"
+  spawns="$(set -e; user_cache_folder)spawned-sessions.jsonl"
   jq -cn --arg session "$session_id" --arg name "$spawner" --arg cwd "$caller_cwd" \
     '{session: $session, spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
 fi

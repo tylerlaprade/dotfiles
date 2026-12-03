@@ -68,7 +68,7 @@ case ${1:-} in
     shift 2
     content_type=application/json
     [[ $method == PATCH ]] && content_type=application/merge-patch+json
-    token=$(access_token)
+    token=$(set -e; access_token)
     curl -fsS -X "$method" -H "Authorization: Bearer $token" -H "Content-Type: $content_type" "$api$endpoint" "$@"
     ;;
   *)

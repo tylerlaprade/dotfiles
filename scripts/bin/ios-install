@@ -93,7 +93,7 @@ while true; do
   if output=$(xcrun devicectl device install app --device "$UDID" "$APP_PATH" 2>&1); then
     break
   fi
-  if echo "$output" | grep -qiE "passcode protected|device is locked|locked device|device is busy|in use by another"; then
+  if grep -qiE "passcode protected|device is locked|locked device|device is busy|in use by another" <<<"$output"; then
     if [[ $attempt -eq 0 ]]; then
       echo "⏳ Waiting — iPhone locked or busy. Install will continue automatically."
     fi
