@@ -10,9 +10,14 @@ at the last run (see threeway.py). Only the Mac that owns the settings writes
 the repo files; any other follows them. A domain written as host:<name> in the
 config is per-host (defaults -currentHost).
 
+Every change written to this Mac is read back. A change that did not land is
+listed, stays out of the recorded state so the next run tries it again, and
+makes the script exit 1.
+
 Called by sync-dotfiles.sh (LaunchAgent: at login and daily).
   --adopt    fresh machine: write every repo value to the system, record that
-             as the base, and export nothing (install.sh)
+             as the base, and export nothing
+  --power    also apply POWER_SETTINGS, which needs sudo (install.sh)
   --dry-run  print what would be written to the system and change nothing
 """
 
@@ -22,6 +27,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import os
 import plistlib
 import re
 import shutil
@@ -31,7 +37,7 @@ import tempfile
 from datetime import datetime
 from math import isclose
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, Union
+from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, TypeVar, Union
 from urllib.parse import quote, unquote, urlparse
 from xml.parsers.expat import ExpatError
 
@@ -56,6 +62,7 @@ SECRET_KEY_RE = re.compile(r"token|secret|passw|credential|api[_-]?key", re.IGNO
 ACCOUNT_RECORD_KEYS = {"AccountID", "AccountAlternateDSID", "AccountDescription", "AccountAuthenticationType"}
 
 PlistValue = Union[bool, int, float, str, bytes, datetime, plistlib.UID, list["PlistValue"], dict[str, "PlistValue"]]
+Value = TypeVar("Value")
 parse_plist: Callable[[bytes], PlistValue] = plistlib.loads
 
 
@@ -105,6 +112,7 @@ def unexpected(value: NoReturn) -> NoReturn:
 
 class Options(argparse.Namespace):
     adopt: bool = False
+    power: bool = False
     dry_run: bool = False
 
 
@@ -112,6 +120,7 @@ SCRIPT_DIR = Path(__file__).absolute().parent
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--adopt", action="store_true")
+parser.add_argument("--power", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 options = parser.parse_args(namespace=Options())
 
@@ -489,45 +498,104 @@ def export_domain(domain: str, blacklist: list[str], existing: Entries) -> Entri
     return entries
 
 
-def run_defaults(args: list[str]) -> bool:
-    """Run a defaults command. No sudo retry: defaults run as root writes to
-    root's preference domain, not the user's."""
+not_landed: list[str] = []
+
+
+def settled(live: Mapping[str, Value], merged: Mapping[str, Value], failed: Iterable[str]) -> dict[str, Value]:
+    """The merge, less each change that did not land, so the next run tries it again."""
+    result = dict(merged)
+    for key in failed:
+        if key in live:
+            result[key] = live[key]
+        else:
+            result.pop(key, None)
+    return result
+
+
+def run_defaults(args: list[str]) -> str | None:
+    """Run a defaults command, returning why it failed, or None. No sudo retry:
+    defaults run as root writes to root's preference domain, not the user's."""
     result = subprocess.run(args, capture_output=True, text=True, check=False)
-    return result.returncode == 0
+    if result.returncode == 0:
+        return None
+    reason = result.stderr.strip()
+    return reason if reason != "" else f"exit status {result.returncode}"
 
 
-def import_plist_value(command: list[str], name: str, key: str, value: threeway.JSONValue) -> None:
+def import_plist_value(command: list[str], name: str, key: str, value: threeway.JSONValue) -> str | None:
     with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tmp:
         plistlib.dump({key: value}, tmp, fmt=plistlib.FMT_XML)
         tmp_path = Path(tmp.name)
-    run_defaults([*command, "import", name, str(tmp_path)])
+    refusal = run_defaults([*command, "import", name, str(tmp_path)])
     tmp_path.unlink()
+    return refusal
 
 
-def apply_entry(command: list[str], name: str, key: str, entry: Entry) -> None:
+DEFAULTS_FLAGS = {"bool": "-bool", "int": "-int", "float": "-float", "string": "-string"}
+SHOWN_LENGTH = 80
+
+
+def apply_entry(command: list[str], name: str, key: str, entry: Entry) -> str | None:
     if entry["type"] == "plist-file":
-        run_defaults([*command, "import", name, str(SETUP_DIR / entry["file"])])
-    elif entry["type"] == "bool":
-        run_defaults([*command, "write", name, key, "-bool", str(entry["value"]).lower()])
-    elif entry["type"] == "int":
-        run_defaults([*command, "write", name, key, "-int", str(entry["value"])])
-    elif entry["type"] == "float":
-        run_defaults([*command, "write", name, key, "-float", str(entry["value"])])
-    elif entry["type"] == "string":
-        run_defaults([*command, "write", name, key, "-string", entry["value"]])
-    elif entry["type"] == "plist":
-        import_plist_value(command, name, key, entry["value"])
-    elif entry["type"] == "datetime":
-        return
-    else:
-        unexpected(entry)
+        return run_defaults([*command, "import", name, str(SETUP_DIR / entry["file"])])
+    if entry["type"] == "plist":
+        return import_plist_value(command, name, key, entry["value"])
+    if entry["type"] == "datetime":
+        return None
+    value = str(entry["value"]).lower() if entry["type"] == "bool" else str(entry["value"])
+    return run_defaults([*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value])
 
 
-def apply_domain(domain: str, entries: Entries) -> None:
-    """Write entries to system via `defaults write`."""
+def same_number(entry: BoolEntry | IntEntry | FloatEntry, live: PlistValue) -> bool:
+    if isinstance(live, bool) or entry["type"] == "bool":
+        return isinstance(live, bool) and entry["type"] == "bool" and live == entry["value"]
+    if not isinstance(live, (int, float)):
+        return False
+    if entry["type"] == "int":
+        return isinstance(live, int) and live == entry["value"]
+    return isclose(float(live), entry["value"], rel_tol=1e-9, abs_tol=1e-8)
+
+
+def reads_back(entry: Entry, key: str, live: PlistValue | None) -> bool:
+    if live is None:
+        return False
+    if entry["type"] == "plist-file":
+        written = parse_plist((SETUP_DIR / entry["file"]).read_bytes())
+        return isinstance(written, dict) and written.get(key) == live
+    if entry["type"] == "bool" or entry["type"] == "int" or entry["type"] == "float":
+        return same_number(entry, live)
+    try:
+        return normalize_plist_value(live) == entry["value"]
+    except TypeError:
+        return False
+
+
+def shown(value: object) -> str:
+    try:
+        text = json.dumps(value, sort_keys=True)
+    except TypeError:
+        text = repr(value)
+    return text if len(text) <= SHOWN_LENGTH else text[: SHOWN_LENGTH - 3] + "..."
+
+
+def apply_domain(domain: str, entries: Entries) -> set[str]:
+    """Write entries with `defaults`, then read each back. Returns the keys that did not land."""
     command, name = defaults_command(domain)
-    for key, entry in entries.items():
-        apply_entry(command, name, key, entry)
+    refusals = {key: apply_entry(command, name, key, entry) for key, entry in entries.items() if entry["type"] != "datetime"}
+    exported = read_system_domain(domain)
+    live: dict[str, PlistValue] = {} if exported is None else exported
+    missed: set[str] = set()
+    for key, refusal in refusals.items():
+        entry = entries[key]
+        if refusal is not None:
+            not_landed.append(f"{domain} {key}: defaults refused it: {refusal}")
+        elif not reads_back(entry, key, live.get(key)):
+            read = "nothing" if key not in live else shown(live[key])
+            not_landed.append(f"{domain} {key}: wrote {shown(displayed_value(entry))}, reads back {read}")
+        else:
+            continue
+        missed.add(key)
+    return missed
 
 
 def domain_file_name(domain: str) -> str:
@@ -580,16 +648,20 @@ def displayed_value(entry: Entry) -> object:
     return entry["value"]
 
 
-def write_to_system(domain: str, updates: Entries) -> None:
+def write_to_system(domain: str, updates: Entries) -> set[str]:
+    """Returns the keys that did not land."""
     if len(updates) == 0:
-        return
+        return set()
     if options.dry_run:
         for key, entry in updates.items():
             print(f"would write {domain} {key} = {json.dumps(displayed_value(entry), sort_keys=True)}")
-        return
-    apply_domain(domain, updates)
-    applied_domains.add(domain)
-    threeway.log_applied("macos-defaults", domain, updates)
+        return set()
+    missed = apply_domain(domain, updates)
+    landed = {key: entry for key, entry in updates.items() if key not in missed and entry["type"] != "datetime"}
+    if len(landed) > 0:
+        applied_domains.add(domain)
+    threeway.log_applied("macos-defaults", domain, landed)
+    return missed
 
 
 for domain in sorted(domains_to_export):
@@ -598,9 +670,10 @@ for domain in sorted(domains_to_export):
 
     if options.adopt:
         if repo_entries is not None:
-            write_to_system(domain, repo_entries)
+            missed = write_to_system(domain, repo_entries)
             if not options.dry_run:
-                threeway.save_base(base_name(domain), repo_entries)
+                after = export_domain(domain, blacklist, repo_entries) if len(missed) > 0 else None
+                threeway.save_base(base_name(domain), settled({} if after is None else after, repo_entries, missed))
         continue
 
     base = load_domain_base(domain)
@@ -626,20 +699,21 @@ for domain in sorted(domains_to_export):
     else:
         merged = threeway.merge(base, local_entries, repo_entries, repo_can_delete=False)
     updates, _ = threeway.changes(local_entries, merged)
-    write_to_system(domain, updates)
+    missed = write_to_system(domain, updates)
     if options.dry_run:
         continue
     if not OWNS_SETTINGS:
-        threeway.save_base(base_name(domain), repo_entries)
+        threeway.save_base(base_name(domain), settled(local_entries, repo_entries, missed))
         continue
-    if len(updates) > 0:
-        # Re-export to capture what the system actually accepted
+    if len(updates) > len(missed):
+        # Re-export to capture how the system stored what it accepted; a change that did not land stays in the repo.
         accepted = export_domain(domain, blacklist, merged)
         if accepted is not None and len(accepted) > 0:
-            merged = accepted
+            kept = {key: merged[key] for key in missed if key in merged}
+            merged = dict(sorted({**accepted, **kept}.items()))
     if merged != repo_entries:
         write_domain_file(domain, merged)
-    threeway.save_base(base_name(domain), merged)
+    threeway.save_base(base_name(domain), settled(local_entries, merged, missed))
 
 # Restart affected services if we applied anything
 if len(applied_domains) > 0 and not options.dry_run:
@@ -779,7 +853,7 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> dict
     for path in sorted(set(local_map) - set(merged)):
         result = delete_login_item(local_map[path])
         if result.returncode != 0:
-            print(f"login item {local_map[path]}: {result.stderr.strip()}", file=sys.stderr)
+            not_landed.append(f"login item {local_map[path]}: not removed: {result.stderr.strip()}")
             landed[path] = local_map[path]
             continue
         removed.append(path)
@@ -789,7 +863,7 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> dict
             continue
         result = add_login_item(path)
         if result.returncode != 0:
-            print(f"login item {name}: {result.stderr.strip()}", file=sys.stderr)
+            not_landed.append(f"login item {name}: not added: {result.stderr.strip()}")
             del landed[path]
             continue
         added[path] = name
@@ -832,23 +906,23 @@ def sync_login_items() -> None:
     threeway.save_base(LOGIN_ITEMS_BASE, landed)
 
 
-def settled(live: Mapping[str, threeway.JSONValue], merged: Mapping[str, threeway.JSONValue], failed: Iterable[str]) -> dict[str, threeway.JSONValue]:
-    """The merge, less each change that did not land, so the next run tries it again."""
-    result = dict(merged)
-    for key in failed:
-        if key in live:
-            result[key] = live[key]
-        else:
-            result.pop(key, None)
-    return result
-
-
 # ---------------------------------------------------------------------------
 # Default apps: the app that opens each URL scheme and file type
 # ---------------------------------------------------------------------------
 
 DEFAULT_APPS_PATH = SETUP_DIR / "default-apps.json"
 DEFAULT_APPS_BASE = "default-apps"
+# macOS asks the person at the Mac before it changes the default web browser.
+CONFIRMED_IN_A_DIALOG = {"scheme http", "scheme https"}
+
+
+def needs_you(step: str) -> None:
+    """A change that waits on the person at the Mac. install.sh lists it at the end."""
+    print(f"needs you: {step}")
+    next_steps = os.environ.get("DOTFILES_NEXT_STEPS")
+    if next_steps is not None:
+        with Path(next_steps).open("a") as f:
+            f.write(f"{'Default apps:':<20}{step}\n")
 HANDLER_ROLES = (("LSHandlerRoleAll", "all"), ("LSHandlerRoleViewer", "viewer"), ("LSHandlerRoleEditor", "editor"))
 
 
@@ -888,8 +962,16 @@ def set_default_app(key: str, app: str) -> bool:
         raise ValueError(f"{DEFAULT_APPS_PATH}: unknown kind in {key!r}")
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        print(f"default apps: {key} with {app}: {result.stderr.strip()}", file=sys.stderr)
+        not_landed.append(f"default app for {key}: {app} refused: {result.stderr.strip()}")
     return result.returncode == 0
+
+
+def report_default_apps(waiting: list[str], merged: dict[str, str], after: dict[str, str]) -> None:
+    for key in waiting:
+        if key in CONFIRMED_IN_A_DIALOG:
+            needs_you(f"When macOS asks whether {merged[key]} should open {key.partition(' ')[2]} links, choose to use it")
+        else:
+            not_landed.append(f"default app for {key}: set {merged[key]}, reads back {after.get(key, 'nothing')}")
 
 
 def sync_default_apps() -> None:
@@ -921,12 +1003,13 @@ def sync_default_apps() -> None:
         return
 
     if len(ready) > 0 and shutil.which("duti") is None:
-        print("default apps: duti is not installed, so they wait for the next run", file=sys.stderr)
+        not_landed.extend(f"default app for {key}: {merged[key]} waits for duti, which is not installed" for key in ready)
         ready = []
     attempted = [key for key in ready if set_default_app(key, merged[key])]
     after = read_live_default_apps() if len(attempted) > 0 else local_map
     after = local_map if after is None else after
     landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
+    report_default_apps([key for key in attempted if key not in landed], merged, after)
     threeway.log_applied("default-apps", "LaunchServices", landed)
 
     if OWNS_SETTINGS and merged != repo_map:
@@ -1035,16 +1118,26 @@ def sync_dock() -> None:
             print(f"would set the Dock's {key} = {json.dumps(items)}")
         return
 
+    missed: list[str] = []
     for key, items in updates.items():
         tiles: list[threeway.JSONValue] = [dock_tile(item) for item in items] if isinstance(items, list) else []
-        import_plist_value(["defaults"], "com.apple.dock", key, tiles)
+        refusal = import_plist_value(["defaults"], "com.apple.dock", key, tiles)
+        if refusal is not None:
+            not_landed.append(f"the Dock's {key}: defaults refused it: {refusal}")
+            missed.append(key)
     if len(updates) > 0:
+        after = read_live_dock()
+        for key, items in updates.items():
+            if key not in missed and (after is None or after.get(key) != items):
+                read = "nothing" if after is None else shown(after.get(key))
+                not_landed.append(f"the Dock's {key}: wrote {shown(items)}, reads back {read}")
+                missed.append(key)
         subprocess.run(["killall", "Dock"], stderr=subprocess.DEVNULL, check=False)
-        threeway.log_applied("dock", "com.apple.dock", updates)
+        threeway.log_applied("dock", "com.apple.dock", {key: items for key, items in updates.items() if key not in missed})
 
     if OWNS_SETTINGS and merged != repo:
         threeway.write_json(DOCK_PATH, merged)
-    threeway.save_base(DOCK_BASE, merged)
+    threeway.save_base(DOCK_BASE, settled(local, merged, missed))
 
 
 # ---------------------------------------------------------------------------
@@ -1100,10 +1193,12 @@ def sync_night_shift() -> None:
     landed = merged
     if len(updates) > 0:
         written = subprocess.run([str(tool), "write", json.dumps(merged, sort_keys=True)], capture_output=True, text=True, check=False)
-        if written.returncode != 0:
-            print(f"night shift: {written.stderr.strip()}", file=sys.stderr)
         reread = read_night_shift(tool)
         landed = local if reread is None else reread
+        for key, value in updates.items():
+            if landed.get(key) != value:
+                reason = written.stderr.strip() if written.returncode != 0 else f"reads back {shown(landed.get(key))}"
+                not_landed.append(f"Night Shift {key}: wrote {shown(value)}, {reason}")
         threeway.log_applied("night-shift", "CoreBrightness", {key: value for key, value in updates.items() if landed.get(key) == value})
 
     if OWNS_SETTINGS and merged != repo:
@@ -1111,7 +1206,79 @@ def sync_night_shift() -> None:
     threeway.save_base(NIGHT_SHIFT_BASE, landed)
 
 
+# ---------------------------------------------------------------------------
+# Power: pmset settings, which live outside the defaults domains and need sudo
+# ---------------------------------------------------------------------------
+
+# Keyed "<pmset scope> <setting>": -c on the power adapter, -b on battery, -a both.
+POWER_SETTINGS: dict[str, dict[str, str]] = {
+    "every Mac": {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"},
+    # The agent Mac keeps working with its lid closed, on battery too.
+    "agent": {"-a disablesleep": "1"},
+    "personal": {},
+}
+POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
+POWER_BASE = "power-settings"
+
+
+def read_power() -> dict[str, str] | None:
+    custom = subprocess.run(["pmset", "-g", "custom"], capture_output=True, text=True, check=False)
+    current = subprocess.run(["pmset", "-g"], capture_output=True, text=True, check=False)
+    if custom.returncode != 0 or current.returncode != 0:
+        return None
+    live: dict[str, str] = {}
+    scope = ""
+    for line in custom.stdout.splitlines():
+        if line in POWER_SECTIONS:
+            scope = POWER_SECTIONS[line]
+        elif scope != "" and line.startswith(" "):
+            setting, _, value = line.strip().rpartition(" ")
+            live[f"{scope} {setting.strip()}"] = value
+    live["-a disablesleep"] = "0"
+    for line in current.stdout.splitlines():
+        setting, _, value = line.strip().partition("\t")
+        if setting == "SleepDisabled":
+            live["-a disablesleep"] = value.strip()
+    return live
+
+
+def sync_power() -> None:
+    wanted = {**POWER_SETTINGS["every Mac"], **POWER_SETTINGS[threeway.machine_role()]}
+    before = read_power()
+    if before is None:
+        not_landed.append("power settings: pmset could not read them")
+        return
+    local = {key: before[key] for key in wanted if key in before}
+    recorded = None if options.adopt else threeway.load_base(POWER_BASE)
+    base = None if recorded is None else threeway.strings(recorded)
+    merged = threeway.merge_unbased(local, wanted) if base is None else threeway.merge(base, local, wanted)
+    updates, _ = threeway.changes(local, merged)
+
+    if options.dry_run:
+        for key, value in updates.items():
+            print(f"would run pmset {key} {value}")
+        return
+
+    for key, value in updates.items():
+        scope, setting = key.split(" ")
+        subprocess.run(["sudo", "pmset", scope, setting, value], capture_output=True, text=True, check=False)
+    after = read_power() if len(updates) > 0 else before
+    after = before if after is None else after
+    missed = [key for key, value in updates.items() if after.get(key) != value]
+    not_landed.extend(f"power setting {key}: wrote {updates[key]}, reads back {after.get(key, 'nothing')}" for key in missed)
+    threeway.log_applied("power", "pmset", {key: value for key, value in updates.items() if key not in missed})
+    threeway.save_base(POWER_BASE, settled(local, merged, missed))
+
+
 sync_login_items()
 sync_default_apps()
 sync_dock()
 sync_night_shift()
+if options.power:
+    sync_power()
+
+if len(not_landed) > 0:
+    print(f"{len(not_landed)} settings did not land; the next run tries each again:", file=sys.stderr)
+    for line in not_landed:
+        print(f"  {line}", file=sys.stderr)
+    sys.exit(1)

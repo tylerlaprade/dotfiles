@@ -78,8 +78,12 @@ def save_base(name: str, value: Mapping[str, object]) -> None:
     write_json(path, value, sort_keys=True)
 
 
+def machine_role() -> str:
+    return subprocess.run([str(MACHINE_ROLE)], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+
 def owns_settings() -> bool:
-    role = subprocess.run([str(MACHINE_ROLE)], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    role = machine_role()
     if role == "personal":
         return True
     if role == "agent":
