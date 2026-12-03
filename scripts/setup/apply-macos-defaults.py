@@ -19,9 +19,9 @@ SYNC_SCRIPT = SCRIPT_DIR.parent / "sync" / "sync-macos-defaults.py"
 
 # pmset lives outside the defaults domains; -c scopes a setting to power adapter, -b to battery.
 POWER_SETTINGS = [
-    ("-c", "sleep", "0"),  # System Settings: "Prevent automatic sleeping on power adapter when the display is off"
-    ("-c", "displaysleep", "10"),  # Lock Screen: "Turn display off on power adapter when inactive", 10 minutes
-    ("-b", "displaysleep", "5"),  # Lock Screen: "Turn display off on battery when inactive", 5 minutes
+    ("-c", "sleep", "0"),
+    ("-c", "displaysleep", "10"),
+    ("-b", "displaysleep", "5"),
 ]
 
 if not DOMAIN_DIR.exists():
