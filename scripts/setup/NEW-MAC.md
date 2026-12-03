@@ -49,15 +49,16 @@ hand or moved to the shared `Brewfile` first.
 
    ```sh
    ssh -o StrictHostKeyChecking=accept-new tyler@<new mac> true
-   yes y | ~/Code/dotfiles/scripts/setup/pre-wipe.sh tyler@<new mac>
+   ~/Code/dotfiles/scripts/setup/carry-keys-and-settings.sh tyler@<new mac>
    ```
 
-   It copies about 9 GB: the signing identities, `~/Keys`,
-   `~/.appstoreconnect`, the provisioning profiles, `~/Pictures/Fondly`, SSH and
-   GPG keys, `~/Code` without `dotfiles` and build output, `~/Documents`,
-   `~/Desktop`, fonts, shell history, the Codex and Grok settings (Codex's hook
-   trust entries are in its `config.toml`), three Claude Code `/config`
-   choices, Hex's settings and OpenCode's service settings.
+   It copies keys and settings only: the signing identities, `~/Keys`,
+   `~/.appstoreconnect`, the provisioning profiles, `~/Pictures/Fondly`, the
+   SSH settings (each Mac keeps its own SSH key), GPG keys, fonts, shell
+   history, the Codex and Grok settings (Codex's hook trust entries are in its
+   `config.toml`), three Claude Code `/config` choices, Hex's settings and
+   OpenCode's service settings. Projects, `~/Documents` and `~/Desktop` stay
+   on the old Mac; clone a project where it is wanted.
 5. **His.** On the old Mac, type its password in each keychain dialog that
    step 4 opens, one per signing identity, up to three: Developer ID
    Application, Apple Development and Apple Distribution.
@@ -112,7 +113,7 @@ hand or moved to the shared `Brewfile` first.
   `~/Library/LaunchAgents` and unloading it on the old Mac, so a backup never
   runs on both.
 - The photos Matatirtha's reference folder no longer holds. Its `MANIFEST.json`
-  and `restore-photos.py` travel with `~/Code/matatirtha-reference`, and the
+  and `restore-photos.py` come with any copy of `~/Code/matatirtha-reference`, and the
   script exports any photo again from the Photos library once iCloud Photos has
   synced there.
 
@@ -133,4 +134,4 @@ These apply when a Mac takes the `personal` role.
 - **His.** Allow `python3` (`/usr/bin/python3`) in Accessibility. It is the
   kid trackpad lock.
 - **His.** Enter the Brave sync code, and sign in to Monologue. Its notes
-  export travels in `~/Documents/monologue-notes-export`.
+  export stays in the old Mac's `~/Documents/monologue-notes-export`.

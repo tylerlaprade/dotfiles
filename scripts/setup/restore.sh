@@ -20,7 +20,7 @@ elif [[ -f "$backup" ]]; then
   RESTORE_DIR="$archive_dir/machine-backup"
 else
   echo "Usage: restore.sh [path to the machine-backup folder or machine-backup.zip]"
-  echo "Default: ~/machine-backup, where pre-wipe.sh copies over the network, then ~/Desktop/machine-backup.zip"
+  echo "Default: ~/machine-backup, where carry-keys-and-settings.sh copies over the network, then ~/Desktop/machine-backup.zip"
   exit 1
 fi
 echo "Restoring from $RESTORE_DIR"
@@ -82,13 +82,7 @@ put_back Fondly "$HOME/Pictures/Fondly"
 echo ""
 echo "--- Restoring secrets ---"
 
-echo "  ~/.ssh/"
-mkdir -p "$HOME/.ssh"
-find "$HOME/.ssh" -maxdepth 1 -type l -delete 2>/dev/null || true
-chmod -R u+w "$HOME/.ssh" 2>/dev/null || true
-cp -a "$RESTORE_DIR/ssh/"* "$HOME/.ssh/"
-chmod 700 "$HOME/.ssh"
-chmod 600 "$HOME/.ssh/"id_* 2>/dev/null || true
+put_back_file ssh/config "$HOME/.ssh/config"
 
 echo "  ~/.gnupg/"
 mkdir -p "$HOME/.gnupg"
@@ -123,33 +117,9 @@ put_back screenbuddy "$HOME/.config/screenbuddy"
 put_back qg "$HOME/.config/qg"
 
 old_home=""
-if [[ -f "$RESTORE_DIR/claude-memories/.home" ]]; then
-  old_home=$(<"$RESTORE_DIR/claude-memories/.home")
+if [[ -f "$RESTORE_DIR/home" ]]; then
+  old_home=$(<"$RESTORE_DIR/home")
 fi
-
-# Claude memories
-# Project keys are derived from repo paths. If the home directory changed,
-# remap old keys to match the new home directory.
-echo ""
-echo "--- Restoring Claude memories ---"
-new_home_slug=$(echo "$HOME" | tr '/' '-')
-old_home_slug=$(echo "$old_home" | tr '/' '-')
-if [[ -n "$old_home_slug" && "$old_home_slug" != "$new_home_slug" ]]; then
-  echo "  Remapping project keys: $old_home_slug -> $new_home_slug"
-fi
-for projectdir in "$RESTORE_DIR/claude-memories"/*/; do
-  [[ -d "$projectdir" ]] || continue
-  project=$(basename "$projectdir")
-
-  if [[ -n "$old_home_slug" && "$old_home_slug" != "$new_home_slug" ]]; then
-    project="${project/$old_home_slug/$new_home_slug}"
-  fi
-
-  dest="$HOME/.claude/projects/$project/memory"
-  mkdir -p "$dest"
-  cp "$projectdir"*.md "$dest/"
-  echo "  $project"
-done
 
 # Codex's settings name folders by their full path, so a new home directory
 # replaces the old one in them.
@@ -189,32 +159,6 @@ put_back_file hex/settings.json "$HOME/Library/Application Support/hex/settings.
 put_back_file hex/personal-commands.json "$HOME/Library/Application Support/hex/personal-commands.json"
 put_back_file opencode/opencode.jsonc "$HOME/.config/opencode/opencode.jsonc"
 put_back_file opencode/service.json "$HOME/.config/opencode/service.json"
-
-echo ""
-echo "--- Restoring projects ---"
-mkdir -p "$HOME/Code"
-for project in "$RESTORE_DIR/Code"/* "$RESTORE_DIR/Code"/.[!.]*; do
-  [[ -e "$project" ]] || continue
-  name=${project##*/}
-  if [[ -e "$HOME/Code/$name" ]]; then
-    echo "  ~/Code/$name is already here, so the carried one stays in the backup"
-  else
-    mv "$project" "$HOME/Code/$name"
-    echo "  ~/Code/$name"
-  fi
-done
-
-# Personal files
-echo ""
-echo "--- Restoring personal files ---"
-
-echo "  ~/Documents/"
-cp -R "$RESTORE_DIR/Documents/"* "$HOME/Documents/" 2>/dev/null || true
-
-echo "  ~/Desktop/"
-for item in "$RESTORE_DIR/Desktop/"*; do
-  [[ -e "$item" ]] && cp -R "$item" "$HOME/Desktop/"
-done
 
 # History files
 echo ""

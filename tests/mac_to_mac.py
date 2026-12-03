@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
-"""Runs pre-wipe.sh and restore.sh between two throwaway home folders."""
+"""Runs carry-keys-and-settings.sh and restore.sh between two throwaway home folders."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ CARRIED = {
     f"{PROFILES}/app.mobileprovision": "profile",
     "Pictures/Fondly/photos/one photo.heic": "photo",
     "Pictures/Fondly/preview-take.mov": "take",
-    ".ssh/id_ed25519": "ssh key",
+    ".ssh/config": "ssh settings",
     ".gnupg/pubring.kbx": "public keys",
     ".gnupg/private-keys-v1.d/one.key": "private key",
     ".config/gh/hosts.yml": "github",
@@ -37,12 +37,6 @@ CARRIED = {
     "Library/Application Support/hex/personal-commands.json": "hex commands",
     ".config/opencode/opencode.jsonc": "opencode settings",
     ".config/opencode/service.json": "opencode service",
-    "Code/app/src/main.rs": "source",
-    "Code/app/.env": "ignored local settings",
-    "Code/app/.git/hooks/pre-commit": "hook",
-    "Code/reference/MANIFEST.json": "not a repository",
-    "Documents/letter.txt": "letter",
-    "Desktop/note.txt": "note",
     "Library/Fonts/Font.ttf": "font",
 }
 CLAUDE_CONFIG_CHOICES: dict[str, object] = {
@@ -100,6 +94,8 @@ case "$command" in
   *) exit 2 ;;
 esac"""
 LEFT_BEHIND = (
+    ".ssh/id_ed25519",
+    ".ssh/known_hosts",
     ".gnupg/public-keys.d/pubring.db.lock",
     ".gnupg/public-keys.d/.#lk0x1.Old-Mac.1",
     ".codex/auth.json",
@@ -107,13 +103,13 @@ LEFT_BEHIND = (
     ".codex/sessions/2026/11/25/rollout.jsonl",
     ".grok/auth.json",
     ".gemini/oauth_creds.json",
-    "Code/app/target/debug/app",
-    "Code/app/web/node_modules/library/index.js",
-    "Code/dotfiles/install.sh",
+    "Code/app/src/main.rs",
+    "Code/app/.env",
+    "Code/reference/MANIFEST.json",
     ".config/screenbuddy/daemon.log",
     ".config/screenbuddy/device.json",
-    "Documents/Zoom/call.mp4",
-    "Documents/Screen Recording 1.mov",
+    "Documents/letter.txt",
+    "Desktop/note.txt",
 )
 
 
@@ -136,9 +132,7 @@ class MacToMacTest(unittest.TestCase):
             self.root / "dotfiles/scripts/bin",
         ):
             folder.mkdir(parents=True)
-        for name in ("Documents", "Desktop"):
-            (self.new / name).mkdir()
-        for name in ("pre-wipe.sh", "restore.sh"):
+        for name in ("carry-keys-and-settings.sh", "restore.sh"):
             shutil.copy(REPOSITORY / "scripts/setup" / name, self.setup / name)
         shutil.copy(
             REPOSITORY / "scripts/bin/machine-role.sh",
@@ -160,7 +154,6 @@ class MacToMacTest(unittest.TestCase):
             self.write(self.old / path, body)
         for path in LEFT_BEHIND:
             self.write(self.old / path, "left behind")
-        (self.old / ".ssh/id_ed25519").chmod(0o600)
         self.write(
             self.old
             / f".claude/projects/{self.slug(self.old)}-Code-app/memory/MEMORY.md",
@@ -198,7 +191,9 @@ class MacToMacTest(unittest.TestCase):
         )
 
     def copy(self) -> None:
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        result = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_everything_lands_where_it_was(self) -> None:
@@ -211,13 +206,7 @@ class MacToMacTest(unittest.TestCase):
         for path in LEFT_BEHIND:
             with self.subTest(path):
                 self.assertFalse((self.new / path).exists())
-        memory = (
-            self.new
-            / f".claude/projects/{self.slug(self.new)}-Code-app/memory/MEMORY.md"
-        )
-        self.assertEqual(memory.read_text(), "memory")
-        self.assertEqual((self.new / ".ssh").stat().st_mode & 0o777, 0o700)
-        self.assertEqual((self.new / ".ssh/id_ed25519").stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.new / ".claude/projects").exists())
         self.assertFalse((self.new / "machine-backup").exists())
 
     def test_signing_identities_reach_the_new_keychain(self) -> None:
@@ -243,7 +232,9 @@ class MacToMacTest(unittest.TestCase):
             check=True,
             capture_output=True,
         )
-        copied = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        copied = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
         self.assertIn(IDENTITY, copied.stdout)
         passphrase = (
@@ -272,21 +263,6 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.new / "Library/Keychains/calls").exists())
 
-    def test_a_project_already_on_the_new_mac_is_left_as_it_is(self) -> None:
-        self.write(self.new / "Code/app/src/main.rs", "newer source")
-        self.copy()
-        result = self.run_script(self.new, "restore.sh", answers="n")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(
-            (self.new / "Code/app/src/main.rs").read_text(), "newer source"
-        )
-        self.assertEqual(
-            (self.new / "machine-backup/Code/app/src/main.rs").read_text(), "source"
-        )
-        self.assertEqual(
-            (self.new / "Code/reference/MANIFEST.json").read_text(), "not a repository"
-        )
-
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
         self.write(self.new / ".codex/config.toml", "signed in here")
         self.copy()
@@ -314,7 +290,9 @@ class MacToMacTest(unittest.TestCase):
             self.old, {**OLD_CLAUDE_ACCOUNT, **CLAUDE_CONFIG_CHOICES}
         )
         self.write_claude_config(self.new, NEW_CLAUDE_CONFIG)
-        copied = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        copied = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
         carried = {
             path.name: path.read_bytes()
@@ -403,33 +381,37 @@ class MacToMacTest(unittest.TestCase):
     def test_a_file_that_disappears_during_the_copy_does_not_stop_it(self) -> None:
         self.fake(
             "rsync-with-a-vanished-file",
-            '/opt/homebrew/bin/rsync "$@" || exit\n[[ "$*" == */Code/* ]] && exit 24\nexit 0',
+            '/opt/homebrew/bin/rsync "$@" || exit\n[[ "$*" == */Keys/* ]] && exit 24\nexit 0',
         )
-        script = self.setup / "pre-wipe.sh"
+        script = self.setup / "carry-keys-and-settings.sh"
         script.write_text(
             script.read_text().replace(
                 "RSYNC=/opt/homebrew/bin/rsync",
                 f"RSYNC={self.fakes}/rsync-with-a-vanished-file",
             )
         )
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        result = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("disappeared during the copy", result.stdout)
         self.assertEqual(
-            (self.new / "machine-backup/Documents/letter.txt").read_text(), "letter"
+            (self.new / "machine-backup/Fonts/Font.ttf").read_text(), "font"
         )
 
     def test_a_copy_that_fails_stops(self) -> None:
         self.fake("failing-rsync", "exit 23")
-        script = self.setup / "pre-wipe.sh"
+        script = self.setup / "carry-keys-and-settings.sh"
         script.write_text(
             script.read_text().replace(
                 "RSYNC=/opt/homebrew/bin/rsync", f"RSYNC={self.fakes}/failing-rsync"
             )
         )
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        result = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(result.returncode, 23)
-        self.assertNotIn("~/Documents", result.stdout)
+        self.assertNotIn("~/Library/Fonts", result.stdout)
 
     def test_the_archive_folder_restores_too(self) -> None:
         self.copy()
@@ -444,7 +426,7 @@ class MacToMacTest(unittest.TestCase):
 
     def test_a_mac_that_cannot_be_reached_stops_before_copying(self) -> None:
         result = self.run_script(
-            self.old, "pre-wipe.sh", "tyler@elsewhere", answers="y"
+            self.old, "carry-keys-and-settings.sh", "tyler@elsewhere", answers="y"
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("Remote Login", result.stdout)
@@ -453,7 +435,9 @@ class MacToMacTest(unittest.TestCase):
     def test_a_refused_keychain_dialog_stops_the_copy(self) -> None:
         self.write(self.old / "Library/Keychains/identity", "")
         self.write(self.old / "Library/Keychains/refuse", "")
-        result = self.run_script(self.old, "pre-wipe.sh", "tyler@new", answers="y")
+        result = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+        )
         self.assertEqual(result.returncode, 1)
         self.assertIn("were not exported", result.stdout)
         self.assertFalse((self.new / "machine-backup/Keys").exists())

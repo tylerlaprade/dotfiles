@@ -68,17 +68,18 @@
   change a shared setting on the personal Mac.
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in
   the order Tyler does it, with each step marked as his or automatic. Keep it
-  current when `install.sh`, `pre-wipe.sh` or `restore.sh` changes.
-- `scripts/setup/pre-wipe.sh` carries a Mac's keys, signing identities,
-  projects, memories, agent settings and personal files to another Mac:
-  `pre-wipe.sh user@new-mac` copies over Remote Login, and with no argument it
-  makes an encrypted archive. `restore.sh` puts either back on the new Mac, and
-  moves a different settings file already there to `<name>.pre-restore-<time>`.
-  The signing identities leave the login keychain through `security export`,
-  which opens a password dialog for each private key, and `restore.sh` imports
-  them and lets `codesign` use them without a dialog, so a build run over SSH
-  can sign. `~/Code` travels whole, except `dotfiles` and build output; a
-  project already on the new Mac is left as it is. `pre-wipe.sh` takes only three `/config`
+  current when `install.sh`, `carry-keys-and-settings.sh` or `restore.sh` changes.
+- `scripts/setup/carry-keys-and-settings.sh` carries a Mac's keys, signing
+  identities and settings, and only those, to another Mac:
+  `carry-keys-and-settings.sh user@other-mac` copies over Remote Login, and
+  with no argument it makes an encrypted archive. `restore.sh` puts either in
+  place on the other Mac, and moves a different settings file already there to
+  `<name>.pre-restore-<time>`. Projects, `~/Documents`, `~/Desktop`, Claude
+  memories and each Mac's own SSH key stay where they are; only
+  `~/.ssh/config` travels. The signing identities leave the login keychain
+  through `security export`, which opens a password dialog for each private
+  key, and `restore.sh` imports them and lets `codesign` use them without a
+  dialog, so a build run over SSH can sign. It takes only three `/config`
   choices from `~/.claude.json` (`respectGitignore`,
   `claudeInChromeDefaultEnabled`, `externalEditorContext`), and `restore.sh`
   merges them into the new Mac's `~/.claude.json`, keeping its sign-in and IDs.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run this on the OLD machine before wiping.
-# It surfaces things that pre-wipe.sh does NOT back up,
+# It surfaces things that carry-keys-and-settings.sh does NOT carry,
 # so you can decide if anything is worth adding.
 
 set -eo pipefail
@@ -79,7 +79,7 @@ if [[ -d "$HOME/.config" ]]; then
   DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   for dir in "$HOME/.config/"*/; do
     name=$(basename "$dir")
-    # Skip dirs that are tracked in the dotfiles repo or backed up by pre-wipe
+    # Skip dirs that are tracked in the dotfiles repo or carried by carry-keys-and-settings.sh
     if [[ -e "$DOTFILES/.config/$name" ]] || \
        [[ "$name" == "AWSVPNClient" ]] || \
        [[ "$name" == "gh" ]] || \
@@ -98,8 +98,8 @@ fi
 
 section "Hidden dotfiles in ~ not tracked by dotfiles repo"
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Things pre-wipe.sh already handles
-known=(.ssh .gnupg .aws .zshrc.local .zsh_history .psql_history .python_history .node_repl_history .claude)
+# Things carry-keys-and-settings.sh already handles
+known=(.gnupg .aws .zshrc.local .zsh_history .psql_history .python_history .node_repl_history)
 # Things in the dotfiles repo
 for f in "$DOTFILES"/.[!.]*; do
   known+=("$(basename "$f")")
@@ -124,4 +124,4 @@ done
 
 section "Summary"
 echo "  Review the items above. For anything you want to keep,"
-echo "  either add it to pre-wipe.sh or copy it manually before wiping."
+echo "  either add it to carry-keys-and-settings.sh or copy it manually before wiping."

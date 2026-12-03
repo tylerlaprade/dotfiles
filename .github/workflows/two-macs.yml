@@ -28,8 +28,8 @@ jobs:
         with:
           python-version: '3.x'
           check-latest: true
-      # pre-wipe.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
-      - name: Install rsync where pre-wipe.sh runs it from Homebrew
+      # carry-keys-and-settings.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
+      - name: Install rsync where carry-keys-and-settings.sh runs it from Homebrew
         run: |
           brew install rsync
           sudo mkdir -p /opt/homebrew/bin

@@ -1,22 +1,20 @@
 #!/bin/bash
-# Usage: pre-wipe.sh [user@new-mac]
-# Carries this Mac's files to another Mac: straight over Remote Login when given
-# the new Mac, otherwise in an encrypted archive. restore.sh puts them back.
+# Usage: carry-keys-and-settings.sh [user@other-mac]
+# Carries this Mac's keys and settings to another Mac: straight over Remote Login
+# when given the other Mac, otherwise in an encrypted archive. restore.sh puts
+# them in place there. Projects, documents and session history stay on this Mac.
 set -e
 
-new_mac="${1:-}"
+other_mac="${1:-}"
 BACKUP_DIR="$HOME/Desktop/machine-backup"
 ARCHIVE="$HOME/Desktop/machine-backup.zip"
-
-DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 RSYNC=/opt/homebrew/bin/rsync
 rsync_options=(-aX --no-D --mkpath)
 destination="$BACKUP_DIR"
-rebuilt_folders=(--exclude=target --exclude=.cargo-target --exclude=node_modules --exclude=.build --exclude=DerivedData --exclude=.venv --exclude=__pycache__)
 
-# rsync exits 24 when a file it listed is gone by the time it copies it, which
-# running sessions cause all the time in ~/Code. Everything still there is copied.
+# rsync exits 24 when a file it listed is gone by the time it copies it, which a
+# program writing in a carried folder can cause. Everything still there is copied.
 copy() {
   local status=0
   "$RSYNC" "${rsync_options[@]}" "$@" || status=$?
@@ -73,95 +71,23 @@ carry_signing_identities() {
   fi
 }
 
-echo "=== Pre-Wipe Backup ==="
+echo "=== Carrying keys and settings ==="
 
-if [[ -n "$new_mac" ]]; then
+if [[ -n "$other_mac" ]]; then
   echo ""
-  echo "--- Connecting to $new_mac ---"
-  ssh_sockets=$(mktemp -d /tmp/pre-wipe.XXXXXX)
+  echo "--- Connecting to $other_mac ---"
+  ssh_sockets=$(mktemp -d /tmp/carry.XXXXXX)
   ssh_command=(ssh -o ControlMaster=auto -o "ControlPath=$ssh_sockets/%C" -o ControlPersist=yes)
-  trap '"${ssh_command[@]}" -O exit "$new_mac" 2>/dev/null || true; rm -rf "$ssh_sockets"' EXIT
-  if ! "${ssh_command[@]}" "$new_mac" "test -x $RSYNC && mkdir -p machine-backup && chmod 700 machine-backup"; then
-    echo "  ✗ Cannot copy to $new_mac. On that Mac, turn on Remote Login in System Settings >"
+  trap '"${ssh_command[@]}" -O exit "$other_mac" 2>/dev/null || true; rm -rf "$ssh_sockets"' EXIT
+  if ! "${ssh_command[@]}" "$other_mac" "test -x $RSYNC && mkdir -p machine-backup && chmod 700 machine-backup"; then
+    echo "  ✗ Cannot copy to $other_mac. On that Mac, turn on Remote Login in System Settings >"
     echo "    General > Sharing, and run bootstrap.sh, which installs $RSYNC."
     exit 1
   fi
   rsync_options+=(-e "${ssh_command[*]}" --rsync-path="$RSYNC")
-  destination="$new_mac:machine-backup"
+  destination="$other_mac:machine-backup"
 fi
 
-# Sync dotfiles and push
-echo ""
-echo "--- Syncing dotfiles ---"
-cd "$DOTFILES"
-dotfiles_status=$(git status --porcelain)
-if [[ -n "$dotfiles_status" ]]; then
-  echo "  ⚠ Dotfiles repo has uncommitted changes, so it is not synced or pushed."
-else
-  "$DOTFILES/scripts/sync/sync-dotfiles.sh"
-  git add -A
-  git diff --cached --quiet || git commit -m "Pre-wipe sync"
-  git push
-fi
-
-# Check for uncommitted/unpushed work in ~/Code
-echo ""
-echo "--- Scanning ~/Code for uncommitted/unpushed work ---"
-dirty=0
-for dir in "$HOME/Code/"*/; do
-  git -C "$dir" rev-parse --is-inside-work-tree &>/dev/null || continue
-  st=$(git -C "$dir" status --porcelain 2>/dev/null) || true
-  up=$(git -C "$dir" log --oneline '@{u}..HEAD' 2>/dev/null) || true
-  if [[ -n "$st" || -n "$up" ]]; then
-    repo=$(basename "$dir")
-    echo "  ⚠ $repo"
-    if [[ -n "$st" ]]; then
-      uncommitted_count=$(grep -c '' <<< "$st")
-      echo "    Uncommitted: $uncommitted_count files"
-    fi
-    if [[ -n "$up" ]]; then
-      unpushed_count=$(grep -c '' <<< "$up")
-      echo "    Unpushed: $unpushed_count commits"
-    fi
-    dirty=1
-  fi
-done
-if [[ "$dirty" -eq 1 ]]; then
-  echo ""
-  read -p "Repos above have uncommitted/unpushed work. Continue anyway? [y/N] " -r
-  [[ "$REPLY" =~ ^[Yy]$ ]] || exit 1
-else
-  echo "  All clean."
-fi
-
-# Check Brave Sync
-echo ""
-echo "--- Brave Sync ---"
-brave_prefs_dir="$HOME/Library/Application Support/BraveSoftware/Brave-Browser"
-sync_ok=1
-for profile_dir in "$brave_prefs_dir"/*/; do
-  prefs="$profile_dir/Preferences"
-  [[ -f "$prefs" ]] || continue
-  name=$(python3 -c "import json; print(json.load(open('$prefs')).get('profile',{}).get('name','?'))" 2>/dev/null)
-  sync_on=$(python3 -c "import json; s=json.load(open('$prefs')).get('sync',{}); print(s.get('has_setup_completed') or s.get('requested') or False)" 2>/dev/null)
-  if [[ "$sync_on" != "True" ]]; then
-    echo "  ⚠ Profile '$name': sync is OFF"
-    sync_ok=0
-  else
-    echo "  ✓ Profile '$name': sync is on"
-  fi
-done
-if [[ "$sync_ok" -eq 0 ]]; then
-  echo ""
-  echo "  Enable sync: Brave > Settings > Sync"
-fi
-echo ""
-echo "  Write down your Brave sync code (Brave > Settings > Sync)."
-echo "  You'll need it if the new machine gets Brave, or if you wipe this one."
-read -p "  Ready to continue? [y/N] " -r
-[[ "$REPLY" =~ ^[Yy]$ ]] || exit 1
-
-# Build backup directory
 if [[ -d "$BACKUP_DIR" ]]; then
   chmod -RN "$BACKUP_DIR" 2>/dev/null; rm -rf "$BACKUP_DIR"
 fi
@@ -171,15 +97,15 @@ chmod 700 "$BACKUP_DIR"
 echo ""
 echo "--- Copying files ---"
 
-# App signing and Fondly
+# App signing and Fondly's listing photos, which cannot be made again
 carry_signing_identities
 carry "$HOME/Keys" Keys
 carry "$HOME/.appstoreconnect" appstoreconnect
 carry "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "Provisioning Profiles"
 carry "$HOME/Pictures/Fondly" Fondly
 
-# Secrets
-carry "$HOME/.ssh" ssh
+# Secrets. Each Mac has its own SSH key, so either can be revoked alone; only the SSH settings travel.
+carry "$HOME/.ssh/config" ssh/config
 # A lock file names the Mac that made it, so on another Mac GPG waits on it forever.
 carry "$HOME/.gnupg" gnupg --exclude='*.lock' --exclude='.#lk*'
 carry "$HOME/.aws" aws
@@ -195,19 +121,9 @@ carry "$HOME/.zshenv.local" zshenv.local
 carry "$HOME/.config/screenbuddy" screenbuddy --include='AuthKey_*.p8' --include=config.toml --exclude='*'
 carry "$HOME/.config/qg" qg
 
-# Claude memories
-mkdir -p "$BACKUP_DIR/claude-memories"
-echo "$HOME" > "$BACKUP_DIR/claude-memories/.home"
-for memdir in "$HOME/.claude/projects/"*/memory; do
-  # Only copy if there are actual files
-  if ls "$memdir"/*.md &>/dev/null; then
-    project=$(basename "$(dirname "$memdir")")
-    carry "$memdir" "claude-memories/$project" --include='*.md' --exclude='*'
-  fi
-done
-
 # Agent settings. Only the files dotfiles does not link: each CLI signs in fresh
-# on the new Mac, and its sessions, memories and caches stay with this one.
+# on the other Mac, and its sessions, memories and caches stay with this one.
+echo "$HOME" >"$BACKUP_DIR/home"
 for settings in .codex/config.toml .codex/keybindings.json .codex/rules/default.rules .grok/pager.toml; do
   carry "$HOME/$settings" "agent-settings/$settings"
 done
@@ -229,14 +145,6 @@ carry "$HOME/Library/Application Support/hex/personal-commands.json" hex/persona
 carry "$HOME/.config/opencode/opencode.jsonc" opencode/opencode.jsonc
 carry "$HOME/.config/opencode/service.json" opencode/service.json
 
-# Every project, with the files git does not hold: folders that are not repositories,
-# ignored local settings and hooks. Build output is made again, and bootstrap.sh clones dotfiles.
-carry "$HOME/Code" Code --exclude=/dotfiles "${rebuilt_folders[@]}"
-
-# Personal files
-carry "$HOME/Documents" Documents --exclude=/Zoom --exclude='/Screen Recording*'
-carry "$HOME/Desktop" Desktop --exclude=/machine-backup --exclude=/machine-backup.zip
-
 # History files
 for f in .zsh_history .psql_history .python_history .node_repl_history; do
   carry "$HOME/$f" "histories/$f"
@@ -245,14 +153,12 @@ done
 # Fonts
 carry "$HOME/Library/Fonts" Fonts
 
-if [[ -n "$new_mac" ]]; then
+if [[ -n "$other_mac" ]]; then
   "$RSYNC" "${rsync_options[@]}" "$BACKUP_DIR/" "$destination/"
   rm -rf "$BACKUP_DIR"
   echo ""
   echo "=== Copy complete ==="
-  echo "Remaining steps:"
-  echo "  1. Push all repos with unpushed work"
-  echo "  2. On the new Mac, run restore.sh; it finds the copy in ~/machine-backup"
+  echo "On $other_mac, run restore.sh; it finds the copy in ~/machine-backup"
   exit 0
 fi
 
@@ -265,15 +171,15 @@ zip -r -e "$ARCHIVE" "$(basename "$BACKUP_DIR")"
 chmod -RN "$BACKUP_DIR" 2>/dev/null; rm -rf "$BACKUP_DIR"
 
 echo ""
-echo "=== Backup complete ==="
+echo "=== Archive complete ==="
 echo "Archive: $ARCHIVE"
 
-# Serve the archive over HTTP for the new machine to download
+# Serve the archive over HTTP for the other Mac to download
 local_ip=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
 if [[ -n "$local_ip" ]]; then
   echo ""
   echo "Serving archive at http://$local_ip:8000/$(basename "$ARCHIVE")"
-  echo "On the new machine, run:"
+  echo "On the other Mac, run:"
   echo "  curl -o ~/Desktop/$(basename "$ARCHIVE") http://$local_ip:8000/$(basename "$ARCHIVE")"
   echo ""
   echo "Press Ctrl-C when transfer is complete."
@@ -285,6 +191,4 @@ else
 fi
 
 echo ""
-echo "Remaining steps:"
-echo "  1. Push all repos with unpushed work"
-echo "  2. On the new machine, run bootstrap.sh then restore.sh"
+echo "On the other Mac, run bootstrap.sh then restore.sh"
