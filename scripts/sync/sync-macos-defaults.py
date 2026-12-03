@@ -922,6 +922,21 @@ DEFAULT_APPS_BASE = "default-apps"
 CONFIRMED_IN_A_DIALOG = {"scheme http", "scheme https"}
 
 
+def swift_tool(name: str) -> Path | None:
+    """The tool built from scripts/setup/<name>.swift, once per version of it, in this Mac's own temporary folder."""
+    source = SETUP_DIR / f"{name}.swift"
+    temporary = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    tool = Path(temporary.stdout.strip()) / f"dotfiles-{name}-{digest}"
+    if tool.exists():
+        return tool
+    built = subprocess.run(["swiftc", "-O", "-o", str(tool), str(source)], capture_output=True, text=True, check=False)
+    if built.returncode != 0:
+        print(f"{name}: could not build its tool: {built.stderr.strip()}", file=sys.stderr)
+        return None
+    return tool
+
+
 def needs_you(step: str) -> None:
     """A change that waits on the person at the Mac. install.sh lists it at the end."""
     print(f"needs you: {step}")
@@ -1016,21 +1031,45 @@ def settable(ready: list[str], merged: dict[str, str]) -> list[str]:
     return ready
 
 
+def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
+    """The app that opens each key now, lowercased as LaunchServices' own file keeps it."""
+    tool = swift_tool("default-apps")
+    if tool is None:
+        return None
+    result = subprocess.run([str(tool), *keys], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print(f"default apps: {result.stderr.strip()}", file=sys.stderr)
+        return None
+    loaded = threeway.parse_json(result.stdout)
+    if not isinstance(loaded, dict):
+        return None
+    return {key: app.lower() for key, app in threeway.strings(loaded).items()}
+
+
+def read_default_apps(tracked: Iterable[str]) -> dict[str, str] | None:
+    """LaunchServices' file lists the defaults chosen on this Mac, but takes a change later than LaunchServices
+    itself, so for each key the sync tracks, LaunchServices' own answer wins."""
+    read = read_live_default_apps()
+    listed: dict[str, str] = {} if read is None else read
+    answers = ask_launch_services(sorted(set(listed) | set(tracked)))
+    if answers is None:
+        return None
+    return {**listed, **answers}
+
+
 def sync_default_apps() -> None:
-    local_map = read_live_default_apps()
-    if local_map is None:
-        print("default apps: could not read LaunchServices; leaving them alone", file=sys.stderr)
-        return
     repo_map = read_repo_default_apps()
     recorded = None if options.adopt else threeway.load_base(DEFAULT_APPS_BASE)
     base = None if recorded is None else threeway.strings(recorded)
     installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
+    sources = [repo_map] if base is None else [repo_map, base]
+    local_map = read_default_apps([key for source in sources for key, app in source.items() if app.lower() in installed])
+    if local_map is None:
+        not_landed.append("default apps: LaunchServices could not be read")
+        return
     # An app that is not on this Mac is not a local change.
-    comparable = dict(local_map)
-    for source in [repo_map] if base is None else [repo_map, base]:
-        for key, app in source.items():
-            if key not in comparable and app.lower() not in installed:
-                comparable[key] = app
+    absent = {key: app for source in reversed(sources) for key, app in source.items() if key not in local_map and app.lower() not in installed}
+    comparable = {**local_map, **absent}
     if base is None:
         merged = threeway.merge_unbased(comparable, repo_map)
     else:
@@ -1044,8 +1083,8 @@ def sync_default_apps() -> None:
         return
 
     attempted = [key for key in settable(ready, merged) if set_default_app(key, merged[key])]
-    after = read_live_default_apps() if len(attempted) > 0 else local_map
-    after = local_map if after is None else after
+    answers = ask_launch_services(attempted) if len(attempted) > 0 else local_map
+    after = {} if answers is None else answers
     landed = {key: merged[key] for key in attempted if after.get(key, "").lower() == merged[key].lower()}
     report_default_apps([key for key in attempted if key not in landed], merged, after)
     threeway.log_applied("default-apps", "LaunchServices", landed)
@@ -1184,23 +1223,6 @@ def sync_dock() -> None:
 
 NIGHT_SHIFT_PATH = SETUP_DIR / "night-shift.json"
 NIGHT_SHIFT_BASE = "night-shift"
-NIGHT_SHIFT_SOURCE = SETUP_DIR / "night-shift.swift"
-
-
-def night_shift_tool() -> Path | None:
-    """The tool built from night-shift.swift, once per version of it, in this Mac's own temporary folder."""
-    temporary = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True)
-    digest = hashlib.sha256(NIGHT_SHIFT_SOURCE.read_bytes()).hexdigest()[:16]
-    tool = Path(temporary.stdout.strip()) / f"dotfiles-night-shift-{digest}"
-    if tool.exists():
-        return tool
-    built = subprocess.run(["swiftc", "-O", "-o", str(tool), str(NIGHT_SHIFT_SOURCE)], capture_output=True, text=True, check=False)
-    if built.returncode != 0:
-        print(f"night shift: could not build its tool: {built.stderr.strip()}", file=sys.stderr)
-        return None
-    return tool
-
-
 def read_night_shift(tool: Path) -> threeway.JSONObject | None:
     result = subprocess.run([str(tool), "read"], capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -1210,7 +1232,7 @@ def read_night_shift(tool: Path) -> threeway.JSONObject | None:
 
 
 def sync_night_shift() -> None:
-    tool = night_shift_tool()
+    tool = swift_tool("night-shift")
     if tool is None:
         return
     local = read_night_shift(tool)
