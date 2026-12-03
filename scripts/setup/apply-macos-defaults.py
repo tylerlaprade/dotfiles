@@ -17,9 +17,11 @@ SCRIPT_DIR = Path(__file__).absolute().parent
 DOMAIN_DIR = SCRIPT_DIR / "macos-defaults"
 SYNC_SCRIPT = SCRIPT_DIR.parent / "sync" / "sync-macos-defaults.py"
 
-# pmset lives outside the defaults domains; -c scopes a setting to power adapter.
-POWER_ADAPTER_SETTINGS = [
-    ("sleep", "0"),  # System Settings: "Prevent automatic sleeping on power adapter when the display is off"
+# pmset lives outside the defaults domains; -c scopes a setting to power adapter, -b to battery.
+POWER_SETTINGS = [
+    ("-c", "sleep", "0"),  # System Settings: "Prevent automatic sleeping on power adapter when the display is off"
+    ("-c", "displaysleep", "10"),  # Lock Screen: "Turn display off on power adapter when inactive", 10 minutes
+    ("-b", "displaysleep", "5"),  # Lock Screen: "Turn display off on battery when inactive", 5 minutes
 ]
 
 if not DOMAIN_DIR.exists():
@@ -41,8 +43,8 @@ def run_defaults(args: list[str]) -> None:
 
 run_defaults([str(SYNC_SCRIPT)])
 
-for setting, value in POWER_ADAPTER_SETTINGS:
-    run_defaults(["sudo", "pmset", "-c", setting, value])
+for source, setting, value in POWER_SETTINGS:
+    run_defaults(["sudo", "pmset", source, setting, value])
 
 # Restart affected services
 for proc in ["Dock", "Finder", "SystemUIServer"]:
