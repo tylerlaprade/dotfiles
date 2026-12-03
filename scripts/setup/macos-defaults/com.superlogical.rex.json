@@ -3,6 +3,10 @@
     "type": "string",
     "value": "done"
   },
+  "RexAppUpdateChannel": {
+    "type": "string",
+    "value": "preview"
+  },
   "SUAutomaticallyUpdate": {
     "type": "bool",
     "value": true
@@ -46,6 +50,10 @@
   "Workspace.interfaceStyle": {
     "type": "string",
     "value": "system"
+  },
+  "Workspace.launchKeyboardLayoutID": {
+    "type": "string",
+    "value": "com.apple.keylayout.US"
   },
   "Workspace.lightThemeID": {
     "type": "string",
@@ -115,6 +123,10 @@
     "type": "string",
     "value": "open"
   },
+  "Workspace.terminalFontName": {
+    "type": "string",
+    "value": "OpenMono Nerd"
+  },
   "Workspace.terminalFontPointSize": {
     "type": "float",
     "value": 18.0
@@ -162,6 +174,10 @@
   "rex.server.run-mode": {
     "type": "string",
     "value": "bundled"
+  },
+  "rex.server.tailnet-enabled": {
+    "type": "bool",
+    "value": true
   },
   "rex.server.web-client-origin-patterns": {
     "type": "plist",
