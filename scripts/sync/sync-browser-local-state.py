@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,9 +130,14 @@ def apply_entries(browser: str, config: Browser, updates: threeway.JSONObject) -
 
 
 OWNS_SETTINGS = threeway.owns_settings()
+refused: list[str] = []
 
 for browser, config in BROWSERS.items():
-    tree = threeway.read_json_object(config.local_state)
+    try:
+        tree = threeway.read_json_object(config.local_state)
+    except PermissionError as error:
+        refused.append(f"{browser}: macOS refused to let this process read {config.local_state} ({error.strerror})")
+        continue
     repo_entries = threeway.read_json_object(repo_path(browser))
     if tree is None and repo_entries is None:
         continue
@@ -157,3 +163,9 @@ for browser, config in BROWSERS.items():
     elif local_entries is not None and len(local_entries) > 0 and OWNS_SETTINGS:
         write_repo(browser, local_entries)
         threeway.save_base(base_name, local_entries)
+
+if len(refused) > 0:
+    print("Browser settings this run could not read; the next run tries again:", file=sys.stderr)
+    for line in refused:
+        print(f"  {line}", file=sys.stderr)
+    sys.exit(1)
