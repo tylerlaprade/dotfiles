@@ -153,14 +153,6 @@
   `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
   each connected Rex app as it opens or moves, and unmutes a tab moved into
   Bosses. Its log is `/tmp/rex-mute-workers.log`.
-- Each Mac keeps a way back to its own Rex server on every other Mac:
-  `scripts/rex-reach-back.py`, kept running by the
-  `com.tylerlaprade.rex-reach-back` LaunchAgent, holds
-  `~/Library/Application Support/rex/via-<LocalHostName>.sock` on each other
-  host through `rex forward new -R`. Each Mac's entry in `rex hosts` lists that
-  socket between its Tailscale and ssh endpoints, so a Mac without the
-  Tailscale app still reaches the others away from home. Its log is
-  `/tmp/rex-reach-back.log`.
 - A Bosses tab chimes for the done that answers Tyler, the first after his own
   input, and for a question or plan approval shown to him, not for turns
   that peers or background jobs start: "if it's like mostly just talking to
