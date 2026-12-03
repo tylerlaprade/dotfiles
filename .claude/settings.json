@@ -1,5 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "cleanupPeriodDays": 36500,
   "env": {
     "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
@@ -8,7 +9,6 @@
     "CLAUDE_CODE_IDLE_TOKEN_THRESHOLD": "350000"
   },
   "includeGitInstructions": false,
-  "autoMemoryEnabled": false,
   "permissions": {
     "allow": [
       "Bash(gh pr list *)",
@@ -321,7 +321,6 @@
   },
   "feedbackDrafts": "quiet",
   "alwaysThinkingEnabled": true,
-  "cleanupPeriodDays": 36500,
   "effortLevel": "xhigh",
   "modelSettings": {
     "claude-opus-5-5": {
@@ -339,6 +338,7 @@
       }
     }
   },
+  "autoMemoryEnabled": false,
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
   "theme": "auto",

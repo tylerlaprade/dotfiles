@@ -22,5 +22,9 @@
   {
     "name": "Rex",
     "path": "/Applications/Rex.app"
+  },
+  {
+    "name": "Tailscale",
+    "path": "/Applications/Tailscale.app"
   }
 ]

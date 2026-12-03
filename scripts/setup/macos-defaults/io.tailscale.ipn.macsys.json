@@ -1,0 +1,28 @@
+{
+  "DefaultMainWindowFormat": {
+    "type": "plist",
+    "value": [
+      "normal"
+    ]
+  },
+  "DidSetVPNOnDemandIsUserConfigured": {
+    "type": "bool",
+    "value": true
+  },
+  "SUScheduledCheckInterval": {
+    "type": "float",
+    "value": 259200.0
+  },
+  "TailscaleStartOnLogin": {
+    "type": "bool",
+    "value": true
+  },
+  "UnstableUpdatesEnabled": {
+    "type": "bool",
+    "value": false
+  },
+  "VPNOnDemandIsUserConfigured": {
+    "type": "bool",
+    "value": false
+  }
+}

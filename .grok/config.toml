@@ -10,7 +10,7 @@ permission_mode = "always-approve"
 prompt_suggestions = false
 remember_tool_approvals = true
 show_thinking_blocks = true
-theme = "tokyonight"
+theme = "auto"
 
 [ui.notifications.title]
 items = [
