@@ -11,10 +11,10 @@ fields=$(jq -r \
   '[.hook_event_name // "", .tool_name // "",
     (.tool_input.model // ""), (.tool_input.scriptPath // ""),
     (.tool_input.name // ""), (.tool_input.resumeFromRunId // ""),
-    .cwd // ""] | map("x" + .) | @tsv' <<< "$input" 2>/dev/null)
-IFS=$'\t' read -r event tool amodel spath wname resume cwd <<< "$fields"
+    .cwd // "", (.tool_input.subagent_type // "")] | map("x" + .) | @tsv' <<< "$input" 2>/dev/null)
+IFS=$'\t' read -r event tool amodel spath wname resume cwd atype <<< "$fields"
 event="${event#x}" tool="${tool#x}" amodel="${amodel#x}"
-spath="${spath#x}" wname="${wname#x}" resume="${resume#x}" cwd="${cwd#x}"
+spath="${spath#x}" wname="${wname#x}" resume="${resume#x}" cwd="${cwd#x}" atype="${atype#x}"
 
 [[ "$event" = "PreToolUse" ]] || exit 0
 
@@ -28,6 +28,14 @@ deny() {
 
 if [[ "$tool" = "Agent" ]]; then
   [[ -n "$amodel" ]] && exit 0
+  case "$atype" in
+    fork) exit 0 ;;
+    web-fetch)
+      jq '{hookSpecificOutput: {hookEventName: "PreToolUse",
+                                updatedInput: (.tool_input + {model: "haiku"})}}' <<< "$input"
+      exit 0 ;;
+    *) ;;
+  esac
   deny "This Agent call names no model. An omitted model is inherited from the parent, not chosen — set model explicitly on the call."
 fi
 
