@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2
@@ -110,7 +110,11 @@
             // A Vue component's name versus its file name is a naming convention.
             "useVueMatchingComponentFileName": "off",
             // v-model versus the prop and update: listener it stands for is pure style.
-            "useVueVModel": "off"
+            "useVueVModel": "off",
+            // It sees only class= and className= in HTML and JSX, so every class that JavaScript sets looks unused.
+            "noUnusedClasses": "off",
+            // It flags a copy its own advice says to keep, and the same copy as Object.assign({}, item) trips useObjectSpread, whose fix restores the spread.
+            "noMapSpread": "off"
           },
           "style": {
             // Which literals deserve a name is a style call; drawing coordinates and data tables read best inline.
@@ -126,7 +130,19 @@
             // Hex versus rgb(), hsl() or oklch() notation for the same color is pure style.
             "noHexColors": "off",
             // Named versus default exports is a team preference, and plugin and config hosts such as OpenCode require a default export.
-            "noDefaultExport": "off"
+            "noDefaultExport": "off",
+            "useNamingConvention": {
+              "level": "on",
+              "options": {
+                "conventions": [
+                  // Wire formats defined elsewhere, such as a Rust API's JSON, name their keys in snake_case.
+                  {
+                    "selector": { "kind": "objectLiteralProperty" },
+                    "formats": ["camelCase", "snake_case"]
+                  }
+                ]
+              }
+            }
           }
         }
       }
@@ -190,7 +206,11 @@
             "noIdenticalTestTitle": "on"
           },
           "style": {
-            "useConsistentTestIt": "on",
+            // Playwright exports only test, while node:test, Bun, Vitest and Jest export both test and it.
+            "useConsistentTestIt": {
+              "level": "on",
+              "options": { "function": "test", "withinDescribe": "test" }
+            },
             "useTestHooksInOrder": "on",
             "useTestHooksOnTop": "on"
           },
