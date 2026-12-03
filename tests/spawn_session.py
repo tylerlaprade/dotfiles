@@ -38,6 +38,9 @@ class SpawnSessionTest(unittest.TestCase):
             "terminal-tab",
         ):
             (self.bin / name).symlink_to(REPOSITORY / f"scripts/bin/{name}.sh")
+        (self.bin / "claude-offers-seen").symlink_to(
+            REPOSITORY / "scripts/claude-offers-seen.py"
+        )
         self.install(
             self.bin / "osascript",
             'if [ "$1" = -e ]; then cat "$CALLS.rex-app" 2>/dev/null; exit 0; fi\n'
@@ -168,6 +171,37 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(command, "claude")
         self.assert_brief_hook(arguments)
         self.assertFalse(Path(f"{self.calls}.claude").exists())
+
+    def test_a_session_on_this_mac_starts_with_claude_codes_setting_offers_answered(
+        self,
+    ) -> None:
+        config = self.home / ".claude.json"
+        config.write_text('{"oauthAccount": {"accountUuid": "account-1"}}')
+        result = self.run_command("spawn-session", str(self.folder))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            cast("dict[str, object]", json.loads(config.read_text())),
+            {
+                "oauthAccount": {"accountUuid": "account-1"},
+                "hasSeenAutoDefaultNudge": True,
+                "fullscreenUpsellSeenCount": 3,
+                "lowerAutoWindowAskedOf": ["account-1"],
+            },
+        )
+
+    def test_a_session_on_another_host_leaves_this_macs_claude_config_alone(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        config = self.home / ".claude.json"
+        config.write_text('{"oauthAccount": {"accountUuid": "account-1"}}')
+        result = self.run_command(
+            "spawn-session", "/remote/work", "--host", "studio", "--name", "Kid tabs"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            config.read_text(), '{"oauthAccount": {"accountUuid": "account-1"}}'
+        )
 
     def test_session_starts_in_the_background_during_a_lockout(self) -> None:
         self.lockout(LOCKED_OUT)
