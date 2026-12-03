@@ -74,7 +74,10 @@ make the new Mac the one that owns the settings instead, swap the two roles in
    else: it checks that every file, signing identity and GPG secret key is in
    place, adds GitHub's published host keys for `ssh.github.com:443`, and then
    removes the copy, which holds private keys in plain files. If a check fails,
-   it keeps the copy and says why.
+   it keeps the copy and says why. Last, it proves each carried thing works:
+   `codesign` with each identity, GitHub over SSH, a GPG-signed commit, and the
+   GitHub CLI's sign-in. The first signed commit may ask for the GPG
+   passphrase; save it in the keychain. Any that fails is named at the end.
 7. **His.** Sign in, in one sitting:
    - Claude Code: run `claude`, then `/login`.
    - Codex: `codex login`.
@@ -83,12 +86,13 @@ make the new Mac the one that owns the settings instead, swap the two roles in
    - Rex: sign in. Setup installs it from its public update feed.
    - Antigravity (`agy`) and CodeRabbit (`coderabbit auth login`): sign in;
      setup installs both. Muse: install it by hand and sign in.
-   - App Store: sign in, so setup can install Xcode with `mas`. Signing needs no
-     Apple ID in Xcode until a build goes onto the phone.
+   - App Store: sign in, so setup can install Xcode with `mas`. Setup installs
+     the newest Xcode this macOS runs, and names the macOS update a newer one
+     needs. Signing needs no Apple ID in Xcode until a build goes onto the
+     phone.
 8. **Automatic.** Over SSH, finish and check:
    - `/opt/homebrew/bin/python3 ~/Code/dotfiles/scripts/resume_schedule.py install`,
      which step 3 could not sign.
-   - `security find-identity -v -p codesigning` lists all three identities.
    - `git -C ~/Code/dotfiles remote set-url origin git@github.com:tylerlaprade/dotfiles.git`,
      because `bootstrap.sh` clones over HTTPS.
    - `session-guard status`, after Rex Beta is installed; `install.sh` already
@@ -124,6 +128,10 @@ make the new Mac the one that owns the settings instead, swap the two roles in
 
 ## After setup, on every Mac
 
+- **Automatic.** `install.sh` can run again at any time, from a terminal or by
+  an agent with none: it installs what the repo added, upgrades everything to
+  its latest release, and leaves settings changed on this Mac as they are. The
+  daily sync runs the same upgrades.
 - **Automatic.** `install.sh` installs Hex from its dev channel, OpenCode and
   the launch agent that keeps its service up, and Kanata, and walks through
   Kanata's Input Monitoring and Accessibility. The daily sync carries Hex's

@@ -35,11 +35,15 @@ if command == "export":
     sys.stdout.buffer.write(path.read_bytes())
 elif command == "write":
     _, _, key, kind, value = arguments
+    if key in os.environ.get("REFUSE_WRITES", "").split():
+        sys.exit("Could not write domain " + arguments[1] + "; exiting")
     readers = {{"-bool": lambda text: text == "true", "-int": int, "-float": float, "-string": str}}
-    values[key] = readers[kind](value)
+    if key not in os.environ.get("DROP_WRITES", "").split():
+        values[key] = readers[kind](value)
     path.write_bytes(plistlib.dumps(values))
 elif command == "import":
-    values.update(plistlib.loads(Path(arguments[2]).read_bytes()))
+    imported = plistlib.loads(Path(arguments[2]).read_bytes())
+    values.update({{key: value for key, value in imported.items() if key not in os.environ.get("DROP_WRITES", "").split()}})
     path.write_bytes(plistlib.dumps(values))
 else:
     sys.exit(2)
@@ -98,6 +102,28 @@ else:
     state.write_text(sys.argv[2])
 """
 
+FAKE_PMSET = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+state = Path(os.environ["LIVE"]) / "power.json"
+values = json.loads(state.read_text()) if state.exists() else {{}}
+if sys.argv[1:] == ["-g", "custom"]:
+    for title, scope in (("Battery Power:", "-b"), ("AC Power:", "-c")):
+        print(title)
+        for key, value in values.items():
+            if key.startswith(scope + " "):
+                print(f" {{key.split(' ', 1)[1]:<20}} {{value}}")
+elif sys.argv[1:] == ["-g"]:
+    print("System-wide power settings:")
+    if values.get("-a disablesleep") == "1":
+        print(" SleepDisabled\t\t1")
+else:
+    scope, setting, value = sys.argv[1:]
+    if setting not in os.environ.get("DROP_WRITES", "").split():
+        values[f"{{scope}} {{setting}}"] = value
+    state.write_text(json.dumps(values))
+"""
+
 FAKE_SWIFTC = f"""#!{sys.executable}
 import sys
 from pathlib import Path
@@ -137,12 +163,27 @@ class Mac:
             ("duti", FAKE_DUTI),
             ("swiftc", FAKE_SWIFTC),
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
+            ("pmset", FAKE_PMSET),
+            ("sudo", '#!/bin/bash\nexec "$@"\n'),
         ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
 
     def sync(self, script: str = "sync-macos-defaults.py", *arguments: str, **environment: str) -> str:
-        result = subprocess.run(
+        result = self.run_sync(script, *arguments, **environment)
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        return result.stdout
+
+    def failing_sync(self, *arguments: str, **environment: str) -> str:
+        """Runs the defaults sync where a change does not land, and returns what it says about it."""
+        result = self.run_sync("sync-macos-defaults.py", *arguments, **environment)
+        if result.returncode != 1:
+            raise AssertionError(f"expected exit status 1, got {result.returncode}: {result.stderr}")
+        return result.stderr
+
+    def run_sync(self, script: str, *arguments: str, **environment: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [APPLE_PYTHON, str(self.repo / "scripts/sync" / script), *arguments],
             capture_output=True,
             text=True,
@@ -155,9 +196,6 @@ class Mac:
                 **environment,
             },
         )
-        if result.returncode != 0:
-            raise AssertionError(result.stderr)
-        return result.stdout
 
     def set_live(self, domain: str, **values: object) -> None:
         (self.live / f"{domain}.plist").write_bytes(plistlib.dumps({**self.get_live(domain), **values}))
@@ -235,6 +273,12 @@ class Mac:
 
     def night_shift(self) -> object:
         return json.loads((self.live / "night-shift.json").read_text())
+
+    def set_power(self, values: dict[str, str]) -> None:
+        (self.live / "power.json").write_text(json.dumps(values))
+
+    def power(self) -> dict[str, str]:
+        return cast("dict[str, str]", json.loads((self.live / "power.json").read_text()))
 
     def working_copy(self) -> dict[str, bytes]:
         return {str(path.relative_to(self.repo)): path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
@@ -349,16 +393,37 @@ class FollowerTest(SettingsTest):
         self.assertIn("would add login item Rex", output)
         self.assertNotIn("Missing", output)
 
-    def test_a_refused_login_item_change_is_retried(self) -> None:
-        self.host.sync(REFUSE_LOGIN_ITEMS="1")
+    def test_a_refused_login_item_change_is_named_and_retried(self) -> None:
+        self.assertIn("login item Rex: not added: refused", self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"))
         self.assertEqual(self.host.login_items(), [])
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.set_repo_login_items("Chrome")
-        self.host.sync(REFUSE_LOGIN_ITEMS="1")
+        self.assertIn("login item Rex: not removed: refused", self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"))
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Chrome"])
+
+    def test_a_write_that_does_not_stick_is_named_and_retried(self) -> None:
+        said = self.host.failing_sync(DROP_WRITES="size")
+        self.assertIn(f'{DOMAIN} size: wrote "18", reads back "12"', said)
+        self.assertNotIn("theme", said)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_a_refused_write_is_named_and_retried(self) -> None:
+        said = self.host.failing_sync(REFUSE_WRITES="theme")
+        self.assertIn(f"{DOMAIN} theme: defaults refused it: Could not write domain {DOMAIN}", said)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "light", "size": "18"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_a_value_adopt_could_not_write_is_retried(self) -> None:
+        self.host.failing_sync("--adopt", DROP_WRITES="size")
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
 
 
 @final
@@ -398,6 +463,14 @@ class OwnerTest(SettingsTest):
         self.laptop.sync()
         self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.fresh.json").exists())
 
+    def test_a_repo_change_that_does_not_land_stays_in_the_repo(self) -> None:
+        self.laptop.set_repo(DOMAIN, theme="solarized", size="18")
+        self.assertIn(f'{DOMAIN} theme: wrote "solarized", reads back "dark"', self.laptop.failing_sync(DROP_WRITES="theme"))
+        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "solarized", "size": "18"})
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "solarized", "size": "18"})
+        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "solarized", "size": "18"})
+
     def test_a_dry_run_writes_nothing(self) -> None:
         self.laptop.set_live(DOMAIN, size="14", blob={"data": b"laptop"})
         self.laptop.set_live("com.example.other", theme="light")
@@ -425,10 +498,18 @@ class DesktopTest(SettingsTest):
         self.host.install("Brave Browser", "com.brave.Browser")
         self.host.set_default_apps(http="com.apple.safari")
         self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser"})
-        self.host.sync(DUTI_UNCONFIRMED="http")
+        said = self.host.sync(DUTI_UNCONFIRMED="http")
+        self.assertIn("needs you: When macOS asks whether com.brave.browser should open http links", said)
         self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
         self.host.sync()
         self.assertEqual(self.host.default_apps(), {"http": "com.brave.browser"})
+
+    def test_a_default_app_that_does_not_stick_is_named(self) -> None:
+        self.host.install("Editor", "com.example.Editor")
+        self.host.set_default_apps(http="com.apple.safari")
+        self.host.set_repo_file("default-apps.json", {"scheme editor": "com.example.editor"})
+        said = self.host.failing_sync(DUTI_UNCONFIRMED="editor")
+        self.assertIn("default app for scheme editor: set com.example.editor, reads back nothing", said)
 
     def test_the_owners_default_apps_reach_the_repo(self) -> None:
         self.laptop.set_default_apps(http="com.brave.browser")
@@ -448,6 +529,16 @@ class DesktopTest(SettingsTest):
         self.assertEqual(self.host.dock(), [notes, later])
         self.assertEqual(self.host.working_copy(), before)
 
+    def test_a_dock_that_does_not_stick_is_named_and_retried(self) -> None:
+        notes = self.host.app("Notes")
+        safari = self.host.app("Safari")
+        self.host.set_dock(safari)
+        self.host.set_repo_file("dock.json", {"persistent-apps": [notes], "persistent-others": []})
+        self.assertIn("the Dock's persistent-apps: wrote", self.host.failing_sync(DROP_WRITES="persistent-apps"))
+        self.assertEqual(self.host.dock(), [safari])
+        self.host.sync()
+        self.assertEqual(self.host.dock(), [notes])
+
     def test_the_owners_dock_reaches_the_repo(self) -> None:
         notes = self.laptop.app("Notes")
         self.laptop.set_dock(notes)
@@ -465,6 +556,33 @@ class DesktopTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.night_shift(), schedule)
         self.assertEqual(self.host.working_copy(), before)
+
+
+@final
+class PowerTest(SettingsTest):
+    def test_each_mac_takes_its_roles_power_settings_and_keeps_its_own_changes(self) -> None:
+        shared = {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"}
+        no_settings: dict[str, str] = {}
+        for mac, role_settings in ((self.host, {"-a disablesleep": "1"}), (self.laptop, no_settings)):
+            with self.subTest(mac.home.parent.name):
+                mac.set_power({"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"})
+                mac.sync("sync-macos-defaults.py", "--power")
+                self.assertEqual(mac.power(), {**shared, **role_settings})
+                mac.set_power({**mac.power(), "-c displaysleep": "20"})
+                mac.sync("sync-macos-defaults.py", "--power")
+                self.assertEqual(mac.power(), {**shared, **role_settings, "-c displaysleep": "20"})
+
+    def test_the_daily_sync_leaves_power_alone(self) -> None:
+        self.host.set_power({"-c sleep": "1"})
+        self.host.sync()
+        self.assertEqual(self.host.power(), {"-c sleep": "1"})
+
+    def test_a_power_setting_that_does_not_stick_is_named_and_retried(self) -> None:
+        self.host.set_power({"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"})
+        said = self.host.failing_sync("--power", DROP_WRITES="disablesleep")
+        self.assertIn("power setting -a disablesleep: wrote 1, reads back 0", said)
+        self.host.sync("sync-macos-defaults.py", "--power")
+        self.assertEqual(self.host.power()["-a disablesleep"], "1")
 
 
 @final

@@ -53,6 +53,16 @@ class Heavy(Protocol):
 
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
+    def job_share(self) -> int | None: ...
+
+    def with_job_flags(self, command: list[str], share: int, /) -> list[str]: ...
+
+    def job_environment(self, command: list[str], share: int, /) -> dict[str, str]: ...
+
+    def within_share(
+        self, command: list[str], /
+    ) -> tuple[list[str], dict[str, str]]: ...
+
     def run(self, command: list[str], slot: int, /) -> int: ...
 
     def main(self) -> None: ...
@@ -73,6 +83,14 @@ take_slot = gate.take_slot
 wait_for_turn = gate.wait_for_turn
 run = gate.run
 build_for_run = gate.build_for_run
+job_share = gate.job_share
+with_job_flags = gate.with_job_flags
+job_environment = gate.job_environment
+REPORT_JOB_COUNTS = """
+import json, os, sys
+names = ("CARGO_BUILD_JOBS", "RUST_TEST_THREADS", "VITEST_MAX_WORKERS", "GOFLAGS")
+open(sys.argv[1], "w").write(json.dumps({name: os.environ.get(name) for name in names}))
+"""
 
 
 class Gate(unittest.TestCase):
@@ -256,6 +274,122 @@ class Gate(unittest.TestCase):
             ["llama-server"],
         ):
             self.assertIsNone(build_for_run(command))
+
+    def share_of(self, cores: int, slots: int) -> int | None:
+        with (
+            mock.patch.object(gate, "core_count", return_value=cores),
+            mock.patch.object(gate, "slot_count", return_value=slots),
+        ):
+            return job_share()
+
+    def test_each_job_gets_the_cores_divided_by_the_slots(self) -> None:
+        self.assertEqual(self.share_of(10, 2), 5)
+        self.assertEqual(self.share_of(12, 3), 4)
+        self.assertEqual(self.share_of(2, 3), 1)
+
+    def test_a_one_slot_mac_leaves_every_tool_its_own_default(self) -> None:
+        self.assertIsNone(self.share_of(8, 1))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                gate.within_share(["xcodebuild", "build"]),
+                (["xcodebuild", "build"], {}),
+            )
+
+    def test_tools_that_read_no_job_variable_get_a_flag(self) -> None:
+        for command, capped in (
+            (
+                ["xcodebuild", "-scheme", "App", "test"],
+                [
+                    "xcodebuild",
+                    "-jobs",
+                    "5",
+                    "-maximum-parallel-testing-workers",
+                    "5",
+                    "-scheme",
+                    "App",
+                    "test",
+                ],
+            ),
+            (
+                ["swift", "build", "-c", "release"],
+                ["swift", "build", "--jobs", "5", "-c", "release"],
+            ),
+            (
+                ["swift", "test", "--parallel"],
+                ["swift", "test", "--jobs", "5", "--num-workers", "5", "--parallel"],
+            ),
+            (
+                ["node", "--test", "tests/"],
+                ["node", "--test-concurrency=5", "--test", "tests/"],
+            ),
+            (["npx", "jest", "--ci"], ["npx", "jest", "--maxWorkers=5", "--ci"]),
+            (
+                ["pnpm", "exec", "playwright", "test"],
+                ["pnpm", "exec", "playwright", "test", "--workers=5"],
+            ),
+        ):
+            self.assertEqual(with_job_flags(command, 5), capped)
+
+    def test_a_job_count_the_command_names_is_kept(self) -> None:
+        for command in (
+            ["xcodebuild", "-jobs", "2", "-parallel-testing-worker-count", "1"],
+            ["swift", "build", "-j", "2"],
+            ["swift", "build", "-j2"],
+            ["swift", "test", "--jobs=2"],
+            ["node", "--test-concurrency=1", "--test"],
+            ["jest", "-w", "2"],
+            ["playwright", "test", "--workers", "2"],
+            ["node", "server.js", "--test"],
+            ["swift", "--version"],
+            ["cargo", "build"],
+        ):
+            self.assertEqual(with_job_flags(command, 5), command)
+
+    def test_job_variables_fill_only_what_the_environment_leaves_unset(self) -> None:
+        with mock.patch.dict(
+            os.environ, {"CARGO_BUILD_JOBS": "3", "GOFLAGS": "-mod=mod"}, clear=True
+        ):
+            self.assertEqual(
+                job_environment(["cargo", "test"], 5),
+                {
+                    "RUST_TEST_THREADS": "5",
+                    "NEXTEST_TEST_THREADS": "5",
+                    "PYTEST_XDIST_AUTO_NUM_WORKERS": "5",
+                    "VITEST_MAX_WORKERS": "5",
+                    "GOFLAGS": "-mod=mod -p=5",
+                },
+            )
+        with mock.patch.dict(
+            os.environ, {"GOFLAGS": "-p=2", "VITEST_MAX_WORKERS": "1"}, clear=True
+        ):
+            environment = job_environment(["vitest"], 5)
+        self.assertNotIn("GOFLAGS", environment)
+        self.assertNotIn("VITEST_MAX_WORKERS", environment)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn(
+                "VITEST_MAX_WORKERS",
+                job_environment(["npx", "vitest", "--maxWorkers=2"], 5),
+            )
+
+    def test_the_job_runs_with_its_share(self) -> None:
+        slot = cast("int", take_slot())
+        self.addCleanup(os.close, slot)
+        seen = self.slots / "counts.json"
+        with (
+            mock.patch.object(gate, "core_count", return_value=10),
+            mock.patch.object(gate, "slot_count", return_value=2),
+            mock.patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True),
+        ):
+            run([sys.executable, "-I", "-c", REPORT_JOB_COUNTS, str(seen)], slot)
+        self.assertEqual(
+            cast("dict[str, str | None]", json.loads(seen.read_text())),
+            {
+                "CARGO_BUILD_JOBS": "5",
+                "RUST_TEST_THREADS": "5",
+                "VITEST_MAX_WORKERS": "5",
+                "GOFLAGS": "-p=5",
+            },
+        )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,38 @@ export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:
 
 ROLE=$("$DOTFILES/scripts/bin/machine-role.sh") || exit 1
 
+# Nobody reads this job's log, so a step that fails here goes to the agent ledger as feedback, once for each new
+# failure: the record of what it said is cleared when the step next succeeds.
+reported="$HOME/.local/state/dotfiles-sync/reported"
+reported_step() {
+  local name=$1 errors status said fingerprint host
+  shift
+  errors=$(mktemp)
+  "$@" 2>"$errors"
+  status=$?
+  said=$(<"$errors")
+  rm -f "$errors"
+  [[ -n $said ]] && printf '%s\n' "$said" >&2
+  if [[ $status -eq 0 ]]; then
+    rm -f "$reported/$name"
+    return 0
+  fi
+  fingerprint=$(shasum -a 256 <<<"$said")
+  [[ -f "$reported/$name" && $(<"$reported/$name") == "$fingerprint" ]] && return 0
+  host=$(scutil --get LocalHostName)
+  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles \
+    --evidence "${said:-It printed nothing and exited $status.}" "The daily sync on $host: $name failed"; then
+    mkdir -p "$reported"
+    printf '%s\n' "$fingerprint" >"$reported/$name"
+  fi
+}
+
+# Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
+# own proxy.
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
+fi
+
 # Paths handled by dedicated sync scripts below. link_tree skips these so
 # it doesn't symlink-then-clobber (which accumulated `.pre-dotfiles-*`
 # backups on every invocation). Populated by dedicated_sync().
@@ -269,30 +301,12 @@ fi
 # Hex — bidirectional settings sync through its own command.
 "$DOTFILES/scripts/sync/sync-hex.py"
 
-# Tool upgrades — at most once a week, even when login-triggered runs stack up.
-upgrade_stamp="$HOME/.cache/sync-dotfiles-upgrade-stamp"
-recent_upgrade_stamp=$(find "$upgrade_stamp" -mtime -7 2>/dev/null)
-if [[ -z "$recent_upgrade_stamp" ]]; then
-  mkdir -p "$HOME/.cache" && touch "$upgrade_stamp"
-
-  uv tool upgrade --all >/dev/null 2>&1 || true
-
-  if command -v cargo >/dev/null 2>&1; then
-    cargo install cargo-update >/dev/null 2>&1 || true
-    cargo install-update -a >/dev/null 2>&1 || true
-  fi
-
-  if command -v bun >/dev/null 2>&1; then
-    bun upgrade >/dev/null 2>&1 || true
-  fi
-fi
-
-# macOS defaults — read current values and update snapshot
-if [[ -z "${SKIP_DEFAULTS_SYNC:-}" ]]; then
-  "$DOTFILES/scripts/sync/sync-macos-defaults.py"
+# install.sh runs the defaults sync and the upgrades itself.
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
   # Browser-wide Chromium settings (Memory Saver etc.) live in Local State,
   # which neither Brave Sync nor the defaults snapshot covers.
-  "$DOTFILES/scripts/sync/sync-browser-local-state.py"
+  reported_step "browser settings" "$DOTFILES/scripts/sync/sync-browser-local-state.py"
 fi
 
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.

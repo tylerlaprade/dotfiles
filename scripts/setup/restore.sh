@@ -219,8 +219,47 @@ if [[ ${#problems[@]} -gt 0 ]]; then
   printf '    %s\n' "${problems[@]}"
   exit 1
 fi
+identity_names=""
+[[ -f "$RESTORE_DIR/signing/names" ]] && identity_names=$(<"$RESTORE_DIR/signing/names")
+carried_gpg_keys=0
+[[ -s "$RESTORE_DIR/gnupg-secret-keys" ]] && carried_gpg_keys=1
+carried_gh=0
+[[ -f "$RESTORE_DIR/gh/hosts.yml" ]] && carried_gh=1
 chmod -RN "$RESTORE_DIR" 2>/dev/null; rm -rf "$RESTORE_DIR"
 echo "  Everything is in place. The copy held private keys in plain files, so it is removed."
+
+# A carried file proves nothing until what it serves works on this Mac.
+echo ""
+echo "--- Proving each carried thing works ---"
+unproven=()
+prove() {
+  local what=$1 output
+  shift
+  if output=$("$@" 2>&1); then
+    echo "  ✓ $what"
+  else
+    echo "  ✗ $what"
+    printf '%s\n' "$output" | sed 's/^/      /'
+    unproven+=("$what")
+  fi
+}
+proof_dir=$(mktemp -d)
+while IFS= read -r identity; do
+  [[ -z $identity ]] && continue
+  cp /usr/bin/true "$proof_dir/signed"
+  prove "codesign signs with $identity" codesign --force --timestamp=none --sign "$identity" "$proof_dir/signed"
+done <<<"$identity_names"
+prove "GitHub over SSH, through ~/.ssh/config and known_hosts" \
+  env GIT_SSH_COMMAND="ssh -o BatchMode=yes" git ls-remote git@github.com:tylerlaprade/dotfiles.git HEAD
+if [[ $carried_gpg_keys -eq 1 ]]; then
+  git init -q "$proof_dir/repo"
+  prove "A GPG-signed commit, which git verifies" \
+    sh -c 'git -C "$1" -c commit.gpgsign=true commit -q --allow-empty -m "restore check" && git -C "$1" verify-commit HEAD' sh "$proof_dir/repo"
+fi
+if [[ $carried_gh -eq 1 ]]; then
+  prove "The GitHub CLI's sign-in" gh auth status
+fi
+rm -rf "$proof_dir"
 
 echo ""
 echo "=== Restore complete ==="
@@ -252,3 +291,9 @@ case "$role" in
 esac
 echo "Remaining manual steps:"
 printf '  - %s\n' "${steps[@]}"
+if [[ ${#unproven[@]} -gt 0 ]]; then
+  echo ""
+  echo "These carried things do not work yet; each one's output is above:"
+  printf '  - %s\n' "${unproven[@]}"
+  exit 1
+fi

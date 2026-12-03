@@ -13,6 +13,7 @@ on:
       - 'tests/mac_to_mac.py'
       - 'tests/settings_owner.py'
       - 'tests/threeway.py'
+      - 'tests/keep_shell_files.py'
       - '.github/workflows/two-macs.yml'
   workflow_dispatch:
 
@@ -35,4 +36,4 @@ jobs:
           sudo mkdir -p /opt/homebrew/bin
           sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
       - name: Test roles, the settings syncs, and the Mac-to-Mac copy
-        run: python3 -m unittest tests/machine_role.py tests/settings_owner.py tests/threeway.py tests/mac_to_mac.py
+        run: python3 -m unittest tests/machine_role.py tests/settings_owner.py tests/threeway.py tests/mac_to_mac.py tests/keep_shell_files.py

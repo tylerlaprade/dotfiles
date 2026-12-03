@@ -7,7 +7,9 @@
 # once, passed as spawn-session's own --settings, so a caller with a brief
 # cannot pass another. Either way the transcript never records a brief as
 # Tyler's own words. Claude is the shell's own command there: run from a
-# wrapper, it would keep no transcript.
+# wrapper, it would keep no transcript. Before a session starts on this Mac,
+# claude-offers-seen marks Claude Code's unasked setting offers as answered, so
+# no Enter typed into the session can accept one.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
 # session's --name or else its folder's name, and the id is its block. The tab
 # opens in the Rex session that --rex-session names, Workers by default, created
@@ -134,6 +136,8 @@ if [[ -n "$brief" ]]; then
     '{hooks: {SessionStart: [{hooks: [{type: "command", command: $command, asyncRewake: true}]}]}}')
   set -- "$@" --settings "$settings"
 fi
+
+[[ -n "$host" ]] || claude-offers-seen || true
 
 command_line=claude
 for option in "$@"; do

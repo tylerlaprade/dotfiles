@@ -1,0 +1,64 @@
+name: Clean Mac
+
+# Sets up a fresh macOS runner the way a new Mac starts, through bootstrap.sh, for each role, then runs install.sh
+# again and fails if the second run changed anything. The runner comes with Homebrew and Rust, which are removed first.
+on:
+  push:
+    paths:
+      - 'bootstrap.sh'
+      - 'install.sh'
+      - 'Brewfile*'
+      - 'LaunchAgents/**'
+      - 'scripts/bin/**'
+      - 'scripts/setup/**'
+      - 'scripts/sync/**'
+      - '.github/workflows/clean-mac.yml'
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-mac
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [agent, personal]
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Remove the runner's Homebrew and Rust
+        run: |
+          uninstaller=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)
+          NONINTERACTIVE=1 /bin/bash -c "$uninstaller"
+          sudo rm -rf /opt/homebrew
+          rm -rf ~/.cargo ~/.rustup
+      - name: Put the repo where bootstrap.sh clones it, and give this runner the role
+        run: |
+          mkdir -p ~/Code
+          cp -R "$GITHUB_WORKSPACE" ~/Code/dotfiles
+          host=$(scutil --get LocalHostName)
+          sudo scutil --set HostName "$host"
+          printf '%s   %s\n' "$host" "${{ matrix.role }}" >>~/Code/dotfiles/scripts/setup/machines.conf
+      - name: First run, from bootstrap.sh
+        run: ~/Code/dotfiles/bootstrap.sh
+      - name: Second run changes nothing
+        run: |
+          ~/Code/dotfiles/scripts/setup/setup-state.sh >"$RUNNER_TEMP/before.txt"
+          ~/Code/dotfiles/install.sh
+          ~/Code/dotfiles/scripts/setup/setup-state.sh >"$RUNNER_TEMP/after.txt"
+          diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+      - name: Keep both snapshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: setup-state-${{ matrix.role }}
+          path: ${{ runner.temp }}/*.txt
+          if-no-files-found: ignore

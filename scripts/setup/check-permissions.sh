@@ -5,9 +5,15 @@
 # running the setup, before its long work starts, because turning on Full Disk Access or App Management makes
 # macOS offer to quit that app; then, with --for, a program that has no onboarding of its own. Apps that ask
 # for their own permissions on first launch are left to do so. Full Disk Access is read from a file only it
-# opens, and the rest from the permission lists it unlocks, so the check itself shows no prompt. Runs on
-# macOS's Bash 3.2, before Homebrew.
+# opens, and the rest from the permission lists it unlocks, so the check itself shows no prompt. With no terminal to
+# answer in, it asks nothing: it lists each missing permission, and adds it to the file DOTFILES_NEXT_STEPS names,
+# which install.sh prints at the end. Runs on macOS's Bash 3.2, before Homebrew.
 set -euo pipefail
+
+terminal=0
+if { : </dev/tty; } 2>/dev/null; then
+  terminal=1
+fi
 
 system_permissions="/Library/Application Support/com.apple.TCC/TCC.db"
 user_permissions="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
@@ -22,8 +28,19 @@ grant_count() {
   count=$(sqlite3 -readonly "$database" "$query")
 }
 
+needs_you() {
+  echo "  Needs you: $1"
+  if [[ -n ${DOTFILES_NEXT_STEPS:-} ]]; then
+    printf '%-20s%s\n' "Permissions:" "${1%.}, then run install.sh again" >>"$DOTFILES_NEXT_STEPS"
+  fi
+}
+
 ask() {
   local pane=$1 permission=$2 instruction=$3
+  if [[ $terminal -eq 0 ]]; then
+    needs_you "$instruction"
+    return 0
+  fi
   open "$settings_pane?$pane"
   open -R "$reveal"
   echo ""
@@ -122,7 +139,7 @@ if [[ $bundle_id == com.apple.Terminal && $((full_disk_access * app_management *
   echo "These permissions go to the app running setup, so granting them to Terminal means granting them again to Rex,"
   echo "the terminal you'll use. To grant them once, press Control-C, open Rex from Applications, and run the one-liner"
   echo "there."
-  read -r -p "Press Return to grant them to Terminal anyway. " _ </dev/tty
+  [[ $terminal -eq 0 ]] || read -r -p "Press Return to grant them to Terminal anyway. " _ </dev/tty
 fi
 
 reopen=0
@@ -136,13 +153,15 @@ if [[ $app_management -eq 0 ]]; then
     "App Management: turn on $name, so Homebrew can install and update apps."
   reopen=1
 fi
-if [[ $reopen -eq 1 ]]; then
+if [[ $reopen -eq 1 && $terminal -eq 1 ]]; then
   echo ""
   echo "Quit and reopen $name, then run $rerun again."
   exit 1
 fi
 
-if [[ $system_events -eq 0 ]]; then
+if [[ $system_events -eq 0 && $terminal -eq 0 ]]; then
+  [[ $full_disk_access -eq 0 ]] || needs_you "Automation: under $name, turn on System Events, so the settings sync can set login items"
+elif [[ $system_events -eq 0 ]]; then
   echo "Allow $name to control System Events in the dialog that opens: the settings sync sets login items through it."
   if ! osascript -e 'tell application "System Events" to count login items' >/dev/null 2>&1; then
     ask Privacy_Automation system_events \

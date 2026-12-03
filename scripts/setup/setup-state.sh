@@ -1,0 +1,81 @@
+#!/bin/bash
+# Prints what install.sh controls on this Mac, one fact per line, so two snapshots can be compared: a second run of
+# install.sh must leave every line as it was. The last section is what the settings sync would still write, which is
+# nothing once a run has converged.
+set -uo pipefail
+
+DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+section() {
+  echo "== $1"
+}
+
+section "Homebrew"
+brew tap
+brew list --formula --versions
+brew list --cask --versions
+
+section "Rust and cargo"
+rustup toolchain list
+rustup component list --installed
+cargo install --list
+
+section "uv tools"
+uv tool list
+
+section "Commands"
+for command in claude codex grok agy opencode bun hx session-guard sourcery; do
+  path=$(command -v "$command") || path="missing"
+  [[ -L $path ]] && path="$path -> $(readlink "$path")"
+  echo "$command: $path"
+done
+
+section "Apps"
+for app in /Applications/*.app; do
+  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null) || version="?"
+  echo "${app##*/} $version"
+done
+
+section "Shell files"
+for file in .zshenv .zprofile .zshrc .zlogin .zlogout .bash_profile .bashrc .profile; do
+  path="$HOME/$file"
+  link=""
+  [[ -L $path ]] && link=" -> $(readlink "$path")"
+  content="absent"
+  [[ -f $path ]] && content=$(shasum -a 256 <"$path")
+  echo "$file$link $content"
+done
+
+section "Links into dotfiles"
+find "$HOME" -maxdepth 5 \( -path "$HOME/Library" -o -path "$HOME/Code" -o -path "$HOME/.Trash" -o -path "$HOME/.cache" \
+  -o -path "$HOME/.rustup" -o -path "$HOME/.cargo/registry" -o -path "$HOME/Desktop" -o -path "$HOME/Documents" \
+  -o -path "$HOME/Downloads" -o -path "$HOME/Movies" -o -path "$HOME/Music" -o -path "$HOME/Pictures" -o -path "$HOME/Public" \) -prune \
+  -o -type l -lname "$DOTFILES/*" -print 2>/dev/null | sort
+find "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 1 -type l -lname "$DOTFILES/*" 2>/dev/null | sort
+
+section "Dotfiles working tree"
+git -C "$DOTFILES" status --porcelain
+
+section "Launch agents"
+role=$("$DOTFILES/scripts/bin/machine-role.sh")
+launch_domain="gui/$(id -u)"
+disabled_jobs=$(launchctl print-disabled "$launch_domain" 2>/dev/null) || disabled_jobs=""
+for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$role"/*.plist; do
+  [[ -f $plist ]] || continue
+  label=$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist")
+  loaded="not loaded"
+  launchctl print "$launch_domain/$label" >/dev/null 2>&1 && loaded="loaded"
+  grep -qE "^[[:space:]]*\"${label//./\\.}\" => (disabled|true)$" <<<"$disabled_jobs" && loaded="$loaded, disabled"
+  echo "$label $loaded"
+done
+
+section "System"
+scutil --get HostName
+shasum -a 256 /etc/hosts /etc/pam.d/sudo_local 2>&1
+ls /etc/sudoers.d
+pmset -g custom
+pmset -g | grep SleepDisabled
+
+section "Settings the sync would still write"
+/usr/bin/python3 "$DOTFILES/scripts/sync/sync-macos-defaults.py" --power --dry-run 2>&1

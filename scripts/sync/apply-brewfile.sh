@@ -1,4 +1,6 @@
 #!/bin/bash
+# Installs what the Brewfile and this Mac's role Brewfile list and this Mac lacks. Upgrades are upgrade-tools.sh's,
+# which install.sh runs first.
 
 set -euo pipefail
 
@@ -7,11 +9,8 @@ while [[ -L "$_source" ]]; do
   _source="$(readlink "$_source")"
 done
 DOTFILES="$(cd "$(dirname "$_source")/../.." && pwd)"
-STAMP="$HOME/.local/state/dotfiles-sync/brewfile.sha256"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-# A scheduled run has no password prompt. Fail instead of waiting on sudo,
-# and do not let Homebrew update itself just because the Brewfile changed.
 export NONINTERACTIVE=1
 export HOMEBREW_NO_AUTO_UPDATE=1
 
@@ -24,10 +23,6 @@ role=$("$DOTFILES/scripts/bin/machine-role.sh")
 brewfiles=("$DOTFILES/Brewfile")
 [[ -f "$DOTFILES/Brewfile.$role" ]] && brewfiles+=("$DOTFILES/Brewfile.$role")
 brewfile=$(cat "${brewfiles[@]}")
-hash=$(shasum -a 256 <<<"$brewfile" | awk '{print $1}')
-if [[ -f "$STAMP" ]] && [[ "$(<"$STAMP")" == "$hash" ]]; then
-  exit 0
-fi
 
 echo "Applying ${brewfiles[*]##*/}..."
 # Bare `tap "user/repo"` lines are remote taps. Formulae from them are
@@ -39,5 +34,3 @@ while IFS= read -r tap; do
 done < <(grep -E '^tap "[^"]+"$' <<<"$brewfile" | sed -E 's/^tap "([^"]+)"$/\1/' || true)
 
 brew bundle --no-upgrade --file=- <<<"$brewfile"
-mkdir -p "$(dirname "$STAMP")"
-printf '%s\n' "$hash" > "$STAMP"
