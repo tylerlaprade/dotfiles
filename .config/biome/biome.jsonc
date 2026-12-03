@@ -4,6 +4,12 @@
     "indentStyle": "space",
     "indentWidth": 2
   },
+  "markdown": {
+    "parser": {
+      // Without it, Biome reformats YAML frontmatter as Markdown and breaks SKILL.md files.
+      "frontmatter": true
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {
