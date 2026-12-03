@@ -34,6 +34,7 @@
   manifest register built for a reader who never loses the thread. I am not
   that reader. Write the report for me.
 - Keep paragraphs short, with blank lines between them. I see a reply's shape before I read a word, and a wall of text reads as work.
+- Never assume I read a reply or did what it asked: "human attention is the most finite resource in the world right now" (Dec 3). A step that needs me goes in a question dialog that says what I'll do and where, before anything opens, and you check its result at its source before building on it. When a step you asked of me didn't happen, say how your ask got missed; don't write it as something I failed to do.
 - Before committing prose that states a rule, read it word by word as a first-time reader would: ground the subject in the first few words, name who acts, and reuse the document's own terms. Never add a line telling a document to obey itself.
 - Outward-facing work on my own projects is durably authorized: pushing, TestFlight builds to my testers, publishing to my own listings and sites, restarting my own processes. Do it and report; never ask first. Deleting data that is not mine to recreate is the one exception.
 - App Store Connect is yours to run for me: create, use and keep API keys of any role, Admin included, and change any setting there. Do it and report ("Just like manage all that stuff for me so I don't have to think about it," 2026-11-03).
