@@ -14,6 +14,18 @@ becomes the program outside the gate, so a server started that way never
 holds up other builds. Each slot is a file in the per-user cache folder, locked while its
 job runs and naming the job's process group, so a brake can stop the job
 and resume it.
+
+On a Mac with more than one slot, each job gets its share of the cores, the
+core count divided by the slots, since the tools it runs default to every
+core. heavy passes that share to each tool that takes a job count, unless the
+command or its environment already names one: CARGO_BUILD_JOBS,
+RUST_TEST_THREADS, NEXTEST_TEST_THREADS, VITEST_MAX_WORKERS,
+PYTEST_XDIST_AUTO_NUM_WORKERS and GOFLAGS' -p in the job's environment, and
+flags for the tools that read none: xcodebuild's -jobs and
+-maximum-parallel-testing-workers, swift build, test and run's --jobs (and
+--num-workers with --parallel), node --test's --test-concurrency, jest's
+--maxWorkers and playwright test's --workers. A one-slot Mac gives its one job
+every core, so heavy changes nothing there.
 """
 
 from __future__ import annotations
@@ -31,7 +43,7 @@ import sys
 import time
 from contextlib import closing, suppress
 from datetime import UTC, datetime
-from itertools import islice
+from itertools import islice, takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, cast
 
@@ -65,6 +77,31 @@ SWIFT_OPTIONS_WITH_VALUE = {
     "--sdk",
     "--triple",
 }
+JOB_COUNT_VARIABLES = (
+    "CARGO_BUILD_JOBS",
+    "RUST_TEST_THREADS",
+    "NEXTEST_TEST_THREADS",
+    "PYTEST_XDIST_AUTO_NUM_WORKERS",
+)
+VITEST_JOBS = "VITEST_MAX_WORKERS"
+VITEST_JOB_FLAGS = ("--maxWorkers", "--max-workers")
+GO_FLAGS = "GOFLAGS"
+GO_JOB_FLAG = "-p"
+SWIFT_JOB_SUBCOMMANDS = {"build", "test", "run"}
+RUNNERS = {
+    "npx",
+    "bunx",
+    "pnpx",
+    "pnpm",
+    "npm",
+    "yarn",
+    "uv",
+    "uvx",
+    "xcrun",
+    "exec",
+    "dlx",
+    "run",
+}
 FORWARDED = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 UNCATCHABLE = (signal.SIGKILL, signal.SIGSTOP)
 COMMAND_NOT_FOUND = 127
@@ -95,6 +132,116 @@ def free_memory_percent() -> int:
 
 def slot_count() -> int:
     return max(1, kernel_number("hw.memsize") // MEMORY_PER_SLOT)
+
+
+def core_count() -> int:
+    return kernel_number("hw.logicalcpu")
+
+
+def job_share() -> int | None:
+    slots = slot_count()
+    return None if slots == 1 else max(1, core_count() // slots)
+
+
+def names_option(words: list[str], *options: str) -> bool:
+    return any(
+        word == option
+        or word.startswith(f"{option}=")
+        or (word.startswith(option) and word[len(option) :].isdigit())
+        for word in words
+        for option in options
+    )
+
+
+def xcodebuild_flags(rest: list[str], count: str) -> tuple[int, list[str]] | None:
+    flags = [] if names_option(rest, "-jobs") else ["-jobs", count]
+    if not names_option(
+        rest, "-parallel-testing-worker-count", "-maximum-parallel-testing-workers"
+    ):
+        flags += ["-maximum-parallel-testing-workers", count]
+    return 0, flags
+
+
+def swift_flags(rest: list[str], count: str) -> tuple[int, list[str]] | None:
+    if rest[:1] == [] or rest[0] not in SWIFT_JOB_SUBCOMMANDS:
+        return None
+    flags = [] if names_option(rest, "-j", "--jobs") else ["--jobs", count]
+    if (
+        rest[0] == "test"
+        and "--parallel" in rest
+        and not names_option(rest, "--num-workers")
+    ):
+        flags += ["--num-workers", count]
+    return 1, flags
+
+
+def node_flags(rest: list[str], count: str) -> tuple[int, list[str]] | None:
+    options = list(takewhile(lambda word: word.startswith("-"), rest))
+    if "--test" not in options or names_option(options, "--test-concurrency"):
+        return None
+    return 0, [f"--test-concurrency={count}"]
+
+
+def jest_flags(rest: list[str], count: str) -> tuple[int, list[str]] | None:
+    if names_option(rest, "--maxWorkers", "--max-workers", "-w"):
+        return None
+    return 0, [f"--maxWorkers={count}"]
+
+
+def playwright_flags(rest: list[str], count: str) -> tuple[int, list[str]] | None:
+    if rest[:1] != ["test"] or names_option(rest, "--workers", "-j"):
+        return None
+    return 1, [f"--workers={count}"]
+
+
+JOB_FLAGS: dict[str, Callable[[list[str], str], tuple[int, list[str]] | None]] = {
+    "xcodebuild": xcodebuild_flags,
+    "swift": swift_flags,
+    "node": node_flags,
+    "jest": jest_flags,
+    "playwright": playwright_flags,
+}
+
+
+def with_job_flags(command: list[str], share: int) -> list[str]:
+    tool = next(
+        (
+            index
+            for index, word in enumerate(command)
+            if not word.startswith("-") and Path(word).name not in RUNNERS
+        ),
+        None,
+    )
+    if tool is None or Path(command[tool]).name not in JOB_FLAGS:
+        return command
+    rest = command[tool + 1 :]
+    placed = JOB_FLAGS[Path(command[tool]).name](rest, str(share))
+    if placed is None:
+        return command
+    skipped, flags = placed
+    at = tool + 1 + skipped
+    return [*command[:at], *flags, *command[at:]]
+
+
+def job_environment(command: list[str], share: int) -> dict[str, str]:
+    count = str(share)
+    environment = {
+        name: count for name in JOB_COUNT_VARIABLES if name not in os.environ
+    }
+    if VITEST_JOBS not in os.environ and not names_option(command, *VITEST_JOB_FLAGS):
+        environment[VITEST_JOBS] = count
+    go_flags = os.environ.get(GO_FLAGS, "")
+    if not names_option(go_flags.split(), GO_JOB_FLAG):
+        environment[GO_FLAGS] = f"{go_flags} {GO_JOB_FLAG}={count}".strip()
+    return environment
+
+
+def within_share(command: list[str]) -> tuple[list[str], dict[str, str]]:
+    share = job_share()
+    if share is None:
+        return command, {}
+    capped = with_job_flags(command, share)
+    return capped, job_environment(capped, share)
 
 
 def take_slot() -> int | None:
@@ -162,7 +309,7 @@ def wait_for_turn_as(command: list[str], waiting: Path) -> int:
     marks: list[int] = []
 
     def mark_waiting() -> None:
-        if marks:
+        if len(marks) > 0:
             return
         mark = os.open(waiting, os.O_RDWR | os.O_CREAT, 0o600)
         marks.append(mark)
@@ -217,9 +364,12 @@ def wait_for_exit(pid: int) -> None:
 
 
 def run(command: list[str], slot: int) -> int:
+    command, environment = within_share(command)
     try:
         job = subprocess.Popen(
-            command, env=os.environ | {INSIDE_JOB: "1"}, process_group=0
+            command,
+            env=os.environ | environment | {INSIDE_JOB: "1"},
+            process_group=0,
         )
     except FileNotFoundError:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
@@ -269,9 +419,9 @@ def build_for_run(command: list[str]) -> list[str] | None:
     return None
 
 
-def replace_with(command: list[str]) -> NoReturn:
+def replace_with(command: list[str], environment: dict[str, str]) -> NoReturn:
     try:
-        os.execvp(command[0], command)
+        os.execvpe(command[0], command, os.environ | environment)
     except FileNotFoundError:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)
@@ -290,7 +440,7 @@ def main() -> None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)
     if INSIDE_JOB in os.environ:
-        replace_with(command)
+        replace_with(*within_share(command))
     build = build_for_run(command)
     if build is None:
         exit_as(run(command, wait_for_turn(command)))
@@ -299,7 +449,7 @@ def main() -> None:
     os.close(slot)
     if status != 0:
         exit_as(status)
-    replace_with(command)
+    replace_with(command, {})
 
 
 if __name__ == "__main__":
