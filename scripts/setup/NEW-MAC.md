@@ -117,8 +117,8 @@ make the new Mac the one that owns the settings instead, swap the two roles in
   `io.nulspace.backup`. Move one by copying its plist from
   `~/Library/LaunchAgents` and unloading it on the old Mac, so a backup never
   runs on both.
-- The photos Matatirtha's reference folder no longer holds. Its `MANIFEST.json`
-  and `restore-photos.py` come with any copy of `~/Code/matatirtha-reference`, and the
+- The photos the private photo reference folder no longer holds. Its `MANIFEST.json`
+  and `restore-photos.py` come with any copy of that folder, and the
   script exports any photo again from the Photos library once iCloud Photos has
   synced there.
 
