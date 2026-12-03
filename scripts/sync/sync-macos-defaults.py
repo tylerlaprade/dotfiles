@@ -542,8 +542,10 @@ def apply_entry(command: list[str], name: str, key: str, entry: Entry) -> str | 
         return import_plist_value(command, name, key, entry["value"])
     if entry["type"] == "datetime":
         return None
-    value = str(entry["value"]).lower() if entry["type"] == "bool" else str(entry["value"])
-    return run_defaults([*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value])
+    if entry["type"] == "bool" or entry["type"] == "int" or entry["type"] == "float" or entry["type"] == "string":
+        value = str(entry["value"]).lower() if entry["type"] == "bool" else str(entry["value"])
+        return run_defaults([*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value])
+    unexpected(entry)
 
 
 def same_number(entry: BoolEntry | IntEntry | FloatEntry, live: PlistValue) -> bool:
