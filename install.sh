@@ -191,7 +191,7 @@ grep -qF '"Developer ID Application' <<<"$signing_identities" && can_sign=1
 case "$role" in
   agent)
     next_steps=(
-      "Xcode:              Install the version in Fondly's DISTRIBUTION.md, open it once, then run xcodebuild -downloadPlatform iOS"
+      "Xcode:              Install the current Xcode, open it once, then run xcodebuild -downloadPlatform iOS"
       "By hand:            Install Rex Beta from its invite, agy, and coderabbit; the sync adds Rex's login item"
       "Chrome:             Install the Claude and ChatGPT extensions"
       "ChatGPT:            Sign in, then pair the phone for Codex in Settings > Connections > Control this Mac or PC, and keep the Mac awake there"
