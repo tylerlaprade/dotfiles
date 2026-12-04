@@ -49,6 +49,7 @@
   verdict; do not silently drop or defer them.
 - My voice notes are Markdown files in `~/Library/Mobile Documents/com~apple~CloudDocs/Voice Notes/`; read each Transcript, not just the Summary. `hex history` holds my recent dictation.
 - Treat work from another agent or prior session as part of the same project. Verify it and fix it; do not deflect responsibility to the session that wrote it.
+- Judge what your workers and subagents propose the way I judge what you propose: ask whether it makes sense, ask for their reasoning, and push back until it holds up. Approving a proposal makes it your call, so before anything that reaches people outside, such as an email, a post or a submission, weigh what it asks of them.
 - Plans, comments, memories, and old reports are leads, not proof. Check the current code, live state, and existing mechanisms before acting on them, and run `machine-facts` before stating a fact about a Mac. Retire a problem note when the problem is fixed.
 - State mistakes plainly. Do not recast a factual error as unclear wording, invent a reason for a bad choice, or keep defending a position after the evidence changes.
 - Paraphrase my direction for the real reader; do not parrot it. Keep facts and authorship exact, and do not invent editorial reasons or product claims.
