@@ -7,26 +7,31 @@
 # With no lead on duty for the session, it prints nothing, so the normal dialog shows. The hold ends without a
 # decision once the dialog is gone: the asking thread's transcript records the result of a tool call with this
 # prompt's tool and input, or Claude Code itself has ended.
+# A question dialog (AskUserQuestion) stays recorded with ~/Code/agents/bossman/bin/dialogs for as long as it shows,
+# held or not, and a lead's ask ends only the hold. Once Tyler has walked away from the dialog, as dialogs decides, it
+# ends with the deny that dialogs convert prints, which tells the session its question became a card.
 set -uo pipefail
-zmodload zsh/datetime zsh/stat
+zmodload zsh/datetime zsh/stat zsh/zselect
 
 input=$(cat)
 dir=$TMPDIR/claude-prompts
 log=$TMPDIR/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
-leads=$HOME/Code/agents/bossman/bin/leads
-IFS=$'\t' read -r session transcript < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and .transcript_path != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end] | @tsv')
+bin=$HOME/Code/agents/bossman/bin
+IFS=$'\t' read -r session transcript tool < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and .transcript_path != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name] | @tsv')
 size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
 start=$size[1]
 seen=$start
-holder=$($leads holder $session)
+holder=$($bin/leads holder $session)
 request() {
   print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" '. + {prompt_id: $id} + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
 request >> $log
-[[ -n $holder ]] || exit 0
+question=false
+[[ $tool == AskUserQuestion ]] && question=true
+$question || [[ -n $holder ]] || exit 0
 
 answered_by_hand() {
   zstat -A size +size -- $transcript 2>/dev/null && (( size[1] != seen )) || return 1
@@ -40,24 +45,49 @@ answered_by_hand() {
 }
 
 fifo=$dir/$id.fifo
+walked=$TMPDIR/claude-dialogs/$id.walked
+held=false
+hold() {
+  mkfifo $fifo
+  request > $dir/$id.json
+  exec 3<>$fifo
+  held=true
+}
+unhold() {
+  $held || return 0
+  exec 3<&-
+  rm -f $fifo $dir/$id.json
+  held=false
+}
+end_dialog() {
+  unhold
+  ! $question || $bin/dialogs close $id < /dev/null > /dev/null 2>&1 &!
+}
 # Claude Code kills this hook only when the answer stops the turn (Esc or No) or when it exits; an answer that lets
 # the tool run leaves it running, so answered_by_hand watches for that tool's result.
-trap 'rm -f $fifo $dir/$id.json; exit 0' TERM HUP INT
-mkfifo $fifo
-request > $dir/$id.json
-exec 3<>$fifo
+trap 'end_dialog; exit 0' TERM HUP INT
+! $question || request | $bin/dialogs open > /dev/null 2>&1 &!
+[[ -z $holder ]] || hold
 answer=""
-while [[ -n $holder ]]; do
-  while kill -0 ${holder%% *} 2>/dev/null; do
-    read -r -t 1 answer <&3 && break 2
-    kill -0 $PPID 2>/dev/null || break 2
-    answered_by_hand && break 2
-  done
-  holder=$($leads holder $session)
-  [[ -z $holder ]] || request | tee $dir/$id.json >> $log
+while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
+  if $question && [[ -e $walked ]]; then
+    answer=$($bin/dialogs convert $id)
+    [[ -z $answer ]] || { answer="deny $answer"; break; }
+  fi
+  if ! $held; then
+    $question || break
+    zselect -t 100
+  elif kill -0 ${holder%% *} 2>/dev/null; then
+    read -r -t 1 answer <&3 || continue
+    [[ $answer == ask ]] && $question || break
+    answer=""
+    unhold
+  else
+    holder=$($bin/leads holder $session)
+    if [[ -n $holder ]]; then request | tee $dir/$id.json >> $log; else unhold; fi
+  fi
 done
-exec 3<&-
-rm -f $fifo $dir/$id.json
+end_dialog
 
 case $answer in
   allow) jq -cn '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}' ;;

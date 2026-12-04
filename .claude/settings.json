@@ -87,6 +87,11 @@
             "type": "command",
             "command": "~/.claude/hooks/rex-bosses-chime.sh resume",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "$HOME/Code/agents/bossman/bin/dictation-wait --everywhere",
+            "timeout": 1800
           }
         ]
       },
@@ -179,6 +184,10 @@
           {
             "type": "command",
             "command": "/opt/homebrew/bin/claude-title hook"
+          },
+          {
+            "type": "command",
+            "command": "[ ! -d \"${TMPDIR%/}/claude-dialogs\" ] || exec ~/.claude/hooks/dialog-walkaway.sh"
           }
         ]
       }

@@ -12,12 +12,25 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, cast, final, override
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 BROKER = REPOSITORY / "scripts" / "bin" / "claude-prompt-broker.sh"
 SESSION = "5a014de1-090b-4ca8-bae3-2ddea65b6331"
 HELD_COMMAND = {"command": "touch marker", "description": "Make a marker"}
+QUESTION = {
+    "questions": [
+        {"question": "Which cut?", "options": [{"label": "Short"}, {"label": "Long"}]}
+    ]
+}
+CARD_MESSAGE = "This question became a card."
+FAKE_DIALOGS = """#!/bin/sh
+echo "$*" >> "$FAKE/calls"
+case "$1" in
+  open) cat > "$FAKE/opening.json" && mv "$FAKE/opening.json" "$FAKE/opened.json" ;;
+  convert) cat "$FAKE/convert" 2>/dev/null ;;
+esac
+"""
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
 SETTLE_SECONDS = 2.5
 DEADLINE_SECONDS = 10.0
@@ -30,8 +43,10 @@ ALLOW = {
 parse_json: Callable[[str], object] = json.loads
 
 
-def tool_use(use_id: str, tool_input: dict[str, str]) -> dict[str, object]:
-    block = {"type": "tool_use", "id": use_id, "name": "Bash", "input": tool_input}
+def tool_use(
+    use_id: str, tool_input: Mapping[str, object], name: str = "Bash"
+) -> dict[str, object]:
+    block = {"type": "tool_use", "id": use_id, "name": name, "input": tool_input}
     return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
 
 
@@ -69,24 +84,30 @@ class BrokerTest(unittest.TestCase):
         self.temporary = root / "tmp"
         self.held = self.temporary / "claude-prompts"
         self.transcript = root / "projects" / f"{SESSION}.jsonl"
-        leads = root / "home" / "Code" / "agents" / "bossman" / "bin" / "leads"
-        leads.parent.mkdir(parents=True)
-        leads.write_text(f"#!/bin/sh\necho '{os.getpid()} Bossman'\n")
-        leads.chmod(0o755)
+        self.fake = root / "fake"
+        self.fake.mkdir()
+        tools = root / "home" / "Code" / "agents" / "bossman" / "bin"
+        tools.mkdir(parents=True)
+        holder = f"[ -e \"$FAKE/no-lead\" ] || echo '{os.getpid()} Bossman'"
+        (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")
+        (tools / "dialogs").write_text(FAKE_DIALOGS)
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
         self.temporary.mkdir()
         self.environment = {
             **os.environ,
             "HOME": str(root / "home"),
             "TMPDIR": f"{self.temporary}/",
+            "FAKE": str(self.fake),
         }
 
-    def request(self, agent: str | None = None) -> str:
+    def request(self, agent: str | None = None, *, question: bool = False) -> str:
         fields = {
             "session_id": SESSION,
             "transcript_path": str(self.transcript),
             "hook_event_name": "PermissionRequest",
-            "tool_name": "Bash",
-            "tool_input": HELD_COMMAND,
+            "tool_name": "AskUserQuestion" if question else "Bash",
+            "tool_input": QUESTION if question else HELD_COMMAND,
         }
         return json.dumps(fields | ({} if agent is None else {"agent_id": agent}))
 
@@ -189,6 +210,93 @@ class BrokerTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(alive(broker))
         self.assertEqual(list(self.held.iterdir()), [])
+
+    def ask(self) -> subprocess.Popen[str]:
+        broker = subprocess.Popen(
+            [BROKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=self.environment,
+            text=True,
+        )
+        self.addCleanup(self.end, broker)
+        _ = cast("IO[str]", broker.stdin).write(self.request(question=True))
+        cast("IO[str]", broker.stdin).close()
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while not (self.fake / "opened.json").exists():
+            self.assertLess(time.monotonic(), deadline, "the dialog was never recorded")
+            time.sleep(0.05)
+        return broker
+
+    def prompt_id(self) -> str:
+        opened = cast(
+            "dict[str, str]", parse_json((self.fake / "opened.json").read_text())
+        )
+        return opened["prompt_id"]
+
+    def walk_away(self) -> None:
+        dialogs = self.temporary / "claude-dialogs"
+        dialogs.mkdir(exist_ok=True)
+        (dialogs / f"{self.prompt_id()}.walked").touch()
+
+    def calls(self) -> list[str]:
+        return (self.fake / "calls").read_text().splitlines()
+
+    def test_a_question_with_no_lead_stays_recorded_until_answered_by_hand(
+        self,
+    ) -> None:
+        (self.fake / "no-lead").touch()
+        append(self.transcript, tool_use("toolu_asked", QUESTION, "AskUserQuestion"))
+        broker = self.ask()
+        time.sleep(SETTLE_SECONDS)
+        self.assertIsNone(broker.poll())
+        append(self.transcript, tool_result("toolu_asked"))
+        self.assertEqual(self.released(broker), "")
+        self.assertIn(f"close {self.prompt_id()}", self.closing_calls())
+
+    def test_a_question_walked_away_from_ends_with_the_cards_deny(self) -> None:
+        (self.fake / "no-lead").touch()
+        _ = (self.fake / "convert").write_text(CARD_MESSAGE)
+        broker = self.ask()
+        self.walk_away()
+        decision = {"behavior": "deny", "message": CARD_MESSAGE}
+        expected = {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": decision,
+            }
+        }
+        self.assertEqual(parse_json(self.released(broker)), expected)
+        self.assertIn(f"convert {self.prompt_id()}", self.calls())
+
+    def test_a_walk_away_with_no_lead_to_write_the_card_leaves_the_dialog(self) -> None:
+        (self.fake / "no-lead").touch()
+        broker = self.ask()
+        self.walk_away()
+        time.sleep(SETTLE_SECONDS)
+        self.assertIsNone(broker.poll())
+
+    def test_a_leads_ask_on_a_question_ends_only_the_hold(self) -> None:
+        _ = (self.fake / "convert").write_text(CARD_MESSAGE)
+        broker = self.ask()
+        _ = self.held_prompt().write_text("ask\n")
+        time.sleep(SETTLE_SECONDS)
+        self.assertIsNone(broker.poll())
+        self.assertEqual(self.holding(), [])
+        self.walk_away()
+        decision = cast(
+            "dict[str, dict[str, dict[str, str]]]", parse_json(self.released(broker))
+        )
+        self.assertEqual(
+            decision["hookSpecificOutput"]["decision"]["message"], CARD_MESSAGE
+        )
+
+    def closing_calls(self) -> list[str]:
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while not any(call.startswith("close") for call in self.calls()):
+            self.assertLess(time.monotonic(), deadline, "the dialog was never closed")
+            time.sleep(0.05)
+        return self.calls()
 
 
 if __name__ == "__main__":
