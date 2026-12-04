@@ -3,12 +3,15 @@
 #        needs-you --where
 # Runs one step that waits on Tyler, such as a sudo with Touch ID, a browser sign-in or a "Press Return when it is
 # on", and exits with the step's status. --where prints where a step would run:
-#   tab      Called from a Rex terminal, or from no terminal, while a Rex app is connected to this Mac's Rex: the
-#            step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
+#   tab      Called where Tyler isn't looking, while a Rex app is connected to this Mac's Rex: from a tab in the
+#            Rex session Workers, which he keeps minimized, from a Rex terminal in no tab, or from no terminal at all,
+#            such as launchd or an agent's shell. The step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
 #            Tyler does, Rex marks it blocked with those words, and the step runs in the caller's folder with the
-#            caller's PATH. The tab closes the moment the step ends, and its screen is printed here.
-#   here     Called from any other terminal, such as Terminal during a first setup or an SSH login, or from inside a
-#            Needs you tab: the step runs right here.
+#            caller's PATH. The tab closes the moment the step ends, and its screen is printed here; the session
+#            goes too once it holds no tab at all, so it shows only while something waits on Tyler.
+#   here     Called from any other terminal: a Rex tab outside Workers, such as one Tyler opened in Bosses, a
+#            terminal outside Rex, such as Terminal during a first setup or an SSH login, or a Needs you tab. The step
+#            runs right here.
 #   nowhere  Neither: the step does not run, and needs-you exits 1, so the caller lists it for later.
 # Runs on macOS's Bash 3.2, before Homebrew.
 set -euo pipefail
@@ -18,12 +21,20 @@ script=$(readlink -f "${BASH_SOURCE[0]}")
 rex=""
 
 find_place() {
-  local terminal=0
+  local terminal=0 location sessions
   { : </dev/tty; } 2>/dev/null && terminal=1
   place=nowhere
   if [[ -n ${NEEDS_YOU_STEP:-} || ($terminal -eq 1 && -z ${REX_BLOCK:-}) ]]; then
     place=here
-  elif rex=$("${script%/*}/rex-path.sh") && "$rex" --autostart=false client ls --json 2>/dev/null |
+    return 0
+  fi
+  rex=$("${script%/*}/rex-path.sh") || return 0
+  if [[ $terminal -eq 1 ]] && location=$("$rex" --autostart=false whoami --json 2>/dev/null) &&
+    sessions=$("$rex" --autostart=false ls --json 2>/dev/null) &&
+    jq -e --argjson location "$location" '$location.window_id != null and $location.window_id != ""
+      and any(.sessions[]; .session_id == $location.session_id and .label != "Workers")' <<<"$sessions" >/dev/null; then
+    place=here
+  elif "$rex" --autostart=false client ls --json 2>/dev/null |
     jq -e 'any(.clients[]; .info.kind == "app" and .connection_state == "connected")' >/dev/null; then
     place=tab
   fi
@@ -71,10 +82,17 @@ if [[ -n $session ]]; then
   window=$(jq -er '.window_id' <<<"$created")
 else
   created=$("$rex" new "$session_label" --window "$what" "${tab_options[@]}" -- "${step[@]}")
+  session=$(jq -er '.session_id' <<<"$created")
   block=$(jq -er '.initial_windows[0].block_ids[0]' <<<"$created")
   window=$(jq -er '.initial_windows[0].window_id' <<<"$created")
 fi
-trap '"$rex" window close "$window" >/dev/null 2>&1 || true' EXIT
+close_tab() {
+  "$rex" window close "$window" >/dev/null 2>&1 || true
+  local view
+  view=$("$rex" session inspect "$session" --json 2>/dev/null) || return 0
+  [[ $(jq '.windows | length' <<<"$view") -ne 0 ]] || "$rex" kill "$session" >/dev/null 2>&1 || true
+}
+trap close_tab EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 

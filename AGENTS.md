@@ -65,11 +65,13 @@
   three-way sync, and runs sudo only for a change that needs it, which asks for
   Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
   that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
-  the power settings, goes through `scripts/bin/needs-you.sh`. Run from Rex, or
-  from no terminal while a Rex app is connected, the step gets its own tab in
-  the Rex session "Needs you", which closes the moment the step ends, so an
-  agent can run `install.sh` in Workers and only the steps reach Tyler. With
-  neither, it asks nothing and lists what needs Tyler at the end. A second run
+  the power settings, goes through `scripts/bin/needs-you.sh`. Run from a tab
+  in Workers, or from no terminal, such as an agent's shell, while a Rex app
+  is connected, the step gets its own tab in the Rex session "Needs you",
+  which closes the moment the step ends, so only the steps reach Tyler. Run
+  from a tab he has open anywhere else, or from a terminal outside Rex, it
+  asks right there. With neither a terminal nor a Rex app, it asks nothing and
+  lists what needs Tyler at the end. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
@@ -224,11 +226,13 @@
   Tyler had it removed (2026-11-05).
 - Rex plays its done, blocked and error sounds only for tabs in its Bosses
   session: "I don't really want to know if anyone that's not a boss finishes"
-  (2026-12-02). Rex mutes only single tabs, and keeps each mute under the tab's
-  session, so `scripts/rex-mute-workers.lua`, kept running by the
+  (2026-12-02). The one exception is the "Needs you" session, whose tabs are
+  steps waiting on Tyler, so each one chimes as it waits. Rex mutes only single
+  tabs, and keeps each mute under the tab's session, so
+  `scripts/rex-mute-workers.lua`, kept running by the
   `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
   each connected Rex app as it opens or moves, and unmutes a tab moved into
-  Bosses. Its log is `/tmp/rex-mute-workers.log`.
+  Bosses or "Needs you". Its log is `/tmp/rex-mute-workers.log`.
 - A Bosses tab chimes for the done that answers Tyler, the first after his own
   input, and for a question or plan approval shown to him, not for turns
   that peers or background jobs start: "if it's like mostly just talking to
