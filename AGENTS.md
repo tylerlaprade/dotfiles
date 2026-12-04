@@ -63,8 +63,13 @@
   time: it installs what is missing, upgrades every tool to its latest release
   through `scripts/sync/upgrade-tools.sh`, keeps live settings through the
   three-way sync, and runs sudo only for a change that needs it, which asks for
-  Touch ID on the Mac's screen. With no terminal attached it asks nothing and
-  lists what needs Tyler at the end, so an agent can run it. A second run
+  Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
+  that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
+  the power settings, goes through `scripts/bin/needs-you.sh`. Run from Rex, or
+  from no terminal while a Rex app is connected, the step gets its own tab in
+  the Rex session "Needs you", which closes the moment the step ends, so an
+  agent can run `install.sh` in Workers and only the steps reach Tyler. With
+  neither, it asks nothing and lists what needs Tyler at the end. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
@@ -72,7 +77,13 @@
   upgrades; it installs nothing new. `install.sh`, the daily sync and
   `setup-state.sh` take turns through `scripts/sync/one-run-at-a-time.sh`,
   since `install.sh` ends by loading the daily sync's job, which runs at
-  load, and the two upgrade and link the same tools. Monologue is the
+  load, and the two upgrade and link the same tools and write the same
+  settings. The daily sync and `setup-state.sh` hold that turn for their
+  whole run; `install.sh` takes it only for its steps that do what a sync
+  does (upgrades, Homebrew packages, Rust, links, the settings sync), so a
+  wait on Tyler, such as a sudo prompt, a sign-in or a permission switch,
+  holds up no sync. Power settings need sudo, so `sync-power.py` runs after
+  the settings sync's turn, and only from `install.sh`. Monologue is the
   Homebrew cask.
 - Third-party installers and updaters run under
   `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file

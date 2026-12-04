@@ -70,6 +70,7 @@ def record_written(path: Path) -> None:
     written = os.environ.get("DOTFILES_SYNC_WRITTEN")
     if written is None:
         return
+    Path(written).parent.mkdir(parents=True, exist_ok=True)
     with Path(written).open("a") as f:
         f.write(f"{path.absolute()}\n")
 

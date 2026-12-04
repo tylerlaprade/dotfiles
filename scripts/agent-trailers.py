@@ -3,7 +3,8 @@
 
 Git's prepare-commit-msg hook for every repository, run through agent-trailers.sh (hook.agent-trailers in
 .gitconfig). Every commit is in Tyler's name, so a commit an agent makes says which session made it in its trailers:
-the session's name, its id, the lead it works for (~/Code/agents/lib/leads.py) and its harness. What can't be read is
+the session's name, its id, the lead it works for (~/Code/agents/lib/leads.py), which for a session another
+harness's session started is that session's lead, and its harness. What can't be read is
 written as unknown with the reason, and the commit goes ahead. A trailer already there with the same value is not
 added again, so amending keeps one copy, and amending another session's commit adds the amender's beside it.
 """
@@ -19,10 +20,18 @@ from agent_session import Session, SessionError, current_session
 LEADS = Path.home() / "Code" / "agents" / "bossman" / "bin" / "leads"
 
 
+def session_words(session: Session) -> list[str]:
+    return [session.id, session.name, session.folder]
+
+
+def starter_words(session: Session) -> list[str]:
+    return [] if session.started_by is None else session_words(session.started_by)
+
+
 def lead_of(session: Session) -> str:
     try:
         result = subprocess.run(
-            [LEADS, "owner", session.id, session.name, session.folder],
+            [LEADS, "owner", *session_words(session), *starter_words(session)],
             check=False,
             capture_output=True,
             text=True,

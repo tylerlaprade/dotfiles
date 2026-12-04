@@ -21,7 +21,6 @@ Called by sync-dotfiles.sh (LaunchAgent: at login and daily).
   --seed     record this Mac's settings and the repo's as they stand as the
              base, changing neither, so only changes made after it carry: for
              a Mac whose own settings were kept apart from the repo until now
-  --power    also apply POWER_SETTINGS, which needs sudo (install.sh)
   --dry-run  print what would be written to the system and to the repo, and
              change nothing
   --confirm-default-apps
@@ -124,7 +123,6 @@ def unexpected(value: NoReturn) -> NoReturn:
 class Options(argparse.Namespace):
     adopt: bool = False
     seed: bool = False
-    power: bool = False
     dry_run: bool = False
     confirm_default_apps: bool = False
 
@@ -134,7 +132,6 @@ SCRIPT_DIR = Path(__file__).absolute().parent
 parser = argparse.ArgumentParser()
 parser.add_argument("--adopt", action="store_true")
 parser.add_argument("--seed", action="store_true")
-parser.add_argument("--power", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 parser.add_argument("--confirm-default-apps", action="store_true")
 options = parser.parse_args(namespace=Options())
@@ -1352,79 +1349,10 @@ def sync_night_shift() -> None:
     threeway.save_base(NIGHT_SHIFT_BASE, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
 
 
-# ---------------------------------------------------------------------------
-# Power: pmset settings, which live outside the defaults domains and need sudo
-# ---------------------------------------------------------------------------
-
-# Keyed "<pmset scope> <setting>": -c on the power adapter, -b on battery, -a both.
-POWER_SETTINGS: dict[str, dict[str, str]] = {
-    "every Mac": {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"},
-    # The agent Mac keeps working with its lid closed, on battery too.
-    "agent": {"-a disablesleep": "1"},
-    "personal": {},
-}
-POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
-POWER_BASE = "power-settings"
-
-
-def read_power() -> dict[str, str] | None:
-    custom = subprocess.run(["pmset", "-g", "custom"], capture_output=True, text=True, check=False)
-    current = subprocess.run(["pmset", "-g"], capture_output=True, text=True, check=False)
-    if custom.returncode != 0 or current.returncode != 0:
-        return None
-    live: dict[str, str] = {}
-    scope = ""
-    for line in custom.stdout.splitlines():
-        if line in POWER_SECTIONS:
-            scope = POWER_SECTIONS[line]
-        elif scope != "" and line.startswith(" "):
-            setting, _, value = line.strip().rpartition(" ")
-            live[f"{scope} {setting.strip()}"] = value
-    live["-a disablesleep"] = "0"
-    for line in current.stdout.splitlines():
-        setting, _, value = line.strip().partition("\t")
-        if setting == "SleepDisabled":
-            live["-a disablesleep"] = value.strip()
-    return live
-
-
-def sync_power() -> None:
-    before = read_power()
-    if before is None:
-        not_landed.append("power settings: pmset could not read them")
-        return
-    # A setting for a power source this Mac lacks, such as a battery, does not apply here.
-    scopes = {"-a"} | {key.split(" ")[0] for key in before}
-    role_settings = {**POWER_SETTINGS["every Mac"], **POWER_SETTINGS[threeway.machine_role()]}
-    wanted = {key: value for key, value in role_settings.items() if key.split(" ")[0] in scopes}
-    local = {key: before[key] for key in wanted if key in before}
-    recorded = None if options.adopt else threeway.load_base(POWER_BASE)
-    base = None if recorded is None else threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
-    targets = threeway.merge(base, local, wanted)
-    updates, _ = threeway.changes(local, targets.live)
-
-    if options.dry_run:
-        for key, value in updates.items():
-            print(f"would run pmset {key} {value}")
-        return
-
-    for key, value in updates.items():
-        scope, setting = key.split(" ")
-        subprocess.run(["sudo", "pmset", scope, setting, value], capture_output=True, text=True, check=False)
-    after = read_power() if len(updates) > 0 else before
-    after = before if after is None else after
-    missed = [key for key, value in updates.items() if after.get(key) != value]
-    not_landed.extend(f"power setting {key}: wrote {updates[key]}, reads back {after.get(key, 'nothing')}" for key in missed)
-    threeway.log_applied("power", "pmset", {key: value for key, value in updates.items() if key not in missed})
-    threeway.save_base(POWER_BASE, targets.landed(local, missed))
-
-
 sync_login_items()
 sync_default_apps()
 sync_dock()
 sync_night_shift()
-if options.power:
-    sync_power()
 
 if len(not_landed) > 0:
     print(f"{len(not_landed)} settings did not land; the next run tries each again:", file=sys.stderr)

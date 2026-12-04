@@ -1,0 +1,86 @@
+#!/bin/bash
+# Usage: needs-you "<what Tyler does>" <command> [argument...]
+#        needs-you --where
+# Runs one step that waits on Tyler, such as a sudo with Touch ID, a browser sign-in or a "Press Return when it is
+# on", and exits with the step's status. --where prints where a step would run:
+#   tab      Called from a Rex terminal, or from no terminal, while a Rex app is connected to this Mac's Rex: the
+#            step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
+#            Tyler does, Rex marks it blocked with those words, and the step runs in the caller's folder with the
+#            caller's PATH. The tab closes the moment the step ends, and its screen is printed here.
+#   here     Called from any other terminal, such as Terminal during a first setup or an SSH login, or from inside a
+#            Needs you tab: the step runs right here.
+#   nowhere  Neither: the step does not run, and needs-you exits 1, so the caller lists it for later.
+# Runs on macOS's Bash 3.2, before Homebrew.
+set -euo pipefail
+
+session_label="Needs you"
+script=$(readlink -f "${BASH_SOURCE[0]}")
+rex=""
+
+find_place() {
+  local terminal=0
+  { : </dev/tty; } 2>/dev/null && terminal=1
+  place=nowhere
+  if [[ -n ${NEEDS_YOU_STEP:-} || ($terminal -eq 1 && -z ${REX_BLOCK:-}) ]]; then
+    place=here
+  elif rex=$("${script%/*}/rex-path.sh") && "$rex" --autostart=false client ls --json 2>/dev/null |
+    jq -e 'any(.clients[]; .info.kind == "app" and .connection_state == "connected")' >/dev/null; then
+    place=tab
+  fi
+}
+
+find_place
+if [[ ${1:-} == --where ]]; then
+  echo "$place"
+  exit 0
+fi
+what=${1:?what Tyler does}
+shift
+[[ $# -gt 0 ]] || { echo "needs-you: no command to run for \"$what\"" >&2; exit 2; }
+
+case $place in
+  here)
+    if [[ -n ${NEEDS_YOU_STEP:-} ]]; then
+      message=$(printf '%s' "$what" | base64)
+      printf '\033]7501;state=blocked:app=needs-you:msg=%s\007' "$message"
+    fi
+    exec "$@"
+    ;;
+  nowhere)
+    echo "needs-you: nothing here can show Tyler \"$what\": no terminal, and no Rex app is connected." >&2
+    exit 1
+    ;;
+  tab)
+    ;;
+  *)
+    echo "needs-you: no handling for the place $place" >&2
+    exit 1
+    ;;
+esac
+
+# Inside a Rex terminal, REX_SESSION or REX_BLOCK names its own session, and Rex finds no block in any other.
+unset REX_SESSION REX_BLOCK
+# Rex puts its own PATH ahead of one passed with --env, so the step sets the caller's PATH itself.
+step=(/usr/bin/env "PATH=$PATH" NEEDS_YOU_STEP=1 "$script" "$what" "$@")
+tab_options=(-c "$PWD" --shell=none --keep-open --json)
+sessions=$("$rex" ls --json)
+session=$(jq -r --arg label "$session_label" 'first(.sessions[] | select(.label == $label) | .session_id) // empty' <<<"$sessions")
+if [[ -n $session ]]; then
+  created=$("$rex" window new -s "$session" "$what" --focus=false "${tab_options[@]}" -- "${step[@]}")
+  block=$(jq -er '.block_ids[0]' <<<"$created")
+  window=$(jq -er '.window_id' <<<"$created")
+else
+  created=$("$rex" new "$session_label" --window "$what" "${tab_options[@]}" -- "${step[@]}")
+  block=$(jq -er '.initial_windows[0].block_ids[0]' <<<"$created")
+  window=$(jq -er '.initial_windows[0].window_id' <<<"$created")
+fi
+trap '"$rex" window close "$window" >/dev/null 2>&1 || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+"$rex" wait "$block" >/dev/null &
+waiter=$!
+status=0
+wait "$waiter" || status=$?
+"$rex" capture -b "$block" --trim 2>/dev/null || true
+exit "$status"

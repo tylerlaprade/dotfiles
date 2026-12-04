@@ -108,7 +108,7 @@ make the new Mac the personal one instead, swap the two roles in
    - `xcodebuild -downloadPlatform iOS`, then Fondly's
      `Distribution/check-testflight-signing.sh`. Fondly's `DISTRIBUTION.md`
      names the Xcode version.
-   - `heavy` gives a 16 GB Mac two slots; it needs no setup.
+   - `heavy` needs no setup.
 
 ## What stays on the old Mac
 
@@ -117,7 +117,7 @@ make the new Mac the personal one instead, swap the two roles in
 - State kept machine-local on purpose, which starts empty: the supervision
   state (Bossman's stuck scan, ask sweep, prompt holds and watchers) in
   `~/.local/state/agents`, the sync bases in `~/.local/state/dotfiles-sync`,
-  and the `heavy` slots in the per-user cache folder.
+  and `heavy`'s line and job records in the per-user cache folder.
 - Launch agents their own projects installed by hand: `games.queenspawn.backup`,
   `games.queenspawn.check-in`, `games.queenspawn.check-in-resume` and
   `io.nulspace.backup`. Move one by copying its plist from
@@ -133,7 +133,9 @@ make the new Mac the personal one instead, swap the two roles in
 - **Automatic.** `install.sh` can run again at any time, from a terminal or by
   an agent with none: it installs what the repo added, upgrades everything to
   its latest release, and leaves settings changed on this Mac as they are. The
-  daily sync runs the same upgrades.
+  daily sync runs the same upgrades. A step that needs him, such as a sudo or
+  a sign-in, opens as its own tab in Rex's "Needs you" session and closes when
+  he's done with it.
 - **Automatic.** `install.sh` installs Hex from its dev channel, OpenCode and
   the launch agent that keeps its service up, and Kanata, and walks through
   Kanata's Input Monitoring and Accessibility. The daily sync carries Hex's

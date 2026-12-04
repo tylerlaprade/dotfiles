@@ -22,7 +22,20 @@ karabiner_support="/Library/Application Support/org.pqrs/Karabiner-Elements"
 karabiner_agents="$karabiner_support/Karabiner-Elements Non-Privileged Agents v2.app/Contents/MacOS/Karabiner-Elements Non-Privileged Agents v2"
 karabiner_daemons="$karabiner_support/Karabiner-Elements Privileged Daemons v2.app/Contents/MacOS/Karabiner-Elements Privileged Daemons v2"
 
+# Every change this makes ends in a sudo, so before the first one, while sudo needs Tyler, the whole setup starts
+# again where needs-you shows him the step, and makes every change there under one Touch ID.
+changing=0
+start_changing() {
+  [[ $dry_run -eq 0 && $changing -eq 0 ]] || return 0
+  changing=1
+  sudo -n true 2>/dev/null && return 0
+  local where
+  where=$("$DOTFILES/scripts/bin/needs-you.sh" --where)
+  [[ $where != tab ]] || exec "$DOTFILES/scripts/bin/needs-you.sh" "Approve sudo: Kanata's setup" "$0"
+}
+
 run() {
+  start_changing
   if [[ $dry_run -eq 1 ]]; then
     printf 'would run:'
     printf ' %q' "$@"
@@ -80,6 +93,7 @@ fi
 
 if [[ -d /Applications/Karabiner-Elements.app || -d $karabiner_support ]]; then
   echo "Removing Karabiner-Elements; Kanata uses only the driver."
+  start_changing
   if [[ -x $karabiner_agents ]]; then
     run "$karabiner_agents" unregister-core-agents
     run "$karabiner_agents" unregister-multitouch-extension-agent

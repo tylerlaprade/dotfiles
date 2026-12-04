@@ -3,7 +3,11 @@
 Each harness marks the commands it runs with a variable of its own. One harness can start another, as when a Claude
 session runs `codex exec`, so a command can carry several marks; the session it runs under is that of the nearest
 harness among its ancestors. A mark that holds the harness's pid names that ancestor directly; any other mark first
-appears below the harness that set it, so the ancestor whose own environment lacks it is that harness.
+appears below the harness that set it, so the ancestor whose own environment lacks it is that harness. The next
+harness up started the session, and a session started inside another works for that session's lead.
+
+Grok's path rests on GROK_SESSION_ID, which Grok sets for its hooks; whether it sets it for its shell commands too
+has not been tested live, since Grok was signed out on the Pro when this was written.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import json
 import os
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, assert_never, cast
@@ -48,6 +52,7 @@ class Session:
     id: str
     name: str
     folder: str
+    started_by: Session | None = None
 
 
 class Harness(Enum):
@@ -114,25 +119,36 @@ def set_this(ancestor: Ancestor, harness: Harness, environ: Mapping[str, str]) -
     return ancestor.environment is not None and harness.mark not in ancestor.environment
 
 
-def nearest_harness(
+def harness_chain(
     environ: Mapping[str, str], lineage: Callable[[], Iterator[Ancestor]] = ancestors
-) -> Harness | None:
+) -> list[Harness]:
+    """The harnesses whose marks this process carries, nearest first, so each one after the first started the one before."""
     marked = [harness for harness in Harness if environ.get(harness.mark, "") != ""]
     if len(marked) <= 1:
-        return next(iter(marked), None)
+        return marked
+    chain: list[Harness] = []
     for ancestor in lineage():
-        match [harness for harness in marked if set_this(ancestor, harness, environ)]:
+        unplaced = [harness for harness in marked if harness not in chain]
+        match [harness for harness in unplaced if set_this(ancestor, harness, environ)]:
             case []:
                 continue
             case [harness]:
-                return harness
+                chain.append(harness)
             case found:
                 names = ", ".join(harness.label for harness in found)
                 raise SessionError(
                     f"process {ancestor.pid} set the marks of {names} at once"
                 )
-    names = ", ".join(harness.label for harness in marked)
-    raise SessionError(f"marked by {names}, and no ancestor set any of their marks")
+        if len(chain) == len(marked):
+            break
+    if chain == []:
+        names = ", ".join(harness.label for harness in marked)
+        raise SessionError(f"marked by {names}, and no ancestor set any of their marks")
+    unplaced = [harness for harness in marked if harness not in chain]
+    # A harness can start a chain without being among the command's ancestors, as when a daemon or a reparented
+    # process runs the command; its mark can only have arrived by inheritance, so it still started the chain.
+    # Two such marks can't be ordered.
+    return chain + unplaced if len(unplaced) == 1 else chain
 
 
 def read_json(path: Path) -> JSON:
@@ -177,18 +193,15 @@ def opencode_title(session: str, database: Path) -> str:
     return "" if row is None else text(row[0])
 
 
-def current_session(
-    environ: Mapping[str, str] = os.environ,
-    lineage: Callable[[], Iterator[Ancestor]] = ancestors,
-    claude_sessions: Path = CLAUDE_SESSIONS,
-    codex_threads: Path = CODEX_THREADS,
-    opencode_db: Path = OPENCODE_DB,
-) -> Session | None:
-    harness = nearest_harness(environ, lineage)
+def session_of(
+    harness: Harness,
+    environ: Mapping[str, str],
+    claude_sessions: Path,
+    codex_threads: Path,
+    opencode_db: Path,
+) -> Session:
     folder = str(Path.cwd())
     match harness:
-        case None:
-            return None
         case Harness.CLAUDE:
             record = read_json(claude_sessions / f"{environ[harness.mark]}.json")
             started_in = text(record.get("cwd"))
@@ -212,3 +225,21 @@ def current_session(
             return Session(harness.label, environ[harness.mark], "", folder)
         case _:
             assert_never(harness)
+
+
+def current_session(
+    environ: Mapping[str, str] = os.environ,
+    lineage: Callable[[], Iterator[Ancestor]] = ancestors,
+    claude_sessions: Path = CLAUDE_SESSIONS,
+    codex_threads: Path = CODEX_THREADS,
+    opencode_db: Path = OPENCODE_DB,
+) -> Session | None:
+    """The session of the nearest harness, with the session of the harness that started it, if one did."""
+    sessions = [
+        session_of(harness, environ, claude_sessions, codex_threads, opencode_db)
+        for harness in harness_chain(environ, lineage)[:2]
+    ]
+    if sessions == []:
+        return None
+    nearest, *starters = sessions
+    return nearest if starters == [] else replace(nearest, started_by=starters[0])

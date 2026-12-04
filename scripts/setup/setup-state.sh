@@ -83,4 +83,5 @@ pmset -g custom
 pmset -g | grep SleepDisabled
 
 section "Settings the sync would still write"
-/usr/bin/python3 "$DOTFILES/scripts/sync/sync-macos-defaults.py" --power --dry-run 2>&1
+/usr/bin/python3 "$DOTFILES/scripts/sync/sync-macos-defaults.py" --dry-run 2>&1
+"$DOTFILES/scripts/sync/sync-power.py" --dry-run 2>&1

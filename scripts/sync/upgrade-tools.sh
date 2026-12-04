@@ -27,8 +27,12 @@ upgrade() {
 }
 
 upgrade "Homebrew" brew update --quiet
-# Casks marked auto_updates update themselves, so Homebrew leaves them alone here.
-upgrade "Homebrew packages" brew upgrade --yes
+# Casks marked auto_updates update themselves, so Homebrew leaves them alone here. The upgrade replaces libraries under
+# the programs using them, as it did libllhttp under a node test run, so it runs alone: it waits for the heavy jobs
+# running to finish, and each that arrives waits for it.
+if command -v brew >/dev/null 2>&1; then
+  upgrade "Homebrew packages" "$DOTFILES/scripts/bin/heavy" --alone brew upgrade --yes
+fi
 upgrade "Rust" rustup update
 if command -v cargo-install-update >/dev/null 2>&1; then
   upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git

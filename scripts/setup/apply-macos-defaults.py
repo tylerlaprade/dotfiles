@@ -2,9 +2,11 @@
 # Apple's stable python3 on purpose — see sync-macos-defaults.py shebang note.
 """Apply macOS defaults and power settings.
 
-Runs the three-way sync with its power settings: a machine with no recorded
-base adopts the repo, and one with a base keeps its live changes. Exits 1 when
-a setting did not land, after the sync lists it.
+Runs the three-way settings sync, taking its turn with the daily sync, then the
+power settings, which need sudo and so may wait on the person at the Mac, after
+that turn: a machine with no recorded base takes the repo's values, and one
+with a base keeps its live changes. Exits 1 when a setting did not land, after
+the sync lists it.
 """
 
 from __future__ import annotations
@@ -13,9 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-SYNC_SCRIPT = Path(__file__).absolute().parent.parent / "sync" / "sync-macos-defaults.py"
+SYNC = Path(__file__).absolute().parent.parent / "sync"
+POWER_OPTIONS = {"--adopt", "--dry-run"}
 
-result = subprocess.run([str(SYNC_SCRIPT), "--power", *sys.argv[1:]], check=False)
-if result.returncode != 0:
-    sys.exit(result.returncode)
+settings = subprocess.run([str(SYNC / "one-run-at-a-time.sh"), str(SYNC / "sync-macos-defaults.py"), *sys.argv[1:]], check=False)
+power = subprocess.run([str(SYNC / "sync-power.py"), *(option for option in sys.argv[1:] if option in POWER_OPTIONS)], check=False)
+if settings.returncode != 0 or power.returncode != 0:
+    sys.exit(1)
 print("macOS settings applied.")

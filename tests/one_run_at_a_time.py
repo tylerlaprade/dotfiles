@@ -80,6 +80,39 @@ class OneRunAtATimeTest(unittest.TestCase):
         self.assertEqual(self.start(outer, "outer").wait(TIMEOUT), 0)
         self.assertEqual(self.logged(), ["inner", "outer"])
 
+    def test_a_command_run_through_it_takes_its_turn(self) -> None:
+        gate = self.folder / "gate"
+        sync = self.script("sync.sh", f'echo "sync start" >>{self.log}\nuntil [[ -e {gate} ]]; do sleep 0.02; done\necho "sync end" >>{self.log}\n')
+        running = self.start(sync, "sync")
+        self.wait_for("sync start")
+        step_errors = self.folder / "step.err"
+        with step_errors.open("w") as errors:
+            step = subprocess.Popen([str(HELPER), "/bin/bash", "-c", f'echo "step" >>{self.log}'], env=self.environment, stderr=errors, text=True)
+        self.addCleanup(step.wait, TIMEOUT)
+        self.addCleanup(step.kill)
+        self.wait_for("Waiting for install.sh or the daily sync, which is running, to finish...", step_errors)
+        self.assertEqual(self.logged(), ["sync start"])
+        gate.touch()
+        self.assertEqual((running.wait(TIMEOUT), step.wait(TIMEOUT)), (0, 0))
+        self.assertEqual(self.logged(), ["sync start", "sync end", "step"])
+
+    def test_a_wait_between_steps_run_through_it_holds_up_no_sync(self) -> None:
+        answered = self.folder / "answered"
+        install = self.folder / "install.sh"
+        install.write_text(
+            f'#!/bin/bash\n"{HELPER}" /bin/bash -c \'echo "first step" >>{self.log}\'\n'
+            f'until [[ -e {answered} ]]; do sleep 0.02; done\n'
+            f'"{HELPER}" /bin/bash -c \'echo "second step" >>{self.log}\'\n'
+        )
+        install.chmod(0o755)
+        sync = self.script("sync.sh", f'echo "sync" >>{self.log}\n')
+        installing = self.start(install, "install")
+        self.wait_for("first step")
+        self.assertEqual(self.start(sync, "sync").wait(TIMEOUT), 0)
+        answered.touch()
+        self.assertEqual(installing.wait(TIMEOUT), 0)
+        self.assertEqual(self.logged(), ["first step", "sync", "second step"])
+
     def test_the_lock_leaves_the_sign_of_a_first_setup_alone(self) -> None:
         script = self.script("run.sh", f'echo "ran" >>{self.log}\n')
         self.assertEqual(self.start(script, "run").wait(TIMEOUT), 0)
