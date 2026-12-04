@@ -117,7 +117,7 @@ class WithoutThePrivateRepoTest(unittest.TestCase):
     def test_nothing_syncs_and_nothing_is_recorded(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             laptop = Mac(Path(directory), "Laptop", "personal")
-            laptop.set_live({"Aria": []})
+            laptop.set_live({"Quillon": []})
             laptop.sync()
             self.assertIsNone(laptop.repo_vocabulary())
             self.assertFalse((laptop.home / ".local/state/dotfiles-sync/hex-vocabulary.json").exists())
@@ -126,16 +126,16 @@ class WithoutThePrivateRepoTest(unittest.TestCase):
 @final
 class OwnerTest(VocabularyTest):
     def test_its_vocabulary_goes_to_the_private_repo(self) -> None:
-        self.laptop.set_live({"Aria": [], "Codex": ["codecs"]})
+        self.laptop.set_live({"Quillon": [], "Codex": ["codecs"]})
         self.laptop.sync()
-        self.assertEqual(self.laptop.repo_vocabulary(), {"Aria": [], "Codex": ["codecs"]})
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": [], "Codex": ["codecs"]})
 
     def test_a_term_it_adds_later_reaches_the_repo(self) -> None:
-        self.laptop.set_live({"Aria": []})
+        self.laptop.set_live({"Quillon": []})
         self.laptop.sync()
-        self.laptop.set_live({"Aria": [], "Muse": []})
+        self.laptop.set_live({"Quillon": [], "Muse": []})
         self.laptop.sync()
-        self.assertEqual(self.laptop.repo_vocabulary(), {"Aria": [], "Muse": []})
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": [], "Muse": []})
 
 
 @final
@@ -143,14 +143,14 @@ class FollowerTest(VocabularyTest):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.laptop.set_live({"Aria": [], "Codex": ["codecs"], "dotfiles": [".files", "dot files"]})
+        self.laptop.set_live({"Quillon": [], "Codex": ["codecs"], "dotfiles": [".files", "dot files"]})
         self.laptop.sync()
         self.host.pull_from(self.laptop)
 
     def test_a_new_follower_keeps_its_own_terms_and_takes_the_repos(self) -> None:
         self.host.set_live({"Ghostty": ["ghosty"]})
         self.host.sync()
-        expected: dict[str, list[str]] = {"Aria": [], "Codex": ["codecs"], "Ghostty": ["ghosty"], "dotfiles": [".files", "dot files"]}
+        expected: dict[str, list[str]] = {"Quillon": [], "Codex": ["codecs"], "Ghostty": ["ghosty"], "dotfiles": [".files", "dot files"]}
         self.assertEqual(self.host.live_vocabulary(), expected)
         self.assertEqual(self.host.repo_vocabulary(), self.laptop.repo_vocabulary())
 
@@ -164,11 +164,11 @@ class FollowerTest(VocabularyTest):
 
     def test_a_term_removed_on_the_owner_goes(self) -> None:
         self.host.sync()
-        self.laptop.set_live({"Aria": [], "Codex": ["codecs"]})
+        self.laptop.set_live({"Quillon": [], "Codex": ["codecs"]})
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         self.host.sync()
-        self.assertEqual(self.host.live_vocabulary(), {"Aria": [], "Codex": ["codecs"]})
+        self.assertEqual(self.host.live_vocabulary(), {"Quillon": [], "Codex": ["codecs"]})
 
     def test_a_spelling_dropped_on_the_owner_goes(self) -> None:
         self.host.sync()
@@ -188,12 +188,12 @@ class FollowerTest(VocabularyTest):
         self.assertEqual(self.host.repo_vocabulary(), self.laptop.repo_vocabulary())
 
     def test_a_refused_term_fails_the_run_and_lands_on_the_next(self) -> None:
-        result = self.host.run_sync(REFUSE_TERMS="Aria")
+        result = self.host.run_sync(REFUSE_TERMS="Quillon")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("vocabulary term Aria: not written: Hex refused Aria", result.stderr)
-        self.assertNotIn("Aria", self.host.live_vocabulary())
+        self.assertIn("vocabulary term Quillon: not written: Hex refused Quillon", result.stderr)
+        self.assertNotIn("Quillon", self.host.live_vocabulary())
         self.host.sync()
-        self.assertEqual(self.host.live_vocabulary()["Aria"], [])
+        self.assertEqual(self.host.live_vocabulary()["Quillon"], [])
 
 
 if __name__ == "__main__":

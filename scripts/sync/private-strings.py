@@ -5,7 +5,7 @@ The daily sync runs it before the personal Mac commits the settings files the sy
 commits before they are pushed. A private string is a line of dotfiles-private's private-strings.txt, or a term of
 Hex's vocabulary that the public repo's last commit does not already use: a name added to the vocabulary is private
 from the start, while a product name the repo already uses passes. A string matches as a whole word in any case, and
-a hyphen counts as part of a word, so "Aria" does not match "aria-label".
+a hyphen counts as part of a word, so "Quillon" does not match "quillon-label".
 
   private-strings.py REPO PRIVATE PATH...
 
