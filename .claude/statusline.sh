@@ -287,11 +287,10 @@ rate_usage_gradient() {
 }
 
 # Sets battery to a 10-cell bar in the color the caller left in r, g, b, with a smooth transition
-# cell, and battery_color to that color. An optional cell index carries a pace mark in the theme's
-# foreground, drawn over that cell's shade so the bar stays whole. Sets variables instead of printing,
-# so a render starts no subshell.
+# cell, and battery_color to that color. Sets variables instead of printing, so a render starts
+# no subshell.
 build_battery() {
-  local pct=$1 mark_cell=${2:--1} filled=$(( $1 * 10 / 100 )) transition=░ transition_percent=25 cell shade percent mark
+  local pct=$1 filled=$(( $1 * 10 / 100 )) transition=░ transition_percent=25 cell shade
   [[ "$filled" -gt 10 ]] && filled=10
   if [[ $(( pct * 10 % 100 )) -ge 50 ]]; then
     transition=▒ transition_percent=50
@@ -301,20 +300,52 @@ build_battery() {
   for (( cell = 0; cell < 10; cell++ )); do
     # Rex and Ghostty draw ▓, ▒ and ░ as 75%, 50% and 25% of the color over the background.
     if [[ "$cell" -lt "$filled" ]]; then
-      shade=▓ percent=75
+      shade=▓
     elif [[ "$cell" -eq "$filled" ]]; then
-      shade=$transition percent=$transition_percent
+      shade=$transition
     else
-      shade=░ percent=25
+      shade=░
     fi
-    if [[ "$cell" -eq "$mark_cell" ]]; then
-      printf -v mark '\033[48;2;%d;%d;%dm\033[1;38;2;%d;%d;%dm|\033[0m' \
-        $(( background_rgb[0] + (r - background_rgb[0]) * percent / 100 )) \
-        $(( background_rgb[1] + (g - background_rgb[1]) * percent / 100 )) \
-        $(( background_rgb[2] + (b - background_rgb[2]) * percent / 100 )) "${foreground_rgb[@]}"
-      battery+=$mark$battery_color
+    battery+=$shade
+  done
+}
+
+# Sets battery to a 10-cell pace bar: solid █ for what is used, the track tinted in the color the caller
+# left in r, g, b (▒ up to pace_cell, where even spending would be by now, ░ beyond), and half a cell
+# (▌ over the tint) for a used tenth of 5 or more. When over is set, used cells before pace_cell are
+# green and those from it on are red; otherwise they take the pace color. Sets battery_color to the pace
+# color for the percent. Sets variables instead of printing, so a render starts no subshell.
+build_pace_battery() {
+  local pct=$1 pace_cell=$2 over=$3 filled=$(( $1 * 10 / 100 )) cell drawn='' cell_color tint_percent half
+  local pace_color calm_color overflow_color
+  [[ "$filled" -gt 10 ]] && filled=10
+  printf -v pace_color '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
+  battery_color=$pace_color
+  battery=''
+  if [[ -n "$over" ]]; then
+    printf -v calm_color '\033[38;2;%d;%d;%dm' "${green_rgb[@]}"
+    printf -v overflow_color '\033[38;2;%d;%d;%dm' "${red_rgb[@]}"
+  fi
+  for (( cell = 0; cell < 10; cell++ )); do
+    cell_color=$pace_color
+    if [[ -n "$over" ]]; then
+      if [[ "$cell" -lt "$pace_cell" ]]; then cell_color=$calm_color; else cell_color=$overflow_color; fi
+    fi
+    if [[ "$cell" -lt "$filled" ]]; then
+      [[ "$drawn" = "$cell_color" ]] || battery+=$cell_color
+      battery+=█ drawn=$cell_color
+    elif [[ "$cell" -eq "$filled" ]] && [[ $(( pct * 10 % 100 )) -ge 50 ]]; then
+      tint_percent=25
+      [[ "$cell" -lt "$pace_cell" ]] && tint_percent=50
+      printf -v half '\033[48;2;%d;%d;%dm%s▌\033[49m' \
+        $(( background_rgb[0] + (r - background_rgb[0]) * tint_percent / 100 )) \
+        $(( background_rgb[1] + (g - background_rgb[1]) * tint_percent / 100 )) \
+        $(( background_rgb[2] + (b - background_rgb[2]) * tint_percent / 100 )) "$cell_color"
+      battery+=$half drawn=$cell_color
     else
-      battery+=$shade
+      [[ "$drawn" = "$pace_color" ]] || battery+=$pace_color
+      drawn=$pace_color
+      if [[ "$cell" -lt "$pace_cell" ]]; then battery+=▒; else battery+=░; fi
     fi
   done
 }
@@ -479,16 +510,22 @@ format_countdown() {
   printf -v countdown '(resets in \033[38;2;%d;%d;%dm%s%b)' "$r" "$g" "$b" "$remaining" "$RESET"
 }
 
-# Sets weekly_part to a label, a battery in the pace color with a mark where an even
-# burn would put the week by now, and the percent. A fourth argument marks 100 as "at or over."
+# Sets weekly_part to a label, a pace bar (used cells solid, the track tinted darker up to where an even
+# burn would put the week by now, used cells past that point red), and the percent. A fourth argument
+# marks 100 as "at or over."
 weekly_battery() {
-  local label=$1 pct=$2 resets=$3 week_left=$(( $3 - now )) pace_cell=-1 percent
+  local label=$1 pct=$2 resets=$3 week_left=$(( $3 - now )) pace_cell=-1 percent over=''
   if [[ "$week_left" -gt 0 ]]; then
     [[ "$week_left" -gt 604800 ]] && week_left=604800
     pace_cell=$(( (604800 - week_left) * 10 / 604800 ))
+    [[ $(( pct * 604800 )) -gt $(( (604800 - week_left) * 100 )) ]] && over=1
   fi
   pace_gradient "$pct" "$resets" 604800
-  build_battery "$pct" "$pace_cell"
+  if [[ "$pace_cell" -ge 0 ]]; then
+    build_pace_battery "$pct" "$pace_cell" "$over"
+  else
+    build_battery "$pct"
+  fi
   percent="${pct}%"
   [[ -n "${4:-}" ]] && [[ "$pct" -ge 100 ]] && percent+="+"
   weekly_part="$label ${battery}${RESET} ${battery_color}${percent}${RESET}"

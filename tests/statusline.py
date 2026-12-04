@@ -330,7 +330,7 @@ class StatuslineTest(unittest.TestCase):
         return lines[0] + lines[1]
 
     def assert_theme_colors(self, line: str, theme: Theme) -> None:
-        self.assertEqual(color_before(line, '|'), rgb(theme.foreground), line)
+        self.assertEqual(color_before(line, '3:00 PM'), rgb(theme.foreground), line)
         self.assertEqual(weekly_colors(line)[2], rgb(theme.blue), line)
         self.assertEqual(color_before(line, 'compaction due'), rgb(theme.yellow), line)
 
@@ -510,31 +510,36 @@ class StatuslineTest(unittest.TestCase):
         lines = self.render(self.payload(Session(rates=rates)), Fakes(now=now, usage=dict(USAGE_OK, five_hour=None)))
         return lines[1]
 
-    def test_weekly_battery_marks_the_even_burn_pace(self) -> None:
+    def test_weekly_battery_tints_the_track_up_to_the_even_burn_pace(self) -> None:
         now = at(15, 0)
         cases = {
-            'behind pace': (15, timedelta(days=3, hours=12), '▓▒░░░|░░░░ 15%'),
-            'on pace': (50, timedelta(days=3, hours=12), '▓▓▓▓▓|░░░░ 50%'),
-            'ahead of pace': (62, timedelta(days=5), '▓▓|▓▓▓░░░░ 62%'),
-            'nearly out': (96, timedelta(hours=18), '▓▓▓▓▓▓▓▓|▒ 96%'),
-            'over the limit': (100, timedelta(days=1), '▓▓▓▓▓▓▓▓|▓ 100%+'),
+            'behind pace': (15, timedelta(days=3, hours=12), '█▌▒▒▒░░░░░ 15%', False),
+            'on pace': (50, timedelta(days=3, hours=12), '█████░░░░░ 50%', False),
+            'ahead of pace': (62, timedelta(days=5), '██████░░░░ 62%', True),
+            'nearly out': (96, timedelta(hours=18), '█████████▌ 96%', True),
+            'over the limit': (100, timedelta(days=1), '██████████ 100%+', True),
         }
-        for name, (seven_day, left, expected) in cases.items():
+        for name, (seven_day, left, expected, over) in cases.items():
             with self.subTest(case=name):
                 line = self.render_without_five_hour_limit(now, seven_day, left)
                 self.assertIn(f'Usage · 7d {expected} (resets in', visible(line))
                 battery, percent, _ = weekly_colors(line)
-                self.assertEqual(battery, percent, line)
+                if not over:
+                    self.assertEqual(percent, battery, line)
 
-    def test_pace_mark_sits_on_its_cell_shade(self) -> None:
+    def test_weekly_battery_fills_green_before_the_pace_and_red_past_it(self) -> None:
+        line = self.render_without_five_hour_limit(at(15, 0), 62, timedelta(days=5))
+        self.assertRegex(line, r'7d \x1b\[38;2;(?!204;102;102m)\d+;\d+;\d+m██\x1b\[38;2;204;102;102m████')
+
+    def test_weekly_battery_half_cell_sits_on_its_track_tint(self) -> None:
         now = at(15, 0)
-        cases = {'empty cell': (15, timedelta(days=3, hours=12), 25), 'filled cell': (62, timedelta(days=5), 75),
-                 'just reset at 7%': (7, timedelta(days=6, hours=22), 50)}
+        cases = {'ghost tint': (15, timedelta(days=3, hours=12), 50),
+                 'plain track': (45, timedelta(days=3, hours=13, minutes=41), 25)}
         for name, (seven_day, left, percent) in cases.items():
             with self.subTest(case=name):
                 line = self.render_without_five_hour_limit(now, seven_day, left)
                 battery = weekly_colors(line)[0]
-                match = re.search(r'\x1b\[48;2;(\d+);(\d+);(\d+)m\x1b\[1;38;2;255;255;255m\|', line)
+                match = re.search(r'\x1b\[48;2;(\d+);(\d+);(\d+)m\x1b\[38;2;\d+;\d+;\d+m▌', line)
                 if match is None:
                     self.fail(line)
                 expected = tuple(back + int((front - back) * percent / 100) for front, back in zip(battery, TOMORROW_BACKGROUND, strict=True))
@@ -542,7 +547,7 @@ class StatuslineTest(unittest.TestCase):
 
     def test_weekly_battery_and_percent_follow_pace(self) -> None:
         now = at(15, 0)
-        ahead = weekly_colors(self.render_without_five_hour_limit(now, 45, timedelta(days=6, hours=6)))[0]
+        ahead = weekly_colors(self.render_without_five_hour_limit(now, 45, timedelta(days=6, hours=6)))[1]
         behind = weekly_colors(self.render_without_five_hour_limit(now, 45, timedelta(days=1)))[0]
         self.assertGreater(ahead[0], 200)
         self.assertLess(ahead[1], 100)
@@ -567,7 +572,7 @@ class StatuslineTest(unittest.TestCase):
         self.assertGreater(red, 200)
         self.assertLess(green, 100)
 
-    def test_weekly_battery_has_no_pace_mark_without_a_reset_time(self) -> None:
+    def test_weekly_battery_has_no_pace_tint_without_a_reset_time(self) -> None:
         text = visible(self.render_without_five_hour_limit(at(15, 0), 30, timedelta(minutes=-5)))
         self.assertIn('Usage · 7d ▓▓▓░░░░░░░ 30%', text)
 
@@ -581,15 +586,15 @@ class StatuslineTest(unittest.TestCase):
     def test_shared_weekly_reset_puts_one_countdown_next_to_usage(self) -> None:
         now = at(15, 0)
         line = self.render_weekly_limits(now, 35, 70, timedelta(days=3, hours=12))
-        self.assertEqual(visible(line), 'Usage (resets in 3d 12h) · 7d ▓▓▓▒░|░░░░ 35% · Fable ▓▓▓▓▓|▓░░░ 70%')
+        self.assertEqual(visible(line), 'Usage (resets in 3d 12h) · 7d ███▌▒░░░░░ 35% · Fable ███████░░░ 70%')
         fable = re.search(r'Fable \x1b\[38;2;(\d+;\d+;\d+)m.*?\x1b\[38;2;(\d+;\d+;\d+)m70%', line)
         if fable is None:
             self.fail(line)
-        self.assertEqual(fable.group(1), fable.group(2), line)
+        self.assertGreater(int(fable.group(2).split(';')[0]), 200, line)
 
     def test_spent_weekly_limits_mark_only_the_capped_figure_as_over(self) -> None:
         line = self.render_weekly_limits(at(15, 0), 100, 100, timedelta(hours=1))
-        self.assertTrue(visible(line).endswith(' 100%+ · Fable ▓▓▓▓▓▓▓▓▓| 100%'), visible(line))
+        self.assertTrue(visible(line).endswith(' 100%+ · Fable ██████████ 100%'), visible(line))
 
     def test_shared_countdown_color_follows_time_not_usage(self) -> None:
         now = at(15, 0)
@@ -603,7 +608,7 @@ class StatuslineTest(unittest.TestCase):
     def test_different_weekly_resets_keep_their_own_countdowns(self) -> None:
         now = at(15, 0)
         line = self.render_weekly_limits(now, 55, 40, timedelta(days=2, hours=3), timedelta(days=5, hours=1))
-        self.assertEqual(visible(line), 'Usage · 7d ▓▓▓▓▓▒|░░░ 55% (resets in 2d 3h) · Fable ▓▓|▓░░░░░░ 40% (resets in 5d 1h)')
+        self.assertEqual(visible(line), 'Usage · 7d █████▌░░░░ 55% (resets in 2d 3h) · Fable ████░░░░░░ 40% (resets in 5d 1h)')
 
     def test_clock_and_resets_follow_the_local_time_zone(self) -> None:
         now = at(15, 0)
@@ -700,7 +705,7 @@ class StatuslineTest(unittest.TestCase):
                 cache = self.root / name
                 cache.mkdir()
                 line = self.palette_line(dict(environment, TMPDIR=str(cache)))
-                self.assertEqual(color_before(line, '|'), WHITE, line)
+                self.assertEqual(color_before(line, '3:00 PM'), WHITE, line)
                 self.assertEqual(weekly_colors(line)[2], TOMORROW_BLUE, line)
 
     def test_ghostty_theme_follows_its_config(self) -> None:
@@ -718,7 +723,7 @@ class StatuslineTest(unittest.TestCase):
                 cache.mkdir()
                 line = self.palette_line({'TERM_PROGRAM': 'ghostty', 'GHOSTTY_RESOURCES_DIR': str(resources),
                                           'TMPDIR': str(cache), 'FAKE_STYLE': style})
-                self.assertEqual(color_before(line, '|'), (0x44, 0x55, 0x66), line)
+                self.assertEqual(color_before(line, '3:00 PM'), (0x44, 0x55, 0x66), line)
                 self.assertEqual(weekly_colors(line)[2], rgb(theme.blue), line)
 
     def test_saved_palette_is_reused_until_a_source_changes(self) -> None:
