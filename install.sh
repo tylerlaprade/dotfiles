@@ -361,11 +361,12 @@ if [[ -n $macos_updates ]]; then
   next_steps+=("macOS update:       $macos_updates is available in Software Update, for when it suits you")
 fi
 
+"$DOTFILES/scripts/setup/check-permissions.sh" --for /usr/bin/python3 "the kid trackpad lock, which blocks the trackpad while the keyboard is locked" accessibility
+
 case "$role" in
   agent)
     ;;
   personal)
-    "$DOTFILES/scripts/setup/check-permissions.sh" --for /usr/bin/python3 "the kid trackpad lock, which blocks the trackpad while the keyboard is locked" accessibility
     ;;
   *)
     echo "install.sh has no steps for the role $role." >&2

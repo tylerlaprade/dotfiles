@@ -13,9 +13,8 @@ dictation Tyler uses at any Mac he sits at. The roles differ only where the
 Macs do:
 
 - `personal` is the only Mac that writes its live settings into this repo; the
-  other follows them. It also keeps the kid trackpad lock, the weekly Messages
-  attachment prune for its small disk, Limbic's consolidation job, and the
-  ChatGPT app.
+  other follows them. It also keeps the weekly Messages attachment prune for
+  its small disk, Limbic's consolidation job, and the ChatGPT app.
 - `agent` adds nothing of its own.
 
 The steps below give the new Mac `agent`, and the old Mac stays `personal`. To
@@ -155,8 +154,5 @@ make the new Mac the one that owns the settings instead, swap the two roles in
   Avec for mail, TextEdit for text and script files. `install.sh` lists the
   changes that wait, and `scripts/sync/sync-macos-defaults.py
   --confirm-default-apps` makes them, with a macOS dialog for each.
-
-## Only on the personal Mac
-
 - **Automatic.** `install.sh` walks through Accessibility for `python3`
   (`/usr/bin/python3`), which the kid trackpad lock runs on.
