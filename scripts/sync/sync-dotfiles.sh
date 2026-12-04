@@ -313,7 +313,7 @@ push_private() {
   git -C "$PRIVATE" push --quiet
 }
 if [[ -d "$PRIVATE" ]]; then
-  reported_step "dotfiles-private pull" git -C "$PRIVATE" pull --ff-only --quiet
+  reported_step "dotfiles-private pull" git -C "$PRIVATE" pull --ff-only --no-rebase --quiet
 else
   echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
 fi
