@@ -1,0 +1,220 @@
+"""--host: another Mac's sessions are searched in its own index, through a Rex block, and labeled with its name.
+
+A fake rex on PATH stands in for the Rex hosts. It answers each host from a fixture, records the command each
+new block would run and which blocks were closed, so the tests see what recall asked of each Mac.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import override
+from unittest import mock
+
+import recall
+from support import Corpus, claude_entry, pointed_at
+
+FAKE_REX = """#!/opt/homebrew/bin/python3
+import json, os, sys
+from pathlib import Path
+
+config = json.loads(Path(os.environ["FAKE_REX"]).read_text())
+state = Path(os.environ["FAKE_REX"]).parent
+words = sys.argv[1:]
+host = None
+if words[:1] == ["-S"]:
+    host, words = words[1], words[2:]
+answer = config["answers"].get(host, {"lines": [], "exit": 0})
+if words[:2] == ["hosts", "list"]:
+    print(json.dumps({"hosts": [{"host": entry} for entry in config["hosts"]]}))
+elif words[:2] == ["session", "ls"]:
+    if host in config["unreachable"]:
+        sys.exit(f"Error: cannot reach {host}")
+    print(json.dumps({"sessions": [{"session_id": "session:1", "label": "Bosses"}]}))
+elif words[:2] == ["api", "call"] and "session.new_block" in words:
+    block = json.loads(words[-1])
+    (state / f"{host}.command").write_text(json.dumps(block["options"]["command"]))
+    print(json.dumps({"block_id": "block:1"}))
+elif words[:1] == ["wait"]:
+    print(json.dumps({"exit_code": answer["exit"]}))
+    sys.exit(answer["exit"])
+elif words[:1] == ["capture"]:
+    print("\\n".join(answer["lines"]))
+elif words[:2] == ["api", "call"] and "block.close" in words:
+    with (state / "closed").open("a") as closed:
+        closed.write(f"{host}\\n")
+else:
+    sys.exit(f"fake rex: unexpected {words}")
+"""
+
+AIR = "Tylers-MacBook-Air"
+HOSTS = [
+    {"label": "air", "endpoints": ["https://air.example", "ssh://tyler@air.local"]},
+    {"label": "MacBook Air Rex", "endpoints": ["https://air.example"]},
+    {"label": "studio", "endpoints": ["https://studio.example"]},
+]
+
+
+def answer_from(host: str, *rows: dict[str, object], exit_code: int = 0) -> str:
+    return json.dumps({
+        "host": host,
+        "verb": "Found",
+        "total_sessions": 40,
+        "total_messages": 900,
+        "shown": list(rows),
+        "nothing_found": "No matching sessions found",
+        "exit_code": exit_code,
+    })
+
+
+def remote_row(session_id: str, excerpt: str) -> dict[str, object]:
+    return {
+        "session_id": session_id,
+        "source": "claude",
+        "file_path": f"/Users/tyler/.claude/projects/-Users-tyler-Code/{session_id}.jsonl",
+        "project": "/Users/tyler/Code",
+        "slug": "air-session",
+        "timestamp": 1796400000000,
+        "excerpt": excerpt,
+        "rank": -4.5,
+        "transcript_gone": False,
+    }
+
+
+class Hosts(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    tmp: Path
+    corpus: Corpus
+    db: str
+    config: Path
+    answers: dict[str, dict[str, object]]
+    unreachable: list[str]
+
+    @override
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.corpus = Corpus(self.tmp / "corpus")
+        self.db = str(self.tmp / "index.db")
+        rex_bin = self.tmp / "bin"
+        rex_bin.mkdir()
+        (rex_bin / "rex").write_text(FAKE_REX)
+        (rex_bin / "rex").chmod(0o755)
+        self.config = self.tmp / "rex" / "config.json"
+        self.config.parent.mkdir()
+        self.answers = {}
+        self.unreachable = []
+        environ = {"PATH": f"{rex_bin}:{os.environ['PATH']}", "FAKE_REX": str(self.config)}
+        self.enterContext(mock.patch.dict(os.environ, environ))
+        self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [claude_entry("a distinctive turn here")])
+
+    def answer(self, host: str, *lines: str, exit_code: int = 0) -> None:
+        self.answers[host] = {"lines": list(lines), "exit": exit_code}
+
+    def run_main(self, *argv: str) -> tuple[str, str, int | str | None]:
+        self.config.write_text(json.dumps({"hosts": HOSTS, "answers": self.answers, "unreachable": self.unreachable}))
+        saved = sys.argv
+        sys.argv = ["recall.py", *argv]
+        out = io.StringIO()
+        err = io.StringIO()
+        try:
+            with pointed_at(self.corpus, self.db), redirect_stdout(out), redirect_stderr(err):
+                try:
+                    recall.main()
+                except SystemExit as e:
+                    return out.getvalue(), err.getvalue(), e.code
+                return out.getvalue(), err.getvalue(), 0
+        finally:
+            sys.argv = saved
+
+    def command_sent_to(self, host: str) -> list[str] | None:
+        sent = self.config.parent / f"{host}.command"
+        return json.loads(sent.read_text()) if sent.exists() else None
+
+    def test_another_macs_results_come_back_labeled_with_its_name(self) -> None:
+        self.answer("air", "Indexed 3 sessions in 0.1s", answer_from(AIR, remote_row("aaaa", "the distinctive word on the Air")))
+        out, err, code = self.run_main("distinctive", "--host", "air")
+        self.assertEqual(code, 0)
+        self.assertIn(f"Found 1 sessions on {recall.this_mac()} (index:", out)
+        self.assertIn(f"Found 1 sessions on {AIR} (index: 40 sessions, 900 messages):", out)
+        self.assertIn(f"[claude on {AIR}]", out)
+        self.assertIn("> the distinctive word on the Air", out)
+        self.assertIn("air: Indexed 3 sessions in 0.1s", err)
+        self.assertEqual(self.command_sent_to("air"), [recall.REMOTE_RECALL, "distinctive", "--limit", "10", "--json"])
+        self.assertEqual((self.config.parent / "closed").read_text(), "air\n")
+
+    def test_filters_travel_to_the_other_mac(self) -> None:
+        self.answer("air", answer_from(AIR))
+        self.run_main("distinctive", "--host", "air", "--project", "/Users/tyler/Code", "--days", "3", "--source", "codex", "--limit", "4")
+        self.assertEqual(
+            self.command_sent_to("air"),
+            [recall.REMOTE_RECALL, "distinctive", "--project", "/Users/tyler/Code", "--days", "3", "--source", "codex", "--limit", "4", "--json"],
+        )
+
+    def test_all_searches_each_mac_once(self) -> None:
+        self.answer("air", answer_from(AIR))
+        self.answer("studio", answer_from("Studio"))
+        self.run_main("distinctive", "--host", "all")
+        self.assertIsNotNone(self.command_sent_to("air"))
+        self.assertIsNotNone(self.command_sent_to("studio"))
+        self.assertIsNone(self.command_sent_to("MacBook Air Rex"))
+
+    def test_a_mac_that_cannot_be_reached_makes_the_answer_partial(self) -> None:
+        self.unreachable.append("studio")
+        out, err, code = self.run_main("distinctive", "--host", "studio")
+        self.assertEqual(code, recall.EXIT_DEGRADED_INDEX)
+        self.assertIn("recall: could not search studio: rex session ls on studio failed: Error: cannot reach studio", err)
+        self.assertIn(f"Found 1 sessions on {recall.this_mac()}", out)
+
+    def test_an_answer_that_is_not_recalls_makes_the_answer_partial(self) -> None:
+        self.answer("air", "zsh: no such file or directory: .claude/skills/recall/scripts/recall.py", exit_code=127)
+        _, err, code = self.run_main("distinctive", "--host", "air")
+        self.assertEqual(code, recall.EXIT_DEGRADED_INDEX)
+        self.assertIn("recall: could not search air: recall's answer from air is not JSON", err)
+
+    def test_an_index_the_other_mac_cannot_read_leaves_the_answer_unknown(self) -> None:
+        self.answer("air", "Cannot use the index at /Users/tyler/.recall.db: disk I/O error", exit_code=recall.EXIT_BROKEN_INDEX)
+        _, err, code = self.run_main("distinctive", "--host", "air")
+        self.assertEqual(code, recall.EXIT_BROKEN_INDEX)
+        self.assertIn("air: Cannot use the index", err)
+
+    def test_nothing_found_anywhere_exits_one_and_says_where(self) -> None:
+        self.answer("air", answer_from(AIR, exit_code=recall.EXIT_NO_RESULTS))
+        out, _, code = self.run_main("nothingmatchesxyz", "--host", "air")
+        self.assertEqual(code, recall.EXIT_NO_RESULTS)
+        self.assertIn(f"No matching sessions found on {recall.this_mac()}.", out)
+        self.assertIn(f"No matching sessions found on {AIR}.", out)
+
+    def test_this_mac_reached_again_through_a_host_is_shown_once(self) -> None:
+        self.answer("air", answer_from(recall.this_mac(), remote_row("aaaa", "the distinctive word")))
+        out, _, _ = self.run_main("distinctive", "--host", "air")
+        self.assertEqual(out.count("Found 1 sessions on"), 1)
+
+    def test_whether_a_transcript_is_gone_is_the_other_macs_answer(self) -> None:
+        gone = remote_row("bbbb", "the distinctive word") | {"transcript_gone": True}
+        self.answer("air", answer_from(AIR, remote_row("aaaa", "the distinctive word"), gone))
+        out, _, _ = self.run_main("distinctive", "--host", "air")
+        self.assertIn("/aaaa.jsonl\n", out)
+        self.assertIn("/bbbb.jsonl  (transcript gone)\n", out)
+
+    def test_json_is_the_form_host_reads_back(self) -> None:
+        out, _, code = self.run_main("distinctive", "--json")
+        self.assertEqual(code, 0)
+        listing = recall.listing_from_json(out.strip(), "here")
+        self.assertEqual(listing.host, recall.this_mac())
+        self.assertEqual([shown.result.session_id for shown in listing.shown], ["11111111-1111-1111-1111-111111111111"])
+
+    def test_json_reports_this_mac_only(self) -> None:
+        _, err, code = self.run_main("distinctive", "--json", "--host", "air")
+        self.assertEqual(code, 2)
+        self.assertIn("--json reports this Mac only", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

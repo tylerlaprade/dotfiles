@@ -5,6 +5,18 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.9.0 — 2026-12-04
+
+- `--host HOST` also searches another Mac, in its own index there, through a
+  terminal block Rex opens on that Mac with no window and closes once read.
+  The transcripts stay on their Mac. Each Mac's results come in their own
+  section, and each header and source tag names the Mac, as in
+  `[claude on Tylers-MacBook-Air]`. Repeat it for more hosts, or give `all`
+  for every Rex host, each Mac once. A Mac that could not be searched is
+  named on stderr and makes the exit 4, since the answer is then partial.
+- `--json` prints this Mac's results as one line of JSON, the form `--host`
+  reads back.
+
 ## 0.8.2 — 2026-12-02
 
 - A search result whose transcript file has been deleted now shows

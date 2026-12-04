@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.8.2"
+  version: "0.9.0"
   license: MIT
 ---
 
@@ -21,7 +21,7 @@ using full-text search with BM25 ranking.
 ## Usage
 
 ```bash
-~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|opencode] [--limit N] [--reindex]
+~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|opencode] [--limit N] [--reindex] [--host HOST|all]... [--json]
 ```
 
 ## Examples
@@ -57,7 +57,19 @@ using full-text search with BM25 ranking.
 
 # Force reindex
 ~/.claude/skills/recall/scripts/recall.py --reindex "test"
+
+# Search this Mac and the Air (a Rex host; `rex hosts` lists them), or every Rex host
+~/.claude/skills/recall/scripts/recall.py "buffer" --host air
+~/.claude/skills/recall/scripts/recall.py "buffer" --host all
 ```
+
+## Other Macs
+
+`--host` searches another Mac in that Mac's own index: recall runs there in a
+terminal block Rex opens with no window, and only the results come back. Each
+Mac's results come in their own section, and each source tag names its Mac.
+The `File:` path of such a result is on that Mac, so `read_session.py` reads
+it only there.
 
 ## Query Syntax (FTS5)
 
@@ -78,9 +90,9 @@ to show:
 - `3` — the index could not be opened or migrated. This is not the same as
   empty. A caller that cannot read the index must report "unknown", never
   "nothing exists".
-- `4` — degraded: some session files could not be read while indexing, so
-  whatever came back — results or their absence — was drawn from a partial
-  index. A caller that gets a 4 must not conclude "nothing exists" either.
+- `4` — degraded: some session files could not be read while indexing, or
+  a Mac named with `--host` could not be searched, so whatever came back —
+  results or their absence — was drawn from a partial index. A caller that gets a 4 must not conclude "nothing exists" either.
   The skipped files are named on stderr, ten at most, then a count of the
   rest.
 - `5` — `read_session.py` only: the transcript file behind a search result no

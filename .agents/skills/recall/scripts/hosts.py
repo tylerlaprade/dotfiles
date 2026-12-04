@@ -1,0 +1,112 @@
+"""Run recall on another Mac through Rex, so its sessions are searched in its own index.
+
+The command runs in a terminal block on the host that no window shows, in the host's first Rex session, as
+~/Code/agents/bossman/bin/on-host does, and the block closes once its output has been read. Transcripts stay where
+they are; only the results come back.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from typing import NamedTuple, cast
+
+SHELL_BLOCK = "com.superlogical.terminal.shell"
+REX_LOCATION = ("REX_SESSION", "REX_BLOCK")
+ALL_HOSTS = "all"
+
+type JSONObject = dict[str, object]
+
+
+class HostError(Exception):
+    pass
+
+
+class Ran(NamedTuple):
+    exit_code: int | None
+    shown: str
+
+
+def rex(host: str | None, *arguments: str, check: bool = True) -> str:
+    binary = shutil.which("rex")
+    if binary is None:
+        raise HostError("Rex is not installed")
+    command = [binary, *(() if host is None else ("-S", host)), *arguments]
+    environment = {name: value for name, value in os.environ.items() if name not in REX_LOCATION}
+    done = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
+    if check and done.returncode != 0:
+        where = "" if host is None else f" on {host}"
+        said = done.stderr.strip() if done.stderr.strip() != "" else done.stdout.strip()
+        raise HostError(f"rex {' '.join(arguments[:2])}{where} failed: {said}")
+    return done.stdout
+
+
+def parse_object(text: str, what: str) -> JSONObject:
+    try:
+        value = cast("object", json.loads(text))
+    except ValueError as error:
+        raise HostError(f"{what} is not JSON: {error}") from error
+    if not isinstance(value, dict):
+        raise HostError(f"{what} is not a JSON object")
+    return cast("JSONObject", value)
+
+
+def objects(value: object) -> list[JSONObject]:
+    items = cast("list[object]", value) if isinstance(value, list) else []
+    return [cast("JSONObject", item) for item in items if isinstance(item, dict)]
+
+
+def strings(value: object) -> list[str]:
+    items = cast("list[object]", value) if isinstance(value, list) else []
+    return [item for item in items if isinstance(item, str)]
+
+
+def every_host() -> list[str]:
+    """Each Rex host once: a host whose endpoints another listed host already reaches is the same Mac again."""
+    listing = parse_object(rex(None, "hosts", "list", "--json"), "rex hosts list")
+    chosen: list[str] = []
+    reached: set[str] = set()
+    for entry in objects(listing.get("hosts")):
+        host = entry.get("host")
+        if not isinstance(host, dict):
+            continue
+        label = cast("JSONObject", host).get("label")
+        endpoints = set(strings(cast("JSONObject", host).get("endpoints")))
+        if not isinstance(label, str) or label == "" or not endpoints.isdisjoint(reached):
+            continue
+        chosen.append(label)
+        reached |= endpoints
+    return chosen
+
+
+def hosts_named(names: list[str]) -> list[str]:
+    hosts: list[str] = []
+    for name in names:
+        for host in every_host() if name == ALL_HOSTS else [name]:
+            if host not in hosts:
+                hosts.append(host)
+    return hosts
+
+
+def run_on(host: str, command: list[str]) -> Ran:
+    listing = parse_object(rex(host, "session", "ls", "--json"), f"rex session ls on {host}")
+    sessions = objects(listing.get("sessions"))
+    if sessions == []:
+        raise HostError(f"{host} has no Rex session to run recall in")
+    session = str(sessions[0].get("session_id"))
+    block = {
+        "flavor": SHELL_BLOCK,
+        "label": "recall",
+        "options": {"command": command, "exit": {"on_completion": False}},
+    }
+    created = rex(host, "api", "call", "-s", session, "session.new_block", json.dumps(block))
+    block_id = str(parse_object(created, f"the new block on {host}").get("block_id"))
+    try:
+        waited = rex(host, "wait", "-s", session, block_id, "--json", check=False)
+        status = parse_object(waited, f"rex wait on {host}").get("exit_code") if waited.strip() != "" else None
+        shown = rex(host, "capture", "-s", session, "-b", block_id, "--trim", "--unwrap")
+    finally:
+        rex(host, "api", "call", "-s", session, "block.close", json.dumps({"block_id": block_id}), check=False)
+    return Ran(status if isinstance(status, int) else None, shown)

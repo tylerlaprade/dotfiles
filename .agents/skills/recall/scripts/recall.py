@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import socket
 import sqlite3
 import sys
 import time
@@ -18,6 +19,8 @@ from datetime import datetime
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
+
+from hosts import ALL_HOSTS, HostError, hosts_named, objects, parse_object, run_on
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -39,6 +42,8 @@ ANTIGRAVITY_TRANSCRIPT = PurePath("*", ".system_generated", "logs", "transcript.
 OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 # Separates that database from the session inside it, in the path column.
 OPENCODE_PATH_SEP = "#"
+# Relative to the home folder, where a Rex block on another Mac starts.
+REMOTE_RECALL = ".claude/skills/recall/scripts/recall.py"
 
 
 # Stop waiting for the indexer after this long and search the index as it stands.
@@ -1423,6 +1428,8 @@ class Arguments(argparse.Namespace):
     source: str | None
     limit: int
     reindex: bool
+    host: list[str] | None
+    json: bool
 
 
 def parse_arguments() -> Arguments:
@@ -1433,7 +1440,12 @@ def parse_arguments() -> Arguments:
     parser.add_argument("--source", choices=SOURCES, help=f"Filter by source ({', '.join(SOURCES)})")
     parser.add_argument("--limit", type=positive_int, default=10, help="Max results (default: 10)")
     parser.add_argument("--reindex", action="store_true", help="Force full rebuild of the index")
-    return parser.parse_args(namespace=Arguments())
+    parser.add_argument("--host", action="append", metavar="HOST", help=f"Also search the Mac a Rex host names (rex hosts lists them), in that Mac's own index; repeat for more, or give {ALL_HOSTS} for every Rex host")
+    parser.add_argument("--json", action="store_true", help="Print this Mac's results as one line of JSON, the form --host reads back")
+    args = parser.parse_args(namespace=Arguments())
+    if args.json and args.host is not None:
+        parser.error("--json reports this Mac only, so it takes no --host")
+    return args
 
 
 def open_index(*, reindex: bool) -> tuple[sqlite3.Connection, IndexRun]:
@@ -1467,42 +1479,34 @@ def open_index(*, reindex: bool) -> tuple[sqlite3.Connection, IndexRun]:
         return conn, index_sessions(conn, force=reindex)
 
 
-def print_results(conn: sqlite3.Connection, header_verb: str, results: list[Result]) -> None:
-    # Counting an FTS5 table walks the whole index, so pay for it outside the
-    # lock and only once we know there is a header to print.
-    total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
-    total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
-    print(f"{header_verb} {len(results)} sessions (index: {total_sessions} sessions, {total_messages} messages):\n")
-
-    for i, result in enumerate(results, 1):
-        date = format_timestamp(result.timestamp)
-        src_tag = f"[{result.source}]" if result.source != "" else ""
-        proj_name = Path(result.project).name if result.project != "" else "unknown"
-        print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
-        if result.project != "":
-            print(f"    {result.project}")
-        print(f"    ID: {result.session_id}")
-        if result.file_path != "":
-            gone = "" if transcript_exists(result.file_path) else "  (transcript gone)"
-            print(f"    File: {result.file_path}{gone}")
-        if result.excerpt != "":
-            # Clean up excerpt for display
-            excerpt_clean = result.excerpt.replace("\n", " ").strip()
-            if len(excerpt_clean) > MAX_EXCERPT_CHARS:
-                excerpt_clean = excerpt_clean[:MAX_EXCERPT_CHARS] + "..."
-            print(f"    > {excerpt_clean}")
-        print()
+class Shown(NamedTuple):
+    result: Result
+    transcript_gone: bool
 
 
-def main() -> None:
-    args = parse_arguments()
+class Listing(NamedTuple):
+    """What one Mac found: its results, or why it has none, and the exit code that says which."""
 
+    host: str
+    verb: str
+    total_sessions: int
+    total_messages: int
+    shown: list[Shown]
+    nothing_found: str
+    exit_code: int
+
+
+def this_mac() -> str:
+    return socket.gethostname().removesuffix(".local")
+
+
+def search_here(args: Arguments) -> Listing:
     t0 = time.time()
     try:
         conn, run = open_index(reindex=args.reindex)
     except (sqlite3.Error, OSError) as e:
         print(f"Cannot use the index at {DB_PATH}: {e}", file=sys.stderr)
-        sys.exit(EXIT_BROKEN_INDEX)
+        return Listing(this_mac(), "Found", 0, 0, [], "", EXIT_BROKEN_INDEX)
     # Counted from before the lock, so the number covers time spent waiting too.
     index_time = time.time() - t0
 
@@ -1519,23 +1523,171 @@ def main() -> None:
     scope = Scope(args.project, args.days, args.source, args.limit)
     if args.query is not None and args.query != "":
         results = search(conn, args.query, scope)
-        nothing_found = "No matching sessions found."
+        nothing_found = "No matching sessions found"
         header_verb = "Found"
     else:
         results = list_sessions(conn, scope)
-        nothing_found = "No sessions in the time window."
+        nothing_found = "No sessions in the time window"
         header_verb = "Listed"
 
-    if len(results) == 0:
-        print(nothing_found)
+    try:
+        if len(results) == 0:
+            exit_code = EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS
+            return Listing(this_mac(), header_verb, 0, 0, [], nothing_found, exit_code)
+        # Counting an FTS5 table walks the whole index, so pay for it outside the
+        # lock and only once we know there is a header to print.
+        total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
+        total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
+    finally:
         conn.close()
-        sys.exit(EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS)
+    shown = [Shown(result, result.file_path != "" and not transcript_exists(result.file_path)) for result in results]
+    exit_code = EXIT_DEGRADED_INDEX if degraded else 0
+    return Listing(this_mac(), header_verb, total_sessions, total_messages, shown, nothing_found, exit_code)
 
-    print_results(conn, header_verb, results)
-    conn.close()
 
-    if degraded:
-        sys.exit(EXIT_DEGRADED_INDEX)
+def print_listing(listing: Listing, *, labeled: bool) -> None:
+    """Print one Mac's results. When several Macs were searched, each header and source tag names its Mac."""
+    where = f" on {listing.host}" if labeled else ""
+    if listing.exit_code == EXIT_BROKEN_INDEX:
+        return
+    if listing.shown == []:
+        print(f"{listing.nothing_found}{where}.")
+        return
+    print(f"{listing.verb} {len(listing.shown)} sessions{where} (index: {listing.total_sessions} sessions, {listing.total_messages} messages):\n")
+
+    for i, (result, transcript_gone) in enumerate(listing.shown, 1):
+        date = format_timestamp(result.timestamp)
+        src_tag = f"[{result.source}{where}]" if result.source != "" else ""
+        proj_name = Path(result.project).name if result.project != "" else "unknown"
+        print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
+        if result.project != "":
+            print(f"    {result.project}")
+        print(f"    ID: {result.session_id}")
+        if result.file_path != "":
+            gone = "  (transcript gone)" if transcript_gone else ""
+            print(f"    File: {result.file_path}{gone}")
+        if result.excerpt != "":
+            # Clean up excerpt for display
+            excerpt_clean = result.excerpt.replace("\n", " ").strip()
+            if len(excerpt_clean) > MAX_EXCERPT_CHARS:
+                excerpt_clean = excerpt_clean[:MAX_EXCERPT_CHARS] + "..."
+            print(f"    > {excerpt_clean}")
+        print()
+
+
+def listing_json(listing: Listing) -> str:
+    fields = listing._asdict()
+    fields["shown"] = [{**result._asdict(), "transcript_gone": gone} for result, gone in listing.shown]
+    return json.dumps(fields)
+
+
+def answered[T](fields: Mapping[str, object], name: str, kind: type[T], host: str) -> T:
+    value = fields.get(name)
+    if not isinstance(value, kind):
+        raise HostError(f"recall's answer from {host} has no {kind.__name__} {name}")
+    return value
+
+
+def shown_from_json(row: Mapping[str, object], host: str) -> Shown:
+    rank = row.get("rank")
+    if not isinstance(rank, (int, float)):
+        raise HostError(f"recall's answer from {host} has no number rank")
+    result = Result(
+        answered(row, "session_id", str, host),
+        answered(row, "source", str, host),
+        answered(row, "file_path", str, host),
+        answered(row, "project", str, host),
+        answered(row, "slug", str, host),
+        answered(row, "timestamp", int, host),
+        answered(row, "excerpt", str, host),
+        float(rank),
+    )
+    return Shown(result, answered(row, "transcript_gone", bool, host))
+
+
+def listing_from_json(text: str, host: str) -> Listing:
+    """Read back what --json printed on another Mac; anything malformed means that Mac was not searched."""
+    fields = parse_object(text, f"recall's answer from {host}")
+    return Listing(
+        answered(fields, "host", str, host),
+        answered(fields, "verb", str, host),
+        answered(fields, "total_sessions", int, host),
+        answered(fields, "total_messages", int, host),
+        [shown_from_json(row, host) for row in objects(fields.get("shown"))],
+        answered(fields, "nothing_found", str, host),
+        answered(fields, "exit_code", int, host),
+    )
+
+
+def remote_arguments(args: Arguments) -> list[str]:
+    words: list[str] = [] if args.query is None else [args.query]
+    for flag, value in (("--project", args.project), ("--days", args.days), ("--source", args.source)):
+        if value is not None:
+            words += [flag, str(value)]
+    words += ["--limit", str(args.limit), *(["--reindex"] if args.reindex else []), "--json"]
+    return words
+
+
+def search_on(host: str, args: Arguments) -> Listing:
+    ran = run_on(host, [REMOTE_RECALL, *remote_arguments(args)])
+    lines = ran.shown.strip().splitlines()
+    answered_in_json = ran.exit_code != EXIT_BROKEN_INDEX
+    for line in lines[:-1] if answered_in_json else lines:
+        print(f"{host}: {line}", file=sys.stderr)
+    if not answered_in_json:
+        return Listing(host, "Found", 0, 0, [], "", EXIT_BROKEN_INDEX)
+    return listing_from_json(lines[-1] if lines != [] else "", host)
+
+
+def combined_exit(listings: list[Listing], unsearched: int) -> int:
+    """The worst any Mac said: an unreadable index, then a partial one or a Mac not reached, then results."""
+    codes = {listing.exit_code for listing in listings}
+    if EXIT_BROKEN_INDEX in codes:
+        return EXIT_BROKEN_INDEX
+    if EXIT_DEGRADED_INDEX in codes or unsearched > 0:
+        return EXIT_DEGRADED_INDEX
+    if any(listing.shown != [] for listing in listings):
+        return 0
+    return EXIT_NO_RESULTS
+
+
+def exit_with(code: int) -> None:
+    if code != 0:
+        sys.exit(code)
+
+
+def main() -> None:
+    args = parse_arguments()
+    here = search_here(args)
+    if args.json:
+        print(listing_json(here))
+        exit_with(here.exit_code)
+        return
+    if args.host is None:
+        print_listing(here, labeled=False)
+        exit_with(here.exit_code)
+        return
+
+    listings = [here]
+    unsearched = 0
+    try:
+        hosts = hosts_named(args.host)
+    except HostError as error:
+        print(f"recall: could not list the Rex hosts: {error}", file=sys.stderr)
+        hosts: list[str] = []
+        unsearched += 1
+    for host in hosts:
+        try:
+            listing = search_on(host, args)
+        except HostError as error:
+            print(f"recall: could not search {host}: {error}", file=sys.stderr)
+            unsearched += 1
+            continue
+        if listing.host not in {seen.host for seen in listings}:
+            listings.append(listing)
+    for listing in listings:
+        print_listing(listing, labeled=True)
+    exit_with(combined_exit(listings, unsearched))
 
 
 if __name__ == "__main__":
