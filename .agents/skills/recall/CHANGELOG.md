@@ -5,6 +5,16 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.10.0 — 2026-12-04
+
+- Each indexing pass saves what the index holds for every session whose
+  transcript is gone, one Markdown file a session in
+  `~/.local/share/recall/gone/`, named by date, source, project and session
+  id, with the messages in order. Claude Code deleted transcripts older than
+  30 days until mid-November, and the index was the only copy of those; now
+  they outlive a rebuilt or lost index too. A file is written once and never
+  touched again, and only its owner can read it.
+
 ## 0.9.0 — 2026-12-04
 
 - `--host HOST` also searches another Mac, in its own index there, through a

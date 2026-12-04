@@ -273,6 +273,7 @@ def pointed_at(corpus: Corpus, db_path: Path | str) -> Generator[None]:
             GROK_SESSIONS_DIR=corpus.grok,
             ANTIGRAVITY_BRAIN_DIR=corpus.antigravity,
             OPENCODE_DB=corpus.opencode_db,
+            GONE_DIR=corpus.root / "gone",
         ):
             yield
     finally:

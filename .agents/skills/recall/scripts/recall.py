@@ -42,6 +42,9 @@ ANTIGRAVITY_TRANSCRIPT = PurePath("*", ".system_generated", "logs", "transcript.
 OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 # Separates that database from the session inside it, in the path column.
 OPENCODE_PATH_SEP = "#"
+# What the index holds for each session whose transcript is gone, one file a session. It lives on this Mac, beside
+# nothing that deletes transcripts, so it outlives the index too.
+GONE_DIR = Path.home() / ".local" / "share" / "recall" / "gone"
 # Relative to the home folder, where a Rex block on another Mac starts.
 REMOTE_RECALL = ".claude/skills/recall/scripts/recall.py"
 
@@ -1035,6 +1038,7 @@ class IndexRun(NamedTuple):
 
     indexed: int
     skipped: list[Skip]
+    saved_gone: int = 0
 
 
 def current_mtime(scanned: ScannedFile, skipped: list[Skip]) -> float | None:
@@ -1132,6 +1136,62 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     return True
 
 
+def gone_file_name(session_id: str, source: str, project: str, timestamp: int) -> str:
+    date = format_timestamp(timestamp).replace("unknown", "undated")
+    project_name = Path(project).name if project != "" else "no-project"
+    return re.sub(r"[^\w.@-]+", "-", f"{date}_{source}_{project_name}_{session_id}") + ".md"
+
+
+def gone_session_text(conn: sqlite3.Connection, row: Sequence[SqlValue]) -> str:
+    session_id, source, file_path, project, slug, timestamp = row
+    when = sql_int(timestamp)
+    lines = [
+        f"# Session {sql_text(session_id)}",
+        "",
+        f"- Source: {sql_text(source)}",
+        f"- Started: {format_timestamp(when)}",
+        f"- Project: {first_text(sql_text(project), 'unknown')}",
+        f"- Name: {first_text(sql_text(slug), 'none')}",
+        f"- Transcript was: {first_text(sql_text(file_path), 'unknown')}",
+        "",
+        "Only the user and assistant messages recall indexed survive here; tool calls and their output were never indexed.",
+    ]
+    messages = fetch_all(conn, "SELECT role, text FROM messages WHERE session_id = ? ORDER BY rowid", (sql_text(session_id),))
+    for role, text in messages:
+        lines += ["", f"## {sql_text(role)}", "", sql_text(text)]
+    return "\n".join(lines) + "\n"
+
+
+def save_gone_sessions(conn: sqlite3.Connection, on_disk: set[str]) -> int:
+    """Write out, once, what the index holds for each session whose transcript is gone.
+
+    The index is then the only copy of those sessions, and a rebuilt or lost
+    index would take them with it. Nothing here deletes or rewrites a file.
+    """
+    rows = fetch_all(conn, "SELECT session_id, source, file_path, project, slug, timestamp FROM sessions")
+    saved = {entry.name for entry in GONE_DIR.iterdir()} if GONE_DIR.is_dir() else set()
+    count = 0
+    for row in rows:
+        session_id, source, file_path, project, _slug, timestamp = row
+        path = sql_text(file_path)
+        if path in on_disk or (path != "" and transcript_exists(path)):
+            continue
+        name = gone_file_name(sql_text(session_id), sql_text(source), sql_text(project), sql_int(timestamp))
+        if name in saved:
+            continue
+        old_umask = os.umask(0o077)
+        try:
+            GONE_DIR.mkdir(parents=True, exist_ok=True)
+            partial = GONE_DIR / f".{name}.partial"
+            partial.write_text(gone_session_text(conn, row))
+            partial.rename(GONE_DIR / name)
+        finally:
+            os.umask(old_umask)
+        saved.add(name)
+        count += 1
+    return count
+
+
 def index_sessions(conn: sqlite3.Connection, *, force: bool = False) -> IndexRun:
     """Scan and index new/changed session files from all sources."""
     existing = load_indexed_state(conn)
@@ -1153,9 +1213,11 @@ def index_sessions(conn: sqlite3.Connection, *, force: bool = False) -> IndexRun
     # Disable FTS5 automerge during bulk insert to avoid repeated segment merges
     conn.execute("INSERT INTO messages(messages, rank) VALUES('automerge', 0)")
 
-    for scanned in scan_session_files(skipped):
+    on_disk = scan_session_files(skipped)
+    for scanned in on_disk:
         if index_file(conn, scanned, existing.get(scanned.path), claimed_by, skipped):
             indexed += 1
+    saved_gone = save_gone_sessions(conn, {scanned.path for scanned in on_disk})
 
     # Only a full rebuild is worth merging every segment — 'optimize' rewrites the
     # whole index, so running it after a handful of new sessions costs seconds and
@@ -1167,7 +1229,7 @@ def index_sessions(conn: sqlite3.Connection, *, force: bool = False) -> IndexRun
         conn.execute("INSERT INTO messages(messages) VALUES('optimize')")
     conn.commit()
 
-    return IndexRun(indexed, skipped)
+    return IndexRun(indexed, skipped, saved_gone)
 
 
 # — Search —————————————————————————————————————————————————————————————————
@@ -1512,6 +1574,8 @@ def search_here(args: Arguments) -> Listing:
 
     if run.indexed > 0:
         print(f"Indexed {run.indexed} sessions in {index_time:.1f}s", file=sys.stderr)
+    if run.saved_gone > 0:
+        print(f"Saved {run.saved_gone} sessions whose transcripts are gone to {GONE_DIR}", file=sys.stderr)
 
     # Skips make the index partial: whatever follows — results or their
     # absence — was drawn from it, so the exit code says so too.
