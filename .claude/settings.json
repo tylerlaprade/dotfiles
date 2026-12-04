@@ -341,6 +341,7 @@
     }
   },
   "feedbackDrafts": "quiet",
+  "clawdFileProgressEnabled": true,
   "alwaysThinkingEnabled": true,
   "effortLevel": "xhigh",
   "modelSettings": {
