@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 # Tests for .claude/hooks/dialog-walkaway.sh: it does nothing while no dialog is recorded, and otherwise hands each
-# prompt Tyler typed or pasted to ~/Code/agents/bossman/bin/dialogs, never a prompt the harness wrote.
+# prompt Tyler typed or pasted to ~/Code/agents/bossman/bin/dialogs, never a prompt the harness wrote or a line an
+# agent typed into the terminal with a marker left for it.
 # Run by hand: tests/dialog-walkaway.zsh — exit 0 for pass, 1 for fail.
 
 repo_root="${0:A:h:h}"
@@ -11,7 +12,8 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root/tmp" "$root/home/Code/agents/bossman/bin"
 print -r -- '#!/bin/sh
-echo "$*" >> "$CALLS"' > "$root/home/Code/agents/bossman/bin/dialogs"
+case $4 in *[!0-9]* | "") pid=bad ;; *) pid=pid ;; esac
+echo "$1 $2 $3 $pid [$5]" >> "$CALLS"' > "$root/home/Code/agents/bossman/bin/dialogs"
 chmod +x "$root/home/Code/agents/bossman/bin/dialogs"
 export CALLS=$root/calls
 
@@ -38,10 +40,17 @@ check() {
 check 'no dialog recorded' '{"session_id":"s1","prompt":"hi"}' '0:'
 mkdir -p "$root/tmp/claude-dialogs"
 : > "$root/tmp/claude-dialogs/1-2.json"
-check 'a typed prompt' '{"session_id":"s1","prompt":"hi"}' '0:typed s1 block:typed'
-check 'a pasted prompt' '{"session_id": "s2", "prompt": "<pasted_content id=1>text"}' '0:typed s2 block:typed'
+check 'a typed prompt' '{"session_id":"s1","transcript_path":"/t/s1.jsonl","prompt":"hi"}' '0:typed s1 block:typed pid [/t/s1.jsonl]'
+check 'a pasted prompt' '{"session_id": "s2", "transcriptPath": "/t/s2", "prompt": "<pasted_content id=1>text"}' '0:typed s2 block:typed pid [/t/s2]'
 check "another session's message" '{"session_id":"s3","prompt":"<cross-session-message from=x>"}' '0:'
 check 'a task notification' '{"session_id":"s4","prompt":"<task-notification>"}' '0:'
 check 'no session id' '{"prompt":"hi"}' '0:'
+mkdir -p "$root/tmp/agent-typed"
+print -rn -- '"allow it' > "$root/tmp/agent-typed/typed"
+check 'a line an agent typed here' '{"session_id":"s5","prompt":"allow it"}' '0:'
+[[ ! -e $root/tmp/agent-typed/typed ]] && pass 'its marker is used once' || fail 'its marker is used once'
+print -rn -- '"something else' > "$root/tmp/agent-typed/typed"
+check 'Tyler typing past a stale marker' '{"session_id":"s6","prompt":"allow it"}' '0:typed s6 block:typed pid []'
+[[ ! -e $root/tmp/agent-typed/typed ]] && pass 'the stale marker is removed' || fail 'the stale marker is removed'
 
 exit $(( failures > 0 ))

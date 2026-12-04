@@ -4,11 +4,23 @@
 # another session, on either Mac, can become a card on his phone queue. It runs on every prompt: with no dialog
 # recorded on this Mac it exits on builtins, and otherwise it hands the work to dialogs, detached, so the prompt never
 # waits. A prompt the harness wrote, such as another session's message or a task notification, starts with "<" and
-# isn't his; text he pasted starts with "<pasted_content" and is.
+# isn't his; text he pasted starts with "<pasted_content" and is. Nor is a line an agent typed into this terminal with
+# bin/type-text, which leaves a marker naming the terminal and the line; the marker is read once and removed. The
+# agent's own pid and transcript go to dialogs, which drops a prompt a script gave a headless run.
 setopt extendedglob
 dialogs=(${TMPDIR%/}/claude-dialogs/*.json(N))
 (( $#dialogs )) || exit 0
 IFS= read -r -d '' input
 [[ $input == *'"prompt":'[[:space:]]#'"<'* && $input != *'"prompt":'[[:space:]]#'"<pasted_content'* ]] && exit 0
+marker=${TMPDIR%/}/agent-typed/${REX_BLOCK#block:}
+if [[ -n ${REX_BLOCK:-} && -e $marker ]]; then
+  typed=$(<$marker)
+  zmodload -F zsh/files b:zf_rm
+  zf_rm -f $marker
+  [[ $input == *'"prompt":'[[:space:]]#"$typed"* ]] && exit 0
+fi
 [[ $input == *'"session_id":'[[:space:]]#'"'(#b)([^\"]##)'"'* ]] || exit 0
-$HOME/Code/agents/bossman/bin/dialogs typed $match[1] ${REX_BLOCK:-} < /dev/null > /dev/null 2>&1 &!
+session=$match[1]
+transcript=
+[[ $input == *'"transcript'(_path|Path)'":'[[:space:]]#'"'(#b)([^\"]##)'"'* ]] && transcript=$match[1]
+$HOME/Code/agents/bossman/bin/dialogs typed $session "${REX_BLOCK:-}" $PPID "$transcript" < /dev/null > /dev/null 2>&1 &!

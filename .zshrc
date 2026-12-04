@@ -132,8 +132,10 @@ claude() {
     echo "OVERAGE GATE: Session paused. Resuming in ${_delay}s at ${_reset_time}..." >&2
     caffeinate -ims sleep "$_delay"
     rm -f "$_killed"
-    _args=(-c "The overage gate paused this session at the rate limit. The limit has now reset. Continue where you left off.")
+    local _resume_prompt="The overage gate paused this session at the rate limit. The limit has now reset. Continue where you left off."
+    _args=(-c "$_resume_prompt")
     _resuming=true
+    [ -n "$REX_BLOCK" ] && mkdir -p "${TMPDIR%/}/agent-typed" && print -rn -- "\"$_resume_prompt" > "${TMPDIR%/}/agent-typed/${REX_BLOCK#block:}"
   done
 }
 
