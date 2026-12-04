@@ -1,7 +1,8 @@
 #!/bin/bash
 # Prints what install.sh controls on this Mac, one fact per line, so two snapshots can be compared: a second run of
-# install.sh must leave every line as it was. The last section is what the settings sync would still write, which is
-# nothing once a run has converged.
+# install.sh must leave every line as it was. Tools and apps are listed without versions, because install.sh upgrades
+# each to its latest release and one can land between two runs. The last section is what the settings sync would still
+# write, which is nothing once a run has converged.
 set -uo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -13,28 +14,31 @@ section() {
 
 section "Homebrew"
 brew tap
-brew list --formula --versions
-brew list --cask --versions
+brew list --formula
+brew list --cask
 
 section "Rust and cargo"
 rustup toolchain list
 rustup component list --installed
-cargo install --list
+cargo install --list | sed -E 's/^([^ ]+) v[0-9].*$/\1/'
 
 section "uv tools"
-uv tool list
+uv tool list | sed -E 's/^([^ ]+) v[0-9].*$/\1/'
 
 section "Commands"
 for command in claude codex grok agy opencode bun hx session-guard sourcery; do
   path=$(command -v "$command") || path="missing"
-  [[ -L $path ]] && path="$path -> $(readlink "$path")"
+  if [[ -L $path ]]; then
+    target=$(readlink "$path")
+    [[ $target =~ ^(.*/)[0-9][0-9.]*$ ]] && target="${BASH_REMATCH[1]}<version>"
+    path="$path -> $target"
+  fi
   echo "$command: $path"
 done
 
 section "Apps"
 for app in /Applications/*.app; do
-  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null) || version="?"
-  echo "${app##*/} $version"
+  echo "${app##*/}"
 done
 
 section "Shell files"

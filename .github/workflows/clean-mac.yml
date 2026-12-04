@@ -46,13 +46,20 @@ jobs:
           NONINTERACTIVE=1 /bin/bash -c "$uninstaller"
           sudo rm -rf /opt/homebrew
           rm -rf ~/.cargo ~/.rustup
+      # A new Mac's line in machines.conf is committed before its setup, as NEW-MAC.md says, so the runner's is too.
       - name: Put the repo where bootstrap.sh clones it, and give this runner the role
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           mkdir -p ~/Code
           cp -R "$GITHUB_WORKSPACE" ~/Code/dotfiles
           host=$(scutil --get LocalHostName)
           sudo scutil --set HostName "$host"
           printf '%s   %s\n' "$host" "${{ matrix.role }}" >>~/Code/dotfiles/scripts/setup/machines.conf
+          git -C ~/Code/dotfiles commit --quiet -m "Give this runner the ${{ matrix.role }} role" scripts/setup/machines.conf
       - name: First run, from bootstrap.sh
         run: ~/Code/dotfiles/bootstrap.sh
       - name: Second run changes nothing

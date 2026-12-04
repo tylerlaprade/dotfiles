@@ -232,6 +232,8 @@ fi
 if ! command -v grok >/dev/null 2>&1; then
   echo "Installing Grok..."
   install_script "Grok" https://x.ai/cli/install.sh env SHELL=/bin/sh bash
+  # Its installer rewrites ~/.grok/config.toml through a temporary file, which replaces the link with a copy.
+  ln -sf "$DOTFILES/.grok/config.toml" "$HOME/.grok/config.toml"
 fi
 
 if ! command -v codex >/dev/null 2>&1; then
