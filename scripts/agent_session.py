@@ -1,0 +1,214 @@
+"""Which agent session a command runs under: its harness, id, name and folder, read from the harness's own records.
+
+Each harness marks the commands it runs with a variable of its own. One harness can start another, as when a Claude
+session runs `codex exec`, so a command can carry several marks; the session it runs under is that of the nearest
+harness among its ancestors. A mark that holds the harness's pid names that ancestor directly; any other mark first
+appears below the harness that set it, so the ancestor whose own environment lacks it is that harness.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import sqlite3
+import sys
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import TYPE_CHECKING, assert_never, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping
+
+type JSON = dict[str, object]
+
+HOME = Path.home()
+CLAUDE_SESSIONS = HOME / ".claude" / "sessions"
+CODEX_THREADS = HOME / ".codex" / "session_index.jsonl"
+OPENCODE_DB = HOME / ".local" / "share" / "opencode" / "opencode.db"
+
+CTL_KERN = 1
+KERN_PROCARGS2 = 49
+PROC_PIDTBSDINFO = 3
+BSD_INFO_SIZE = 136
+BSD_INFO_PARENT = slice(16, 20)
+LIBC = ctypes.CDLL(None, use_errno=True)
+sysctl = cast("Callable[[object, int, object, object, object, int], int]", LIBC.sysctl)
+proc_pidinfo = cast("Callable[[int, int, int, object, int], int]", LIBC.proc_pidinfo)
+
+
+class SessionError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Session:
+    harness: str
+    id: str
+    name: str
+    folder: str
+
+
+class Harness(Enum):
+    CLAUDE = ("Claude Code", "CLAUDE_PID")
+    CODEX = ("Codex", "CODEX_THREAD_ID")
+    GROK = ("Grok", "GROK_SESSION_ID")
+    OPENCODE = ("OpenCode", "OPENCODE_PID")
+    ANTIGRAVITY = ("Antigravity", "ANTIGRAVITY_CONVERSATION_ID")
+
+    @property
+    def label(self) -> str:
+        return self.value[0]
+
+    @property
+    def mark(self) -> str:
+        return self.value[1]
+
+
+MARKED_WITH_PID = frozenset((Harness.CLAUDE, Harness.OPENCODE))
+OPENCODE_SESSION = "OPENCODE_SESSION_ID"
+
+
+@dataclass(frozen=True)
+class Ancestor:
+    pid: int
+    environment: frozenset[str] | None
+
+
+def parent_of(pid: int) -> int:
+    info = ctypes.create_string_buffer(BSD_INFO_SIZE)
+    if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info, BSD_INFO_SIZE) != BSD_INFO_SIZE:
+        return 0
+    return int.from_bytes(info.raw[BSD_INFO_PARENT], sys.byteorder)
+
+
+def environment_names(pid: int) -> frozenset[str] | None:
+    request = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
+    size = ctypes.c_size_t(os.sysconf("SC_ARG_MAX"))
+    arguments = ctypes.create_string_buffer(size.value)
+    if sysctl(request, len(request), arguments, ctypes.byref(size), None, 0) != 0:
+        return None
+    raw = arguments.raw[: size.value]
+    count = int.from_bytes(raw[:4], sys.byteorder)
+    _path, _, rest = raw[4:].partition(b"\0")
+    words = rest.lstrip(b"\0").split(b"\0")[count:]
+    names: set[str] = set()
+    for word in words:
+        if word == b"":
+            break
+        names.add(word.partition(b"=")[0].decode(errors="replace"))
+    return frozenset(names)
+
+
+def ancestors() -> Iterator[Ancestor]:
+    pid = os.getppid()
+    while pid > 1:
+        yield Ancestor(pid, environment_names(pid))
+        pid = parent_of(pid)
+
+
+def set_this(ancestor: Ancestor, harness: Harness, environ: Mapping[str, str]) -> bool:
+    if harness in MARKED_WITH_PID:
+        return environ[harness.mark] == str(ancestor.pid)
+    return ancestor.environment is not None and harness.mark not in ancestor.environment
+
+
+def nearest_harness(
+    environ: Mapping[str, str], lineage: Callable[[], Iterator[Ancestor]] = ancestors
+) -> Harness | None:
+    marked = [harness for harness in Harness if environ.get(harness.mark, "") != ""]
+    if len(marked) <= 1:
+        return next(iter(marked), None)
+    for ancestor in lineage():
+        match [harness for harness in marked if set_this(ancestor, harness, environ)]:
+            case []:
+                continue
+            case [harness]:
+                return harness
+            case found:
+                names = ", ".join(harness.label for harness in found)
+                raise SessionError(
+                    f"process {ancestor.pid} set the marks of {names} at once"
+                )
+    names = ", ".join(harness.label for harness in marked)
+    raise SessionError(f"marked by {names}, and no ancestor set any of their marks")
+
+
+def read_json(path: Path) -> JSON:
+    try:
+        value = cast("object", json.loads(path.read_text()))
+    except OSError, ValueError:
+        return {}
+    return cast("JSON", value) if isinstance(value, dict) else {}
+
+
+def text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def codex_thread_name(thread: str, index: Path) -> str:
+    try:
+        lines = index.read_text().splitlines()
+    except OSError:
+        return ""
+    name = ""
+    for line in lines:
+        try:
+            row = cast("object", json.loads(line))
+        except ValueError:
+            continue
+        if isinstance(row, dict) and cast("JSON", row).get("id") == thread:
+            name = text(cast("JSON", row).get("thread_name"))
+    return name
+
+
+def opencode_title(session: str, database: Path) -> str:
+    try:
+        with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
+            row = cast(
+                "tuple[object] | None",
+                connection.execute(
+                    "select title from session where id = ?", (session,)
+                ).fetchone(),
+            )
+    except sqlite3.Error:
+        return ""
+    return "" if row is None else text(row[0])
+
+
+def current_session(
+    environ: Mapping[str, str] = os.environ,
+    lineage: Callable[[], Iterator[Ancestor]] = ancestors,
+    claude_sessions: Path = CLAUDE_SESSIONS,
+    codex_threads: Path = CODEX_THREADS,
+    opencode_db: Path = OPENCODE_DB,
+) -> Session | None:
+    harness = nearest_harness(environ, lineage)
+    folder = str(Path.cwd())
+    match harness:
+        case None:
+            return None
+        case Harness.CLAUDE:
+            record = read_json(claude_sessions / f"{environ[harness.mark]}.json")
+            started_in = text(record.get("cwd"))
+            return Session(
+                harness.label,
+                text(record.get("sessionId")),
+                text(record.get("name")),
+                folder if started_in == "" else started_in,
+            )
+        case Harness.CODEX:
+            thread = environ[harness.mark]
+            return Session(
+                harness.label, thread, codex_thread_name(thread, codex_threads), folder
+            )
+        case Harness.OPENCODE:
+            session = environ.get(OPENCODE_SESSION, "")
+            return Session(
+                harness.label, session, opencode_title(session, opencode_db), folder
+            )
+        case Harness.GROK | Harness.ANTIGRAVITY:
+            return Session(harness.label, environ[harness.mark], "", folder)
+        case _:
+            assert_never(harness)

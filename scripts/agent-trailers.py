@@ -1,0 +1,86 @@
+#!/opt/homebrew/bin/python3
+"""Usage: agent-trailers MESSAGE_FILE [SOURCE [COMMIT]]
+
+Git's prepare-commit-msg hook for every repository, run through agent-trailers.sh (hook.agent-trailers in
+.gitconfig). Every commit is in Tyler's name, so a commit an agent makes says which session made it in its trailers:
+the session's name, its id, the lead it works for (~/Code/agents/lib/leads.py) and its harness. What can't be read is
+written as unknown with the reason, and the commit goes ahead. A trailer already there with the same value is not
+added again, so amending keeps one copy, and amending another session's commit adds the amender's beside it.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from agent_session import Session, SessionError, current_session
+
+LEADS = Path.home() / "Code" / "agents" / "bossman" / "bin" / "leads"
+
+
+def lead_of(session: Session) -> str:
+    try:
+        result = subprocess.run(
+            [LEADS, "owner", session.id, session.name, session.folder],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        return f"unknown ({LEADS} did not run: {error.strerror})"
+    lead = result.stdout.strip()
+    if result.returncode != 0 or lead == "":
+        complaint = result.stderr.strip().splitlines()
+        reason = "no output" if complaint == [] else complaint[-1]
+        return f"unknown (leads owner exited {result.returncode}: {reason})"
+    return lead
+
+
+def trailers() -> dict[str, str]:
+    try:
+        session = current_session()
+    except SessionError as error:
+        return {"Agent-Harness": f"unknown ({error})"}
+    if session is None:
+        return {}
+    return {
+        "Agent-Session": session.name,
+        "Agent-Session-Id": session.id,
+        "Agent-Lead": lead_of(session),
+        "Agent-Harness": session.harness,
+    }
+
+
+def add_trailers(message_file: str) -> None:
+    known = [
+        f"--trailer={key}: {value}" for key, value in trailers().items() if value != ""
+    ]
+    if known == []:
+        return
+    subprocess.run(
+        [
+            "git",
+            "interpret-trailers",
+            "--in-place",
+            "--if-exists",
+            "addIfDifferent",
+            *known,
+            message_file,
+        ],
+        check=True,
+    )
+
+
+def main() -> int:
+    match sys.argv[1:]:
+        case [message_file, *_]:
+            add_trailers(message_file)
+            return 0
+        case _:
+            print(__doc__, file=sys.stderr)
+            return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -34,7 +34,7 @@ expect "message kept" test "$(git log -1 --format=%s)" = "own work"
 
 print more > mine.txt
 print "from stdin\n\nTrailer: yes" | "$commit_own" mine.txt
-expect "stdin message with trailer" test "$(git log -1 --format=%b)" = "Trailer: yes"
+expect "stdin message with trailer" test "$(git log -1 --format='%(trailers:key=Trailer,valueonly)')" = "yes"
 
 "$commit_own" -m nothing mine.txt 2> err.txt
 expect "unchanged path fails" test $? -eq 1

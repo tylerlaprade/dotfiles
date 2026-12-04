@@ -20,3 +20,6 @@
 	rebase = true
 [diff]
 	external = difft
+[hook "agent-trailers"]
+	event = prepare-commit-msg
+	command = ~/Code/dotfiles/scripts/agent-trailers.sh
