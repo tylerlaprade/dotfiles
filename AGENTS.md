@@ -111,7 +111,10 @@
   switched off? I don't think I want that."
 - The daily sync carries this repo and `dotfiles-private` between the Macs.
   Each Mac pulls a repo, fast-forward only, before applying anything from it.
-  At the end, the personal Mac commits the files the syncs wrote, through
+  When a session's uncommitted edit is in a file the pull changes, the pull
+  waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
+  run goes on with the checkout as it stands, and the agent ledger hears once
+  which files it waits on. At the end, the personal Mac commits the files the syncs wrote, through
   `commit-own` so work other sessions staged stays out, and pushes. A sync
   writes each repo file through `threeway.write_json`, or calls
   `threeway.record_written` after writing it another way; a file written
