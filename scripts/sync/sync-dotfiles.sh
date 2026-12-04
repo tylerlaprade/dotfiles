@@ -37,6 +37,63 @@ reported_step() {
   fi
 }
 
+# The personal Mac writes its live settings into this repo and dotfiles-private, and the agent Mac follows them, so
+# the daily sync carries both repos between the Macs: each Mac takes a repo's latest before it applies anything from
+# it, and the personal Mac commits and pushes the files the syncs wrote, which they list in DOTFILES_SYNC_WRITTEN
+# (carry_repo, at the end). A checkout on any branch but its default one is left alone.
+PRIVATE="$HOME/Code/dotfiles-private"
+export DOTFILES_SYNC_WRITTEN="$HOME/.local/state/dotfiles-sync/written"
+mkdir -p "${DOTFILES_SYNC_WRITTEN%/*}"
+on_default_branch() {
+  local repo=$1 branch default
+  branch=$(git -C "$repo" branch --show-current) || return 1
+  default=$(git -C "$repo" rev-parse --abbrev-ref origin/HEAD) || return 1
+  [[ "origin/$branch" == "$default" ]] && return 0
+  echo "$repo is on ${branch:-a detached HEAD}, not ${default#origin/}, so the daily sync does not carry it." >&2
+  return 1
+}
+pull_repo() {
+  on_default_branch "$1" || return 1
+  git -C "$1" pull --ff-only --no-rebase --quiet
+}
+listed_written() {
+  [[ -f $DOTFILES_SYNC_WRITTEN ]] || return 0
+  sort -u "$DOTFILES_SYNC_WRITTEN"
+}
+carry_repo() {
+  local repo=$1 host listed path status changed=()
+  on_default_branch "$repo" || return 1
+  host=$(scutil --get LocalHostName) || return 1
+  listed=$(listed_written) || return 1
+  while IFS= read -r path; do
+    [[ $path == "$repo"/* ]] || continue
+    status=$(git -C "$repo" status --porcelain -- "$path") || return 1
+    [[ -n $status ]] && changed+=("${path#"$repo"/}")
+  done <<<"$listed"
+  if [[ ${#changed[@]} -gt 0 ]]; then
+    (cd "$repo" && "$DOTFILES/scripts/bin/commit-own" -m "Synced from $host" -- "${changed[@]}") || return 1
+  fi
+  git -C "$repo" push --quiet
+}
+# A listed file stays listed while it differs from its repo's last commit, so a commit that failed is tried again.
+keep_uncommitted_written() {
+  local listed path repo status kept=''
+  listed=$(listed_written) || return 1
+  while IFS= read -r path; do
+    for repo in "$DOTFILES" "$PRIVATE"; do
+      [[ $path == "$repo"/* ]] || continue
+      status=$(git -C "$repo" status --porcelain -- "$path") || continue
+      [[ -n $status ]] && kept+="$path"$'\n'
+    done
+  done <<<"$listed"
+  printf '%s' "$kept" >"$DOTFILES_SYNC_WRITTEN"
+}
+# The run starts again from the pulled script, so a change to this file applies the same day.
+if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
+  reported_step "dotfiles pull" pull_repo "$DOTFILES"
+  DOTFILES_PULLED=1 exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
+fi
+
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
@@ -299,35 +356,13 @@ if [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
 fi
 
 # Hex — bidirectional settings sync through its own command, and its vocabulary, which lives in the private
-# dotfiles-private repo because it names people. Only the syncs write that repo, so every Mac takes its latest first,
-# and the personal Mac, which owns the settings, commits and pushes what they wrote.
-PRIVATE="$HOME/Code/dotfiles-private"
-PRIVATE_SYNCED=(hex/vocabulary.json)
-push_private() {
-  local host
-  host=$(scutil --get LocalHostName) || return 1
-  git -C "$PRIVATE" add -- "${PRIVATE_SYNCED[@]}" || return 1
-  if ! git -C "$PRIVATE" diff --cached --quiet -- "${PRIVATE_SYNCED[@]}"; then
-    git -C "$PRIVATE" commit --quiet -m "Synced from $host" -- "${PRIVATE_SYNCED[@]}" || return 1
-  fi
-  git -C "$PRIVATE" push --quiet
-}
+# dotfiles-private repo because it names people.
 if [[ -d "$PRIVATE" ]]; then
-  reported_step "dotfiles-private pull" git -C "$PRIVATE" pull --ff-only --no-rebase --quiet
+  reported_step "dotfiles-private pull" pull_repo "$PRIVATE"
 else
   echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
 fi
 reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
-if [[ -d "$PRIVATE" ]]; then
-  case "$ROLE" in
-    personal) reported_step "dotfiles-private push" push_private ;;
-    agent) ;;
-    *)
-      echo "sync-dotfiles.sh has no dotfiles-private step for the role $ROLE." >&2
-      exit 1
-      ;;
-  esac
-fi
 
 # install.sh runs the defaults sync and the upgrades itself.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
@@ -339,3 +374,19 @@ fi
 
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"
+
+# install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
+case "$ROLE" in
+  personal)
+    [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
+    if [[ -d "$PRIVATE" ]]; then
+      reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+    fi
+    ;;
+  agent) ;;
+  *)
+    echo "sync-dotfiles.sh has no carrying step for the role $ROLE." >&2
+    exit 1
+    ;;
+esac
+keep_uncommitted_written

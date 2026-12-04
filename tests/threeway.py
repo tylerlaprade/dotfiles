@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import override
+from typing import final, override
+from unittest import mock
 
 from scripts.sync import threeway
 
@@ -106,6 +108,27 @@ class BaseStoreTest(unittest.TestCase):
     def test_nothing_applied_writes_no_log(self) -> None:
         threeway.log_applied('macos-defaults', 'com.apple.dock', {})
         self.assertFalse(threeway.LOG_PATH.exists())
+
+
+@final
+class WrittenListTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder: Path = Path(directory.name)
+        self.listed: Path = self.folder / 'written'
+
+    def test_each_file_written_is_listed_by_its_absolute_path(self) -> None:
+        with mock.patch.dict(os.environ, {'DOTFILES_SYNC_WRITTEN': str(self.listed)}):
+            threeway.write_json(self.folder / 'dock.json', {'autohide': True})
+            threeway.record_written(self.folder / 'languages.toml')
+        self.assertEqual(self.listed.read_text().splitlines(), [str(self.folder / 'dock.json'), str(self.folder / 'languages.toml')])
+
+    def test_nothing_is_listed_outside_the_daily_sync(self) -> None:
+        with mock.patch.dict(os.environ, clear=True):
+            threeway.write_json(self.folder / 'dock.json', {'autohide': True})
+        self.assertFalse(self.listed.exists())
 
 
 if __name__ == '__main__':

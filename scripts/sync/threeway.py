@@ -28,6 +28,7 @@ value and keeps the keys only it has.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from datetime import datetime
 from functools import cache
@@ -58,10 +59,20 @@ def read_json_object(path: Path) -> JSONObject | None:
     return loaded if isinstance(loaded, dict) else None
 
 
+def record_written(path: Path) -> None:
+    """Note a file this sync wrote in the list the daily sync names, which commits the ones that are repo files."""
+    written = os.environ.get("DOTFILES_SYNC_WRITTEN")
+    if written is None:
+        return
+    with Path(written).open("a") as f:
+        f.write(f"{path.absolute()}\n")
+
+
 def write_json(path: Path, value: object, *, sort_keys: bool = False) -> None:
     with path.open("w") as f:
         json.dump(value, f, indent=2, sort_keys=sort_keys)
         f.write("\n")
+    record_written(path)
 
 
 def strings(values: Mapping[str, JSONValue]) -> dict[str, str]:

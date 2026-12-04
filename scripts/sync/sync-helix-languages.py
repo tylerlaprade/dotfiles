@@ -29,6 +29,7 @@ def read(path: Path) -> str:
 def write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    threeway.record_written(path)
 
 
 def get_token() -> str:

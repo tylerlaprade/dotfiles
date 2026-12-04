@@ -6,8 +6,7 @@
   `~/Code/dotfiles-private`, and the code that reads it stays here.
   `install.sh` clones it after the GitHub sign-in. It holds Hex's vocabulary as
   `hex/vocabulary.json`, which `sync-hex.py` merges three ways like the other
-  syncs. Only the syncs write it: the daily sync pulls it on every Mac before
-  they run, and the personal Mac commits and pushes the files they wrote.
+  syncs, and the daily sync carries it between the Macs like this repo.
 - Two Macs use this repo: Tyler's laptop, whose role is `personal`, and an agent
   host, whose role is `agent`. `scripts/setup/machines.conf` gives each Mac's
   HostName its role, and `machine-role` prints this Mac's. Every Mac gets one
@@ -104,6 +103,16 @@
   change a shared setting on the personal Mac. A setting the repo starts
   carrying lands on the agent Mac even where it already had its own value,
   since that value was never a change made there.
+- The daily sync carries this repo and `dotfiles-private` between the Macs.
+  Each Mac pulls a repo, fast-forward only, before applying anything from it.
+  At the end, the personal Mac commits the files the syncs wrote, through
+  `commit-own` so work other sessions staged stays out, and pushes. A sync
+  writes each repo file through `threeway.write_json`, or calls
+  `threeway.record_written` after writing it another way; a file written
+  without either never reaches the other Mac. A failed pull, commit or push goes to the agent
+  ledger, and a file whose commit failed is tried again on the next run.
+  `install.sh`'s run carries only `dotfiles-private`. A checkout on any branch
+  but its default one is not carried.
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in
   the order Tyler does it, with each step marked as his or automatic. Keep it
   current when `install.sh`, `carry-keys-and-settings.sh` or `restore.sh` changes.

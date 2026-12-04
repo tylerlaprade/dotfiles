@@ -463,6 +463,7 @@ def export_container(domain: str, key: str, val: list[PlistValue] | dict[str, Pl
             plist_dir.mkdir(parents=True, exist_ok=True)
             with (plist_dir / plist_name).open("wb") as pf:
                 plistlib.dump({key: val}, pf, fmt=plistlib.FMT_XML)
+            threeway.record_written(plist_dir / plist_name)
         return {"type": "plist-file", "file": f"macos-plists/{plist_name}"}
     normalized = normalize_plist_value(val)
     if not isinstance(normalized, (list, dict)):
