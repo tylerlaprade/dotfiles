@@ -942,13 +942,13 @@ def swift_tool(name: str) -> Path | None:
     return tool
 
 
-def needs_you(step: str) -> None:
+def needs_you(label: str, step: str) -> None:
     """A change that waits on the person at the Mac. install.sh lists it at the end."""
     print(f"needs you: {step}")
     next_steps = os.environ.get("DOTFILES_NEXT_STEPS")
     if next_steps is not None:
         with Path(next_steps).open("a") as f:
-            f.write(f"{'Default apps:':<20}{step}\n")
+            f.write(f"{label + ':':<20}{step}\n")
 
 
 def in_desktop_session() -> bool:
@@ -1018,7 +1018,7 @@ def report_waiting(waiting: list[str], merged: dict[str, str], live: dict[str, s
     default-apps.json."""
     changes = [change_wording(key, merged[key], live.get(key)) for key in waiting]
     if len(changes) > 0:
-        needs_you(f"Default app changes wait for you to confirm them: {'; '.join(changes)}. When you're ready, run {CONFIRM_DEFAULT_APPS}")
+        needs_you("Default apps", f"Default app changes wait for you to confirm them: {'; '.join(changes)}. When you're ready, run {CONFIRM_DEFAULT_APPS}")
     offered_again = {change_wording(key, merged[key], live.get(key)) for key in dismissed}
     before = reported_changes()
     reported = [change for change in before if change in changes and change not in offered_again]
@@ -1223,6 +1223,8 @@ def sync_dock() -> None:
 
 NIGHT_SHIFT_PATH = SETUP_DIR / "night-shift.json"
 NIGHT_SHIFT_BASE = "night-shift"
+# night-shift.swift exits with this when Sunset to Sunrise waits for Location Services.
+NIGHT_SHIFT_NEEDS_LOCATION = 3
 def read_night_shift(tool: Path) -> threeway.JSONObject | None:
     result = subprocess.run([str(tool), "read"], capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -1255,10 +1257,14 @@ def sync_night_shift() -> None:
         written = subprocess.run([str(tool), "write", json.dumps(merged, sort_keys=True)], capture_output=True, text=True, check=False)
         reread = read_night_shift(tool)
         landed = local if reread is None else reread
+        waits_for_location = written.returncode == NIGHT_SHIFT_NEEDS_LOCATION
+        if waits_for_location:
+            needs_you("Night Shift", f"{written.stderr.strip()}: turn on Location Services, and System Services' Setting Time Zone in it")
         for key, value in updates.items():
-            if landed.get(key) != value:
-                reason = written.stderr.strip() if written.returncode != 0 else f"reads back {shown(landed.get(key))}"
-                not_landed.append(f"Night Shift {key}: wrote {shown(value)}, {reason}")
+            if landed.get(key) == value or (key == "mode" and waits_for_location):
+                continue
+            reason = written.stderr.strip() if written.returncode != 0 else f"reads back {shown(landed.get(key))}"
+            not_landed.append(f"Night Shift {key}: wrote {shown(value)}, {reason}")
         threeway.log_applied("night-shift", "CoreBrightness", {key: value for key, value in updates.items() if landed.get(key) == value})
 
     if OWNS_SETTINGS and merged != repo:

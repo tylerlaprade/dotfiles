@@ -2,7 +2,9 @@
 // `defaults` cannot reach. CoreBrightness's CBBlueLightClient is the private class System Settings uses.
 //   night-shift read                  prints {"mode": 2, "from": "20:00", "to": "06:30", "strength": 0.2}
 //   night-shift write '<that JSON>'   applies it
-// mode is 0 for off, 1 for sunset to sunrise, 2 for the custom from and to times.
+// mode is 0 for off, 1 for sunset to sunrise, 2 for the custom from and to times. Sunset to sunrise takes its times
+// from Location Services, so write sets the schedule and warmth, then exits 3 without the mode when macOS does not
+// permit it.
 import Foundation
 
 typealias StatusCall = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer) -> Bool
@@ -45,24 +47,29 @@ guard let framework = Bundle(path: "/System/Library/PrivateFrameworks/CoreBright
 }
 let client = clientClass.init()
 let arguments = CommandLine.arguments.dropFirst()
+let needsLocation: Int32 = 3
+
+// CBBlueLightClient's status: active, enabled and sunSchedulePermitted bytes, then the mode at 4 and the from and to
+// times from 8.
+func readStatus() -> [UInt8] {
+    let (getStatus, statusSelector) = call(client, "getBlueLightStatus:", as: StatusCall.self)
+    var status = [UInt8](repeating: 0, count: 64)
+    let statusRead = status.withUnsafeMutableBytes { buffer in
+        buffer.baseAddress.map { getStatus(client, statusSelector, $0) } ?? false
+    }
+    guard statusRead else {
+        fail("Night Shift did not report its settings")
+    }
+    return status
+}
 
 switch arguments.first {
 case "read":
-    let (readStatus, statusSelector) = call(client, "getBlueLightStatus:", as: StatusCall.self)
+    let status = readStatus()
     let (readStrength, strengthSelector) = call(client, "getStrength:", as: StrengthReadCall.self)
-    var status = [UInt8](repeating: 0, count: 64)
     var strength: Float = 0
-    let statusRead = status.withUnsafeMutableBytes { buffer in
-        buffer.baseAddress.map { readStatus(client, statusSelector, $0) } ?? false
-    }
-    guard statusRead, readStrength(client, strengthSelector, &strength) else {
+    guard readStrength(client, strengthSelector, &strength) else {
         fail("Night Shift did not report its settings")
-    }
-    // A virtual machine's display cannot warm, though Night Shift's own status and support check both say it can.
-    var virtualMachine: Int32 = 0
-    var virtualMachineSize = MemoryLayout<Int32>.size
-    guard sysctlbyname("kern.hv_vmm_present", &virtualMachine, &virtualMachineSize, nil, 0) != 0 || virtualMachine == 0 else {
-        fail("Night Shift is not available on this Mac")
     }
     let number = { (offset: Int) in status.withUnsafeBytes { $0.load(fromByteOffset: offset, as: Int32.self) } }
     let settings: [String: Any] = [
@@ -90,8 +97,14 @@ case "write":
     let (setMode, modeSelector) = call(client, "setMode:", as: ModeCall.self)
     let (setStrength, strengthSelector) = call(client, "setStrength:commit:", as: StrengthWriteCall.self)
     guard setSchedule(client, scheduleSelector, &schedule),
-          setMode(client, modeSelector, Int32(mode)),
           setStrength(client, strengthSelector, Float(strength), true) else {
+        fail("Night Shift refused the settings")
+    }
+    if mode == 1 && readStatus()[2] == 0 {
+        FileHandle.standardError.write(Data("Night Shift's Sunset to Sunrise needs Location Services, which macOS does not allow it here\n".utf8))
+        exit(needsLocation)
+    }
+    guard setMode(client, modeSelector, Int32(mode)) else {
         fail("Night Shift refused the settings")
     }
 default:

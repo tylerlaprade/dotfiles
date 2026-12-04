@@ -137,7 +137,7 @@
   "labs.unload_idle": false,
   "labs.unload_idle_minutes": "15",
   "labs.vocabulary_files": false,
-  "labs.vocabulary_menu": false,
+  "labs.vocabulary_menu": true,
   "labs.voice_isolation": true,
   "labs.voice_prompt": false,
   "labs.voice_prompt_phrase": "rewrite this",
