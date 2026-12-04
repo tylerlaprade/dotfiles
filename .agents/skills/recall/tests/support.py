@@ -44,6 +44,23 @@ def claude_entry(text: str, role: str = "user", cwd: str = "/work/project",
     return entry
 
 
+def claude_tool_use(name: str, tool_input: JSONObject, tool_id: str = "toolu_1",
+                    cwd: str = "/work/project") -> JSONObject:
+    """An assistant entry making one tool call, as Claude Code writes each call."""
+    return {"type": "assistant", "cwd": cwd, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}]}}
+
+
+def claude_tool_result(output: str, tool_id: str = "toolu_1", *, is_error: bool = False,
+                       denial: str = "", cwd: str = "/work/project") -> JSONObject:
+    """The user entry carrying one tool's result, and the denial kind when one stopped it."""
+    entry: JSONObject = {"type": "user", "cwd": cwd, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error}]}}
+    if denial != "":
+        entry["toolDenialKind"] = denial
+    return entry
+
+
 def codex_meta(session_uuid: str, cwd: str = "/work/project",
                ts: str = "2026-01-01T00:00:00.000Z") -> JSONObject:
     """The session_meta line Codex writes first, carrying the real session id."""
@@ -58,9 +75,32 @@ def codex_entry(text: str, role: str = "user", ts: str | None = None) -> JSONObj
             "payload": {"role": role, "content": [{"type": "input_text", "text": text}]}}
 
 
+def codex_response(payload: JSONObject) -> JSONObject:
+    """A response_item line of a Codex rollout: a call the model made, or its output."""
+    return {"timestamp": "2026-01-01T00:01:00.000Z", "type": "response_item", "payload": payload}
+
+
+def codex_item(item: JSONObject) -> JSONObject:
+    """The event Codex writes when an item, such as one command a code-mode script ran, finishes."""
+    return {"timestamp": "2026-01-01T00:01:00.000Z", "type": "event_msg",
+            "payload": {"type": "item_completed", "item": item}}
+
+
 def grok_entry(text: str, role: str = "user") -> JSONObject:
     """One line of a Grok chat_history.jsonl."""
     return {"type": role, "content": text}
+
+
+def grok_tool_call(name: str, arguments: JSONObject, call_id: str = "call-1") -> JSONObject:
+    """A Grok assistant turn making one tool call, its arguments a string of JSON."""
+    return {"type": "assistant", "content": "", "tool_calls": [
+        {"id": call_id, "name": name, "arguments": json.dumps(arguments)}]}
+
+
+def antigravity_tool_call(name: str, args: JSONObject, ts: str = "2026-01-01T00:00:00Z") -> JSONObject:
+    """An Antigravity planner step making one tool call, each argument a string of JSON."""
+    return {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": ts,
+            "tool_calls": [{"name": name, "args": {field: json.dumps(value) for field, value in args.items()}}]}
 
 
 def antigravity_entry(text: str, role: str = "user", ts: str = "2026-01-01T00:00:00Z") -> JSONObject:
@@ -190,12 +230,13 @@ class Corpus:
         directory = self.antigravity / session_uuid / ".system_generated" / "logs"
         return self.write(directory / "transcript.jsonl", entries)
 
-    def opencode_session(self, session_id: str, messages: list[tuple[str, list[str]]],
+    def opencode_session(self, session_id: str, messages: list[tuple[str, list[str | JSONObject]]],
                          *, cwd: str = "/work/project", title: str = "a session") -> str:
-        """Write one OpenCode session, its messages, and their text parts.
+        """Write one OpenCode session, its messages, and their parts.
 
-        `messages` is a list of (role, [text, ...]) — a message's text arrives
-        as several parts, and reasoning parts sit beside them.
+        `messages` is a list of (role, [part, ...]) — a message's text arrives
+        as several parts, and reasoning parts sit beside them. A string is a
+        text part; an object, such as a tool call, is written as the part itself.
         """
         created = OPENCODE_CREATED_MS
         conn = sqlite3.connect(str(self.opencode_db))
@@ -217,18 +258,18 @@ class Corpus:
                 (session_id, cwd, title, created,
                  created + self._tick * 1000),
             )
-            for m, (role, texts) in enumerate(messages):
+            for m, (role, parts) in enumerate(messages):
                 message_id = f"{session_id}-msg{m}"
                 conn.execute(
                     "INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?)",
                     (message_id, session_id, created + m,
                      json.dumps({"role": role})),
                 )
-                for p, text in enumerate(texts):
+                for p, part in enumerate(parts):
                     conn.execute(
                         "INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?)",
-                        (f"{message_id}-part{p}", message_id, session_id,
-                         created + p, json.dumps({"type": "text", "text": text})),
+                        (f"{message_id}-part{p}", message_id, session_id, created + p,
+                         json.dumps({"type": "text", "text": part} if isinstance(part, str) else part)),
                     )
                 conn.execute(
                     "INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?)",
