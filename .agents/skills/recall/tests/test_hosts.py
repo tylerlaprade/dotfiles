@@ -112,6 +112,8 @@ class Hosts(unittest.TestCase):
         self.unreachable = []
         environ = {"PATH": f"{rex_bin}:{os.environ['PATH']}", "FAKE_REX": str(self.config)}
         self.enterContext(mock.patch.dict(os.environ, environ))
+        # The suite runs on the Air too, where the Mac answering as AIR would be this one.
+        self.enterContext(mock.patch.object(recall, "this_mac", return_value="This-Mac"))
         self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [claude_entry("a distinctive turn here")])
 
     def answer(self, host: str, *lines: str, exit_code: int = 0) -> None:
@@ -156,6 +158,14 @@ class Hosts(unittest.TestCase):
             self.command_sent_to("air"),
             [recall.REMOTE_RECALL, "distinctive", "--project", "/Users/tyler/Code", "--days", "3", "--source", "codex", "--limit", "4", "--json"],
         )
+
+    def test_the_tool_call_filter_travels_to_the_other_mac(self) -> None:
+        for flag in ("--no-tools", "--tools-only"):
+            with self.subTest(flag=flag):
+                self.answer("air", answer_from(AIR))
+                self.run_main("distinctive", "--host", "air", flag)
+                self.assertEqual(self.command_sent_to("air"),
+                                 [recall.REMOTE_RECALL, "distinctive", "--limit", "10", flag, "--json"])
 
     def test_all_searches_each_mac_once(self) -> None:
         self.answer("air", answer_from(AIR))
