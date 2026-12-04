@@ -3,14 +3,17 @@ from __future__ import annotations
 import io
 import json
 import os
+import select
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Protocol, cast, override
+from typing import IO, NoReturn, Protocol, cast, override
 from unittest import mock
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -35,6 +38,29 @@ REPORT_GROUP = """
 import os, sys
 open(sys.argv[1], "w").write(f"{os.getpgrp()} {os.getpid()}")
 """
+WAIT_IN_LINE = """
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+spec = spec_from_file_location("heavy", sys.argv[1])
+gate = module_from_spec(spec)
+spec.loader.exec_module(gate)
+gate.SLOTS = Path(sys.argv[2])
+gate.slot_count = lambda: 1
+gate.free_memory_percent = lambda: 50
+gate.POLL_SECONDS = float(sys.argv[4])
+gate.wait_for_turn([sys.argv[3]])
+print("turn", flush=True)
+sys.stdin.readline()
+"""
+REPLY_SECONDS = 5
+
+
+def reply(process: subprocess.Popen[str]) -> str:
+    output = cast("IO[str]", process.stdout)
+    nothing: list[IO[str]] = []
+    ready, _, _ = select.select([output], nothing, nothing, REPLY_SECONDS)
+    return output.readline() if len(ready) > 0 else ""
 
 
 def lock_held_by_another_process(path: Path) -> bool:
@@ -110,23 +136,109 @@ class Gate(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def hold_lock(self, path: Path) -> subprocess.Popen[str]:
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c", HOLD_SLOT, str(path)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(holder.communicate)
+        self.addCleanup(holder.kill)
+        self.assertEqual(reply(holder), "held\n")
+        return holder
+
+    def join_as_waiter(self, name: str, poll_seconds: float) -> subprocess.Popen[str]:
+        places = len(list(self.slots.glob("waiting-*")))
+        waiter = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                WAIT_IN_LINE,
+                str(GATE),
+                str(self.slots),
+                name,
+                str(poll_seconds),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        self.addCleanup(waiter.communicate)
+        self.addCleanup(waiter.kill)
+        deadline = time.monotonic() + REPLY_SECONDS
+        while len(list(self.slots.glob("waiting-*"))) == places:
+            if time.monotonic() > deadline:
+                self.fail(f"{name} never took a place in line")
+            time.sleep(0.01)
+        return waiter
+
+    def test_waiters_take_the_slot_in_the_order_they_arrived(self) -> None:
+        holder = self.hold_lock(self.slots / "slot-0")
+        waiters = [
+            self.join_as_waiter(name, poll_seconds)
+            for name, poll_seconds in (("first", 0.3), ("second", 0.1), ("third", 0.02))
+        ]
+        holder.kill()
+        holder.wait()
+        for waiter in waiters:
+            self.assertEqual(reply(waiter), "turn\n")
+            cast("IO[str]", waiter.stdin).close()
+            waiter.wait()
+
+    def test_a_newcomer_waits_behind_a_live_waiter_until_it_dies(self) -> None:
+        for death in (signal.SIGKILL, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(death=death.name):
+                place = self.slots / "waiting-1"
+                waiter = self.hold_lock(place)
+
+                def dies(
+                    _seconds: float,
+                    waiter: subprocess.Popen[str] = waiter,
+                    death: signal.Signals = death,
+                ) -> None:
+                    waiter.send_signal(death)
+                    waiter.wait()
+
+                said = io.StringIO()
+                with (
+                    mock.patch("time.sleep", side_effect=dies),
+                    redirect_stderr(said),
+                ):
+                    os.close(wait_for_turn(["cargo", "build"]))
+                self.assertIn(
+                    "waiting for a free slot behind 1 earlier job(s)", said.getvalue()
+                )
+                self.assertFalse(place.exists())
+
+    def test_a_job_inside_a_heavy_job_starts_without_waiting(self) -> None:
+        def no_turn(_command: list[str]) -> int:
+            raise AssertionError("waited in line")
+
+        started: list[list[str]] = []
+
+        def start(command: list[str], _environment: dict[str, str]) -> NoReturn:
+            started.append(command)
+            raise SystemExit(0)
+
+        with (
+            mock.patch.object(gate, "wait_for_turn", no_turn),
+            mock.patch.object(gate, "replace_with", start),
+            mock.patch.dict(os.environ, {"HEAVY_JOB": "1"}),
+            mock.patch.object(sys, "argv", ["heavy", "true"]),
+            self.assertRaises(SystemExit),
+        ):
+            gate.main()
+        self.assertEqual(started, [["true"]])
+
     def test_slots_scale_with_memory(self) -> None:
         for memory, slots in ((4 * GIB, 1), (8 * GIB, 1), (16 * GIB, 2), (24 * GIB, 3)):
             with mock.patch.object(gate, "kernel_number", return_value=memory):
                 self.assertEqual(slot_count(), slots)
 
     def test_slot_held_by_another_process_is_not_taken(self) -> None:
-        slot = self.slots / "slot-0"
-        holder = subprocess.Popen(
-            [sys.executable, "-I", "-c", HOLD_SLOT, str(slot)],
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        self.addCleanup(holder.wait)
-        self.addCleanup(holder.kill)
-        self.assertEqual(
-            holder.stdout.readline() if holder.stdout is not None else "", "held\n"
-        )
+        holder = self.hold_lock(self.slots / "slot-0")
         self.assertIsNone(take_slot())
         holder.kill()
         holder.wait()

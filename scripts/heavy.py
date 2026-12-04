@@ -15,6 +15,13 @@ holds up other builds. Each slot is a file in the per-user cache folder, locked 
 job runs and naming the job's process group, so a brake can stop the job
 and resume it.
 
+Jobs take slots in the order they arrive. Each takes the next numbered place
+in line, a file beside the slots that it keeps locked until it starts, and
+only the job with the earliest place still held takes a free slot; it keeps
+its place while it waits for memory. A job that dies waiting, whether it is
+killed or its terminal closes, leaves its place unlocked, and the next job in
+line clears it.
+
 On a Mac with more than one slot, each job gets its share of the cores, the
 core count divided by the slots, since the tools it runs default to every
 core. heavy passes that share to each tool that takes a job count, unless the
@@ -66,6 +73,8 @@ START_FREE_PERCENT = 15
 POLL_SECONDS = 2
 INSIDE_JOB = "HEAVY_JOB"
 WAITING_PREFIX = "waiting-"
+JOINING_PREFIX = "joining-"
+LINE = "line"
 RUN_SUBCOMMANDS = {"cargo": {"run", "r"}, "swift": {"run"}}
 SWIFT_OPTIONS_WITH_VALUE = {
     "-c",
@@ -277,28 +286,81 @@ def described(record: JSON) -> str:
     return f"`{record.get('command')}` in {record.get('folder')} since {since}"
 
 
-def busy_slots() -> str:
+def running_jobs() -> str:
     jobs: list[str] = []
     for slot in sorted(SLOTS.glob("slot-*")):
         try:
             record = parse_json(slot.read_bytes())
         except OSError, ValueError:
-            jobs.append("a job waiting for memory")
             continue
         if isinstance(record, dict):
             jobs.append(described(cast("JSON", record)))
     return "; ".join(jobs)
 
 
-def wait_for_turn(command: list[str]) -> int:
-    waiting = SLOTS / f"{WAITING_PREFIX}{os.getpid()}"
+def place_in_line(ticket: int) -> Path:
+    return SLOTS / f"{WAITING_PREFIX}{ticket}"
+
+
+def tickets_in_line() -> list[int]:
+    return [
+        int(number)
+        for entry in SLOTS.iterdir()
+        if entry.name.startswith(WAITING_PREFIX)
+        and (number := entry.name.removeprefix(WAITING_PREFIX)).isdigit()
+    ]
+
+
+def join_line(command: list[str]) -> tuple[int, int]:
+    SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        return wait_for_turn_as(command, waiting)
+        fcntl.lockf(line, fcntl.LOCK_EX)
+        ticket = 1 + max(tickets_in_line(), default=0)
+        joining = SLOTS / f"{JOINING_PREFIX}{os.getpid()}"
+        mark = os.open(joining, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        fcntl.lockf(mark, fcntl.LOCK_EX)
+        os.write(mark, json.dumps(job_record(command)).encode())
+        joining.rename(place_in_line(ticket))
     finally:
-        waiting.unlink(missing_ok=True)
+        os.close(line)
+    return mark, ticket
 
 
-def wait_for_turn_as(command: list[str], waiting: Path) -> int:
+def still_in_line(place: Path) -> bool:
+    try:
+        mark = os.open(place, os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.lockf(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    else:
+        place.unlink(missing_ok=True)
+        return False
+    finally:
+        os.close(mark)
+
+
+def jobs_ahead(ticket: int) -> int:
+    return sum(
+        still_in_line(place_in_line(earlier))
+        for earlier in tickets_in_line()
+        if earlier < ticket
+    )
+
+
+def wait_for_turn(command: list[str]) -> int:
+    mark, ticket = join_line(command)
+    try:
+        return wait_in_line(ticket)
+    finally:
+        place_in_line(ticket).unlink(missing_ok=True)
+        os.close(mark)
+
+
+def wait_in_line(ticket: int) -> int:
     said: set[str] = set()
 
     def say_once(reason: str, text: str) -> None:
@@ -306,32 +368,24 @@ def wait_for_turn_as(command: list[str], waiting: Path) -> int:
             said.add(reason)
             print(f"heavy: {text}", file=sys.stderr, flush=True)
 
-    marks: list[int] = []
-
-    def mark_waiting() -> None:
-        if len(marks) > 0:
-            return
-        mark = os.open(waiting, os.O_RDWR | os.O_CREAT, 0o600)
-        marks.append(mark)
-        fcntl.lockf(mark, fcntl.LOCK_EX)
-        os.write(mark, json.dumps(job_record(command)).encode())
-
     slot = None
+    ahead = 0
     while True:
-        slot = take_slot() if slot is None else slot
         if slot is None:
-            mark_waiting()
+            ahead = jobs_ahead(ticket)
+            slot = take_slot() if ahead == 0 else None
+        if slot is None:
+            behind = f" behind {ahead} earlier job(s)" if ahead > 0 else ""
+            running = running_jobs()
             say_once(
                 "slot",
-                f"waiting for a free slot; this Mac runs {slot_count()} heavy job(s) at a time: {busy_slots()}",
+                f"waiting for a free slot{behind}; this Mac runs {slot_count()} heavy job(s) at a time"
+                + (f": {running}" if running != "" else ""),
             )
         else:
             free = free_memory_percent()
             if free >= START_FREE_PERCENT:
-                for mark in marks:
-                    os.close(mark)
                 return slot
-            mark_waiting()
             say_once(
                 "memory",
                 f"waiting for memory: {free}% is free, and a heavy job starts at {START_FREE_PERCENT}%",
