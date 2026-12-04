@@ -8,6 +8,7 @@
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
 echo "=== Dotfiles Setup ==="
 

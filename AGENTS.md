@@ -69,7 +69,11 @@
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
   setup. The daily sync links config, merges settings and runs the same
-  upgrades; it installs nothing new. Monologue is the Homebrew cask.
+  upgrades; it installs nothing new. `install.sh`, the daily sync and
+  `setup-state.sh` take turns through `scripts/sync/one-run-at-a-time.sh`,
+  since `install.sh` ends by loading the daily sync's job, which runs at
+  load, and the two upgrade and link the same tools. Monologue is the
+  Homebrew cask.
 - Third-party installers and updaters run under
   `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file
   they change and fails naming them. When it names one, change how

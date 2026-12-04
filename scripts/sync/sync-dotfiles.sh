@@ -11,6 +11,7 @@ while [[ -L "$_source" ]]; do
 done
 DOTFILES="$(cd "$(dirname "$_source")/../.." && pwd)"
 export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+source "$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
 ROLE=$("$DOTFILES/scripts/bin/machine-role.sh") || exit 1
 
