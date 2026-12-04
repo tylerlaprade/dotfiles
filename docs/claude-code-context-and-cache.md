@@ -56,9 +56,11 @@ usually idle-compacted before the hint can appear. The 75-minute default is
 reported upstream as
 [anthropics/claude-code#100894](https://github.com/anthropics/claude-code/issues/100894).
 
-`CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is `1`, an undocumented internal variable:
-`claude --resume` re-runs a turn that was cut off mid-answer, whoever resumes it
-(Rex after a restart, session-guard after a crash, or a resume typed by hand).
+`CLAUDE_CODE_RESUME_INTERRUPTED_TURN` stays out of `env`. This undocumented
+internal variable makes `claude --resume` re-run a turn that was cut off, and a
+tab closed with Cmd+W mid-answer counts as cut off, so a later resume by hand
+would start that work again. Only session-guard sets it, on the resume it types
+for a session it saw die unplanned.
 
 ## Cache behavior observed
 
