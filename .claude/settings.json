@@ -156,20 +156,20 @@
         ]
       },
       {
-        "matcher": "startup|resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; tool_pid=\"$PPID\"; shell_pid=\"${SESSION_GUARD_SHELL_PID:-}\"; [ -n \"$shell_pid\" ] || shell_pid=\"$(ps -o ppid= -p \"$tool_pid\" | tr -d ' ')\"; if [ -n \"$shell_pid\" ]; then ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\" --shell-pid \"$shell_pid\"; else ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\"; fi"
-          }
-        ]
-      },
-      {
         "hooks": [
           {
             "type": "command",
             "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; tool_pid=\"$PPID\"; shell_pid=\"$(ps -o ppid= -p \"$tool_pid\" | tr -d ' ')\"; if [ -n \"$shell_pid\" ]; then ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\" --shell-pid \"$shell_pid\"; else ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\"; fi"
           }
         ]
       }
@@ -187,14 +187,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; tool_pid=\"$PPID\"; shell_pid=\"${SESSION_GUARD_SHELL_PID:-}\"; [ -n \"$shell_pid\" ] || shell_pid=\"$(ps -o ppid= -p \"$tool_pid\" | tr -d ' ')\"; if [ -n \"$shell_pid\" ]; then ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\" --shell-pid \"$shell_pid\"; else ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\"; fi"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "~/.claude/hooks/rex-bosses-chime.sh stop",
             "timeout": 15
           }
@@ -205,6 +197,14 @@
           {
             "type": "command",
             "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$root\""
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; tool_pid=\"$PPID\"; shell_pid=\"$(ps -o ppid= -p \"$tool_pid\" | tr -d ' ')\"; if [ -n \"$shell_pid\" ]; then ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\" --shell-pid \"$shell_pid\"; else ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$tool_pid\"; fi"
           }
         ]
       }
