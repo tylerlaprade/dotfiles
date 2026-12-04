@@ -244,6 +244,17 @@
           }
         }
       }
+    },
+    {
+      "includes": ["**/*.console.*"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            // A *.console.* file exists to write to the browser's console, such as a DevTools easter egg.
+            "noConsole": "off"
+          }
+        }
+      }
     }
   ]
 }
