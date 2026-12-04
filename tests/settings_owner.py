@@ -71,7 +71,7 @@ live.write_text("\\n".join(items))
 
 
 FAKE_NIGHT_SHIFT = f"""#!{sys.executable}
-import os, sys
+import json, os, sys
 from pathlib import Path
 state = Path(os.environ["LIVE"]) / "night-shift.json"
 if sys.argv[1] == "read":
@@ -79,6 +79,12 @@ if sys.argv[1] == "read":
         sys.exit("not available")
     print(state.read_text())
 else:
+    wanted = json.loads(sys.argv[2])
+    if wanted["mode"] == 1 and os.environ.get("NO_LOCATION"):
+        current = json.loads(state.read_text())
+        state.write_text(json.dumps({{**wanted, "mode": current["mode"]}}))
+        print("Night Shift's Sunset to Sunrise needs Location Services", file=sys.stderr)
+        sys.exit(3)
     state.write_text(sys.argv[2])
 """
 
@@ -687,6 +693,16 @@ class DesktopTest(SettingsTest):
         self.laptop.set_dock(notes)
         self.laptop.sync()
         self.assertEqual(self.laptop.get_repo_file("dock.json"), {"persistent-apps": [notes], "persistent-others": []})
+
+    def test_sunset_to_sunrise_without_location_services_is_a_step_for_the_person(self) -> None:
+        sunset = {"from": "20:00", "mode": 1, "strength": 0.2, "to": "06:30"}
+        self.host.set_repo_file("night-shift.json", sunset)
+        self.host.set_night_shift(**{**sunset, "mode": 2, "strength": 0.5})
+        said = self.host.sync(NO_LOCATION="1")
+        self.assertIn("needs you: Night Shift's Sunset to Sunrise needs Location Services", said)
+        self.assertEqual(self.host.night_shift(), {**sunset, "mode": 2})
+        self.host.sync()
+        self.assertEqual(self.host.night_shift(), sunset)
 
     def test_night_shift_follows_the_owner(self) -> None:
         schedule = {"from": "20:00", "mode": 2, "strength": 0.2, "to": "06:30"}
