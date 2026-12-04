@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, override
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LEDGER = REPOSITORY / "scripts" / "agent-ledger.py"
+decode: Callable[[str], object] = json.loads
 
 
 class Session(Protocol):
@@ -49,6 +50,8 @@ class Ledger(Protocol):
 
     def one_line(self, text: str, what: str, /) -> str: ...
 
+    def checkable(self, source: str, /) -> bool: ...
+
     def parser(self) -> argparse.ArgumentParser: ...
 
 
@@ -71,6 +74,7 @@ relabel = ledger.relabel
 entry = ledger.entry
 describe = ledger.describe
 one_line = ledger.one_line
+checkable = ledger.checkable
 parser = ledger.parser
 
 
@@ -150,13 +154,26 @@ class Listing(unittest.TestCase):
                 "owner:Hex",
                 "project:hex",
                 "waiting",
-                comments=["Started", "Waits on Tyler's review\n\n— Hex"],
+                comments=[
+                    "Check: card:opencode-comment\n\nStarted",
+                    "Waits on Tyler's review\n\n— Hex",
+                ],
             )
         )
         self.assertEqual(
             describe(item, datetime(2026, 12, 1, 12, tzinfo=UTC)),
             "#7 [Hex] waiting in hex, quiet 3d: Post the OpenCode comment\n"
-            "    latest: Waits on Tyler's review",
+            "    latest: Waits on Tyler's review\n"
+            "    check: card:opencode-comment",
+        )
+
+    def test_an_item_with_no_source_says_nobody_can_check_it(self) -> None:
+        item = entry(self.issue("owner:Hex", comments=["Tyler will look later"]))
+        self.assertIsNone(item["check"])
+        self.assertTrue(
+            describe(item, datetime(2026, 12, 1, 12, tzinfo=UTC)).endswith(
+                "\n    check: none, so nobody can check what it claims"
+            )
         )
 
     def test_feedback_without_owner_is_untriaged(self) -> None:
@@ -164,6 +181,30 @@ class Listing(unittest.TestCase):
         self.assertEqual(item["status"], "untriaged feedback")
         self.assertIsNone(item["owner"])
         self.assertIsNone(item["latest"])
+
+
+class Sources(unittest.TestCase):
+    def test_a_source_is_somewhere_a_reader_can_look(self) -> None:
+        for source in (
+            "https://github.com/poudyb/arias-playground-app",
+            "card:memlab-try",
+            "tylerlaprade/Fondly#48",
+            "#182",
+            "air:~/Code/xmas-heap-remix",
+            __file__,
+            "`git log -1`",
+        ):
+            self.assertTrue(checkable(source), source)
+
+    def test_a_statement_about_the_world_is_no_source(self) -> None:
+        for source in (
+            "Tyler will look later",
+            "~/no/such/folder",
+            "`no-such-command-here --status`",
+            "``",
+            "card:",
+        ):
+            self.assertFalse(checkable(source), source)
 
 
 class Format(unittest.TestCase):
@@ -195,6 +236,7 @@ class Filing(unittest.TestCase):
     gh_calls: Path
     offline: Path
     issues: Path
+    payloads: Path
     environ: dict[str, str]
 
     @override
@@ -207,10 +249,12 @@ class Filing(unittest.TestCase):
         self.gh_calls = self.home / "gh-calls"
         self.offline = self.home / "offline"
         self.issues = self.home / "issues.json"
+        self.payloads = self.home / "payloads"
         fake_gh = bin_folder / "gh"
         fake_gh.write_text(
             "#!/bin/sh\n"
             f'echo "$@" >>{self.gh_calls}\n'
+            f'case " $* " in *" --input - "*) cat >>{self.payloads}; echo >>{self.payloads} ;; esac\n'
             f'if [ -e {self.offline} ]; then echo "error connecting to api.github.com" >&2; exit 1; fi\n'
             'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;;\n'
             f'issue) if [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
@@ -325,6 +369,52 @@ class Filing(unittest.TestCase):
             "issue list --repo tylerlaprade/agents --state open",
             self.gh_calls.read_text(),
         )
+
+    def test_new_work_and_a_wait_are_refused_without_a_source_to_check(
+        self,
+    ) -> None:
+        refused = self.ledger("claim", "--as", "Hex", "--project", "hex", "Fix the mic")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("new work needs --check WHERE", refused.stderr)
+        vague = self.ledger(
+            "update", "--as", "Hex", "--waiting", "--check", "Tyler knows", "5", "Waits"
+        )
+        self.assertNotEqual(vague.returncode, 0)
+        self.assertIn("nobody can check Tyler knows", vague.stderr)
+        self.assertFalse(self.payloads.exists())
+
+        claimed = self.ledger(
+            "claim",
+            "--as",
+            "Hex",
+            "--project",
+            "hex",
+            "--check",
+            "card:hex-labs",
+            "Fix the mic",
+        )
+        self.assertEqual(claimed.returncode, 0, claimed.stderr)
+        waited = self.ledger(
+            "update",
+            "--as",
+            "Hex",
+            "--waiting",
+            "--check",
+            "#182",
+            "5",
+            "Waits on #182",
+        )
+        self.assertEqual(waited.returncode, 0, waited.stderr)
+        noted = self.ledger("update", "--as", "Hex", "5", "Built the first half")
+        self.assertEqual(noted.returncode, 0, noted.stderr)
+        bodies = [
+            str(cast("dict[str, object]", decode(line))["body"])
+            for line in self.payloads.read_text().splitlines()
+            if '"body"' in line
+        ]
+        self.assertTrue(bodies[0].startswith("Check: card:hex-labs\n\nFrom Hex"))
+        self.assertEqual(bodies[1], "Check: #182\n\nWaits on #182\n\n— Hex")
+        self.assertEqual(bodies[2], "Built the first half\n\n— Hex")
 
 
 if __name__ == "__main__":
