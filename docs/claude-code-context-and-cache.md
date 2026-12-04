@@ -56,6 +56,10 @@ usually idle-compacted before the hint can appear. The 75-minute default is
 reported upstream as
 [anthropics/claude-code#100894](https://github.com/anthropics/claude-code/issues/100894).
 
+`CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is `1`, an undocumented internal variable:
+`claude --resume` re-runs a turn that was cut off mid-answer, whoever resumes it
+(Rex after a restart, session-guard after a crash, or a resume typed by hand).
+
 ## Cache behavior observed
 
 The prompt cache stores the request's prompt, not the reply; a reply is written
