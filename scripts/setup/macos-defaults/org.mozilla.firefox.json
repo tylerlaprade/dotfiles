@@ -1,0 +1,10 @@
+{
+  "ASWebAuthSessionBrokerRefreshed": {
+    "type": "bool",
+    "value": true
+  },
+  "NSFullScreenMenuItemEverywhere": {
+    "type": "bool",
+    "value": false
+  }
+}
