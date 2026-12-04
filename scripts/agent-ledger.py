@@ -7,6 +7,7 @@ unless it is labeled waiting, in which case its latest note says what it
 waits on. A closed issue is done, or dropped when closed as not planned,
 and its last note gives the reason. Feedback is labeled feedback and has no
 owner until Bossman triages it: Bossman either gives it an owner or drops it.
+A CI run files no feedback: it prints what it would have filed and fails.
 """
 
 from __future__ import annotations
@@ -308,11 +309,16 @@ def feedback(args: Args) -> None:
     session = find_session(args.as_name)
     if args.evidence.strip() == "":
         sys.exit("agent-ledger: the evidence can't be empty.")
+    title = one_line(args.summary, "summary")
+    if os.environ.get("CI") == "true":
+        sys.exit(
+            f"agent-ledger: a CI run files nothing to the ledger. It would have filed: {title}\n{args.evidence.strip()}"
+        )
     issue = api(
         "POST",
         "issues",
         {
-            "title": one_line(args.summary, "summary"),
+            "title": title,
             "body": f"{args.evidence.strip()}\n\n{provenance(session)}",
             "labels": [FEEDBACK, project_label(args.project)],
         },

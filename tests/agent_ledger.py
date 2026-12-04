@@ -3,6 +3,9 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -185,6 +188,45 @@ class Format(unittest.TestCase):
     def test_feedback_needs_evidence(self) -> None:
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             parser().parse_args(["feedback", "gh-background times out"])
+
+
+class CIRun(unittest.TestCase):
+    def test_feedback_from_a_ci_run_is_printed_instead_of_filed(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        bin_folder = Path(folder.name)
+        calls = bin_folder / "gh-calls"
+        fake_gh = bin_folder / "gh"
+        fake_gh.write_text(f'#!/bin/sh\necho "$@" >>{calls}\n')
+        fake_gh.chmod(0o755)
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(LEDGER),
+                "feedback",
+                "--as",
+                "settings sync",
+                "--project",
+                "dotfiles",
+                "--evidence",
+                "http opens with Safari",
+                "Default apps wait",
+            ],
+            env={
+                **os.environ,
+                "CI": "true",
+                "PATH": f"{bin_folder}:{os.environ['PATH']}",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "It would have filed: Default apps wait\nhttp opens with Safari",
+            result.stderr,
+        )
+        self.assertFalse(calls.exists())
 
 
 if __name__ == "__main__":
