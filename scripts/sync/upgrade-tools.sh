@@ -3,6 +3,9 @@
 # uv's tools, Bun, and the agent CLIs through their own updaters. It installs nothing new; install.sh does that. Each
 # updater runs under keep-shell-files.sh. Run by install.sh and by the daily sync. Ends with each updater that failed
 # on stderr, and exits 1 if any did.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -uo pipefail
 
 _source="${BASH_SOURCE[0]}"
@@ -44,3 +47,5 @@ if [[ ${#failed[@]} -gt 0 ]]; then
   printf '  %s\n' "${failed[@]}" >&2
   exit 1
 fi
+exit
+}

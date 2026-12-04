@@ -3,6 +3,9 @@
 # Runs a command, such as a third-party installer or updater, and keeps the shell startup files in the home folder as
 # they were. A file the command changed, added, removed or replaced with a copy is put back, and the script exits 1,
 # naming the command and each file. Otherwise it exits as the command does. Runs on macOS's Bash 3.2.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -uo pipefail
 
 name=$1
@@ -54,3 +57,4 @@ if [[ ${#changed[@]} -gt 0 ]]; then
   [[ $status -eq 0 ]] && status=1
 fi
 exit "$status"
+}

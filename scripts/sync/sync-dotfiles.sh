@@ -1,6 +1,9 @@
 #!/bin/bash
 # Lightweight symlink sync — safe to run repeatedly.
 # Run by the com.tylerlaprade.sync-dotfiles LaunchAgent (at login and daily).
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 
 _source="${BASH_SOURCE[0]}"
 while [[ -L "$_source" ]]; do
@@ -448,3 +451,5 @@ case "$ROLE" in
     ;;
 esac
 keep_uncommitted_written
+exit
+}

@@ -5,6 +5,9 @@
 # A checkout with commits of its own that are not pushed yet, such as the daily sync's commit when its push waited,
 # merges the upstream in, as a session's git pull does; a merge that conflicts is undone and fails.
 #   pull-repo.sh REPO   prints nothing when it pulled or had nothing to pull, and the files it waits on otherwise
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 repo=$1
@@ -30,3 +33,5 @@ elif ! git -C "$repo" merge --no-edit --quiet '@{upstream}'; then
   echo "$repo has commits of its own that conflict with the newer commits, so it was left as it was" >&2
   exit 1
 fi
+exit
+}
