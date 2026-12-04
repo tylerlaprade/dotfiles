@@ -372,7 +372,6 @@
     "anthropic-skills:docx": "off",
     "anthropic-skills:pdf": "off",
     "anthropic-skills:google-workspace": "off",
-    "anthropic-skills:computer-use": "off",
     "anthropic-skills:built-in-browser": "off",
     "anthropic-skills:deep-research": "off",
     "anthropic-skills:morning": "off",
