@@ -266,6 +266,9 @@ fi
 # The App Store offers only its current Xcode, and to a Mac too old for it, only on a fresh install, the newest that
 # Mac can run. So the gate reads the current Xcode's minimum macOS before it installs or upgrades anything.
 xcode=/Applications/Xcode.app
+# The App Store upgrades only the copy it installed, which carries its receipt.
+from_app_store=0
+[[ -f "$xcode/Contents/_MASReceipt/receipt" ]] && from_app_store=1
 macos=$(sw_vers -productVersion)
 installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
 if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=us"); then
@@ -276,7 +279,7 @@ if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=
   if [[ -z $installed_xcode ]]; then
     echo "Installing Xcode from the App Store..."
     "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas get 497799835 || true
-  elif [[ $installed_xcode != "$current_xcode" && $macos_runs_current -eq 1 ]]; then
+  elif [[ $installed_xcode != "$current_xcode" && $macos_runs_current -eq 1 && $from_app_store -eq 1 ]]; then
     echo "Upgrading Xcode $installed_xcode to $current_xcode..."
     "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas upgrade 497799835 || true
   fi
@@ -285,6 +288,8 @@ if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=
     next_steps+=("Xcode:              The App Store did not install it (mas says why above). Sign in to the App Store, then run install.sh again")
   elif [[ $installed_xcode == "$current_xcode" ]]; then
     echo "Xcode $installed_xcode is the current release."
+  elif [[ $macos_runs_current -eq 1 && $from_app_store -eq 0 ]]; then
+    next_steps+=("Xcode:              Xcode $installed_xcode here did not come from the App Store, which upgrades only its own copy. For Xcode $current_xcode, move this one to the Trash and run install.sh again")
   elif [[ $macos_runs_current -eq 1 ]]; then
     next_steps+=("Xcode:              The App Store did not upgrade Xcode $installed_xcode to $current_xcode (mas says why above). Sign in to the App Store, then run install.sh again")
   else
