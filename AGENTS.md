@@ -114,7 +114,10 @@
   When a session's uncommitted edit is in a file the pull changes, the pull
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once
-  which files it waits on. At the end, the personal Mac commits the files the syncs wrote, through
+  which files it waits on. Only committed code writes the settings both Macs
+  take: while a file `scripts/sync/settings-code-edits.sh` names has an
+  uncommitted edit, the settings syncs and the personal Mac's push skip that
+  run, and the ledger hears once which files. At the end, the personal Mac commits the files the syncs wrote, through
   `commit-own` so work other sessions staged stays out, and pushes. A sync
   writes each repo file through `threeway.write_json`, or calls
   `threeway.record_written` after writing it another way; a file written

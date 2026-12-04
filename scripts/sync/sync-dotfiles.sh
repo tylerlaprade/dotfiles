@@ -109,6 +109,22 @@ if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   DOTFILES_PULLED=1 exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
 fi
 
+# Only committed code may write the settings both Macs take: the personal Mac pushes what its syncs write and the
+# agent Mac applies it, so a bug in an edit a session has in progress would reach both. While the settings syncs' own
+# code has uncommitted edits, those syncs and the push wait for the commit, and the ledger hears once which files.
+settings_wait=$("$DOTFILES/scripts/sync/settings-code-edits.sh" "$DOTFILES") || settings_wait="(git could not list the edits)"
+settings_ready() {
+  [[ -z $settings_wait ]]
+}
+if settings_ready; then
+  rm -f "$reported/settings wait"
+else
+  echo "The settings syncs wait: their code has uncommitted edits: ${settings_wait//$'\n'/, }"
+  host=$(scutil --get LocalHostName)
+  report_once "settings wait" "The daily sync on $host skipped its settings syncs: their code has uncommitted edits" \
+    "Uncommitted edits in $DOTFILES:"$'\n'"$settings_wait"$'\n\n'"Until they are committed, the settings syncs and the push of what they write wait, so only committed code writes the settings both Macs take. The session that owns these edits commits them with commit-own; the next run then syncs."
+fi
+
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
@@ -124,6 +140,7 @@ dedicated_sync() {
   local dst="$1"
   shift
   DEDICATED_SYNC_PATHS+=("$dst")
+  settings_ready || return 0
   if [[ -L "$dst" ]]; then
     rm "$dst"
   fi
@@ -367,7 +384,7 @@ find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 
 gt_prefs="$DOTFILES/.config/graphite/preferences.json"
 gt_config="$HOME/.config/graphite/user_config"
 
-if [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
+if settings_ready && [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
   "$DOTFILES/scripts/sync/sync-graphite.py" "$gt_prefs" "$gt_config"
 fi
 
@@ -378,10 +395,10 @@ if [[ -d "$PRIVATE" ]]; then
 else
   echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
 fi
-reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
+settings_ready && reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
 
 # install.sh runs the defaults sync and the upgrades itself.
-if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+if [[ -z "${RUN_BY_INSTALL:-}" ]] && settings_ready; then
   reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
   # Browser-wide Chromium settings (Memory Saver etc.) live in Local State,
   # which neither Brave Sync nor the defaults snapshot covers.
@@ -394,9 +411,11 @@ fi
 # install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
 case "$ROLE" in
   personal)
-    [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
-    if [[ -d "$PRIVATE" ]]; then
-      reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+    if settings_ready; then
+      [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
+      if [[ -d "$PRIVATE" ]]; then
+        reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+      fi
     fi
     ;;
   agent) ;;
