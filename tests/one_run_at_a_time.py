@@ -80,6 +80,12 @@ class OneRunAtATimeTest(unittest.TestCase):
         self.assertEqual(self.start(outer, "outer").wait(TIMEOUT), 0)
         self.assertEqual(self.logged(), ["inner", "outer"])
 
+    def test_the_lock_leaves_the_sign_of_a_first_setup_alone(self) -> None:
+        script = self.script("run.sh", f'echo "ran" >>{self.log}\n')
+        self.assertEqual(self.start(script, "run").wait(TIMEOUT), 0)
+        self.assertEqual(self.logged(), ["ran"])
+        self.assertFalse((self.folder / ".local/state/dotfiles-sync").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

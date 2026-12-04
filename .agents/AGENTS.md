@@ -94,9 +94,7 @@
 - When a command is piped or wrapped, verify the underlying command's exit status rather than the last helper's status, and check its output too: a command can exit 0 having printed nothing.
 - Scale review and parallel-agent fan-out to the change and the laptop's shared
   CPU. Recheck only what changed; do not launch several cold builds for the same
-  proof. A research brief tells its agent to work alone, without helper
-  agents: on Nov 14 one research agent fanned out to six helpers for 40
-  minutes and left the Mac unusable until I asked for it to be paused.
+  proof.
 - Many agents share this one machine, so a tool that by default uses every
   core, or one worker per core (`node --test`, pytest-xdist `-n auto`, cargo
   and make jobs, Jest and Vitest workers, Bun, Gradle, Maven, `go test -p`,
