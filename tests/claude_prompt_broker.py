@@ -34,6 +34,7 @@ esac
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
 SETTLE_SECONDS = 2.5
 DEADLINE_SECONDS = 10.0
+REWRITES = 100
 ALLOW = {
     "hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
@@ -219,6 +220,16 @@ class BrokerTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "the hold never moved")
             time.sleep(0.05)
         self.assertEqual(request.get("holder_pid"), cover.pid)
+
+    def test_a_hold_file_is_never_read_half_written(self) -> None:
+        _ = self.hold()
+        held = self.held_prompt().with_suffix(".json")
+        log = self.temporary / "claude-permission-prompts.jsonl"
+        self.block_the_lead()
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while len(log.read_text().splitlines()) < REWRITES:
+            self.assertLess(time.monotonic(), deadline, "the hold was never rewritten")
+            _ = parse_json(held.read_text())
 
     def test_a_blocked_lead_with_no_cover_leaves_the_normal_dialog(self) -> None:
         broker = self.hold()

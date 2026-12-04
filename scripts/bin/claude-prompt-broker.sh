@@ -47,11 +47,14 @@ answered_by_hand() {
 }
 
 fifo=$dir/$id.fifo
+staged=$dir/$id.staged
 walked=$TMPDIR/claude-dialogs/$id.walked
 held=false
 hold() {
+  zmodload -F zsh/files b:zf_mv
   mkfifo $fifo
-  request > $dir/$id.json
+  request > $staged
+  zf_mv $staged $dir/$id.json
   exec 3<>$fifo
   held=true
   deputies=$(getconf DARWIN_USER_CACHE_DIR)bossman-deputies
@@ -66,7 +69,7 @@ blocked() {
 unhold() {
   $held || return 0
   exec 3<&-
-  rm -f $fifo $dir/$id.json
+  rm -f $fifo $staged $dir/$id.json
   held=false
 }
 end_dialog() {
@@ -94,7 +97,7 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
     unhold
   else
     holder=$($bin/leads holder $session)
-    if [[ -n $holder ]]; then request | tee $dir/$id.json >> $log; else unhold; fi
+    if [[ -n $holder ]]; then request | tee $staged >> $log; zf_mv $staged $dir/$id.json; else unhold; fi
   fi
 done
 end_dialog
