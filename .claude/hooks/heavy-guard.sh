@@ -63,7 +63,7 @@ open_background='[[:space:]]-[[:alpha:]]*g'
 rex_tool='[[:space:]]server[[:space:]]+(stop|restart)$'
 rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
-xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showdestinations|showTestPlans|help|usage|license)([[:space:]]|$)'
+xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
 
 cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
 cargo_help='^[[:space:]]+(--help|-h)([[:space:]]|$|[;&|)])'
