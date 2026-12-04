@@ -110,7 +110,9 @@
   chimes switched off, which Tyler had not chosen: "why are Rex's own chimes
   switched off? I don't think I want that."
 - The daily sync carries this repo and `dotfiles-private` between the Macs.
-  Each Mac pulls a repo, fast-forward only, before applying anything from it.
+  Each Mac pulls a repo before applying anything from it: a fast-forward, or a
+  merge when the checkout has commits of its own not yet pushed, which is
+  undone and reported when it conflicts.
   When a session's uncommitted edit is in a file the pull changes, the pull
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once

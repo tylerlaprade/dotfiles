@@ -2,6 +2,8 @@
 # Fast-forwards a checkout to its upstream for the daily sync. Sessions edit these checkouts while it runs, and an
 # uncommitted edit to a file the upstream changed stops a fast-forward, so the pull then waits: it prints those files
 # and leaves the checkout, and that session's work, as they are. Nothing here stashes, resets or overwrites a file.
+# A checkout with commits of its own that are not pushed yet, such as the daily sync's commit when its push waited,
+# merges the upstream in, as a session's git pull does; a merge that conflicts is undone and fails.
 #   pull-repo.sh REPO   prints nothing when it pulled or had nothing to pull, and the files it waits on otherwise
 set -euo pipefail
 
@@ -21,4 +23,10 @@ if [[ -n $waiting ]]; then
   printf '%s' "$waiting"
   exit 0
 fi
-git -C "$repo" merge --ff-only --quiet '@{upstream}'
+if git -C "$repo" merge-base --is-ancestor HEAD '@{upstream}'; then
+  git -C "$repo" merge --ff-only --quiet '@{upstream}'
+elif ! git -C "$repo" merge --no-edit --quiet '@{upstream}'; then
+  git -C "$repo" merge --abort
+  echo "$repo has commits of its own that conflict with the newer commits, so it was left as it was" >&2
+  exit 1
+fi

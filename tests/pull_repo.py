@@ -80,13 +80,30 @@ class PullRepoTest(unittest.TestCase):
         result = self.pull()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
-    def test_a_checkout_with_its_own_commits_fails(self) -> None:
+    def test_a_checkout_with_its_own_commits_merges_the_upstream(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
         (self.checkout / "b.txt").write_text("local\n")
         self.git(self.checkout, "commit", "--quiet", "-am", "local")
+        local = self.head(self.checkout)
+        result = self.pull()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        for commit in (local, self.head(self.author)):
+            self.git(self.checkout, "merge-base", "--is-ancestor", commit, "HEAD")
+        self.assertEqual(((self.checkout / "a.txt").read_text(), (self.checkout / "b.txt").read_text()), ("upstream\n", "local\n"))
+
+    def test_a_conflicting_merge_is_undone_and_fails(self) -> None:
+        self.commit_upstream("a.txt", "upstream\n")
+        (self.checkout / "a.txt").write_text("local\n")
+        self.git(self.checkout, "commit", "--quiet", "-am", "local")
+        local = self.head(self.checkout)
+        (self.checkout / "b.txt").write_text("in progress\n")
         result = self.pull()
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.checkout / "b.txt").read_text(), "local\n")
+        self.assertIn("left as it was", result.stderr)
+        self.assertEqual(self.head(self.checkout), local)
+        self.assertEqual((self.checkout / "a.txt").read_text(), "local\n")
+        self.assertEqual((self.checkout / "b.txt").read_text(), "in progress\n")
+        self.assertFalse((self.checkout / ".git/MERGE_HEAD").exists())
 
 
 if __name__ == "__main__":
