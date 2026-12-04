@@ -224,6 +224,10 @@ if command -v cargo >/dev/null 2>&1; then
       step "session-guard for Rex" session-guard install --terminal rex
     fi
   fi
+  if ! grep -qxF cw <<<"$installed_crates"; then
+    echo "Installing cw..."
+    step "cw" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/cw
+  fi
 fi
 
 step "Helix" "$DOTFILES/scripts/sync/update-helix.sh"

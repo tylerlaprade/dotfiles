@@ -512,6 +512,69 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assert_no_ghostty()
 
+    def test_a_workspace_session_starts_in_the_folder_cw_gives_for_its_name(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        workspace = self.root / "work-lobby-design"
+        workspace.mkdir()
+        self.install(
+            self.bin / "cw",
+            f'printf "%s\\n" "$@" > "$CALLS.cw"\necho {workspace}\n',
+        )
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            "--workspace",
+            "--name",
+            "Lobby design",
+            "--lead",
+            "Queen",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.recorded("cw").splitlines(),
+            ["-C", str(self.folder), "new", "Lobby design"],
+        )
+        _listed, new, *typed = self.recorded("rex").split("\n", 2)
+        self.assertEqual(
+            new,
+            f"|new Workers --window Queen {LEAD_MARK} Lobby design -c {workspace} --json",
+        )
+        self.assertRegex(
+            typed[0],
+            r"^\|send -b block:1 claude --name Lobby\\ design --session-id [0-9a-f-]{36}\n",
+        )
+
+    def test_a_workspace_on_another_host_asks_cw_there_before_claude_starts(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        result = self.run_command(
+            "spawn-session",
+            "/remote/work",
+            "--host",
+            "studio",
+            "--workspace",
+            "--name",
+            "Kid tabs",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        typed = self.recorded("rex").split("\n", 2)[2]
+        self.assertEqual(
+            typed,
+            '|-S studio send -b block:1 cd -- /remote/work && workspace=$(cw -C /remote/work new Kid\\ tabs) && cd -- "$workspace" && claude --name Kid\\ tabs\n\n',
+        )
+
+    def test_a_workspace_without_a_name_fails_before_anything_starts(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.install(self.bin / "cw", 'printf "%s\\n" "$@" > "$CALLS.cw"\n')
+        result = self.run_command("spawn-session", str(self.folder), "--workspace")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("needs --name", result.stderr)
+        self.assertFalse(Path(f"{self.calls}.cw").exists())
+        self.assertFalse(Path(f"{self.calls}.rex").exists())
+
     def test_a_brief_for_another_host_is_copied_there_first(self) -> None:
         self.install_rex(self.bin / "rex")
         result = self.run_command(

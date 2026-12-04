@@ -275,6 +275,10 @@ for item in "$DOTFILES"/.codex/skills/*; do
   link "$item" "$HOME/.codex/skills/$(basename "$item")"
 done
 link "$DOTFILES/.codex/hooks/global.json" "$HOME/.codex/hooks.json"
+# On a new Mac install.sh links before it installs Codex, and the daily sync it loads at the end trusts the hooks.
+if command -v codex >/dev/null 2>&1; then
+  reported_step "Codex hook trust" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
+fi
 
 # Antigravity CLI (agy) global context. It took over the old
 # Gemini CLI home at ~/.gemini and still reads GEMINI.md there.

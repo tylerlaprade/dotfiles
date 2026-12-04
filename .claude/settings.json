@@ -134,6 +134,15 @@
             "command": "${HOME}/.cargo/bin/session-guard deregister"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh end \"$root\"",
+            "timeout": 60
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -188,6 +197,14 @@
             "type": "command",
             "command": "~/.claude/hooks/rex-bosses-chime.sh stop",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$root\""
           }
         ]
       }

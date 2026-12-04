@@ -60,6 +60,14 @@
 						"command": "${HOME}/.cargo/bin/session-guard activity"
 					}
 				]
+			},
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "[ -f .git ] || exit 0; read -r gitdir < .git; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$PWD\""
+					}
+				]
 			}
 		],
 		"SessionEnd": [

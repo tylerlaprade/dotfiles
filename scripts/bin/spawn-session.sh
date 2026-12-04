@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: spawn-session <folder> [brief-file] [--rex-session <label>] [--lead <name>] [--host <host>] [claude options...]
+# Usage: spawn-session <folder> [brief-file] [--rex-session <label>] [--lead <name>] [--host <host>] [--workspace] [claude options...]
 # Starts a peer Claude session in <folder>, typed into a shell, and prints the id
 # of the terminal it runs in. Without a brief file (no second argument, or one
 # starting with "-"), the session starts idle, ready for a cross-session message.
@@ -22,8 +22,12 @@
 # and folder in ~/.local/state/agents/spawned-sessions.jsonl. --host opens
 # the tab on another Rex host, a label from `rex hosts` or an address, where
 # <folder> is a path on that host; the id is then `block:...@host`, and a brief
-# goes there first. These options may come anywhere among Claude's options, and
-# Claude never sees them.
+# goes there first. --workspace starts the session in its own cw workspace of
+# the repo at <folder>, named after the session's --name, which it needs: `cw
+# new` makes the workspace, or gives back the one a session of that name had, so
+# a --resume finds its transcript there. On another host the command typed there
+# asks cw for the folder first. These options may come anywhere among Claude's
+# options, and Claude never sees them.
 # Otherwise it is a new tab from ghostty-tab, and the id is the tab's. While
 # Screen Time has Ghostty locked out, or that is not yet known, the session
 # starts with `claude --bg` instead, this prints "background <id>", and
@@ -44,12 +48,14 @@ named_rex_session=
 lead=
 named_lead=
 host=
+workspace=
 claude_options=()
 while (( $# > 0 )); do
   option=$1
   case $option in
     --rex-session=* | --lead=* | --host=*) value=${option#*=}; option=${option%%=*}; shift ;;
     --rex-session | --lead | --host) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
+    --workspace) workspace=1; shift; continue ;;
     *) claude_options+=("$option"); shift; continue ;;
   esac
   if [[ -z "$value" || "$value" == -* ]]; then
@@ -83,15 +89,30 @@ set -- ${claude_options[@]+"${claude_options[@]}"}
 
 fresh=1
 session_id=
+session_name=
 previous=
 for option in "$@"; do
   case $option in
     --resume | --resume=* | -r | --continue | -c | --fork-session) fresh= ;;
     --session-id=*) session_id=${option#--session-id=} ;;
-    *) [[ "$previous" != --session-id ]] || session_id=$option ;;
+    --name=*) session_name=${option#--name=} ;;
+    *)
+      case $previous in
+        --session-id) session_id=$option ;;
+        --name | -n) session_name=$option ;;
+        *) ;;
+      esac
+      ;;
   esac
   previous=$option
 done
+if [[ -n "$workspace" ]]; then
+  if [[ -z "$session_name" ]]; then
+    echo "spawn-session: --workspace names the workspace after the session, so it needs --name" >&2
+    exit 1
+  fi
+  [[ -n "$host" ]] || folder=$(cw -C "$folder" new "$session_name")
+fi
 # ~/Code/agents/lib/leads.py gives a session to the lead that spawned it when no lead claims it by name or folder.
 if [[ -n "$fresh" && -n "$spawner" ]]; then
   if [[ -z "$session_id" ]]; then
@@ -133,16 +154,12 @@ command_line=claude
 for option in "$@"; do
   printf -v command_line '%s %q' "$command_line" "$option"
 done
+if [[ -n "$workspace" && -n "$host" ]]; then
+  printf -v command_line "workspace=\$(cw -C %q new %q) && cd -- \"\$workspace\" && %s" "$folder" "$session_name" "$command_line"
+fi
 
 if rex-path >/dev/null 2>&1; then
-  label=
-  while (( $# > 0 )); do
-    case $1 in
-      --name | -n) label=${2:-}; break ;;
-      --name=*) label=${1#--name=}; break ;;
-      *) shift ;;
-    esac
-  done
+  label=$session_name
   if [[ -n "$lead" ]]; then
     folder_path=${folder%/}
     [[ -n "$host" ]] || folder_path=$(cd "$folder" && pwd)
