@@ -15,8 +15,8 @@
 	<key>StartInterval</key>
 	<integer>1800</integer>
 	<key>StandardOutPath</key>
-	<string>/tmp/limbic-consolidate.log</string>
+	<string>/Users/tyler/Library/Logs/limbic-consolidate.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/limbic-consolidate.log</string>
+	<string>/Users/tyler/Library/Logs/limbic-consolidate.log</string>
 </dict>
 </plist>

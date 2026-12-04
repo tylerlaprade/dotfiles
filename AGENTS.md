@@ -248,7 +248,7 @@
   `scripts/rex-mute-workers.lua`, kept running by the
   `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
   each connected Rex app as it opens or moves, and unmutes a tab moved into
-  Bosses or "Needs you". Its log is `/tmp/rex-mute-workers.log`.
+  Bosses or "Needs you". Its log is `~/Library/Logs/rex-mute-workers.log`.
 - A Bosses tab chimes for the done that answers Tyler, the first after his own
   input, and for a question or plan approval shown to him, not for turns
   that peers or background jobs start: "if it's like mostly just talking to

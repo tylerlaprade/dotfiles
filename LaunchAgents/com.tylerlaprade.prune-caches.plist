@@ -15,8 +15,8 @@
 	<key>StartInterval</key>
 	<integer>604800</integer>
 	<key>StandardOutPath</key>
-	<string>/tmp/prune-caches.log</string>
+	<string>/Users/tyler/Library/Logs/prune-caches.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/prune-caches.log</string>
+	<string>/Users/tyler/Library/Logs/prune-caches.log</string>
 </dict>
 </plist>

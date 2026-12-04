@@ -15,8 +15,8 @@
 	<key>StartInterval</key>
 	<integer>86400</integer>
 	<key>StandardOutPath</key>
-	<string>/tmp/sync-dotfiles.log</string>
+	<string>/Users/tyler/Library/Logs/sync-dotfiles.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/sync-dotfiles.log</string>
+	<string>/Users/tyler/Library/Logs/sync-dotfiles.log</string>
 </dict>
 </plist>
