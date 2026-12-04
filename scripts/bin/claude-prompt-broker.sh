@@ -3,7 +3,9 @@
 # ~/Code/agents/bossman/bin/leads names it (Queen for a Queenspawn session, Bossman for the rest and for a lead's own
 # prompts), and prints that lead's decision. A lead whose session runs on another Mac holds through its deputy here
 # (~/Code/agents/lib/deputies.py), and each held prompt records its holder's pid, so that deputy knows which are its
-# own. When that lead ends mid-hold, the hold moves to whoever covers for it.
+# own. When that lead ends mid-hold, or can't answer because a dialog is open in its session (Claude Code marks the
+# session's record "waiting", and the deputy marks its own record the same way), the hold moves to whoever covers for
+# it, or ends so the normal dialog shows if no one does.
 # With no lead on duty for the session, it prints nothing, so the normal dialog shows. The hold ends without a
 # decision once the dialog is gone: the asking thread's transcript records the result of a tool call with this
 # prompt's tool and input, or Claude Code itself has ended.
@@ -52,6 +54,14 @@ hold() {
   request > $dir/$id.json
   exec 3<>$fifo
   held=true
+  deputies=$(getconf DARWIN_USER_CACHE_DIR)bossman-deputies
+}
+blocked() {
+  local record
+  for record in $HOME/.claude/sessions/$1.json $deputies/$1.json; do
+    [[ -r $record && $(<$record) == *'"status":"waiting"'* ]] && return 0
+  done
+  return 1
 }
 unhold() {
   $held || return 0
@@ -77,7 +87,7 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
   if ! $held; then
     $question || break
     zselect -t 100
-  elif kill -0 ${holder%% *} 2>/dev/null; then
+  elif kill -0 ${holder%% *} 2>/dev/null && ! blocked ${holder%% *}; then
     read -r -t 1 answer <&3 || continue
     [[ $answer == ask ]] && $question || break
     answer=""

@@ -88,7 +88,7 @@ class BrokerTest(unittest.TestCase):
         self.fake.mkdir()
         tools = root / "home" / "Code" / "agents" / "bossman" / "bin"
         tools.mkdir(parents=True)
-        holder = f"[ -e \"$FAKE/no-lead\" ] || echo '{os.getpid()} Bossman'"
+        holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
         (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")
         (tools / "dialogs").write_text(FAKE_DIALOGS)
         for tool in tools.iterdir():
@@ -193,6 +193,38 @@ class BrokerTest(unittest.TestCase):
         self.assertIsNone(broker.poll())
         _ = self.held_prompt().write_text("allow\n")
         self.assertEqual(parse_json(self.released(broker)), ALLOW)
+
+    def block_the_lead(self) -> None:
+        sessions = Path(self.environment["HOME"]) / ".claude" / "sessions"
+        sessions.mkdir(parents=True)
+        record = {"pid": os.getpid(), "name": "Bossman", "status": "waiting"}
+        _ = (sessions / f"{os.getpid()}.json").write_text(
+            json.dumps(record, separators=(",", ":"))
+        )
+
+    def test_a_lead_blocked_on_its_own_dialog_hands_the_hold_to_its_cover(
+        self,
+    ) -> None:
+        cover = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(cover.wait)
+        self.addCleanup(cover.kill)
+        _ = self.hold()
+        held = self.held_prompt().with_suffix(".json")
+        _ = (self.fake / "holder").write_text(f"{cover.pid} Bossman Pro\n")
+        self.block_the_lead()
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while (request := cast("dict[str, object]", parse_json(held.read_text()))).get(
+            "holder"
+        ) != "Bossman Pro":
+            self.assertLess(time.monotonic(), deadline, "the hold never moved")
+            time.sleep(0.05)
+        self.assertEqual(request.get("holder_pid"), cover.pid)
+
+    def test_a_blocked_lead_with_no_cover_leaves_the_normal_dialog(self) -> None:
+        broker = self.hold()
+        (self.fake / "no-lead").touch()
+        self.block_the_lead()
+        self.assertEqual(self.released(broker), "")
 
     def test_the_hold_ends_when_claude_code_is_gone(self) -> None:
         request = self.temporary / "request.json"
