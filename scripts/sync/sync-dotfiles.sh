@@ -71,7 +71,7 @@ pull_repo() {
   fi
   echo "${repo##*/} was not pulled: uncommitted edits are in files the pull changes: ${waiting//$'\n'/, }"
   host=$(scutil --get LocalHostName) || return 1
-  report_once "$name" "The daily sync on $host did not pull ${repo##*/}: a session's uncommitted edits are in files the pull changes" \
+  report_once "$name" "The daily sync on $host did not pull ${repo##*/}: uncommitted edits are in files it changes" \
     "Uncommitted edits in $repo to files the newer commits change:"$'\n'"$waiting"$'\n\n'"The run went on with the checkout as it is. The session that owns these edits commits them with commit-own, merging the newer commits first; the next run then pulls. Nothing stashes or overwrites them."
 }
 listed_written() {
