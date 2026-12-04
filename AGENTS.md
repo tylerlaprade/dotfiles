@@ -22,6 +22,14 @@
   settings no sync carries. Carry it, or record in
   `scripts/setup/app-settings.conf` how it travels or why it stays.
 - Most config files in `~/.config/` are symlinked from this repo, but some (like `helix/languages.toml`) are separate copies with a split/merge workflow (e.g. to keep secrets out of the repo). Before editing a config, check with `readlink` whether the live file is a symlink or a copy. If it's a copy, edit the live file at `~/.config/` directly, then sync the change back here.
+- The settings files apps write for themselves are copies too: Claude Code's `.claude/settings.json`, Zed's
+  `.config/zed/settings.json`, Antigravity's `.gemini/antigravity-cli/settings.json` and Grok's
+  `.grok/config.toml`. Each app writes its own copy, and a session edits the repo's, which the
+  `com.tylerlaprade.app-settings` launch agent merges into the app's copy within seconds.
+  `scripts/sync/sync-app-settings.py` merges the two key by key against the text they last agreed on: a key
+  changed on one side takes that side's value, and a key changed on both takes the repo's, and the run prints
+  the app's value it gave up. The daily sync carries the apps' changes into the repo and commits them, so an
+  app's write never blocks a pull.
 - For Claude Code flags, model settings, or hook behavior, check current official
   docs and the installed bundle under `~/.local/share/claude/versions/` before
   editing. Version-specific memory and old presets are not current evidence.

@@ -232,6 +232,10 @@ dedicated_sync "$HOME/.config/helix/languages.toml" \
   "$DOTFILES/scripts/sync/sync-helix-languages.py" \
   "$DOTFILES/.config/helix/languages.toml"
 
+# The settings files apps write for themselves are each app's own copy, which sync-app-settings.py merges with the
+# repo's below and the com.tylerlaprade.app-settings launch agent updates when a session edits the repo's.
+DEDICATED_SYNC_PATHS+=("$HOME/.config/zed/settings.json")
+
 # ~/.config/*
 for dir in "$DOTFILES"/.config/*/; do
   link_tree "$dir" "$HOME/.config/$(basename "$dir")"
@@ -241,7 +245,7 @@ done
 mkdir -p "$HOME/.claude"
 for item in "$DOTFILES"/.claude/*; do
   local_name="$(basename "$item")"
-  [[ "$local_name" == "settings.local.json" ]] && continue
+  [[ "$local_name" == "settings.local.json" || "$local_name" == "settings.json" ]] && continue
   if [[ "$local_name" == "plugins" ]]; then
     continue  # managed by extraKnownMarketplaces in settings.json
   elif [[ -d "$item" && ! -L "$item" ]]; then
@@ -253,6 +257,7 @@ done
 # Normalize settings.json to match Claude Code's native JSON serializer so
 # TUI setting toggles don't create formatting-only diffs.
 "$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
+settings_ready && reported_step "app settings" "$DOTFILES/scripts/sync/sync-app-settings.py"
 # The Claude, Codex and Grok hooks keep supervision state here, which a restart keeps.
 mkdir -p "$HOME/.local/state/agents"
 
@@ -285,15 +290,12 @@ fi
 mkdir -p "$HOME/.gemini"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 link "$DOTFILES/.gemini/settings.json" "$HOME/.gemini/settings.json"
-mkdir -p "$HOME/.gemini/antigravity-cli"
-link "$DOTFILES/.gemini/antigravity-cli/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"
 
 # Grok global rules. Pair with [compat.claude] agents = false in
 # ~/.grok/config.toml so Grok does not load the same file twice through
 # ~/.claude/CLAUDE.md.
 mkdir -p "$HOME/.grok/rules"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.grok/rules/agents.md"
-link "$DOTFILES/.grok/config.toml" "$HOME/.grok/config.toml"
 mkdir -p "$HOME/.grok/hooks"
 link "$DOTFILES/.grok/hooks/git-signing-guard.json" "$HOME/.grok/hooks/git-signing-guard.json"
 link "$DOTFILES/.grok/hooks/heavy-guard.json" "$HOME/.grok/hooks/heavy-guard.json"
