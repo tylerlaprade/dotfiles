@@ -4,12 +4,12 @@
 # Runs one step that waits on Tyler, such as a sudo with Touch ID, a browser sign-in or a "Press Return when it is
 # on", and exits with the step's status. --where prints where a step would run:
 #   tab      Called where Tyler isn't looking, while a Rex app is connected to this Mac's Rex: from a tab in the
-#            Rex session Workers, which he keeps minimized, from a Rex terminal in no tab, or from no terminal at all,
-#            such as launchd or an agent's shell. The step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
+#            Rex session Workers or Named, which he keeps minimized, from a Rex terminal in no tab, or from no terminal
+#            at all, such as launchd or an agent's shell. The step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
 #            Tyler does, Rex marks it blocked with those words, and the step runs in the caller's folder with the
 #            caller's PATH. The tab closes the moment the step ends, and its screen is printed here; the session
 #            goes too once it holds no tab at all, so it shows only while something waits on Tyler.
-#   here     Called from any other terminal: a Rex tab outside Workers, such as one Tyler opened in Bosses, a
+#   here     Called from any other terminal: a Rex tab outside Workers and Named, such as one in Bosses, a
 #            terminal outside Rex, such as Terminal during a first setup or an SSH login, or a Needs you tab. The step
 #            runs right here.
 #   nowhere  Neither: the step does not run, and needs-you exits 1, so the caller lists it for later.
@@ -32,7 +32,8 @@ find_place() {
   if [[ $terminal -eq 1 ]] && location=$("$rex" --autostart=false whoami --json 2>/dev/null) &&
     sessions=$("$rex" --autostart=false ls --json 2>/dev/null) &&
     jq -e --argjson location "$location" '$location.window_id != null and $location.window_id != ""
-      and any(.sessions[]; .session_id == $location.session_id and .label != "Workers")' <<<"$sessions" >/dev/null; then
+      and any(.sessions[]; .session_id == $location.session_id and .label != "Workers" and .label != "Named")' \
+      <<<"$sessions" >/dev/null; then
     place=here
   elif "$rex" --autostart=false client ls --json 2>/dev/null |
     jq -e 'any(.clients[]; .info.kind == "app" and .connection_state == "connected")' >/dev/null; then

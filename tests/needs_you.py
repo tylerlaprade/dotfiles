@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -18,7 +19,9 @@ APP: dict[str, object] = {"client_id": "client:app", "info": {"kind": "app"}, "c
 TITLE_REPORTER: dict[str, object] = {"client_id": "client:title", "info": {"kind": "other"}, "connection_state": "connected"}
 NEEDS_YOU_SESSION = {"session_id": "session:needs", "label": "Needs you"}
 WORKERS = {"session_id": "session:workers", "label": "Workers"}
+PLACE = re.compile(r"\b(?:here|tab|nowhere)\b")
 BOSSES = {"session_id": "session:bosses", "label": "Bosses"}
+NAMED = {"session_id": "session:named", "label": "Named"}
 FAKE_REX = """#!/bin/bash
 printf '%s\\n' "$*" >> "$STATE/calls"
 [[ $1 == --autostart=false ]] && shift
@@ -118,6 +121,7 @@ class NeedsYouTest(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            stdin=subprocess.DEVNULL,
             env={
                 "HOME": os.environ["HOME"],
                 "PATH": f"{self.bin}:/usr/bin:/bin",
@@ -125,10 +129,11 @@ class NeedsYouTest(unittest.TestCase):
                 **environment,
             },
         )
-        return typed.stdout.strip().split("\x08")[-1]
+        places = [match[0] for match in PLACE.finditer(typed.stdout)]
+        return places[-1]
 
     def rex_tab_in(self, session: dict[str, str], window: str | None) -> None:
-        self.list_sessions(BOSSES, WORKERS, NEEDS_YOU_SESSION)
+        self.list_sessions(BOSSES, WORKERS, NAMED, NEEDS_YOU_SESSION)
         whoami = {"session_id": session["session_id"], "window_id": window, "block_id": "block:caller"}
         (self.state / "whoami").write_text(json.dumps(whoami))
 
@@ -139,8 +144,10 @@ class NeedsYouTest(unittest.TestCase):
         self.rex_tab_in(BOSSES, "window:his")
         self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "here")
 
-    def test_a_rex_tab_in_workers_or_in_no_tab_sends_the_step_to_needs_you(self) -> None:
+    def test_a_rex_tab_in_workers_named_or_no_tab_sends_the_step_to_needs_you(self) -> None:
         self.rex_tab_in(WORKERS, "window:worker")
+        self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")
+        self.rex_tab_in(NAMED, "window:named")
         self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")
         self.rex_tab_in(BOSSES, None)
         self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")

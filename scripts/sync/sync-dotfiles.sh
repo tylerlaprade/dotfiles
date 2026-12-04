@@ -136,10 +136,12 @@ keep_uncommitted_written() {
   done <<<"$listed"
   printf '%s' "$kept" >"$DOTFILES_SYNC_WRITTEN"
 }
-# The run starts again from the pulled script, so a change to this file applies the same day.
+# The run starts again from the pulled script, so a change to this file applies the same day. DOTFILES_PULLED names
+# the commit the pull started from.
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
+  pulled_from=$(git -C "$DOTFILES" rev-parse HEAD)
   reported_step "dotfiles pull" pull_repo "$DOTFILES"
-  DOTFILES_PULLED=1 exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
+  DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
 fi
 
 # Only committed code may write the settings both Macs take: the personal Mac pushes what its syncs write and the
@@ -397,6 +399,25 @@ for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$ROLE"/*.p
   [[ -f "$plist" ]] || continue
   link "$plist" "$HOME/Library/LaunchAgents/$(basename "$plist")"
 done
+# A running launch agent keeps the code it started with, so one whose committed plist or program is newer is started
+# again, and an idle one whose plist the pull changed is loaded again. This run's own job is left to finish, and one
+# Tyler would notice restarting waits for his yes: the ledger hears once which, so Bossman can ask him.
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  pulled=()
+  if git -C "$DOTFILES" rev-parse --quiet --verify "${DOTFILES_PULLED:-}^{commit}" >/dev/null; then
+    pulled=(--pulled "$DOTFILES" "$DOTFILES_PULLED")
+  fi
+  waiting_agents=$(reported_step "launch agent restarts" "$DOTFILES/scripts/sync/restart-changed-agents.py" \
+    ${pulled[@]+"${pulled[@]}"} --leave com.tylerlaprade.sync-dotfiles)
+  if [[ -n $waiting_agents ]]; then
+    echo "$waiting_agents"
+    host=$(scutil --get LocalHostName)
+    report_once "launch agents waiting on Tyler" "The daily sync on $host left launch agents on old code until Tyler agrees to restart them" \
+      "$waiting_agents"$'\n\n'"Tyler would notice each of these restarting, so the sync leaves them running. Tell him what each restart does, and run its command once he agrees."
+  else
+    rm -f "$reported/launch agents waiting on Tyler"
+  fi
+fi
 
 # scripts/bin -> ~/.local/bin
 mkdir -p "$HOME/.local/bin"

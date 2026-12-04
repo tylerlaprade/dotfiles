@@ -66,10 +66,10 @@
   Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
   that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
   the power settings, goes through `scripts/bin/needs-you.sh`. Run from a tab
-  in Workers, or from no terminal, such as an agent's shell, while a Rex app
-  is connected, the step gets its own tab in the Rex session "Needs you",
-  which closes the moment the step ends, so only the steps reach Tyler. Run
-  from a tab he has open anywhere else, or from a terminal outside Rex, it
+  in Workers or Named, or from no terminal, such as an agent's shell, while a
+  Rex app is connected, the step gets its own tab in the Rex session "Needs
+  you", which closes the moment the step ends, so only the steps reach Tyler.
+  Run from a tab he has open anywhere else, or from a terminal outside Rex, it
   asks right there. With neither a terminal nor a Rex app, it asks nothing and
   lists what needs Tyler at the end. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
@@ -145,7 +145,15 @@
   When a session's uncommitted edit is in a file the pull changes, the pull
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once
-  which files it waits on. Only committed code writes the settings both Macs
+  which files it waits on. A running launch agent keeps the code it started
+  with, so after its pull the sync starts again each loaded agent whose
+  committed plist, or a repo file its program arguments name, was written
+  after the agent started, and loads again an idle agent whose plist the pull
+  changed (`scripts/sync/restart-changed-agents.py`). The sync's own job is
+  left to finish, and an agent Tyler would notice restarting, such as the Rex
+  server, Kanata or Hex (the script's NEVER_RESTARTED list), stays on its old
+  code: the ledger hears once which, so Bossman can ask him first. Only
+  committed code writes the settings both Macs
   take: while a file `scripts/sync/settings-code-edits.sh` names has an
   uncommitted edit, the settings syncs and the push skip that run, and the
   ledger hears once which files. At the end, each Mac commits the files the

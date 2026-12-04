@@ -133,7 +133,7 @@ make the new Mac the personal one instead, swap the two roles in
 - **Automatic.** `install.sh` can run again at any time, from a terminal or by
   an agent with none: it installs what the repo added, upgrades everything to
   its latest release, and leaves settings changed on this Mac as they are. The
-  daily sync runs the same upgrades. Run from Workers or by an agent, a step
+  daily sync runs the same upgrades. Run from Workers, Named or by an agent, a step
   that needs him, such as a sudo or a sign-in, opens as its own tab in Rex's
   "Needs you" session and closes when he's done with it.
 - **Automatic.** `install.sh` installs Hex from its dev channel, OpenCode and
