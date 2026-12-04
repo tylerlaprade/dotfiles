@@ -50,6 +50,7 @@ LIST_OPEN = (
     "--json",
     "number,title,labels,updatedAt,comments,url",
 )
+LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
 UNFILED = Path.home() / ".local" / "state" / "agent-ledger" / "unfiled"
 CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
@@ -76,6 +77,7 @@ class Args(argparse.Namespace):
     evidence: str = ""
     fit_summary: bool = False
     fit_reason: bool = False
+    text: str = ""
     project: str | None = None
     owner: str | None = None
     waiting: bool | None = None
@@ -374,6 +376,24 @@ def show_unfiled() -> None:
         )
 
 
+def holds(args: Args) -> None:
+    issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN_TEXT)))
+    found = [
+        issue["number"]
+        for issue in issues
+        if args.text in str(issue.get("title"))
+        or args.text in str(issue.get("body"))
+        or any(
+            args.text in str(comment.get("body"))
+            for comment in cast("list[JSON]", issue.get("comments", []))
+        )
+    ]
+    for number in found:
+        print(f"#{number}")
+    if len(found) == 0:
+        sys.exit(1)
+
+
 def list_open(args: Args) -> None:
     show_unfiled()
     issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN)))
@@ -492,6 +512,13 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("--json", action="store_true")
     command.set_defaults(run=list_open)
+
+    command = commands.add_parser(
+        "holds",
+        help="print each open issue whose title, body or notes hold TEXT, such as a session id to reopen; exit 1 if none",
+    )
+    command.add_argument("text")
+    command.set_defaults(run=holds)
     return top
 
 

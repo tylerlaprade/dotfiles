@@ -194,6 +194,7 @@ class Filing(unittest.TestCase):
     home: Path
     gh_calls: Path
     offline: Path
+    issues: Path
     environ: dict[str, str]
 
     @override
@@ -205,12 +206,14 @@ class Filing(unittest.TestCase):
         bin_folder.mkdir()
         self.gh_calls = self.home / "gh-calls"
         self.offline = self.home / "offline"
+        self.issues = self.home / "issues.json"
         fake_gh = bin_folder / "gh"
         fake_gh.write_text(
             "#!/bin/sh\n"
             f'echo "$@" >>{self.gh_calls}\n'
             f'if [ -e {self.offline} ]; then echo "error connecting to api.github.com" >&2; exit 1; fi\n'
-            'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;; *) echo "[]" ;; esac\n'
+            'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;;\n'
+            f'issue) if [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
         )
         fake_gh.chmod(0o755)
         self.environ = {
@@ -290,6 +293,38 @@ class Filing(unittest.TestCase):
         )
         self.assertEqual(self.report().returncode, 0)
         self.assertNotIn("Not filed", self.ledger("list").stderr)
+
+    def test_holds_finds_a_session_id_in_any_open_issues_notes(self) -> None:
+        held = "88ebf273-c69d-4303-bb41-68340784b6b0"
+        _ = self.issues.write_text(
+            json.dumps(
+                [
+                    {
+                        "number": 7,
+                        "title": "Matatirtha waits on Tyler",
+                        "body": "",
+                        "comments": [
+                            {"body": "Waits on card matatirtha-special-days."},
+                            {"body": f"Reopen with --resume {held}."},
+                        ],
+                    },
+                    {
+                        "number": 8,
+                        "title": "Other work",
+                        "body": "no id",
+                        "comments": [],
+                    },
+                ]
+            )
+        )
+        found = self.ledger("holds", held)
+        self.assertEqual((found.returncode, found.stdout), (0, "#7\n"))
+        missing = self.ledger("holds", "00000000-1111")
+        self.assertEqual((missing.returncode, missing.stdout), (1, ""))
+        self.assertIn(
+            "issue list --repo tylerlaprade/agents --state open",
+            self.gh_calls.read_text(),
+        )
 
 
 if __name__ == "__main__":
