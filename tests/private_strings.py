@@ -29,7 +29,7 @@ class PrivateStringsTest(unittest.TestCase):
         self.git("init", "--quiet", str(self.repo), cwd=root)
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        (self.repo / "settings.json").write_text('{\n  "app": "Claude",\n  "spelling": ["Bidusha"]\n}\n')
+        (self.repo / "settings.json").write_text('{\n  "spelling": ["Bidusha"],\n  "app": "Claude"\n}\n')
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "base")
 
@@ -43,7 +43,7 @@ class PrivateStringsTest(unittest.TestCase):
         )
 
     def test_a_planted_family_name_is_found_with_its_file_and_line(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "app": "Claude",\n  "spelling": ["Bidusha"],\n  "note": "for bidusha"\n}\n')
+        (self.repo / "settings.json").write_text('{\n  "spelling": ["Bidusha"],\n  "app": "Claude",\n  "note": "for bidusha"\n}\n')
         result = self.check("settings.json")
         self.assertEqual((result.returncode, result.stdout), (1, "settings.json:4: Bidusha\n"))
 
@@ -53,12 +53,17 @@ class PrivateStringsTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, "dock.json:2: Zephyrine\n"))
 
     def test_a_vocabulary_term_the_repo_already_uses_passes(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "app": "Claude",\n  "spelling": ["Bidusha"],\n  "editor": "Claude"\n}\n')
+        (self.repo / "settings.json").write_text('{\n  "spelling": ["Bidusha"],\n  "app": "Claude",\n  "editor": "Claude"\n}\n')
         self.assertEqual(self.check("settings.json").returncode, 0)
 
     def test_a_private_string_already_committed_in_an_unchanged_line_passes(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "app": "Claude",\n  "spelling": ["Bidusha"],\n  "theme": "dark"\n}\n')
+        (self.repo / "settings.json").write_text('{\n  "spelling": ["Bidusha"],\n  "app": "Claude",\n  "theme": "dark"\n}\n')
         self.assertEqual(self.check("settings.json").returncode, 0)
+
+    def test_a_changed_line_that_already_held_a_private_string_is_found(self) -> None:
+        (self.repo / "settings.json").write_text('{\n  "spelling": ["Bidusha", "Laprade"],\n  "app": "Claude"\n}\n')
+        result = self.check("settings.json")
+        self.assertEqual((result.returncode, result.stdout), (1, "settings.json:2: Bidusha\n"))
 
     def test_a_name_inside_a_longer_word_passes(self) -> None:
         (self.repo / "browser.json").write_text('{\n  "label": "aria-label",\n  "kind": "Variable"\n}\n')
