@@ -28,11 +28,18 @@ upgrade() {
 
 upgrade "Homebrew" brew update --quiet
 # Casks marked auto_updates update themselves, so Homebrew leaves them alone here. The upgrade replaces libraries under
-# the programs using them, as it did libllhttp under a node test run, so it runs alone: it waits for a moment when no
-# heavy job runs, and holds back each that arrives until it ends. When no such moment comes within half an hour, it
-# is skipped, heavy says so in the failures listed below, and the next run tries again.
+# the programs using them, as it did libllhttp under a node test run, so it runs alone, holding back each heavy job
+# that arrives until it ends. While a heavy job runs, heavy leaves it pending, says since when and when it last ran,
+# and exits 75, which is not a failure: the next heavy job to end with none other running or waiting starts it, and
+# logs it to ~/Library/Logs/heavy.log.
 if command -v brew >/dev/null 2>&1; then
-  upgrade "Homebrew packages" "$DOTFILES/scripts/bin/heavy" --alone --within 1800 brew upgrade --yes
+  echo "--- Homebrew packages: brew upgrade --yes"
+  "$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages" \
+    brew upgrade --yes 2>&1
+  case $? in
+    0 | 75) ;;
+    *) failed+=("Homebrew packages: brew upgrade --yes") ;;
+  esac
 fi
 upgrade "Rust" rustup update
 if command -v cargo-install-update >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/python3
-"""Usage: heavy [--alone [--within SECONDS]] [--for-tyler] COMMAND [ARGUMENT...]
+"""Usage: heavy [--alone [--pending]] [--for-tyler] COMMAND [ARGUMENT...]
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
 enough memory is free, and waits until then, saying once what it waits on. It
@@ -27,10 +27,14 @@ in line, so jobs that arrive meanwhile start as usual, and once it starts
 holds back each job that arrives until it ends. The Homebrew upgrade runs this
 way, since it replaces libraries under the programs using them. Running jobs
 hold a shared lock on the gate file, and a job that runs alone holds it
-exclusively. With --within, it gives up when no such moment comes within that
-many seconds, says so, and exits 75 without running the command.
+exclusively. With --pending, it does not wait: when a heavy job runs, it leaves
+a pending mark, says so and exits 75, and the next heavy job to end with no
+other running and none waiting starts it in the background, logging to
+~/Library/Logs/heavy.log. Each run alone records when it ran and how it ended.
 
-With --for-tyler, the job's record says Tyler waits on it, so the memory brake
+With --for-tyler, for a job Tyler waits on, the job goes ahead of every other
+waiter, behind only earlier jobs Tyler waits on, and does not wait for the
+newest job to settle. Its record says Tyler waits on it, so the memory brake
 never stops it.
 
 A `cargo run` or `swift run` goes through the gate only while it builds, then
@@ -105,7 +109,11 @@ COMMAND_NOT_FOUND = 127
 COMMAND_NOT_EXECUTABLE = 126
 SIGNAL_EXIT_BASE = 128
 USAGE_ERROR = 2
-NO_QUIET_MOMENT = 75
+PENDING = 75
+PENDING_MARK = "alone-pending.json"
+LAST_ALONE = "alone-last.json"
+PENDING_SINCE = "HEAVY_PENDING_SINCE"
+LOG = Path("~/Library/Logs/heavy.log").expanduser()
 
 LIBC = ctypes.CDLL(None, use_errno=True)
 LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
@@ -233,7 +241,7 @@ def tickets_in_line() -> list[int]:
     ]
 
 
-def join_line(command: list[str]) -> tuple[int, int]:
+def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -242,7 +250,7 @@ def join_line(command: list[str]) -> tuple[int, int]:
         joining = SLOTS / f"{JOINING_PREFIX}{os.getpid()}"
         mark = os.open(joining, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
         fcntl.lockf(mark, fcntl.LOCK_EX)
-        os.write(mark, json.dumps(job_record(command)).encode())
+        os.write(mark, json.dumps(job_record(command) | ({"forTyler": True} if for_tyler else {})).encode())
         joining.rename(place_in_line(ticket))
     finally:
         os.close(line)
@@ -265,20 +273,36 @@ def still_in_line(place: Path) -> bool:
         os.close(mark)
 
 
-def jobs_ahead(ticket: int) -> int:
+def is_for_tyler(place: Path) -> bool:
+    try:
+        return cast("JSON", parse_json(place.read_bytes())).get("forTyler") is True
+    except OSError, ValueError:
+        return False
+
+
+def goes_first(other: int, ticket: int, *, for_tyler: bool) -> bool:
+    """Whether the job holding place other in line starts before the one holding ticket: a job Tyler waits on goes
+    before every other, and otherwise the earlier place goes first."""
+    other_for_tyler = is_for_tyler(place_in_line(other))
+    if other_for_tyler == for_tyler:
+        return other < ticket
+    return other_for_tyler
+
+
+def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
     return sum(
-        still_in_line(place_in_line(earlier))
-        for earlier in tickets_in_line()
-        if earlier < ticket
+        goes_first(other, ticket, for_tyler=for_tyler) and still_in_line(place_in_line(other))
+        for other in tickets_in_line()
+        if other != ticket
     )
 
 
-def wait_for_turn(command: list[str]) -> int:
+def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
     """Waits for the job's turn, and returns the descriptor of the gate, whose shared lock the job holds while it
     runs."""
-    mark, ticket = join_line(command)
+    mark, ticket = join_line(command, for_tyler=for_tyler)
     try:
-        return wait_in_line(ticket)
+        return wait_in_line(ticket, for_tyler=for_tyler)
     finally:
         place_in_line(ticket).unlink(missing_ok=True)
         os.close(mark)
@@ -302,7 +326,7 @@ def wait_for_quiet(within: float | None) -> int | None:
     return gate
 
 
-def wait_in_line(ticket: int) -> int:
+def wait_in_line(ticket: int, *, for_tyler: bool) -> int:
     said: set[str] = set()
 
     def say_once(reason: str, text: str) -> None:
@@ -313,10 +337,10 @@ def wait_in_line(ticket: int) -> int:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
     while True:
-        ahead = jobs_ahead(ticket)
+        ahead = jobs_ahead(ticket, for_tyler=for_tyler)
         critical = ahead == 0 and memory_pressure() == CRITICAL_PRESSURE
         stopped = stopped_jobs() if ahead == 0 and not critical else ""
-        settling = settling_job() if ahead == 0 and not critical and stopped == "" else ""
+        settling = settling_job() if ahead == 0 and not critical and stopped == "" and not for_tyler else ""
         if ahead > 0:
             say_once("line", f"waiting behind {ahead} earlier job(s)")
         elif critical:
@@ -355,6 +379,75 @@ def wait_for_exit(pid: int) -> None:
     )
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
         queue.control([exits], 1)
+
+
+def leave_pending(command: list[str]) -> str:
+    """Marks the command to run alone at the next moment no heavy job runs, keeping the time it first waited, and
+    returns that time."""
+    mark = SLOTS / PENDING_MARK
+    since = os.environ.get(PENDING_SINCE, datetime.now(UTC).isoformat())
+    with suppress(OSError, ValueError):
+        earlier = cast("JSON", parse_json(mark.read_bytes())).get("since")
+        since = min(since, earlier) if isinstance(earlier, str) else since
+    pending = {
+        "command": command,
+        "folder": str(Path.cwd()),
+        "environment": {name: value for name, value in os.environ.items() if name != PENDING_SINCE},
+        "since": since,
+    }
+    mark.write_text(json.dumps(pending))
+    return since
+
+
+def start_pending_alone() -> None:
+    """Starts the job that waits to run alone, when no heavy job runs and none waits. The mark is claimed by renaming
+    it, so two jobs that end together start it once."""
+    mark = SLOTS / PENDING_MARK
+    if not mark.exists() or len(running_records()) > 0 or any(still_in_line(place_in_line(ticket)) for ticket in tickets_in_line()):
+        return
+    claimed = SLOTS / f"alone-claimed-{os.getpid()}.json"
+    try:
+        mark.rename(claimed)
+    except FileNotFoundError:
+        return
+    try:
+        pending = cast("JSON", parse_json(claimed.read_bytes()))
+    except OSError, ValueError:
+        claimed.unlink(missing_ok=True)
+        return
+    command = pending.get("command")
+    environment = pending.get("environment")
+    since = pending.get("since")
+    if isinstance(command, list) and isinstance(environment, dict) and isinstance(since, str):
+        words = [str(word) for word in cast("list[object]", command)]
+        carried = {name: str(value) for name, value in cast("dict[str, object]", environment).items()}
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as log:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--alone", "--pending", *words],
+                cwd=str(pending.get("folder", Path.home())),
+                env={**carried, PENDING_SINCE: since},
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+    claimed.unlink(missing_ok=True)
+
+
+def record_alone(command: list[str], status: int) -> None:
+    (SLOTS / LAST_ALONE).write_text(json.dumps({"command": shlex.join(command), "ran": datetime.now(UTC).isoformat(), "status": status}))
+
+
+def last_alone() -> str:
+    try:
+        record = cast("JSON", parse_json((SLOTS / LAST_ALONE).read_bytes()))
+    except OSError, ValueError:
+        return "it has not run alone before"
+    ran = record.get("ran")
+    if not isinstance(ran, str):
+        return "it has not run alone before"
+    return f"`{record.get('command')}` last ran alone at {datetime.fromisoformat(ran).astimezone():%b %d %H:%M} and exited {record.get('status')}"
 
 
 def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> int:
@@ -431,14 +524,8 @@ def main() -> None:
     arguments = sys.argv[1:]
     alone = arguments[:1] == ["--alone"]
     arguments = arguments[1:] if alone else arguments
-    within: float | None = None
-    if alone and arguments[:1] == ["--within"]:
-        try:
-            within = float(arguments[1])
-        except IndexError, ValueError:
-            print(__doc__, file=sys.stderr)
-            sys.exit(USAGE_ERROR)
-        arguments = arguments[2:]
+    pending = alone and arguments[:1] == ["--pending"]
+    arguments = arguments[1:] if pending else arguments
     for_tyler = arguments[:1] == ["--for-tyler"]
     command = arguments[1:] if for_tyler else arguments
     if len(command) == 0:
@@ -453,15 +540,24 @@ def main() -> None:
     if INSIDE_JOB in os.environ:
         replace_with(command)
     if alone:
-        gate = wait_for_quiet(within)
+        gate = wait_for_quiet(0 if pending else None)
         if gate is None:
-            print(f"heavy: no moment without a heavy job running came within {within}s, so {shlex.join(command)} did not run", file=sys.stderr)
-            sys.exit(NO_QUIET_MOMENT)
-        exit_as(run(command, alone=True, for_tyler=for_tyler))
+            since = leave_pending(command)
+            print(
+                f"heavy: {shlex.join(command)} waits for a moment with no heavy job running, pending since "
+                f"{datetime.fromisoformat(since).astimezone():%b %d %H:%M}, and the next heavy job to end with none "
+                f"other running starts it; {last_alone()}",
+                file=sys.stderr,
+            )
+            sys.exit(PENDING)
+        status = run(command, alone=True, for_tyler=for_tyler)
+        record_alone(command, status)
+        exit_as(status)
     build = build_for_run(command)
-    gate = wait_for_turn(command if build is None else build)
+    gate = wait_for_turn(command if build is None else build, for_tyler=for_tyler)
     status = run(command if build is None else build, for_tyler=for_tyler)
     os.close(gate)
+    start_pending_alone()
     if build is None or status != 0:
         exit_as(status)
     replace_with(command)
