@@ -512,16 +512,17 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assert_no_ghostty()
 
-    def test_a_workspace_session_starts_in_the_folder_cw_gives_for_its_name(
-        self,
-    ) -> None:
-        self.install_rex(self.bin / "rex")
-        workspace = self.root / "work-lobby-design"
-        workspace.mkdir()
+    def install_cw(self, workspace: Path) -> None:
         self.install(
             self.bin / "cw",
             f'printf "%s\\n" "$@" > "$CALLS.cw"\necho {workspace}\n',
         )
+
+    def test_a_new_workspace_session_owns_a_workspace_of_its_own(self) -> None:
+        self.install_rex(self.bin / "rex")
+        workspace = self.root / "work-lobby-design-2"
+        workspace.mkdir()
+        self.install_cw(workspace)
         result = self.run_command(
             "spawn-session",
             str(self.folder),
@@ -532,19 +533,66 @@ class SpawnSessionTest(unittest.TestCase):
             "Queen",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        *asked, owner = self.recorded("cw").splitlines()
         self.assertEqual(
-            self.recorded("cw").splitlines(),
-            ["-C", str(self.folder), "new", "Lobby design"],
+            asked, ["-C", str(self.folder), "new", "Lobby design", "--session"]
         )
         _listed, new, *typed = self.recorded("rex").split("\n", 2)
         self.assertEqual(
             new,
             f"|new Workers --window Queen {LEAD_MARK} Lobby design -c {workspace} --json",
         )
-        self.assertRegex(
+        self.assertEqual(
             typed[0],
-            r"^\|send -b block:1 claude --name Lobby\\ design --session-id [0-9a-f-]{36}\n",
+            f"|send -b block:1 claude --name Lobby\\ design --session-id {owner}\n\n",
         )
+        self.assertRegex(owner, r"^[0-9a-f-]{36}$")
+
+    def test_a_resumed_workspace_session_gets_its_own_workspace_back(self) -> None:
+        self.install_rex(self.bin / "rex")
+        workspace = self.root / "work-lobby-design"
+        workspace.mkdir()
+        self.install_cw(workspace)
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            "--workspace",
+            "--name",
+            "Lobby design",
+            "--resume",
+            "5e55-1d",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.recorded("cw").splitlines(),
+            ["-C", str(self.folder), "new", "Lobby design", "--session", "5e55-1d"],
+        )
+        typed = self.recorded("rex").split("\n", 2)[2]
+        self.assertTrue(
+            typed.startswith(
+                "|send -b block:1 claude --name Lobby\\ design --resume 5e55-1d\n"
+            ),
+            typed,
+        )
+
+    def test_a_workspace_session_resumed_without_an_id_fails_before_anything_starts(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.install_cw(self.root)
+        for resume in (["--continue"], ["--resume"]):
+            result = self.run_command(
+                "spawn-session",
+                str(self.folder),
+                "--workspace",
+                "--name",
+                "Lobby design",
+                *resume,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("needs --resume <session id>", result.stderr)
+        self.assertFalse(Path(f"{self.calls}.cw").exists())
+        self.assertFalse(Path(f"{self.calls}.rex").exists())
 
     def test_a_workspace_on_another_host_asks_cw_there_before_claude_starts(
         self,
@@ -561,9 +609,9 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         typed = self.recorded("rex").split("\n", 2)[2]
-        self.assertEqual(
+        self.assertRegex(
             typed,
-            '|-S studio send -b block:1 cd -- /remote/work && workspace=$(cw -C /remote/work new Kid\\ tabs) && cd -- "$workspace" && claude --name Kid\\ tabs\n\n',
+            r'^\|-S studio send -b block:1 cd -- /remote/work && workspace=\$\(cw -C /remote/work new Kid\\ tabs --session (?P<owner>[0-9a-f-]{36})\) && cd -- "\$workspace" && claude --name Kid\\ tabs --session-id (?P=owner)\n',
         )
 
     def test_a_workspace_without_a_name_fails_before_anything_starts(self) -> None:

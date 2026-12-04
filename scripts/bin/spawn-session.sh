@@ -23,10 +23,14 @@
 # the tab on another Rex host, a label from `rex hosts` or an address, where
 # <folder> is a path on that host; the id is then `block:...@host`, and a brief
 # goes there first. --workspace starts the session in its own cw workspace of
-# the repo at <folder>, named after the session's --name, which it needs: `cw
-# new` makes the workspace, or gives back the one a session of that name had, so
-# a --resume finds its transcript there. On another host the command typed there
-# asks cw for the folder first. These options may come anywhere among Claude's
+# the repo at <folder>, named after the session's --name, which it needs. A new
+# session always gets a workspace of its own, which `cw new --session` records
+# as its owner, in a numbered folder when an earlier session's workspace has that
+# name, so it never inherits another session's unlanded work. A --resume <id>
+# gets that session's workspace back, made again in the same folder if it was
+# removed, so the session finds its transcript there; --continue and a --resume
+# without an id name no session, so --workspace refuses them. On another host the
+# command typed there asks cw for the folder first. These options may come anywhere among Claude's
 # options, and Claude never sees them.
 # Otherwise it is a new tab from ghostty-tab, and the id is the tab's. While
 # Screen Time has Ghostty locked out, or that is not yet known, the session
@@ -90,35 +94,46 @@ set -- ${claude_options[@]+"${claude_options[@]}"}
 fresh=1
 session_id=
 session_name=
+resumed=
+unnamed_resume=
 previous=
 for option in "$@"; do
   case $option in
-    --resume | --resume=* | -r | --continue | -c | --fork-session) fresh= ;;
+    --resume=*) fresh=; resumed=${option#--resume=} ;;
+    --resume | -r) fresh= ;;
+    --continue | -c | --fork-session) fresh=; unnamed_resume=$option ;;
     --session-id=*) session_id=${option#--session-id=} ;;
     --name=*) session_name=${option#--name=} ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
         --name | -n) session_name=$option ;;
+        --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
         *) ;;
       esac
       ;;
   esac
   previous=$option
 done
+if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" ) ]]; then
+  session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+  set -- "$@" --session-id "$session_id"
+fi
 if [[ -n "$workspace" ]]; then
   if [[ -z "$session_name" ]]; then
     echo "spawn-session: --workspace names the workspace after the session, so it needs --name" >&2
     exit 1
   fi
-  [[ -n "$host" ]] || folder=$(cw -C "$folder" new "$session_name")
+  if [[ -n "$unnamed_resume" || ( -z "$fresh" && -z "$resumed" ) ]]; then
+    echo "spawn-session: --workspace finds a resumed session's workspace by its id, so it needs --resume <session id>, not ${unnamed_resume:---resume alone}" >&2
+    exit 1
+  fi
+  owner=$resumed
+  [[ -z "$fresh" ]] || owner=$session_id
+  [[ -n "$host" ]] || folder=$(cw -C "$folder" new "$session_name" --session "$owner")
 fi
 # ~/Code/agents/lib/leads.py gives a session to the lead that spawned it when no lead claims it by name or folder.
 if [[ -n "$fresh" && -n "$spawner" ]]; then
-  if [[ -z "$session_id" ]]; then
-    session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
-    set -- "$@" --session-id "$session_id"
-  fi
   spawns="$HOME/.local/state/agents/spawned-sessions.jsonl"
   jq -cn --arg session "$session_id" --arg name "$spawner" --arg cwd "$caller_cwd" \
     '{session: $session, spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
@@ -155,7 +170,7 @@ for option in "$@"; do
   printf -v command_line '%s %q' "$command_line" "$option"
 done
 if [[ -n "$workspace" && -n "$host" ]]; then
-  printf -v command_line "workspace=\$(cw -C %q new %q) && cd -- \"\$workspace\" && %s" "$folder" "$session_name" "$command_line"
+  printf -v command_line "workspace=\$(cw -C %q new %q --session %q) && cd -- \"\$workspace\" && %s" "$folder" "$session_name" "$owner" "$command_line"
 fi
 
 if rex-path >/dev/null 2>&1; then
