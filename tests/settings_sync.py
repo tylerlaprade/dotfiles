@@ -179,7 +179,7 @@ class Mac:
         for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin"):
             folder.mkdir(parents=True)
         setup = self.repo / "scripts/setup"
-        for name in ("sync-macos-defaults.py", "sync-browser-local-state.py", "threeway.py"):
+        for name in ("sync-macos-defaults.py", "sync-browser-local-state.py", "sync-power.py", "threeway.py"):
             shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         ledger = self.repo / "scripts/bin/agent-ledger"
@@ -525,6 +525,28 @@ class TwoMacsTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
 
+    def test_an_app_gone_from_one_mac_removes_none_of_its_settings(self) -> None:
+        for mac in (self.laptop, self.host):
+            mac.set_repo("com.example.editor", font="Mono")
+            mac.set_live("com.example.editor", font="Mono")
+            mac.sync()
+        (self.host.live / "com.example.editor.plist").unlink()
+        self.host.sync()
+        self.assertEqual(self.host.get_repo("com.example.editor"), {"font": "Mono"})
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live("com.example.editor"), {"font": "Mono"})
+
+    def test_a_key_only_the_other_macs_system_keeps_is_not_removed(self) -> None:
+        self.laptop.set_live(DOMAIN, newer_only="on")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.assertIn(f"{DOMAIN} newer_only: wrote", self.host.failing_sync(DROP_WRITES="newer_only"))
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "newer_only": "on"})
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "dark", "size": "18", "newer_only": "on"})
+
     def test_a_removal_that_does_not_land_is_named_and_retried(self) -> None:
         self.host.set_repo(DOMAIN, theme="dark")
         self.assertIn(f"{DOMAIN} size: defaults refused to remove it: Could not delete size", self.host.failing_sync(REFUSE_WRITES="size"))
@@ -803,15 +825,15 @@ class PowerTest(SettingsTest):
         for mac, role_settings in ((self.host, {"-a disablesleep": "1"}), (self.laptop, no_settings)):
             with self.subTest(mac.home.parent.name):
                 mac.set_power({"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"})
-                mac.sync("sync-macos-defaults.py", "--power")
+                mac.sync("sync-power.py")
                 self.assertEqual(mac.power(), {**shared, **role_settings})
                 mac.set_power({**mac.power(), "-c displaysleep": "20"})
-                mac.sync("sync-macos-defaults.py", "--power")
+                mac.sync("sync-power.py")
                 self.assertEqual(mac.power(), {**shared, **role_settings, "-c displaysleep": "20"})
 
     def test_a_mac_without_a_battery_skips_its_settings(self) -> None:
         self.host.set_power({"-c sleep": "1", "-c displaysleep": "2"})
-        self.host.sync("sync-macos-defaults.py", "--power")
+        self.host.sync("sync-power.py")
         self.assertEqual(self.host.power(), {"-c sleep": "0", "-c displaysleep": "10", "-a disablesleep": "1"})
 
     def test_the_daily_sync_leaves_power_alone(self) -> None:
@@ -821,9 +843,10 @@ class PowerTest(SettingsTest):
 
     def test_a_power_setting_that_does_not_stick_is_named_and_retried(self) -> None:
         self.host.set_power({"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"})
-        said = self.host.failing_sync("--power", DROP_WRITES="disablesleep")
-        self.assertIn("power setting -a disablesleep: wrote 1, reads back 0", said)
-        self.host.sync("sync-macos-defaults.py", "--power")
+        result = self.host.run_sync("sync-power.py", DROP_WRITES="disablesleep")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("power setting -a disablesleep: wrote 1, reads back 0", result.stderr)
+        self.host.sync("sync-power.py")
         self.assertEqual(self.host.power()["-a disablesleep"], "1")
 
 

@@ -72,7 +72,13 @@
   upgrades; it installs nothing new. `install.sh`, the daily sync and
   `setup-state.sh` take turns through `scripts/sync/one-run-at-a-time.sh`,
   since `install.sh` ends by loading the daily sync's job, which runs at
-  load, and the two upgrade and link the same tools. Monologue is the
+  load, and the two upgrade and link the same tools and write the same
+  settings. The daily sync and `setup-state.sh` hold that turn for their
+  whole run; `install.sh` takes it only for its steps that do what a sync
+  does (upgrades, Homebrew packages, Rust, links, the settings sync), so a
+  wait on Tyler, such as a sudo prompt, a sign-in or a permission switch,
+  holds up no sync. Power settings need sudo, so `sync-power.py` runs after
+  the settings sync's turn, and only from `install.sh`. Monologue is the
   Homebrew cask.
 - Third-party installers and updaters run under
   `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file

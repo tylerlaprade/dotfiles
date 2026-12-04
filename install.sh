@@ -8,7 +8,9 @@
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$DOTFILES/scripts/sync/one-run-at-a-time.sh"
+# A step that does what the daily sync does runs through this, so the two take turns for that step alone, and a wait
+# on Tyler elsewhere in the run holds up no sync.
+take_turns="$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
 echo "=== Dotfiles Setup ==="
 
@@ -29,6 +31,8 @@ fi
 # A Mac this setup has never run on has no sync state yet.
 first_setup=0
 [[ -d "$HOME/.local/state/dotfiles-sync" ]] || first_setup=1
+# The settings files this run's syncs write are listed where the daily sync finds them, so its next run commits them.
+export DOTFILES_SYNC_WRITTEN="$HOME/.local/state/dotfiles-sync/written"
 
 next_steps=()
 next_steps_file=$(mktemp)
@@ -97,8 +101,8 @@ if [[ -n $tools_update ]]; then
 fi
 
 echo "Upgrading what is installed..."
-step "Upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
-step "Homebrew packages" "$DOTFILES/scripts/sync/apply-brewfile.sh"
+step "Upgrades" "$take_turns" "$DOTFILES/scripts/sync/upgrade-tools.sh"
+step "Homebrew packages" "$take_turns" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 
 # admin:public_key lets setup add this Mac's own SSH key to GitHub below, without the sign-in asking about keys.
 github_sign_in=(gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --scopes admin:public_key --web)
@@ -143,7 +147,7 @@ fi
 if ! command -v rustup >/dev/null 2>&1; then
   echo "Installing Rust..."
   if rustup_installer=$(curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs); then
-    step "Rust" sh -c "$rustup_installer" rustup-init -y --no-modify-path --profile minimal
+    step "Rust" "$take_turns" sh -c "$rustup_installer" rustup-init -y --no-modify-path --profile minimal
   else
     failed_steps+=("Rust: curl https://sh.rustup.rs")
   fi
@@ -157,7 +161,7 @@ if command -v rustup >/dev/null 2>&1; then
   done
   if [[ ${#missing_components[@]} -gt 0 ]]; then
     echo "Adding Rust components: ${missing_components[*]}"
-    step "Rust components" rustup component add "${missing_components[@]}"
+    step "Rust components" "$take_turns" rustup component add "${missing_components[@]}"
   fi
   mkdir -p "$HOME/.local/share/zsh/site-functions"
   rustup completions zsh cargo >"$HOME/.local/share/zsh/site-functions/_cargo"
