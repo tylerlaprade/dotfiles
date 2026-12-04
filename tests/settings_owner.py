@@ -357,22 +357,25 @@ class FollowerTest(SettingsTest):
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_its_own_change_stays_and_never_reaches_the_repo(self) -> None:
+    def test_its_own_change_to_a_carried_setting_is_put_back_and_reported_once(self) -> None:
         self.host.sync()
         before = self.host.working_copy()
         self.host.set_live(DOMAIN, size="14", extra="local")
         for _ in range(2):
             self.host.sync()
-            self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "14", "extra": "local"})
+            self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "local"})
             self.assertEqual(self.host.working_copy(), before)
+        reports = self.host.ledger()
+        self.assertEqual(len(reports), 1)
+        self.assertIn(f'macOS setting {DOMAIN} size: this Mac had {{"type": "string", "value": "14"}}', reports[0])
+        self.assertNotIn("extra", reports[0])
 
-    def test_the_owners_next_change_arrives_beside_its_own(self) -> None:
+    def test_the_owners_next_change_arrives(self) -> None:
         self.host.sync()
         self.host.set_live(DOMAIN, size="14")
-        self.host.sync()
         self.host.set_repo(DOMAIN, theme="solarized", size="20")
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "solarized", "size": "14"})
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "solarized", "size": "20"})
 
     def test_adopt_puts_back_every_repo_value(self) -> None:
         self.host.sync()
@@ -425,14 +428,16 @@ class FollowerTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_its_own_login_item_changes_stay(self) -> None:
+    def test_its_own_login_item_stays_and_a_removed_shared_one_is_put_back(self) -> None:
         self.host.sync()
         self.host.set_login_items("Chrome")
         before = self.host.working_copy()
         for _ in range(2):
             self.host.sync()
-            self.assertEqual(self.host.login_items(), ["Chrome"])
+            self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
             self.assertEqual(self.host.working_copy(), before)
+        self.assertEqual(len(self.host.ledger()), 1)
+        self.assertIn("Rex.app: this Mac had nothing, put back to \"Rex\"", self.host.ledger()[0])
 
     def test_the_owners_login_item_changes_arrive(self) -> None:
         self.host.sync()
@@ -775,8 +780,10 @@ class BrowserTest(SettingsTest):
 
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
-        self.assertEqual(self.read_chrome(path), True)
+        self.assertEqual(self.read_chrome(path), False)
         self.assertEqual(self.host.working_copy(), before)
+        self.assertEqual(len(self.host.ledger()), 1)
+        self.assertIn("chrome setting hardware_acceleration_mode.enabled: this Mac had true, put back to false", self.host.ledger()[0])
 
     def test_a_follower_does_not_start_a_browser_file(self) -> None:
         before = self.host.working_copy()

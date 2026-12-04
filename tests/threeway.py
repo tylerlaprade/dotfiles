@@ -53,15 +53,23 @@ class MergeTest(unittest.TestCase):
     def test_key_removed_in_repo_is_kept_when_deletion_is_off(self) -> None:
         self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {}, repo_can_delete=False), {'a': 1})
 
-    def test_a_follower_takes_a_key_the_repo_starts_carrying(self) -> None:
-        self.assertEqual(threeway.merge({}, {'a': 1}, {'a': 2}, follows=True), {'a': 2})
-        self.assertEqual(threeway.merge({}, {'a': 1}, {'a': 2}), {'a': 1})
-
-    def test_a_follower_keeps_its_own_change_to_a_key_it_took(self) -> None:
-        self.assertEqual(threeway.merge({'a': 2}, {'a': 3}, {'a': 2}, follows=True), {'a': 3})
+    def test_a_follower_takes_every_value_the_repo_carries(self) -> None:
+        self.assertEqual(threeway.follow({}, {'a': 1}, {'a': 2}), {'a': 2})
+        self.assertEqual(threeway.follow({'a': 2}, {'a': 3}, {'a': 2}), {'a': 2})
 
     def test_a_follower_keeps_a_key_only_it_has(self) -> None:
-        self.assertEqual(threeway.merge({}, {'b': 1}, {'a': 2}, follows=True), {'a': 2, 'b': 1})
+        self.assertEqual(threeway.follow({}, {'b': 1}, {'a': 2}), {'a': 2, 'b': 1})
+
+    def test_a_follower_drops_a_key_the_repo_dropped_when_deletion_is_on(self) -> None:
+        self.assertEqual(threeway.follow({'a': 1}, {'a': 3}, {}), {})
+        self.assertEqual(threeway.follow({'a': 1}, {'a': 3}, {}, repo_can_delete=False), {'a': 3})
+
+    def test_put_back_names_only_the_followers_own_changes(self) -> None:
+        base = {'mine': 1, 'theirs': 1, 'gone': 1}
+        local = {'mine': 2, 'theirs': 1}
+        repo = {'mine': 1, 'theirs': 3, 'gone': 1}
+        self.assertEqual(threeway.put_back(base, local, repo), ['gone', 'mine'])
+        self.assertEqual(threeway.put_back({}, local, repo), [])
 
     def test_nested_values_compare_by_content(self) -> None:
         base = {'a': {'type': 'int', 'value': 1}}

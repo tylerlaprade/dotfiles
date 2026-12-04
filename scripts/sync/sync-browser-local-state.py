@@ -147,7 +147,7 @@ for browser, config in BROWSERS.items():
 
     if repo_entries is not None and local_entries is not None:
         base = threeway.load_base(base_name)
-        merged = threeway.reconcile(base, local_entries, repo_entries)
+        merged = threeway.reconcile(base, local_entries, repo_entries, report_as=f"{browser} setting")
         updates, _ = threeway.changes(local_entries, merged)
         if len(updates) > 0 and not apply_entries(browser, config, updates):
             continue
@@ -161,6 +161,7 @@ for browser, config in BROWSERS.items():
         write_repo(browser, local_entries)
         threeway.save_base(base_name, local_entries)
 
+threeway.report_put_back()
 if len(refused) > 0:
     print("Browser settings this run could not read; the next run tries again:", file=sys.stderr)
     for line in refused:

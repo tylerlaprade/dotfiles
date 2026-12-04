@@ -90,7 +90,8 @@
   them.
 - The bidirectional syncs (macOS defaults, browser Local State, Graphite,
   Helix) merge three ways against the last synced state in
-  `~/.local/state/dotfiles-sync/`; the live machine wins a conflict. With no
+  `~/.local/state/dotfiles-sync/`; on the personal Mac the live machine wins a
+  conflict, and the agent Mac follows as the next item says. With no
   recorded base, a repo that already has content is adopted and the live
   machine is not exported over it. VS Code is not installed or synced. Every
   write to the live machine is logged in `~/Library/Logs/dotfiles-sync.log`.
@@ -98,11 +99,16 @@
   value over the live machine, and nothing runs it automatically.
 - Only the personal Mac writes its live macOS defaults, login items and browser
   settings into the repo. The agent Mac takes the repo's changes and never
-  writes those files, so the two working copies cannot drift or conflict. A
-  setting changed on the agent Mac stays changed there and goes nowhere else;
-  change a shared setting on the personal Mac. A setting the repo starts
-  carrying lands on the agent Mac even where it already had its own value,
-  since that value was never a change made there.
+  writes those files, so the two working copies cannot drift or conflict.
+  For every setting the repo carries, the agent Mac keeps the personal Mac's
+  value: a change made on the agent Mac, whether by Tyler, an app, an agent
+  or a macOS update, is put back at its next sync and filed to the agent
+  ledger once, since the sync cannot tell who made it. When Tyler made one on
+  purpose, make the same change on the personal Mac, which carries it to
+  both. Settings only the agent Mac has stay as they are. On Dec 3 the Pro
+  had kept macOS 27's Siri shortcut, a changed Rex appearance and Rex's
+  chimes switched off, which Tyler had not chosen: "why are Rex's own chimes
+  switched off? I don't think I want that."
 - The daily sync carries this repo and `dotfiles-private` between the Macs.
   Each Mac pulls a repo, fast-forward only, before applying anything from it.
   At the end, the personal Mac commits the files the syncs wrote, through
