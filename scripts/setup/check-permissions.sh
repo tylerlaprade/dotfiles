@@ -128,6 +128,12 @@ refresh() {
   system_events=0
   head -c 1 "$system_permissions" >/dev/null 2>&1 && full_disk_access=1
   [[ $full_disk_access -eq 1 ]] || return 0
+  if [[ ! -f $user_permissions ]]; then
+    # macOS 27 keeps App Management and Automation outside this database, where setup can't read them, so it can't tell whether they are on and doesn't ask.
+    app_management=1
+    system_events=1
+    return 0
+  fi
   grant_count "$user_permissions" kTCCServiceSystemPolicyAppBundles "$bundle_id" 0
   app_management=$count
   grant_count "$user_permissions" kTCCServiceAppleEvents "$bundle_id" 0 com.apple.systemevents
