@@ -7,6 +7,9 @@ unless it is labeled waiting, in which case its latest note says what it
 waits on. A closed issue is done, or dropped when closed as not planned,
 and its last note gives the reason. Feedback is labeled feedback and has no
 owner until Bossman triages it: Bossman either gives it an owner or drops it.
+New work, and a change to waiting or working, names with --check where its
+state can be checked (a URL, a command, a file, a queue card, an issue), so a
+later reader checks that source instead of trusting the note's claims.
 A CI run files no feedback: it prints what it would have filed and fails.
 When feedback fails to file, the reporter gets a note on this Mac, in
 ~/.local/state/agent-ledger/unfiled, which list shows until it files again.
@@ -17,6 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -36,6 +41,16 @@ OWNER = "owner:"
 PROJECT = "project:"
 WAITING = "waiting"
 FEEDBACK = "feedback"
+CHECK = "Check: "
+SOURCE_KINDS = (
+    "a URL, `a command`, a file that exists, HOST:path on another Mac, "
+    "card:<queue card id>, or owner/repo#N"
+)
+URL = re.compile(r"https?://\S+")
+CARD = re.compile(r"card:[a-z0-9-]+")
+ISSUE = re.compile(r"([\w.-]+/[\w.-]+)?#\d+")
+REMOTE_PATH = re.compile(r"[\w.-]+:(/|~/)\S*")
+SOURCE_PATTERNS = (URL, CARD, ISSUE, REMOTE_PATH)
 TITLE_LIMIT = 120
 NOTE_PREVIEW = 160
 LIST_OPEN = (
@@ -78,6 +93,7 @@ class Args(argparse.Namespace):
     fit_summary: bool = False
     fit_reason: bool = False
     text: str = ""
+    check: Sequence[str] = ()
     project: str | None = None
     owner: str | None = None
     waiting: bool | None = None
@@ -209,6 +225,53 @@ def provenance(session: Session) -> str:
     return f"From {session.name}{source}, in {Path.cwd()}."
 
 
+def checkable(source: str) -> bool:
+    if any(pattern.fullmatch(source) is not None for pattern in SOURCE_PATTERNS):
+        return True
+    if source.startswith(("/", "~/")):
+        return Path(source).expanduser().exists()
+    command = source.removeprefix("`").removesuffix("`").split()
+    return (
+        source.startswith("`")
+        and source.endswith("`")
+        and len(command) > 0
+        and (
+            shutil.which(command[0]) is not None
+            or Path(command[0]).expanduser().exists()
+        )
+    )
+
+
+def check_lines(sources: Sequence[str], what: str) -> str:
+    if len(sources) == 0:
+        sys.exit(
+            f"agent-ledger: {what} needs --check WHERE, so a later reader checks its state there "
+            f"instead of trusting the note: {SOURCE_KINDS}."
+        )
+    unchecked = [source for source in sources if not checkable(source)]
+    if len(unchecked) > 0:
+        sys.exit(
+            f"agent-ledger: nobody can check {', '.join(unchecked)}; --check takes {SOURCE_KINDS}."
+        )
+    return "\n".join(CHECK + source for source in sources)
+
+
+def latest_check(issue: JSON) -> str | None:
+    texts = [
+        str(comment.get("body", ""))
+        for comment in reversed(cast("list[JSON]", issue.get("comments", [])))
+    ] + [str(issue.get("body", ""))]
+    return next(
+        (
+            line.removeprefix(CHECK).strip()
+            for text in texts
+            for line in text.splitlines()
+            if line.startswith(CHECK)
+        ),
+        None,
+    )
+
+
 def signed(note: str, session: Session) -> str:
     return f"{note.strip()}\n\n— {session.name}"
 
@@ -247,6 +310,7 @@ def entry(issue: JSON) -> JSON:
         "project": labeled(labels, PROJECT),
         "updated": issue["updatedAt"],
         "latest": latest.splitlines()[0] if latest != "" else None,
+        "check": latest_check(issue),
     }
 
 
@@ -261,6 +325,9 @@ def describe(item: JSON, now: datetime) -> str:
     )
     if item["latest"] is not None:
         line += f"\n    latest: {str(item['latest'])[:NOTE_PREVIEW]}"
+    if item["status"] in ("waiting", "working"):
+        check = item.get("check")
+        line += f"\n    check: {check if check is not None else 'none, so nobody can check what it claims'}"
     return line
 
 
@@ -273,12 +340,13 @@ def claim(args: Args) -> None:
         )
         issue = api("PATCH", f"issues/{number}", {"labels": labels})
     else:
+        checks = check_lines(args.check, "new work")
         issue = api(
             "POST",
             "issues",
             {
                 "title": one_line(args.work, "work"),
-                "body": provenance(session),
+                "body": f"{checks}\n\n{provenance(session)}",
                 "labels": [
                     OWNER + session.name,
                     project_label(args.project),
@@ -292,12 +360,24 @@ def update(args: Args) -> None:
     session = find_session(args.as_name)
     if args.note.strip() == "":
         sys.exit("agent-ledger: the note can't be empty.")
+    match args.waiting:
+        case True:
+            what = "an item marked waiting"
+        case False:
+            what = "an item marked working"
+        case None:
+            what = "a note"
+    note = (
+        f"{check_lines(args.check, what)}\n\n{args.note.strip()}"
+        if args.waiting is not None or len(args.check) > 0
+        else args.note
+    )
     issue = api("GET", f"issues/{args.number}")
     labels = label_names(issue)
     changed = relabel(labels, owner=args.owner, waiting=args.waiting)
     if changed != labels:
         api("PATCH", f"issues/{args.number}", {"labels": changed})
-    api("POST", f"issues/{args.number}/comments", {"body": signed(args.note, session)})
+    api("POST", f"issues/{args.number}/comments", {"body": signed(note, session)})
     print(issue["html_url"])
 
 
@@ -449,6 +529,13 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument(
         "work", help="a one-line title for new work, or an issue number"
     )
+    command.add_argument(
+        "--check",
+        action="append",
+        default=[],
+        metavar="WHERE",
+        help=f"where its state can be checked, required for new work: {SOURCE_KINDS}",
+    )
     command.set_defaults(run=claim)
 
     command = commands.add_parser(
@@ -456,6 +543,13 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("number", type=int)
     command.add_argument("note", help="what changed; when waiting, what it waits on")
+    command.add_argument(
+        "--check",
+        action="append",
+        default=[],
+        metavar="WHERE",
+        help=f"where its state can be checked, required with --waiting or --working: {SOURCE_KINDS}",
+    )
     status = command.add_mutually_exclusive_group()
     status.add_argument(
         "--waiting",

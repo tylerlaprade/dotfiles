@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.10.0"
+  version: "0.11.0"
   license: MIT
 ---
 
@@ -185,4 +185,7 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 - User and assistant messages are indexed, and each tool call as a row of its own; tool results, thinking blocks, state snapshots, and synthetic harness context are skipped
 - Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, or `[opencode]` tag to indicate the source, and an excerpt from a tool call starts with `[tool]`
 - An OpenCode session's `File:` is `<opencode.db>#<session id>`; pass it to `read_session.py` as-is
+- A session marked `(transcript gone)` keeps its indexed messages, and indexing
+  also saves them to `~/.local/share/recall/gone/<date>_<source>_<project>_<id>.md`,
+  once, so they outlive the index; read that file instead of the transcript
 - Antigravity records no working directory, so its sessions show no project and `--project` cannot narrow to them
