@@ -97,41 +97,47 @@
   back. A dismissed dialog is not a decision: the change waits and is offered
   again until it lands or its entry leaves `scripts/setup/default-apps.json`.
   That file lists only the schemes and file types Tyler chose apps for; apps
-  claim others for themselves, and the personal Mac's export does not add
-  them.
-- The bidirectional syncs (macOS defaults, browser Local State, Graphite,
-  Helix) merge three ways against the last synced state in
-  `~/.local/state/dotfiles-sync/`; on the personal Mac the live machine wins a
-  conflict, and the agent Mac follows as the next item says. With no
-  recorded base, a repo that already has content is adopted and the live
-  machine is not exported over it. VS Code is not installed or synced. Every
-  write to the live machine is logged in `~/Library/Logs/dotfiles-sync.log`.
-  `sync-macos-defaults.py --dry-run` previews; `--adopt` forces every repo
-  value over the live machine, and nothing runs it automatically.
-- Only the personal Mac writes its live macOS defaults, login items and browser
-  settings into the repo. The agent Mac takes the repo's changes and never
-  writes those files, so the two working copies cannot drift or conflict.
-  For every setting the repo carries, the agent Mac keeps the personal Mac's
-  value: a change made on the agent Mac, whether by Tyler, an app, an agent
-  or a macOS update, is put back at its next sync and filed to the agent
-  ledger once, since the sync cannot tell who made it. When Tyler made one on
-  purpose, make the same change on the personal Mac, which carries it to
-  both. Settings only the agent Mac has stay as they are. On Dec 3 the Pro
-  had kept macOS 27's Siri shortcut, a changed Rex appearance and Rex's
-  chimes switched off, which Tyler had not chosen: "why are Rex's own chimes
-  switched off? I don't think I want that."
+  claim others for themselves, and neither Mac's export adds them.
+- The settings syncs (macOS defaults, login items, default apps, Dock, Night
+  Shift, Hex, browser Local State, Graphite, Helix) carry every setting both
+  ways: a change made on either Mac reaches the repo and then the other Mac
+  at its next sync, and when both Macs changed the same setting since they
+  last agreed, the newer change wins on both. Newer means the change a sync
+  saw later. Each sync merges three ways against a base in
+  `~/.local/state/dotfiles-sync/` that records this Mac's settings and the
+  repo's as its last run left them, so a Mac's own change, which its run is
+  the first to see, beats a repo change the other Mac pushed before. A
+  setting neither side changed stays as each side has it, so a difference
+  already in the base, such as a setting only one Mac has, stays until one
+  side changes it. With no base, a Mac takes every value the repo has and
+  carries the settings only it has. A change carried either way files
+  nothing to the agent ledger.
+- When both Macs' sync commits change one settings file before either has
+  the other's, the daily sync's pull settles it per setting with
+  `scripts/sync/merge-settings.py`: a setting one side changed takes that
+  side, and one both changed takes the side whose commit is later. The daily
+  sync dates its commit to when its syncs read the live settings, so that is
+  when it first saw each change. A conflict in any other file still undoes
+  the merge. Every write to the live machine is logged in
+  `~/Library/Logs/dotfiles-sync.log`. `sync-macos-defaults.py --dry-run`
+  previews both directions; `--adopt` forces every repo value over the live
+  machine, and nothing runs it automatically. `--seed` on the defaults,
+  browser and Hex syncs records both sides as they stand and changes
+  neither, for a Mac whose settings were kept apart from the repo, so only
+  changes made after it carry. VS Code is not installed or synced.
 - The daily sync carries this repo and `dotfiles-private` between the Macs.
   Each Mac pulls a repo before applying anything from it: a fast-forward, or a
   merge when the checkout has commits of its own not yet pushed, which is
-  undone and reported when it conflicts.
+  undone and reported when it conflicts outside the settings files.
   When a session's uncommitted edit is in a file the pull changes, the pull
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once
   which files it waits on. Only committed code writes the settings both Macs
   take: while a file `scripts/sync/settings-code-edits.sh` names has an
-  uncommitted edit, the settings syncs and the personal Mac's push skip that
-  run, and the ledger hears once which files. At the end, the personal Mac commits the files the syncs wrote, through
-  `commit-own` so work other sessions staged stays out, and pushes. A sync
+  uncommitted edit, the settings syncs and the push skip that run, and the
+  ledger hears once which files. At the end, each Mac commits the files the
+  syncs wrote, through `commit-own` so work other sessions staged stays out,
+  and pushes. A sync
   writes each repo file through `threeway.write_json`, or calls
   `threeway.record_written` after writing it another way; a file written
   without either never reaches the other Mac. A failed pull, commit or push goes to the agent
@@ -139,8 +145,8 @@
   Before that commit, `scripts/sync/private-strings.py` checks the lines it
   would add to this public repo for the strings in `dotfiles-private`'s
   `private-strings.txt` and for Hex vocabulary terms this repo does not
-  already use. A file with one stays uncommitted on the personal Mac, and the
-  ledger hears its file and line.
+  already use. A file with one stays uncommitted on that Mac, and the ledger
+  hears its file and line.
   `install.sh`'s run carries only `dotfiles-private`. A checkout on any branch
   but its default one is not carried.
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in

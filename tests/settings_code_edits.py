@@ -14,6 +14,7 @@ FILES = (
     "scripts/sync/sync-hex.py",
     "scripts/sync/sync-dotfiles.sh",
     "scripts/sync/threeway.py",
+    "scripts/sync/merge-settings.py",
     "scripts/sync/prune-caches.sh",
     "scripts/setup/night-shift.swift",
     "scripts/setup/macos-defaults.conf",
@@ -56,7 +57,7 @@ class SettingsCodeEditsTest(unittest.TestCase):
         self.assertEqual(self.edits(), [])
 
     def test_edits_to_the_settings_code_are_listed(self) -> None:
-        code = ["scripts/bin/machine-role.sh", "scripts/commit-own.sh", "scripts/setup/macos-defaults.conf", "scripts/setup/night-shift.swift", "scripts/sync/sync-dotfiles.sh", "scripts/sync/sync-hex.py", "scripts/sync/threeway.py"]
+        code = ["scripts/bin/machine-role.sh", "scripts/commit-own.sh", "scripts/setup/macos-defaults.conf", "scripts/setup/night-shift.swift", "scripts/sync/merge-settings.py", "scripts/sync/sync-dotfiles.sh", "scripts/sync/sync-hex.py", "scripts/sync/threeway.py"]
         self.edit(*code)
         self.assertEqual(self.edits(), code)
 

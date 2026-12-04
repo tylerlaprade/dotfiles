@@ -60,23 +60,24 @@ repo_content = read(repo_path)
 local_content = read(local_path)
 
 local_redacted = redact(local_content, token) if local_content != "" else ""
-base = threeway.load_base("helix-languages")
-# The text is wrapped in a dict, and a dict holding "" is still truthy, so
-# merge_unbased() would adopt an empty repo file and wipe the live one.
-if base is None and repo_content != "":
-    merged = repo_content
-elif base is None:
-    merged = local_redacted
+recorded = threeway.load_base("helix-languages")
+# The text is wrapped in a dict, and a dict holding "" is still truthy, so a
+# merge with no base would adopt an empty repo file and wipe the live one.
+if recorded is None:
+    merged = repo_content if repo_content != "" else local_redacted
+    targets = threeway.Sides({"text": merged}, {"text": merged})
 else:
-    merged = threeway.merge(threeway.strings(base), {"text": local_redacted}, {"text": repo_content})["text"]
+    base = threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
+    targets = threeway.merge(base, {"text": local_redacted}, {"text": repo_content})
 
-if merged not in {"", repo_content}:
-    write(repo_path, merged)
+shared = targets.repo.get("text", "")
+if shared not in {"", repo_content}:
+    write(repo_path, shared)
 
 # Always write live file with real token
-live_content = inject(merged, token)
+live_content = inject(targets.live.get("text", ""), token)
 if live_content != local_content:
     threeway.log_applied("helix-languages", str(local_path), {"text": "updated from repo"})
     write(local_path, live_content)
 
-threeway.save_base("helix-languages", {"text": merged})
+threeway.save_base("helix-languages", targets)

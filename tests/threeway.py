@@ -11,71 +11,71 @@ from unittest import mock
 from scripts.sync import threeway
 
 
+def agreed(values: dict[str, int]) -> threeway.Sides[int]:
+    return threeway.Sides(values, values)
+
+
 class MergeTest(unittest.TestCase):
-    def test_no_base_keeps_the_live_machine(self) -> None:
-        self.assertEqual(threeway.merge(None, {'a': 1}, {'a': 2, 'b': 3}), {'a': 1})
+    def test_no_base_takes_the_repos_values_and_keeps_what_only_this_mac_has(self) -> None:
+        merged = threeway.merge(None, {'a': 1, 'b': 9}, {'a': 2, 'c': 3})
+        self.assertEqual(merged, threeway.Sides({'a': 2, 'b': 9, 'c': 3}, {'a': 2, 'b': 9, 'c': 3}))
 
-    def test_unbased_adopts_a_repo_that_has_content(self) -> None:
-        fresh = {'/Applications/Ghostty.app': 'Ghostty', '/Applications/Extra.app': 'Extra'}
-        repo = {'/Applications/Ghostty.app': 'Ghostty'}
-        self.assertEqual(threeway.merge_unbased(fresh, repo), repo)
-
-    def test_unbased_keeps_live_when_the_repo_is_empty(self) -> None:
-        self.assertEqual(threeway.merge_unbased({'a': 1}, {}), {'a': 1})
+    def test_no_base_and_an_empty_repo_exports_the_live_machine(self) -> None:
+        self.assertEqual(threeway.merge(None, {'a': 1}, {}), agreed({'a': 1}))
 
     def test_unchanged_sides_stay(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {'a': 1}), {'a': 1})
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 1}, {'a': 1}), agreed({'a': 1}))
 
     def test_repo_change_is_applied(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {'a': 2}), {'a': 2})
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 1}, {'a': 2}), agreed({'a': 2}))
 
-    def test_live_change_is_kept(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 2}, {'a': 1}), {'a': 2})
+    def test_live_change_reaches_the_repo(self) -> None:
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 2}, {'a': 1}), agreed({'a': 2}))
 
-    def test_live_wins_when_both_moved(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 2}, {'a': 3}), {'a': 2})
+    def test_when_both_moved_this_macs_newer_change_wins(self) -> None:
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 2}, {'a': 3}), agreed({'a': 2}))
 
-    def test_same_change_on_both_sides_needs_no_base(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 5}, {'a': 5}), {'a': 5})
+    def test_same_change_on_both_sides_agrees(self) -> None:
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 5}, {'a': 5}), agreed({'a': 5}))
 
     def test_key_added_in_repo_arrives(self) -> None:
-        self.assertEqual(threeway.merge({}, {}, {'a': 1}), {'a': 1})
+        self.assertEqual(threeway.merge(agreed({}), {}, {'a': 1}), agreed({'a': 1}))
 
-    def test_key_added_live_is_exported(self) -> None:
-        self.assertEqual(threeway.merge({}, {'a': 1}, {}), {'a': 1})
+    def test_key_added_live_reaches_the_repo(self) -> None:
+        self.assertEqual(threeway.merge(agreed({}), {'a': 1}, {}), agreed({'a': 1}))
 
-    def test_key_removed_live_is_removed(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {}, {'a': 1}), {})
+    def test_key_removed_live_is_removed_from_the_repo(self) -> None:
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {}, {'a': 1}), agreed({}))
 
-    def test_key_removed_in_repo_is_removed_when_allowed(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {}), {})
+    def test_key_removed_in_repo_is_removed_live(self) -> None:
+        self.assertEqual(threeway.merge(agreed({'a': 1}), {'a': 1}, {}), agreed({}))
 
-    def test_key_removed_in_repo_is_kept_when_deletion_is_off(self) -> None:
-        self.assertEqual(threeway.merge({'a': 1}, {'a': 1}, {}, repo_can_delete=False), {'a': 1})
+    def test_a_key_the_repo_starts_carrying_takes_the_repos_value(self) -> None:
+        self.assertEqual(threeway.merge(agreed({}), {'a': 1}, {'a': 2}), agreed({'a': 2}))
 
-    def test_a_follower_takes_every_value_the_repo_carries(self) -> None:
-        self.assertEqual(threeway.follow({}, {'a': 1}, {'a': 2}), {'a': 2})
-        self.assertEqual(threeway.follow({'a': 2}, {'a': 3}, {'a': 2}), {'a': 2})
+    def test_a_key_that_appears_here_while_the_repo_carried_it_is_a_change_made_here(self) -> None:
+        base = threeway.Sides({}, {'a': 2})
+        self.assertEqual(threeway.merge(base, {'a': 1}, {'a': 2}), agreed({'a': 1}))
 
-    def test_a_follower_keeps_a_key_only_it_has(self) -> None:
-        self.assertEqual(threeway.follow({}, {'b': 1}, {'a': 2}), {'a': 2, 'b': 1})
+    def test_a_difference_recorded_in_the_base_stays_until_a_side_changes(self) -> None:
+        base = threeway.Sides({'mine': 1, 'both': 1}, {'both': 2, 'theirs': 3})
+        live = {'mine': 1, 'both': 1}
+        repo = {'both': 2, 'theirs': 3}
+        self.assertEqual(threeway.merge(base, live, repo), threeway.Sides(live, repo))
+        self.assertEqual(threeway.merge(base, {'mine': 4, 'both': 1}, repo), threeway.Sides({'mine': 4, 'both': 1}, {'mine': 4, 'both': 2, 'theirs': 3}))
+        self.assertEqual(threeway.merge(base, live, {'both': 5, 'theirs': 3}), threeway.Sides({'mine': 1, 'both': 5}, {'both': 5, 'theirs': 3}))
 
-    def test_a_follower_drops_a_key_the_repo_dropped_when_deletion_is_on(self) -> None:
-        self.assertEqual(threeway.follow({'a': 1}, {'a': 3}, {}), {})
-        self.assertEqual(threeway.follow({'a': 1}, {'a': 3}, {}, repo_can_delete=False), {'a': 3})
-
-    def test_put_back_names_only_the_followers_own_changes(self) -> None:
-        base = {'mine': 1, 'theirs': 1, 'gone': 1}
-        local = {'mine': 2, 'theirs': 1}
-        repo = {'mine': 1, 'theirs': 3, 'gone': 1}
-        self.assertEqual(threeway.put_back(base, local, repo), ['gone', 'mine'])
-        self.assertEqual(threeway.put_back({}, local, repo), [])
+    def test_a_change_that_did_not_land_is_tried_again(self) -> None:
+        targets = threeway.merge(agreed({'a': 1}), {'a': 1}, {'a': 2})
+        base = targets.landed({'a': 1}, ['a'])
+        self.assertEqual(base, agreed({'a': 1}))
+        self.assertEqual(threeway.merge(base, {'a': 1}, {'a': 2}), agreed({'a': 2}))
 
     def test_nested_values_compare_by_content(self) -> None:
         base = {'a': {'type': 'int', 'value': 1}}
         local = {'a': {'type': 'int', 'value': 1}}
         repo = {'a': {'type': 'int', 'value': 2}}
-        self.assertEqual(threeway.merge(base, local, repo), repo)
+        self.assertEqual(threeway.merge(threeway.Sides(base, base), local, repo), threeway.Sides(repo, repo))
 
     def test_changes_lists_updates_and_removals(self) -> None:
         updates, removals = threeway.changes({'a': 1, 'b': 2}, {'a': 9, 'c': 3})
@@ -97,8 +97,13 @@ class BaseStoreTest(unittest.TestCase):
         self.assertIsNone(threeway.load_base('nothing'))
 
     def test_base_round_trips_through_nested_names(self) -> None:
-        threeway.save_base('macos-defaults/com.apple.dock', {'a': 1})
-        self.assertEqual(threeway.load_base('macos-defaults/com.apple.dock'), {'a': 1})
+        threeway.save_base('macos-defaults/com.apple.dock', threeway.Sides({'a': 1}, {'b': 2}))
+        self.assertEqual(threeway.load_base('macos-defaults/com.apple.dock'), threeway.Sides({'a': 1}, {'b': 2}))
+
+    def test_a_base_from_before_it_held_both_sides_stands_for_both(self) -> None:
+        threeway.BASE_DIR.mkdir(parents=True)
+        threeway.base_path('dock').write_text('{"a": 1}')
+        self.assertEqual(threeway.load_base('dock'), threeway.Sides({'a': 1}, {'a': 1}))
 
     def test_corrupt_base_is_none(self) -> None:
         threeway.BASE_DIR.mkdir(parents=True)

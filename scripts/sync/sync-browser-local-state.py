@@ -7,9 +7,8 @@ browser-wide, so Brave and Chrome keep them in `Local State` instead of the
 profile. Brave Sync only moves profile data and sync-macos-defaults.py only
 moves `defaults` domains, so a change made in the settings UI stayed on one
 machine. This script tracks a whitelist of `Local State` paths in one JSON file
-per browser under scripts/setup/browser-local-state/, merged per key the same
-way as sync-macos-defaults.py (see threeway.py), and only the Mac that owns the
-settings writes those files.
+per browser under scripts/setup/browser-local-state/, merged per key both ways
+the same way as sync-macos-defaults.py (see threeway.py).
 
 A running browser holds `Local State` in memory and rewrites the whole file
 from memory, so an edit made while it runs is lost. Repo values are applied
@@ -18,10 +17,13 @@ so the next run tries again. To apply a pulled change now, quit the
 browser, run `sync-dotfiles`, and reopen it.
 
 Called by sync-dotfiles.sh (LaunchAgent: at login and daily).
+  --seed  record this Mac's settings and the repo's as they stand as the base,
+          changing neither, so only changes made after it carry
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -84,6 +86,17 @@ def set_path(tree: threeway.JSONObject, dotted: str, value: threeway.JSONValue) 
     node[leaf] = value
 
 
+def delete_path(tree: threeway.JSONObject, dotted: str) -> None:
+    *parents, leaf = dotted.split(".")
+    node = tree
+    for part in parents:
+        child = node.get(part)
+        if not isinstance(child, dict):
+            return
+        node = child
+    node.pop(leaf, None)
+
+
 def write_local_state(path: Path, tree: threeway.JSONObject) -> None:
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
         json.dump(tree, tmp, separators=(",", ":"))
@@ -112,7 +125,7 @@ def browser_running(process_name: str) -> bool:
     return subprocess.run(["pgrep", "-xq", process_name], check=False).returncode == 0
 
 
-def apply_entries(browser: str, config: Browser, updates: threeway.JSONObject) -> bool:
+def apply_entries(browser: str, config: Browser, updates: threeway.JSONObject, removals: list[str]) -> bool:
     if browser_running(config.process):
         print(f"\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  {browser}: repo settings differ but {config.process} is running; "
               "quit it and run sync-dotfiles to apply")
@@ -123,13 +136,21 @@ def apply_entries(browser: str, config: Browser, updates: threeway.JSONObject) -
         return False
     for dotted, value in updates.items():
         set_path(tree, dotted, value)
+    for dotted in removals:
+        delete_path(tree, dotted)
     write_local_state(config.local_state, tree)
-    threeway.log_applied("browser-local-state", browser, updates)
-    print(f"✅ {browser}: applied {', '.join(sorted(updates))}")
+    threeway.log_applied("browser-local-state", browser, updates, removals)
+    print(f"✅ {browser}: applied {', '.join(sorted([*updates, *removals]))}")
     return True
 
 
-OWNS_SETTINGS = threeway.owns_settings()
+class Options(argparse.Namespace):
+    seed: bool = False
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--seed", action="store_true")
+options = parser.parse_args(namespace=Options())
 refused: list[str] = []
 
 for browser, config in BROWSERS.items():
@@ -138,30 +159,24 @@ for browser, config in BROWSERS.items():
     except PermissionError as error:
         refused.append(f"{browser}: macOS refused to let this process read {config.local_state} ({error.strerror})")
         continue
+    if tree is None:
+        continue
     repo_entries = threeway.read_json_object(repo_path(browser))
-    if tree is None and repo_entries is None:
+    repo: threeway.JSONObject = {} if repo_entries is None else repo_entries
+    local_entries = export_entries(tree)
+    base_name = f"browser-local-state/{browser}"
+    if options.seed:
+        threeway.save_base(base_name, threeway.Sides(local_entries, repo))
         continue
 
-    local_entries = export_entries(tree) if tree is not None else None
-    base_name = f"browser-local-state/{browser}"
+    targets = threeway.merge(threeway.load_base(base_name), local_entries, repo)
+    updates, removals = threeway.changes(local_entries, targets.live)
+    if (len(updates) > 0 or len(removals) > 0) and not apply_entries(browser, config, updates, removals):
+        continue
+    if targets.repo != repo and (repo_entries is not None or len(targets.repo) > 0):
+        write_repo(browser, targets.repo)
+    threeway.save_base(base_name, targets)
 
-    if repo_entries is not None and local_entries is not None:
-        base = threeway.load_base(base_name)
-        merged = threeway.reconcile(base, local_entries, repo_entries, report_as=f"{browser} setting")
-        updates, _ = threeway.changes(local_entries, merged)
-        if len(updates) > 0 and not apply_entries(browser, config, updates):
-            continue
-        if not OWNS_SETTINGS:
-            threeway.save_base(base_name, repo_entries)
-            continue
-        if merged != repo_entries:
-            write_repo(browser, merged)
-        threeway.save_base(base_name, merged)
-    elif local_entries is not None and len(local_entries) > 0 and OWNS_SETTINGS:
-        write_repo(browser, local_entries)
-        threeway.save_base(base_name, local_entries)
-
-threeway.report_put_back()
 if len(refused) > 0:
     print("Browser settings this run could not read; the next run tries again:", file=sys.stderr)
     for line in refused:

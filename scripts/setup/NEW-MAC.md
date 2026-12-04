@@ -12,13 +12,13 @@ Every Mac gets the same setup: the apps, settings, keyboard remapping and
 dictation Tyler uses at any Mac he sits at. The roles differ only where the
 Macs do:
 
-- `personal` is the only Mac that writes its live settings into this repo; the
-  other follows them. It also keeps the weekly Messages attachment prune for
-  its small disk, Limbic's consolidation job, and the ChatGPT app.
+- `personal` keeps the weekly Messages attachment prune for its small disk,
+  Limbic's consolidation job, and the ChatGPT app.
 - `agent` adds nothing of its own.
 
-The steps below give the new Mac `agent`, and the old Mac stays `personal`. To
-make the new Mac the one that owns the settings instead, swap the two roles in
+Both Macs carry their settings changes to each other through this repo. The
+steps below give the new Mac `agent`, and the old Mac stays `personal`. To
+make the new Mac the personal one instead, swap the two roles in
 `machines.conf` and run `install.sh` on it again.
 
 ## The steps

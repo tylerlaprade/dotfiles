@@ -45,6 +45,11 @@ elif command == "import":
     imported = plistlib.loads(Path(arguments[2]).read_bytes())
     values.update({{key: value for key, value in imported.items() if key not in os.environ.get("DROP_WRITES", "").split()}})
     path.write_bytes(plistlib.dumps(values))
+elif command == "delete":
+    if arguments[2] in os.environ.get("REFUSE_WRITES", "").split():
+        sys.exit("Could not delete " + arguments[2])
+    values.pop(arguments[2], None)
+    path.write_bytes(plistlib.dumps(values))
 else:
     sys.exit(2)
 """
@@ -329,6 +334,14 @@ class Mac:
     def working_copy(self) -> dict[str, bytes]:
         return {str(path.relative_to(self.repo)): path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
 
+    def pull_from(self, other: Mac) -> None:
+        """Takes the settings files the other Mac's syncs wrote, as the daily sync's pull does."""
+        for path in (other.repo / "scripts/setup").rglob("*"):
+            relative = path.relative_to(other.repo)
+            if path.is_file() and path.suffix in {".json", ".plist"}:
+                (self.repo / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, self.repo / relative)
+
 
 class SettingsTest(unittest.TestCase):
     @override
@@ -341,7 +354,9 @@ class SettingsTest(unittest.TestCase):
 
 
 @final
-class FollowerTest(SettingsTest):
+class NewMacTest(SettingsTest):
+    """A Mac's first run, with no recorded base."""
+
     @override
     def setUp(self) -> None:
         super().setUp()
@@ -350,54 +365,41 @@ class FollowerTest(SettingsTest):
         self.host.set_repo_login_items("Rex")
         self.host.set_login_items()
 
-    def test_a_new_follower_takes_every_repo_value(self) -> None:
+    def test_it_takes_every_repo_value(self) -> None:
         before = self.host.working_copy()
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_its_own_change_to_a_carried_setting_is_put_back_and_reported_once(self) -> None:
+    def test_the_settings_only_it_has_reach_the_repo(self) -> None:
+        self.host.set_live(DOMAIN, extra="local")
+        self.host.set_live("com.example.other", theme="light")
+        self.host.set_login_items("Tailscale")
         self.host.sync()
-        before = self.host.working_copy()
-        self.host.set_live(DOMAIN, size="14", extra="local")
-        for _ in range(2):
-            self.host.sync()
-            self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "local"})
-            self.assertEqual(self.host.working_copy(), before)
-        reports = self.host.ledger()
-        self.assertEqual(len(reports), 1)
-        self.assertIn(f'macOS setting {DOMAIN} size: this Mac had {{"type": "string", "value": "14"}}', reports[0])
-        self.assertNotIn("extra", reports[0])
-
-    def test_the_owners_next_change_arrives(self) -> None:
-        self.host.sync()
-        self.host.set_live(DOMAIN, size="14")
-        self.host.set_repo(DOMAIN, theme="solarized", size="20")
-        self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "solarized", "size": "20"})
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "extra": "local"})
+        self.assertEqual(self.host.get_repo("com.example.other"), {"theme": "light"})
+        self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
+        self.assertEqual(self.host.repo_login_items(), ["Rex", "Tailscale"])
 
     def test_adopt_puts_back_every_repo_value(self) -> None:
         self.host.sync()
         self.host.set_live(DOMAIN, size="14")
-        self.host.sync()
         before = self.host.working_copy()
         self.host.sync("sync-macos-defaults.py", "--adopt")
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
         self.assertEqual(self.host.working_copy(), before)
 
     def test_a_key_the_repo_starts_carrying_lands_over_its_own_value(self) -> None:
-        self.host.sync()
+        conf = self.host.repo / "scripts/setup/macos-defaults.conf"
+        conf.write_text(f"{DOMAIN} !font\n")
         self.host.set_live(DOMAIN, font="Menlo")
         self.host.sync()
+        conf.write_text("# rules\n")
         self.host.set_repo(DOMAIN, theme="dark", size="18", font="Mono")
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"})
-
-    def test_a_new_follower_keeps_the_login_items_only_it_has(self) -> None:
-        self.host.set_login_items("Tailscale")
-        self.host.sync()
-        self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"})
 
     def test_a_login_item_lands_once_its_app_is_installed(self) -> None:
         later = str(self.host.apps / "Later.app")
@@ -405,15 +407,10 @@ class FollowerTest(SettingsTest):
         (self.host.repo / "scripts/setup/login-items.json").write_text(json.dumps(items))
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Rex"])
+        self.assertEqual(self.host.repo_login_items(), ["Rex", "Later"])
         self.host.app("Later")
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Later", "Rex"])
-
-    def test_an_app_only_it_has_is_not_exported(self) -> None:
-        before = self.host.working_copy()
-        self.host.set_live("com.example.other", theme="light")
-        self.host.sync()
-        self.assertEqual(self.host.working_copy(), before)
 
     def test_an_app_it_lacks_is_left_alone(self) -> None:
         self.host.set_repo("com.example.laptop", theme="dark")
@@ -421,29 +418,6 @@ class FollowerTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.get_live("com.example.laptop"), {})
         self.assertEqual(self.host.working_copy(), before)
-
-    def test_a_binary_value_is_not_rewritten_in_the_repo(self) -> None:
-        self.host.set_live(DOMAIN, blob={"data": b"host"})
-        before = self.host.working_copy()
-        self.host.sync()
-        self.assertEqual(self.host.working_copy(), before)
-
-    def test_its_own_login_item_stays_and_a_removed_shared_one_is_put_back(self) -> None:
-        self.host.sync()
-        self.host.set_login_items("Chrome")
-        before = self.host.working_copy()
-        for _ in range(2):
-            self.host.sync()
-            self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
-            self.assertEqual(self.host.working_copy(), before)
-        self.assertEqual(len(self.host.ledger()), 1)
-        self.assertIn("Rex.app: this Mac had nothing, put back to \"Rex\"", self.host.ledger()[0])
-
-    def test_the_owners_login_item_changes_arrive(self) -> None:
-        self.host.sync()
-        self.host.set_repo_login_items("Chrome")
-        self.host.sync()
-        self.assertEqual(self.host.login_items(), ["Chrome"])
 
     def test_an_app_with_only_bookkeeping_keys_takes_every_repo_value(self) -> None:
         self.host.set_repo("com.example.fresh", theme="dark")
@@ -483,6 +457,7 @@ class FollowerTest(SettingsTest):
         self.assertIn(f'{DOMAIN} size: wrote "18", reads back "12"', said)
         self.assertNotIn("theme", said)
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12"})
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18"})
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
 
@@ -501,25 +476,94 @@ class FollowerTest(SettingsTest):
 
 
 @final
-class OwnerTest(SettingsTest):
+class TwoMacsTest(SettingsTest):
+    """Both Macs synced once, each carrying its changes to the other through the repo."""
+
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.laptop.set_repo(DOMAIN, theme="dark", size="18")
-        self.laptop.set_live(DOMAIN, theme="dark", size="18")
-        self.laptop.set_repo_login_items("Rex")
-        self.laptop.set_login_items("Rex")
-        self.laptop.sync()
+        for mac in (self.laptop, self.host):
+            mac.set_repo(DOMAIN, theme="dark", size="18")
+            mac.set_live(DOMAIN, theme="dark", size="18")
+            mac.set_repo_login_items("Rex")
+            mac.set_login_items("Rex")
+            mac.sync()
 
-    def test_its_change_reaches_the_repo(self) -> None:
-        self.laptop.set_live(DOMAIN, size="14", extra="new")
+    def test_a_change_on_either_mac_reaches_the_other(self) -> None:
+        self.host.set_live(DOMAIN, size="14", extra="new")
+        self.host.sync()
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "14", "extra": "new"})
+        self.laptop.pull_from(self.host)
         self.laptop.sync()
-        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "dark", "size": "14", "extra": "new"})
+        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "dark", "size": "14", "extra": "new"})
+        self.laptop.set_live(DOMAIN, theme="solarized")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "solarized", "size": "14", "extra": "new"})
+        self.assertEqual(self.host.ledger(), [])
 
-    def test_a_new_app_reaches_the_repo(self) -> None:
-        self.laptop.set_live("com.example.other", theme="light")
+    def test_when_both_change_a_setting_the_newer_change_wins_on_both(self) -> None:
+        self.laptop.set_live(DOMAIN, size="14")
         self.laptop.sync()
-        self.assertEqual(self.laptop.get_repo("com.example.other"), {"theme": "light"})
+        self.host.set_live(DOMAIN, size="16")
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        for mac in (self.laptop, self.host):
+            self.assertEqual(mac.get_live(DOMAIN), {"theme": "dark", "size": "16"})
+            self.assertEqual(mac.get_repo(DOMAIN), {"theme": "dark", "size": "16"})
+
+    def test_a_setting_removed_on_one_mac_is_removed_on_the_other(self) -> None:
+        values = self.laptop.get_live(DOMAIN)
+        del values["size"]
+        (self.laptop.live / f"{DOMAIN}.plist").write_bytes(plistlib.dumps(values))
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "dark"})
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+
+    def test_a_removal_that_does_not_land_is_named_and_retried(self) -> None:
+        self.host.set_repo(DOMAIN, theme="dark")
+        self.assertIn(f"{DOMAIN} size: defaults refused to remove it: Could not delete size", self.host.failing_sync(REFUSE_WRITES="size"))
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+
+    def test_a_value_it_cannot_carry_is_not_a_removal(self) -> None:
+        self.host.set_live(DOMAIN, size="2026-12-04T10:00:00")
+        self.host.sync()
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_login_items_carry_both_ways(self) -> None:
+        self.host.set_login_items("Rex", "Chrome")
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Chrome", "Rex"])
+        self.laptop.set_login_items("Chrome")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Chrome"])
+
+    def test_a_binary_value_changed_on_either_mac_reaches_the_other(self) -> None:
+        self.laptop.set_live(DOMAIN, blob={"data": b"laptop"})
+        self.laptop.sync()
+        exported = self.laptop.repo / f"scripts/setup/macos-plists/{DOMAIN}.blob.plist"
+        self.assertEqual(cast("dict[str, object]", plistlib.loads(exported.read_bytes())), {"blob": {"data": b"laptop"}})
+        entries = cast("dict[str, object]", json.loads((self.laptop.repo / f"scripts/setup/macos-defaults/{DOMAIN}.json").read_text()))
+        self.assertEqual(entries["blob"], {"type": "plist-file", "file": f"macos-plists/{DOMAIN}.blob.plist"})
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN)["blob"], {"data": b"laptop"})
+        self.host.set_live(DOMAIN, blob={"data": b"host"})
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN)["blob"], {"data": b"host"})
 
     def test_a_login_item_whose_app_is_gone_is_left_out(self) -> None:
         (self.laptop.live / "login-items").write_text(f"{self.laptop.app('Rex')}\n{self.laptop.apps / 'Gone.app'}")
@@ -527,37 +571,59 @@ class OwnerTest(SettingsTest):
         self.assertIn("login item Gone: its app", said)
         self.assertEqual(self.laptop.repo_login_items(), ["Rex"])
 
-    def test_its_login_item_changes_reach_the_repo(self) -> None:
-        self.laptop.set_login_items("Chrome")
-        self.laptop.sync()
-        self.assertEqual(self.laptop.repo_login_items(), ["Chrome"])
-
-    def test_a_binary_value_reaches_the_repo(self) -> None:
-        self.laptop.set_live(DOMAIN, blob={"data": b"laptop"})
-        self.laptop.sync()
-        exported = self.laptop.repo / f"scripts/setup/macos-plists/{DOMAIN}.blob.plist"
-        self.assertEqual(cast("dict[str, object]", plistlib.loads(exported.read_bytes())), {"blob": {"data": b"laptop"}})
-
     def test_an_app_with_only_bookkeeping_keys_starts_no_repo_file(self) -> None:
         self.laptop.set_live("com.example.fresh", authToken="kept")
         self.laptop.sync()
         self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.fresh.json").exists())
 
-    def test_a_repo_change_that_does_not_land_stays_in_the_repo(self) -> None:
-        self.laptop.set_repo(DOMAIN, theme="solarized", size="18")
-        self.assertIn(f'{DOMAIN} theme: wrote "solarized", reads back "dark"', self.laptop.failing_sync(DROP_WRITES="theme"))
-        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "solarized", "size": "18"})
-        self.laptop.sync()
-        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "solarized", "size": "18"})
-        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "solarized", "size": "18"})
+    def test_a_dry_run_lists_what_would_reach_the_repo_and_writes_nothing(self) -> None:
+        self.host.set_live(DOMAIN, size="14")
+        self.host.set_live("com.example.other", theme="light")
+        self.host.set_login_items("Rex", "Chrome")
+        before = self.host.working_copy()
+        said = self.host.sync("sync-macos-defaults.py", "--dry-run")
+        self.assertIn(f'would carry {DOMAIN} size = "14" to the repo', said)
+        self.assertIn('would carry com.example.other theme = "light" to the repo', said)
+        self.assertIn("would carry login item", said)
+        self.assertEqual(self.host.working_copy(), before)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "14"})
 
-    def test_a_dry_run_writes_nothing(self) -> None:
-        self.laptop.set_live(DOMAIN, size="14", blob={"data": b"laptop"})
-        self.laptop.set_live("com.example.other", theme="light")
-        self.laptop.set_login_items("Chrome")
-        before = self.laptop.working_copy()
-        self.laptop.sync("sync-macos-defaults.py", "--dry-run")
-        self.assertEqual(self.laptop.working_copy(), before)
+
+@final
+class SeedTest(SettingsTest):
+    """A Mac whose own settings were kept apart from the repo, seeded once before its first two-way run."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.set_repo(DOMAIN, theme="dark", size="18")
+        self.host.set_live(DOMAIN, theme="dark", size="12", own="kept")
+        self.host.set_live("com.example.other", theme="light")
+        self.host.set_repo_login_items("Rex")
+        self.host.set_login_items("Rex", "Tailscale")
+        self.before = self.host.working_copy()
+        self.host.sync("sync-macos-defaults.py", "--seed")
+
+    def test_the_seed_changes_neither_side(self) -> None:
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"})
+        self.assertEqual(self.host.working_copy(), self.before)
+
+    def test_differences_from_before_the_seed_stay_as_they_are(self) -> None:
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"})
+        self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
+        self.assertEqual(self.host.working_copy(), self.before)
+
+    def test_a_change_made_here_after_the_seed_reaches_the_repo(self) -> None:
+        self.host.set_live(DOMAIN, own="changed")
+        self.host.sync()
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "own": "changed"})
+        self.assertFalse((self.host.repo / "scripts/setup/macos-defaults/com.example.other.json").exists())
+
+    def test_a_change_from_the_other_mac_after_the_seed_lands(self) -> None:
+        self.host.set_repo(DOMAIN, theme="dark", size="20")
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "20", "own": "kept"})
 
 
 @final
@@ -567,7 +633,7 @@ class DesktopTest(SettingsTest):
         self.host.set_default_apps(http="com.apple.safari")
         self.host.set_repo_file("default-apps.json", {"scheme http": "com.brave.browser"})
 
-    def test_a_follower_lists_the_default_apps_that_wait_and_asks_nothing(self) -> None:
+    def test_a_mac_lists_the_default_apps_that_wait_and_asks_nothing(self) -> None:
         self.pending_browser()
         before = self.host.working_copy()
         said = self.host.sync()
@@ -649,7 +715,7 @@ class DesktopTest(SettingsTest):
         self.assertEqual(self.host.asked(), [])
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_the_owner_carries_only_the_default_apps_listed(self) -> None:
+    def test_a_mac_carries_only_the_default_apps_listed(self) -> None:
         self.laptop.install("Safari", "com.apple.Safari")
         self.laptop.install("Brave Browser", "com.brave.Browser")
         self.laptop.set_default_apps(http="com.apple.safari")
@@ -659,7 +725,7 @@ class DesktopTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
 
-    def test_a_change_the_owners_person_dismissed_stays_in_the_repo_and_waits(self) -> None:
+    def test_a_change_the_person_dismissed_stays_in_the_repo_and_waits(self) -> None:
         self.laptop.install("Safari", "com.apple.Safari")
         self.laptop.install("Brave Browser", "com.brave.Browser")
         self.laptop.set_default_apps(http="com.apple.safari")
@@ -670,7 +736,7 @@ class DesktopTest(SettingsTest):
         self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
         self.assertIn("http links open with com.brave.browser instead of com.apple.safari", self.laptop.sync())
 
-    def test_a_follower_keeps_the_dock_apps_it_has(self) -> None:
+    def test_a_mac_takes_the_dock_apps_it_has_and_keeps_the_others_in_the_repo(self) -> None:
         notes = self.host.app("Notes")
         later = str(self.host.apps / "Later.app")
         self.host.set_dock(self.host.app("Safari"))
@@ -678,10 +744,14 @@ class DesktopTest(SettingsTest):
         before = self.host.working_copy()
         self.host.sync()
         self.assertEqual(self.host.dock(), [notes])
+        safari = self.host.app("Safari")
+        self.host.set_dock(safari, notes)
+        self.host.sync()
+        self.assertEqual(self.host.get_repo_file("dock.json"), {"persistent-apps": [safari, notes, later], "persistent-others": []})
         self.host.app("Later")
         self.host.sync()
-        self.assertEqual(self.host.dock(), [notes, later])
-        self.assertEqual(self.host.working_copy(), before)
+        self.assertEqual(self.host.dock(), [safari, notes, later])
+        self.assertNotEqual(self.host.working_copy(), before)
 
     def test_a_dock_that_does_not_stick_is_named_and_retried(self) -> None:
         notes = self.host.app("Notes")
@@ -693,7 +763,7 @@ class DesktopTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.dock(), [notes])
 
-    def test_the_owners_dock_reaches_the_repo(self) -> None:
+    def test_its_dock_reaches_the_repo(self) -> None:
         notes = self.laptop.app("Notes")
         self.laptop.set_dock(notes)
         self.laptop.sync()
@@ -709,7 +779,7 @@ class DesktopTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.night_shift(), sunset)
 
-    def test_night_shift_follows_the_owner(self) -> None:
+    def test_night_shift_carries_both_ways(self) -> None:
         schedule = {"from": "20:00", "mode": 2, "strength": 0.2, "to": "06:30"}
         self.laptop.set_night_shift(**schedule)
         self.laptop.sync()
@@ -720,6 +790,9 @@ class DesktopTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.night_shift(), schedule)
         self.assertEqual(self.host.working_copy(), before)
+        self.host.set_night_shift(**{**schedule, "strength": 0.5})
+        self.host.sync()
+        self.assertEqual(self.host.get_repo_file("night-shift.json"), {**schedule, "strength": 0.5})
 
 
 @final
@@ -766,30 +839,42 @@ class BrowserTest(SettingsTest):
         state = cast("dict[str, dict[str, object]]", json.loads(path.read_text()))
         return state["hardware_acceleration_mode"]["enabled"]
 
-    def test_the_owner_writes_the_repo_and_a_follower_does_not(self) -> None:
+    def test_a_browser_setting_changed_on_either_mac_reaches_the_other(self) -> None:
         self.write_chrome(self.laptop, saver=False)
         self.laptop.sync("sync-browser-local-state.py")
         exported = self.laptop.repo / "scripts/setup/browser-local-state/chrome.json"
         self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {"hardware_acceleration_mode.enabled": False})
 
-        shutil.copy(exported, self.host.repo / "scripts/setup/browser-local-state/chrome.json")
-        before = self.host.working_copy()
+        self.host.pull_from(self.laptop)
         path = self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
         self.assertEqual(self.read_chrome(path), False)
 
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
-        self.assertEqual(self.read_chrome(path), False)
-        self.assertEqual(self.host.working_copy(), before)
-        self.assertEqual(len(self.host.ledger()), 1)
-        self.assertIn("chrome setting hardware_acceleration_mode.enabled: this Mac had true, put back to false", self.host.ledger()[0])
+        self.laptop.pull_from(self.host)
+        self.laptop.sync("sync-browser-local-state.py")
+        self.assertEqual(self.read_chrome(self.laptop.home / "Library/Application Support/Google/Chrome/Local State"), True)
+        self.assertEqual(self.host.ledger(), [])
 
-    def test_a_follower_does_not_start_a_browser_file(self) -> None:
-        before = self.host.working_copy()
+    def test_a_mac_starts_the_browser_file(self) -> None:
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
-        self.assertEqual(self.host.working_copy(), before)
+        exported = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
+        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {"hardware_acceleration_mode.enabled": True})
+
+    def test_a_seeded_mac_keeps_a_setting_it_lacks_until_it_sets_one(self) -> None:
+        repo_file = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
+        repo_file.write_text(json.dumps({"hardware_acceleration_mode.enabled": False}))
+        path = self.host.home / "Library/Application Support/Google/Chrome/Local State"
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+        self.host.sync("sync-browser-local-state.py", "--seed")
+        self.host.sync("sync-browser-local-state.py")
+        self.assertEqual(cast("object", json.loads(path.read_text())), {})
+        self.write_chrome(self.host, saver=True)
+        self.host.sync("sync-browser-local-state.py")
+        self.assertEqual(cast("dict[str, object]", json.loads(repo_file.read_text())), {"hardware_acceleration_mode.enabled": True})
 
 
 if __name__ == "__main__":
