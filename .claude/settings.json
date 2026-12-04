@@ -38,7 +38,9 @@
       "Bash(git restore:*)",
       "Bash(git reset:*)",
       "Bash(git stash:*)",
-      "Bash(git clean:*)"
+      "Bash(git clean:*)",
+      "Bash(git checkout-index:*)",
+      "Bash(git update-ref:*)"
     ],
     "defaultMode": "bypassPermissions"
   },
