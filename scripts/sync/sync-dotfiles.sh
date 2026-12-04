@@ -322,6 +322,17 @@ ensure_gitconfig() {
       git config --file "$dest" --add include.path "$shared"
     fi
   fi
+  # GitHub URLs go over SSH only on a Mac whose SSH key GitHub accepts. Elsewhere, as on a new Mac before its GitHub
+  # step, they stay on HTTPS, which public code needs no key for; Homebrew's git reads this file whatever its caller set.
+  local over_ssh="$DOTFILES/scripts/setup/github-over-ssh.gitconfig"
+  local includes github_answer
+  includes=$(git config --file "$dest" --get-all include.path || true)
+  if ! grep -Fxq "$over_ssh" <<<"$includes"; then
+    github_answer=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 git@github.com 2>&1 || true)
+    if [[ $github_answer == *"successfully authenticated"* ]]; then
+      git config --file "$dest" --add include.path "$over_ssh"
+    fi
+  fi
   if [[ -n "$machine_id" ]]; then
     local current=""
     current=$(git config --file "$dest" --get coderabbit.machineId 2>/dev/null || true)

@@ -128,11 +128,10 @@ if [[ $github_ready -eq 1 ]]; then
   fi
 fi
 
-# The private repos come over HTTPS with the GitHub CLI's sign-in: the global git config's insteadOf rule would send
-# them over SSH, which a new Mac cannot use until restore.sh adds GitHub's host keys.
+# The private repos come over HTTPS with the GitHub CLI's sign-in until GitHub accepts this Mac's SSH key.
 if [[ $github_ready -eq 1 ]]; then
   for private_repo in dotfiles-private tylerbench; do
-    [[ -d "$HOME/Code/$private_repo" ]] || step "Clone $private_repo" env GIT_CONFIG_GLOBAL=/dev/null \
+    [[ -d "$HOME/Code/$private_repo" ]] || step "Clone $private_repo" \
       git -c credential.helper= -c "credential.helper=!gh auth git-credential" \
       clone "https://github.com/tylerlaprade/$private_repo.git" "$HOME/Code/$private_repo"
   done
@@ -169,8 +168,6 @@ echo "Linking dotfiles..."
 RUN_BY_INSTALL=1 "$DOTFILES/scripts/sync/sync-dotfiles.sh" \
   || failed_steps+=("Dotfiles links: RUN_BY_INSTALL=1 $DOTFILES/scripts/sync/sync-dotfiles.sh")
 
-# Public code comes over HTTPS without the global git config, whose insteadOf rule would send it over SSH, which a
-# Mac with no GitHub sign-in yet cannot use.
 binstall_crates=(
   cargo-insta
   cargo-update
@@ -193,7 +190,7 @@ if command -v cargo >/dev/null 2>&1; then
   fi
   if ! grep -qxF session-guard <<<"$installed_crates"; then
     echo "Installing session-guard..."
-    step "session-guard" env GIT_CONFIG_GLOBAL=/dev/null "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
+    step "session-guard" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
     if command -v session-guard >/dev/null 2>&1; then
       step "session-guard for Rex" session-guard install --terminal rex
     fi
@@ -208,7 +205,7 @@ if [[ ! -e "$theme_link" ]]; then
   if [[ ! -f "$theme_repo/quiet_light.toml" ]]; then
     echo "Installing Quiet Light theme..."
     mkdir -p "$(dirname "$theme_repo")"
-    step "Quiet Light theme" env GIT_CONFIG_GLOBAL=/dev/null git clone https://github.com/tylerlaprade/helix-quiet-light-theme.git "$theme_repo"
+    step "Quiet Light theme" git clone https://github.com/tylerlaprade/helix-quiet-light-theme.git "$theme_repo"
   fi
   if [[ -f "$theme_repo/quiet_light.toml" ]]; then
     mkdir -p "$(dirname "$theme_link")"

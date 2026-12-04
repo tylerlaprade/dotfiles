@@ -26,6 +26,10 @@ concurrency:
 
 jobs:
   setup:
+    # bun upgrade asks GitHub's API, which limits the runners' shared addresses. GITHUB_ACCESS_TOKEN is bun's name
+    # for a token, and gh does not read it, so the runner stays signed out of GitHub like a new Mac.
+    env:
+      GITHUB_ACCESS_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       # One macOS runner at a time, since GitHub's arm64 Macs are often short.
