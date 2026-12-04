@@ -125,6 +125,11 @@
   `threeway.record_written` after writing it another way; a file written
   without either never reaches the other Mac. A failed pull, commit or push goes to the agent
   ledger, and a file whose commit failed is tried again on the next run.
+  Before that commit, `scripts/sync/private-strings.py` checks the lines it
+  would add to this public repo for the strings in `dotfiles-private`'s
+  `private-strings.txt` and for Hex vocabulary terms this repo does not
+  already use. A file with one stays uncommitted on the personal Mac, and the
+  ledger hears its file and line.
   `install.sh`'s run carries only `dotfiles-private`. A checkout on any branch
   but its default one is not carried.
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in

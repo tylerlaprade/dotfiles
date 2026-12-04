@@ -78,8 +78,10 @@ listed_written() {
 # The run's first pull can be minutes old by now, so the repo is pulled again just before the commit, which then
 # fast-forwards the upstream. A pull that waits leaves the checkout behind its upstream, so the push waits with it:
 # the commit stays here for the next run, or for the next session that pushes.
+# Nobody reads these commits before they go out, so a file that would add a private string to the public repo
+# (private-strings.py) stays uncommitted on this Mac, where no push can take it, and the ledger hears where it is.
 carry_repo() {
-  local repo=$1 host listed path status changed=()
+  local repo=$1 host listed path status hits checked changed=() clean=()
   on_default_branch "$repo" || return 1
   host=$(scutil --get LocalHostName) || return 1
   pull_repo "$repo" || return 1
@@ -89,6 +91,22 @@ carry_repo() {
     status=$(git -C "$repo" status --porcelain -- "$path") || return 1
     [[ -n $status ]] && changed+=("${path#"$repo"/}")
   done <<<"$listed"
+  if [[ $repo == "$DOTFILES" && ${#changed[@]} -gt 0 ]]; then
+    hits=$("$DOTFILES/scripts/sync/private-strings.py" "$repo" "$PRIVATE" "${changed[@]}")
+    checked=$?
+    case $checked in
+      0) rm -f "$reported/dotfiles private strings" ;;
+      1)
+        for path in "${changed[@]}"; do
+          [[ $'\n'$hits == *$'\n'"$path:"* ]] || clean+=("$path")
+        done
+        changed=("${clean[@]}")
+        report_once "dotfiles private strings" "The daily sync on $host held back settings files that would put private strings in the public dotfiles repo" \
+          "$hits"$'\n\n'"Each line is a file, the line the commit would add, and the private string in it, from dotfiles-private's private-strings.txt or a Hex vocabulary term the repo does not use. These files stay uncommitted on $host, and each run checks them again; the setting that wrote the string needs to stop carrying it, or it can be left uncommitted."
+        ;;
+      *) return 1 ;;
+    esac
+  fi
   if [[ ${#changed[@]} -gt 0 ]]; then
     (cd "$repo" && "$DOTFILES/scripts/bin/commit-own" -m "Synced from $host" -- "${changed[@]}") || return 1
   fi
