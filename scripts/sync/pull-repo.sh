@@ -27,16 +27,17 @@ if [[ -n $waiting ]]; then
   printf '%s' "$waiting"
   exit 0
 fi
+# What git says while it merges, such as "Auto-merging", goes to stderr: stdout lists only the files the pull waits on.
 if git -C "$repo" merge-base --is-ancestor HEAD '@{upstream}'; then
-  git -C "$repo" merge --ff-only --quiet '@{upstream}'
-elif ! git -C "$repo" merge --no-edit --quiet '@{upstream}'; then
+  git -C "$repo" merge --ff-only --quiet '@{upstream}' >&2
+elif ! git -C "$repo" merge --no-edit --quiet '@{upstream}' >&2; then
   git -C "$repo" rev-parse --quiet --verify MERGE_HEAD >/dev/null || exit 1
   if ! "$(dirname "$0")/merge-settings.py" "$repo"; then
     git -C "$repo" merge --abort
     echo "$repo has commits of its own that conflict with the newer commits, so it was left as it was" >&2
     exit 1
   fi
-  git -C "$repo" commit --no-edit --quiet
+  git -C "$repo" commit --no-edit --quiet >&2
 fi
 exit
 }
