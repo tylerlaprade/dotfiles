@@ -14,8 +14,17 @@ ROLE=$("$DOTFILES/scripts/bin/machine-role.sh") || exit 1
 # Nobody reads this job's log, so a step that fails here goes to the agent ledger as feedback, once for each new
 # failure: the record of what it said is cleared when the step next succeeds.
 reported="$HOME/.local/state/dotfiles-sync/reported"
+report_once() {
+  local name=$1 summary=$2 evidence=$3 fingerprint
+  fingerprint=$(shasum -a 256 <<<"$evidence")
+  [[ -f "$reported/$name" && $(<"$reported/$name") == "$fingerprint" ]] && return 0
+  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles --evidence "$evidence" "$summary"; then
+    mkdir -p "$reported"
+    printf '%s\n' "$fingerprint" >"$reported/$name"
+  fi
+}
 reported_step() {
-  local name=$1 errors status said fingerprint host
+  local name=$1 errors status said host
   shift
   errors=$(mktemp)
   "$@" 2>"$errors"
@@ -27,14 +36,8 @@ reported_step() {
     rm -f "$reported/$name"
     return 0
   fi
-  fingerprint=$(shasum -a 256 <<<"$said")
-  [[ -f "$reported/$name" && $(<"$reported/$name") == "$fingerprint" ]] && return 0
   host=$(scutil --get LocalHostName)
-  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles \
-    --evidence "${said:-It printed nothing and exited $status.}" "The daily sync on $host: $name failed"; then
-    mkdir -p "$reported"
-    printf '%s\n' "$fingerprint" >"$reported/$name"
-  fi
+  report_once "$name" "The daily sync on $host: $name failed" "${said:-It printed nothing and exited $status.}"
 }
 
 # The personal Mac writes its live settings into this repo and dotfiles-private, and the agent Mac follows them, so
@@ -52,9 +55,21 @@ on_default_branch() {
   echo "$repo is on ${branch:-a detached HEAD}, not ${default#origin/}, so the daily sync does not carry it." >&2
   return 1
 }
+# A pull that waits on another session's uncommitted edits is not a failure: the run goes on with the checkout as it
+# is, and the ledger hears once which files it waits on.
 pull_repo() {
-  on_default_branch "$1" || return 1
-  git -C "$1" pull --ff-only --no-rebase --quiet
+  local repo=$1 name waiting host
+  name="${repo##*/} pull waits"
+  on_default_branch "$repo" || return 1
+  waiting=$("$DOTFILES/scripts/sync/pull-repo.sh" "$repo") || return 1
+  if [[ -z $waiting ]]; then
+    rm -f "$reported/$name"
+    return 0
+  fi
+  echo "${repo##*/} was not pulled: uncommitted edits are in files the pull changes: ${waiting//$'\n'/, }"
+  host=$(scutil --get LocalHostName) || return 1
+  report_once "$name" "The daily sync on $host did not pull ${repo##*/}: a session's uncommitted edits are in files the pull changes" \
+    "Uncommitted edits in $repo to files the newer commits change:"$'\n'"$waiting"$'\n\n'"The run went on with the checkout as it is. The session that owns these edits commits them with commit-own, merging the newer commits first; the next run then pulls. Nothing stashes or overwrites them."
 }
 listed_written() {
   [[ -f $DOTFILES_SYNC_WRITTEN ]] || return 0
