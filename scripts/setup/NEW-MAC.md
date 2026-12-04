@@ -108,7 +108,7 @@ make the new Mac the personal one instead, swap the two roles in
    - `xcodebuild -downloadPlatform iOS`, then Fondly's
      `Distribution/check-testflight-signing.sh`. Fondly's `DISTRIBUTION.md`
      names the Xcode version.
-   - `heavy` gives a 16 GB Mac two slots; it needs no setup.
+   - `heavy` needs no setup.
 
 ## What stays on the old Mac
 
@@ -117,7 +117,7 @@ make the new Mac the personal one instead, swap the two roles in
 - State kept machine-local on purpose, which starts empty: the supervision
   state (Bossman's stuck scan, ask sweep, prompt holds and watchers) in
   `~/.local/state/agents`, the sync bases in `~/.local/state/dotfiles-sync`,
-  and the `heavy` slots in the per-user cache folder.
+  and `heavy`'s line and job records in the per-user cache folder.
 - Launch agents their own projects installed by hand: `games.queenspawn.backup`,
   `games.queenspawn.check-in`, `games.queenspawn.check-in-resume` and
   `io.nulspace.backup`. Move one by copying its plist from
