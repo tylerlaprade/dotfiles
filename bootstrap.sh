@@ -1,4 +1,7 @@
 #!/bin/bash
+# The body is one group that bash reads whole before running any of it, so the git pull below, which can change this
+# file, cannot make the run read the wrong lines.
+{
 set -e
 
 # One-liner: /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/tylerlaprade/dotfiles/master/bootstrap.sh)"
@@ -38,3 +41,5 @@ fi
 
 # Run install
 exec "$DOTFILES_DIR/install.sh"
+exit
+}

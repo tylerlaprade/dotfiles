@@ -2,6 +2,9 @@
 # Sets up this Mac, or brings it up to date, and is safe to run again on any Mac at any time: it installs what is
 # missing, upgrades everything to its latest release, keeps the settings already live, and ends with what needs Tyler.
 # With no terminal to answer in, it asks nothing and lists those steps instead. macOS updates are Tyler's to start.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -402,3 +405,5 @@ if [[ ${#failed_steps[@]} -gt 0 ]]; then
   exit 1
 fi
 echo "Done! Restart your shell."
+exit
+}

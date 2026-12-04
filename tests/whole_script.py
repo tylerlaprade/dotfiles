@@ -12,6 +12,8 @@ from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LONG_RUNS = (
+    "bootstrap.sh",
+    "install.sh",
     "scripts/sync/sync-dotfiles.sh",
     "scripts/sync/upgrade-tools.sh",
     "scripts/sync/pull-repo.sh",
