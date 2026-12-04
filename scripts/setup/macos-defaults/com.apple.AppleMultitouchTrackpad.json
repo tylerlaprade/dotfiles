@@ -1,4 +1,8 @@
 {
+  "ActuateDetents": {
+    "type": "int",
+    "value": 0
+  },
   "Clicking": {
     "type": "int",
     "value": 0
@@ -14,6 +18,10 @@
   "FirstClickThreshold": {
     "type": "int",
     "value": 1
+  },
+  "ForceSuppressed": {
+    "type": "bool",
+    "value": true
   },
   "SecondClickThreshold": {
     "type": "int",

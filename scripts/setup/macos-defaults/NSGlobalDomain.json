@@ -67,6 +67,10 @@
     "type": "bool",
     "value": true
   },
+  "NSCloseAlwaysConfirmsChanges": {
+    "type": "bool",
+    "value": true
+  },
   "WebAutomaticSpellingCorrectionEnabled": {
     "type": "bool",
     "value": true

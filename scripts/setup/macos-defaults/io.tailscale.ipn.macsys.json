@@ -1,4 +1,8 @@
 {
+  "AppIntroShown": {
+    "type": "bool",
+    "value": true
+  },
   "DefaultMainWindowFormat": {
     "type": "plist",
     "value": [
@@ -8,6 +12,14 @@
   "DidSetVPNOnDemandIsUserConfigured": {
     "type": "bool",
     "value": true
+  },
+  "HideDockIcon": {
+    "type": "bool",
+    "value": true
+  },
+  "OnboardingFlow": {
+    "type": "string",
+    "value": "hide"
   },
   "SUScheduledCheckInterval": {
     "type": "float",
