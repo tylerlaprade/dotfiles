@@ -62,7 +62,7 @@
 - Treat code that runs on every shell, tab, prompt, hook, or command as a hot path. Before calling its cost small, measure it where it runs, interleaved with the old version under the same load, and report the numbers. Never promise "near free" unmeasured.
 - In a hot path, use a shell builtin, a direct kernel call, or saved output instead of starting a process, making a scripting call, or listing every process. When moving or removing an early exit, recheck the cost of everything it used to skip.
 - Prefer an exact signal to a time window or other timing heuristic.
-- Save a command's output against the file it depends on, and keep machine-specific results in machine-local storage such as `$TMPDIR`, never in a home directory that can be copied to another machine.
+- Save a command's output against the file it depends on. Keep machine-specific results on that machine, in storage that survives a restart: never in a temporary folder, which macOS wipes, and never in a home directory that can be copied to another machine.
 - Before writing a local install, deploy, or device helper, check
   `~/Code/dotfiles/scripts/bin` for an existing personal command. Before
   running one of my scripts for a purpose it wasn't written for, read what it
