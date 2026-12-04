@@ -145,8 +145,9 @@ def harness_chain(
         names = ", ".join(harness.label for harness in marked)
         raise SessionError(f"marked by {names}, and no ancestor set any of their marks")
     unplaced = [harness for harness in marked if harness not in chain]
-    # Codex runs commands from its app-server daemon, a child of launchd, so a Claude session that started it is no
-    # ancestor; its mark arrived only by inheritance, so it still started the chain. Two such marks can't be ordered.
+    # A harness can start a chain without being among the command's ancestors, as when a daemon or a reparented
+    # process runs the command; its mark can only have arrived by inheritance, so it still started the chain.
+    # Two such marks can't be ordered.
     return chain + unplaced if len(unplaced) == 1 else chain
 
 
