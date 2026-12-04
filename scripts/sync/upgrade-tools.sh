@@ -28,7 +28,7 @@ upgrade() {
 
 upgrade "Homebrew" brew update --quiet
 # Casks marked auto_updates update themselves, so Homebrew leaves them alone here.
-upgrade "Homebrew packages" brew upgrade
+upgrade "Homebrew packages" brew upgrade --yes
 upgrade "Rust" rustup update
 if command -v cargo-install-update >/dev/null 2>&1; then
   upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
