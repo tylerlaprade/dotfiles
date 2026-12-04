@@ -108,12 +108,16 @@ resolve_rex_palette() {
   # lsappinfo info prints nothing for a bundle ID two running apps share, as when a reopened Rex leaves the old one running.
   instance=$(lsappinfo find bundleid=com.superlogical.rex 2>/dev/null)
   app=$(lsappinfo info -only bundlepath "${instance%%-\"*}" 2>/dev/null)
-  if [[ "$app" != *'"LSBundlePath"="'* ]]; then
-    palette_cacheable=false
-    return 1
-  fi
-  app=${app#*'"LSBundlePath"="'}
-  themes=${app%'"'}/Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json
+  # lsappinfo prints the older 'bundle path="…"' form for an app it holds no window-server connection for.
+  case "$app" in
+    *'"LSBundlePath"="'*) app=${app#*'"LSBundlePath"="'} ;;
+    *'bundle path="'*) app=${app#*'bundle path="'} ;;
+    *)
+      palette_cacheable=false
+      return 1
+      ;;
+  esac
+  themes=${app%%'"'*}/Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json
   palette_sources+=("$themes")
   colors=$(jq -r --arg id "$theme_id" '
     first(.[] | select(.id == $id) | .source | [.foreground, .ansi[4], .ansi[2], .ansi[3], .ansi[1], .background])
