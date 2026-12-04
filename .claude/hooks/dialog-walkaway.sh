@@ -8,11 +8,12 @@
 # bin/type-text, which leaves a marker naming the terminal and the line; the marker is read once and removed. The
 # agent's own pid and transcript go to dialogs, which drops a prompt a script gave a headless run.
 setopt extendedglob
-dialogs=(${TMPDIR%/}/claude-dialogs/*.json(N))
+state=$HOME/.local/state/agents
+dialogs=($state/claude-dialogs/*.json(N))
 (( $#dialogs )) || exit 0
 IFS= read -r -d '' input
 [[ $input == *'"prompt":'[[:space:]]#'"<'* && $input != *'"prompt":'[[:space:]]#'"<pasted_content'* ]] && exit 0
-marker=${TMPDIR%/}/agent-typed/${REX_BLOCK#block:}
+marker=$state/agent-typed/${REX_BLOCK#block:}
 if [[ -n ${REX_BLOCK:-} && -e $marker ]]; then
   typed=$(<$marker)
   zmodload -F zsh/files b:zf_rm

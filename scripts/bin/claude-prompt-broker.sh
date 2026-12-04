@@ -16,8 +16,9 @@ set -uo pipefail
 zmodload zsh/datetime zsh/stat zsh/zselect
 
 input=$(cat)
-dir=$TMPDIR/claude-prompts
-log=$TMPDIR/claude-permission-prompts.jsonl
+state=$HOME/.local/state/agents
+dir=$state/claude-prompts
+log=$state/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
 bin=$HOME/Code/agents/bossman/bin
@@ -48,7 +49,7 @@ answered_by_hand() {
 
 fifo=$dir/$id.fifo
 staged=$dir/$id.staged
-walked=$TMPDIR/claude-dialogs/$id.walked
+walked=$state/claude-dialogs/$id.walked
 held=false
 hold() {
   zmodload -F zsh/files b:zf_mv
@@ -57,7 +58,7 @@ hold() {
   zf_mv $staged $dir/$id.json
   exec 3<>$fifo
   held=true
-  deputies=$(getconf DARWIN_USER_CACHE_DIR)bossman-deputies
+  deputies=$state/bossman-deputies
 }
 blocked() {
   local record

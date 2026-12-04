@@ -3,10 +3,10 @@
 -- joins Bosses, so only the bosses play Rex's done, blocked and error sounds. Rex has no mute per session, only per
 -- tab. The com.tylerlaprade.rex-mute-workers LaunchAgent keeps this running.
 -- Within Bosses, .claude/hooks/rex-bosses-chime.sh mutes a tab for the dones that don't answer Tyler. This script
--- lists the Bosses panes for it in $TMPDIR/rex-bosses-chime/bosses, drops a pane's .muted mark there when it unmutes
+-- lists the Bosses panes for it in ~/.local/state/agents/rex-bosses-chime/bosses, drops a pane's .muted mark there when it unmutes
 -- the pane's tab itself, and drops its .pending mark once the pane reports done, error or idle.
 local bosses = "Bosses"
-local state_dir = os.getenv("TMPDIR"):gsub("/$", "") .. "/rex-bosses-chime/"
+local state_dir = os.getenv("HOME") .. "/.local/state/agents/rex-bosses-chime/"
 
 -- Rex stores a mute per session and window, so a tab moved to another session loses it.
 local applied = {}

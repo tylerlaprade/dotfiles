@@ -81,7 +81,7 @@
 					},
 					{
 						"type": "command",
-						"command": "[ ! -d \"${TMPDIR%/}/claude-dialogs\" ] || exec ~/.claude/hooks/dialog-walkaway.sh"
+						"command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] || exec ~/.claude/hooks/dialog-walkaway.sh"
 					}
 				]
 			}

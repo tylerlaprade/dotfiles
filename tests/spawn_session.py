@@ -50,9 +50,8 @@ class SpawnSessionTest(unittest.TestCase):
             self.bin / "claude",
             'printf "%s\\n" "$@" > "$CALLS.claude"\nprintf "Starting background service…\\nbackgrounded · 4f2a\\n  claude attach 4f2a    open in this terminal\\n"\n',
         )
-        self.cache = self.root / "cache"
-        self.cache.mkdir()
-        self.install(self.bin / "getconf", f'printf "%s/\\n" "{self.cache}"\n')
+        self.state = self.home / ".local" / "state" / "agents"
+        self.state.mkdir(parents=True)
         self.lockout(0)
 
     def install(self, path: Path, body: str) -> None:
@@ -385,7 +384,7 @@ class SpawnSessionTest(unittest.TestCase):
         _ = (sessions / f"{pid}.json").write_text(json.dumps(record))
 
     def spawns(self) -> list[dict[str, object]]:
-        spawned = self.cache / "spawned-sessions.jsonl"
+        spawned = self.state / "spawned-sessions.jsonl"
         lines = spawned.read_text().splitlines() if spawned.exists() else []
         return [cast("dict[str, object]", json.loads(line)) for line in lines]
 

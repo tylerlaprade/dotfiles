@@ -18,7 +18,7 @@ local HUMAN_ORIGIN = '"origin":{"kind":"human"'
 local CHUNK_BYTES = 1048576
 
 local block_id = os.getenv("REX_BLOCK")
-local mark_prefix = os.getenv("TMPDIR"):gsub("/$", "") .. "/rex-bosses-chime/" .. block_id:gsub("^block:", "")
+local mark_prefix = os.getenv("HOME") .. "/.local/state/agents/rex-bosses-chime/" .. block_id:gsub("^block:", "")
 local pending_path = mark_prefix .. ".pending"
 local muted_path = mark_prefix .. ".muted"
 

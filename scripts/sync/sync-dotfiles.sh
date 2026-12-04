@@ -251,6 +251,8 @@ done
 # Normalize settings.json to match Claude Code's native JSON serializer so
 # TUI setting toggles don't create formatting-only diffs.
 "$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
+# The Claude, Codex and Grok hooks keep supervision state here, which a restart keeps.
+mkdir -p "$HOME/.local/state/agents"
 
 # Shared global agent prefs (all hosts). Claude Code has no user-level
 # AGENTS.md, so ~/.claude/CLAUDE.md links straight to the shared file. Keep

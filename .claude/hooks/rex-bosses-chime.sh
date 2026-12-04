@@ -3,10 +3,10 @@
 # that open a dialog, AskUserQuestion and ExitPlanMode (resume).
 # It hands a tab in Rex's Bosses session to rex-bosses-chime.lua beside it, which keeps that tab's done chime for the
 # turns that answer Tyler. Every other tab, and every session outside Rex, exits here on builtins:
-# rex-mute-workers.lua lists the Bosses panes in $TMPDIR/rex-bosses-chime/bosses, and a pane's .muted mark there
+# rex-mute-workers.lua lists the Bosses panes in ~/.local/state/agents/rex-bosses-chime/bosses, and a pane's .muted mark there
 # means it needs resuming. It never exits 2, which would make Claude Code block the turn.
 
-state_dir=${TMPDIR%/}/rex-bosses-chime
+state_dir=$HOME/.local/state/agents/rex-bosses-chime
 [[ -n $REX_BLOCK && -r $state_dir/bosses ]] || exit 0
 IFS= read -r -d '' bosses < "$state_dir/bosses"
 [[ $bosses == *"$REX_BLOCK"* ]] || exit 0

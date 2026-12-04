@@ -19,7 +19,7 @@
 # prefix. Only the tab's label changes; the session's --name stays plain,
 # because sessions message each other by name. A fresh session started by a
 # lead, Bossman included, gets a --session-id, recorded with that lead's name
-# and folder in spawned-sessions.jsonl in the user cache folder. --host opens
+# and folder in ~/.local/state/agents/spawned-sessions.jsonl. --host opens
 # the tab on another Rex host, a label from `rex hosts` or an address, where
 # <folder> is a path on that host; the id is then `block:...@host`, and a brief
 # goes there first. These options may come anywhere among Claude's options, and
@@ -81,16 +81,6 @@ fi
 # Bash 3.2 calls an empty array unbound under set -u.
 set -- ${claude_options[@]+"${claude_options[@]}"}
 
-user_cache_folder() {
-  local system
-  system=$(uname -s)
-  case $system in
-    Darwin) getconf DARWIN_USER_CACHE_DIR ;;
-    Linux) printf '%s/\n' "${XDG_CACHE_HOME:-$HOME/.cache}" ;;
-    *) echo "spawn-session: no user cache folder is known on $system" >&2; return 1 ;;
-  esac
-}
-
 fresh=1
 session_id=
 previous=
@@ -108,7 +98,7 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
     session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
     set -- "$@" --session-id "$session_id"
   fi
-  spawns="$(set -e; user_cache_folder)spawned-sessions.jsonl"
+  spawns="$HOME/.local/state/agents/spawned-sessions.jsonl"
   jq -cn --arg session "$session_id" --arg name "$spawner" --arg cwd "$caller_cwd" \
     '{session: $session, spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
 fi

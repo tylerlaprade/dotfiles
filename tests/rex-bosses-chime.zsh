@@ -9,9 +9,9 @@ hook="$repo_root/.claude/hooks/rex-bosses-chime.sh"
 pane_block=${REX_BLOCK:-}
 failures=0
 
-export TMPDIR=$(mktemp -d)
-trap 'rm -rf -- "$TMPDIR"' EXIT
-state_dir=$TMPDIR/rex-bosses-chime
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+state_dir=$root/.local/state/agents/rex-bosses-chime
 mkdir -p "$state_dir"
 
 pass() { print -- "ok - $1"; }
@@ -26,11 +26,11 @@ check_exit() {
   [[ $code == "$expected" && -z $output ]] && pass "$name" || fail "$name: exit $code, output [$output]"
 }
 
-check_exit 'outside Rex' 0 env -u REX_BLOCK "$hook" stop
-check_exit 'no Bosses list yet' 0 env REX_BLOCK=block:outside "$hook" stop
+check_exit 'outside Rex' 0 env -u REX_BLOCK HOME="$root" "$hook" stop
+check_exit 'no Bosses list yet' 0 env HOME="$root" REX_BLOCK=block:outside "$hook" stop
 print -- block:a-boss > "$state_dir/bosses"
-check_exit 'pane outside Bosses' 0 env REX_BLOCK=block:a-worker "$hook" stop
-check_exit 'Bosses pane resumes nothing unmuted' 0 env REX_BLOCK=block:a-boss "$hook" resume
+check_exit 'pane outside Bosses' 0 env HOME="$root" REX_BLOCK=block:a-worker "$hook" stop
+check_exit 'Bosses pane resumes nothing unmuted' 0 env HOME="$root" REX_BLOCK=block:a-boss "$hook" resume
 
 if [[ -z $pane_block ]]; then
   print -- "skip - transcript cases need a Rex pane"
@@ -39,7 +39,7 @@ fi
 
 print -- "$pane_block" > "$state_dir/bosses"
 pane=$state_dir/${pane_block#block:}
-transcript=$TMPDIR/transcript.jsonl
+transcript=$root/transcript.jsonl
 
 message() { print -r -- "{\"parentUuid\":\"p\",\"isSidechain\":false,$1,\"uuid\":\"u\"}"; }
 turn_start() { message "\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"},\"origin\":{\"kind\":\"$2\"},\"turnOrigin\":\"$1\""; }
@@ -55,7 +55,7 @@ check_turn() {
   rm -f -- "$pane.pending" "$pane.muted"
   [[ $expected == quiet ]] && : > "$pane.muted"
   local output
-  output=$(jq -nc --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}' | REX_BLOCK=$pane_block "$hook" stop 2>&1)
+  output=$(jq -nc --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}' | HOME=$root REX_BLOCK=$pane_block "$hook" stop 2>&1)
   local code=$?
   local got=quiet
   [[ -e $pane.pending ]] && got=chime

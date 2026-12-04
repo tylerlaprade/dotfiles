@@ -82,8 +82,8 @@ class BrokerTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.temporary = root / "tmp"
-        self.held = self.temporary / "claude-prompts"
+        self.state = root / "home" / ".local" / "state" / "agents"
+        self.held = self.state / "claude-prompts"
         self.transcript = root / "projects" / f"{SESSION}.jsonl"
         self.fake = root / "fake"
         self.fake.mkdir()
@@ -94,11 +94,10 @@ class BrokerTest(unittest.TestCase):
         (tools / "dialogs").write_text(FAKE_DIALOGS)
         for tool in tools.iterdir():
             tool.chmod(0o755)
-        self.temporary.mkdir()
+        self.state.mkdir(parents=True)
         self.environment = {
             **os.environ,
             "HOME": str(root / "home"),
-            "TMPDIR": f"{self.temporary}/",
             "FAKE": str(self.fake),
         }
 
@@ -224,7 +223,7 @@ class BrokerTest(unittest.TestCase):
     def test_a_hold_file_is_never_read_half_written(self) -> None:
         _ = self.hold()
         held = self.held_prompt().with_suffix(".json")
-        log = self.temporary / "claude-permission-prompts.jsonl"
+        log = self.state / "claude-permission-prompts.jsonl"
         self.block_the_lead()
         deadline = time.monotonic() + DEADLINE_SECONDS
         while len(log.read_text().splitlines()) < REWRITES:
@@ -238,7 +237,7 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.released(broker), "")
 
     def test_the_hold_ends_when_claude_code_is_gone(self) -> None:
-        request = self.temporary / "request.json"
+        request = self.state / "request.json"
         _ = request.write_text(self.request())
         claude = subprocess.Popen(
             ["/bin/sh", "-c", '"$0" < "$1" > /dev/null & wait', BROKER, request],
@@ -278,7 +277,7 @@ class BrokerTest(unittest.TestCase):
         return opened["prompt_id"]
 
     def walk_away(self) -> None:
-        dialogs = self.temporary / "claude-dialogs"
+        dialogs = self.state / "claude-dialogs"
         dialogs.mkdir(exist_ok=True)
         (dialogs / f"{self.prompt_id()}.walked").touch()
 

@@ -114,9 +114,10 @@ make the new Mac the personal one instead, swap the two roles in
 
 - Every Claude Code, Codex and Grok session and transcript. Each CLI signs in
   fresh on the new Mac and starts its own history.
-- State kept machine-local on purpose, which starts empty: Bossman's stuck
-  scan and ask sweep and the `heavy` slots, all in the per-user cache folder,
-  and the sync bases in `~/.local/state/dotfiles-sync`.
+- State kept machine-local on purpose, which starts empty: the supervision
+  state (Bossman's stuck scan, ask sweep, prompt holds and watchers) in
+  `~/.local/state/agents`, the sync bases in `~/.local/state/dotfiles-sync`,
+  and the `heavy` slots in the per-user cache folder.
 - Launch agents their own projects installed by hand: `games.queenspawn.backup`,
   `games.queenspawn.check-in`, `games.queenspawn.check-in-resume` and
   `io.nulspace.backup`. Move one by copying its plist from
