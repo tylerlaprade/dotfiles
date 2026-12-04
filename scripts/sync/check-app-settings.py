@@ -99,7 +99,7 @@ def report(new: list[str]) -> bool:
     host = socket.gethostname().split(".")[0]
     summary = f"Settings no sync carries on {host}: {len(new)} new"
     evidence = "\n".join(new) + "\n\nCarry each one, or name it with the reason it stays in scripts/setup/app-settings.conf."
-    command = [str(REPO / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings check", "--project", "dotfiles", "--evidence", evidence, summary]
+    command = [str(REPO / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings check", "--project", "dotfiles", "--fit-summary", "--evidence", evidence, summary]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"settings check: agent-ledger: {result.stderr.strip()}", file=sys.stderr)

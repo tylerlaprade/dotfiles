@@ -21,7 +21,7 @@ report_once() {
   local name=$1 summary=$2 evidence=$3 fingerprint
   fingerprint=$(shasum -a 256 <<<"$evidence")
   [[ -f "$reported/$name" && $(<"$reported/$name") == "$fingerprint" ]] && return 0
-  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles --evidence "$evidence" "$summary"; then
+  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles --fit-summary --evidence "$evidence" "$summary"; then
     mkdir -p "$reported"
     printf '%s\n' "$fingerprint" >"$reported/$name"
   fi

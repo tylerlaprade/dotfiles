@@ -996,7 +996,7 @@ def file_to_ledger(changes: list[str]) -> bool:
         " that Mac's screen for each change, and an answer of Don't Change stays as that Mac's choice."
     )
     summary = f"Default apps on {host} wait for Tyler to confirm: {len(changes)} new"
-    command = [str(REPO_ROOT / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings sync", "--project", "dotfiles", "--evidence", evidence, summary]
+    command = [str(REPO_ROOT / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings sync", "--project", "dotfiles", "--fit-summary", "--evidence", evidence, summary]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"default apps: agent-ledger: {result.stderr.strip()}", file=sys.stderr)

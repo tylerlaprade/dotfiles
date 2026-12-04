@@ -208,7 +208,7 @@ def report_put_back() -> None:
         " to both."
     )
     summary = f"The settings sync on {host} put back {len(new)} changes made there"
-    command = [str(AGENT_LEDGER), "feedback", "--as", "settings sync", "--project", "dotfiles", "--evidence", evidence, summary]
+    command = [str(AGENT_LEDGER), "feedback", "--as", "settings sync", "--project", "dotfiles", "--fit-summary", "--evidence", evidence, summary]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"settings sync: agent-ledger: {result.stderr.strip()}", file=sys.stderr)

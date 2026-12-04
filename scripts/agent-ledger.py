@@ -8,6 +8,8 @@ waits on. A closed issue is done, or dropped when closed as not planned,
 and its last note gives the reason. Feedback is labeled feedback and has no
 owner until Bossman triages it: Bossman either gives it an owner or drops it.
 A CI run files no feedback: it prints what it would have filed and fails.
+When feedback fails to file, the reporter gets a note on this Mac, in
+~/.local/state/agent-ledger/unfiled, which list shows until it files again.
 """
 
 from __future__ import annotations
@@ -49,7 +51,12 @@ LIST_OPEN = (
     "number,title,labels,updatedAt,comments,url",
 )
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
+UNFILED = Path.home() / ".local" / "state" / "agent-ledger" / "unfiled"
 CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
+
+
+class LedgerError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,7 @@ class Args(argparse.Namespace):
     reason: str = ""
     summary: str = ""
     evidence: str = ""
+    fit_summary: bool = False
     project: str | None = None
     owner: str | None = None
     waiting: bool | None = None
@@ -160,7 +168,7 @@ def gh(*args: str, payload: JSON | None = None) -> str:
         check=False,
     )
     if result.returncode != 0:
-        sys.exit(
+        raise LedgerError(
             f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}"
         )
     return result.stdout
@@ -305,28 +313,64 @@ def close(args: Args) -> None:
     print(issue["html_url"])
 
 
+def fitted(summary: str, evidence: str) -> tuple[str, str]:
+    """A script's summary as one line within the limit, and the evidence, which opens with the whole summary when it was cut."""
+    line = " ".join(summary.split())
+    if len(line) <= TITLE_LIMIT:
+        return line, evidence
+    return line[: TITLE_LIMIT - 1] + "…", f"{line}\n\n{evidence}"
+
+
+def unfiled_note(session: Session) -> Path:
+    return UNFILED / session.name.replace("/", "-")
+
+
 def feedback(args: Args) -> None:
     session = find_session(args.as_name)
-    if args.evidence.strip() == "":
+    evidence = args.evidence.strip()
+    if evidence == "":
         sys.exit("agent-ledger: the evidence can't be empty.")
-    title = one_line(args.summary, "summary")
+    if args.fit_summary:
+        title, evidence = fitted(args.summary, evidence)
+    else:
+        title = one_line(args.summary, "summary")
     if os.environ.get("CI") == "true":
         sys.exit(
-            f"agent-ledger: a CI run files nothing to the ledger. It would have filed: {title}\n{args.evidence.strip()}"
+            f"agent-ledger: a CI run files nothing to the ledger. It would have filed: {title}\n{evidence}"
         )
-    issue = api(
-        "POST",
-        "issues",
-        {
-            "title": title,
-            "body": f"{args.evidence.strip()}\n\n{provenance(session)}",
-            "labels": [FEEDBACK, project_label(args.project)],
-        },
-    )
+    note = unfiled_note(session)
+    try:
+        issue = api(
+            "POST",
+            "issues",
+            {
+                "title": title,
+                "body": f"{evidence}\n\n{provenance(session)}",
+                "labels": [FEEDBACK, project_label(args.project)],
+            },
+        )
+    except LedgerError as error:
+        note.parent.mkdir(parents=True, exist_ok=True)
+        when = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+        note.write_text(f"{when}\n{title}\n{error}\n")
+        raise
+    note.unlink(missing_ok=True)
     print(issue["html_url"])
 
 
+def show_unfiled() -> None:
+    notes = sorted(UNFILED.iterdir()) if UNFILED.is_dir() else []
+    for note in notes:
+        when, _, rest = note.read_text().strip().partition("\n")
+        title, _, error = rest.partition("\n")
+        print(
+            f"Not filed from this Mac: {note.name}'s feedback at {when}: {title}\n    {error}",
+            file=sys.stderr,
+        )
+
+
 def list_open(args: Args) -> None:
+    show_unfiled()
     issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN)))
     now = datetime.now(UTC)
     wanted = {
@@ -420,6 +464,11 @@ def parser() -> argparse.ArgumentParser:
         required=True,
         help="what showed it: output, a path, a run, a quote",
     )
+    command.add_argument(
+        "--fit-summary",
+        action="store_true",
+        help="for scripts: cut a summary over the limit to fit, and open the evidence with it whole",
+    )
     command.set_defaults(run=feedback)
 
     command = commands.add_parser(
@@ -438,7 +487,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = parser().parse_args(namespace=Args())
-    args.run(args)
+    try:
+        args.run(args)
+    except LedgerError as error:
+        sys.exit(str(error))
 
 
 if __name__ == "__main__":

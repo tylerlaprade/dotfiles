@@ -190,43 +190,98 @@ class Format(unittest.TestCase):
             parser().parse_args(["feedback", "gh-background times out"])
 
 
-class CIRun(unittest.TestCase):
-    def test_feedback_from_a_ci_run_is_printed_instead_of_filed(self) -> None:
+class Filing(unittest.TestCase):
+    home: Path
+    gh_calls: Path
+    offline: Path
+    environ: dict[str, str]
+
+    @override
+    def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        bin_folder = Path(folder.name)
-        calls = bin_folder / "gh-calls"
+        self.home = Path(folder.name)
+        bin_folder = self.home / "bin"
+        bin_folder.mkdir()
+        self.gh_calls = self.home / "gh-calls"
+        self.offline = self.home / "offline"
         fake_gh = bin_folder / "gh"
-        fake_gh.write_text(f'#!/bin/sh\necho "$@" >>{calls}\n')
+        fake_gh.write_text(
+            "#!/bin/sh\n"
+            f'echo "$@" >>{self.gh_calls}\n'
+            f'if [ -e {self.offline} ]; then echo "error connecting to api.github.com" >&2; exit 1; fi\n'
+            'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;; *) echo "[]" ;; esac\n'
+        )
         fake_gh.chmod(0o755)
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(LEDGER),
-                "feedback",
-                "--as",
-                "settings sync",
-                "--project",
-                "dotfiles",
-                "--evidence",
-                "http opens with Safari",
-                "Default apps wait",
-            ],
-            env={
-                **os.environ,
-                "CI": "true",
-                "PATH": f"{bin_folder}:{os.environ['PATH']}",
-            },
+        self.environ = {
+            **{key: value for key, value in os.environ.items() if key != "CI"},
+            "HOME": str(self.home),
+            "PATH": f"{bin_folder}:{os.environ['PATH']}",
+        }
+
+    def ledger(
+        self, *arguments: str, ci: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(LEDGER), *arguments],
+            env={**self.environ, "CI": "true"} if ci else self.environ,
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def report(
+        self, summary: str = "Default apps wait", *, ci: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        return self.ledger(
+            "feedback",
+            "--as",
+            "settings sync",
+            "--project",
+            "dotfiles",
+            "--fit-summary",
+            "--evidence",
+            "http opens with Safari",
+            summary,
+            ci=ci,
+        )
+
+    def test_feedback_from_a_ci_run_is_printed_instead_of_filed(self) -> None:
+        result = self.report(ci=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "It would have filed: Default apps wait\nhttp opens with Safari",
             result.stderr,
         )
-        self.assertFalse(calls.exists())
+        self.assertFalse(self.gh_calls.exists())
+
+    def test_a_long_summary_is_cut_to_fit_and_kept_whole_in_the_evidence(
+        self,
+    ) -> None:
+        summary = "word " * 40
+        result = self.report(summary, ci=True)
+        whole = " ".join(summary.split())
+        self.assertIn(
+            f"It would have filed: {whole[:119]}…\n{whole}\n\nhttp opens with Safari",
+            result.stderr,
+        )
+
+    def test_a_failed_filing_leaves_a_note_that_list_shows_until_it_files(
+        self,
+    ) -> None:
+        self.offline.touch()
+        self.assertNotEqual(self.report().returncode, 0)
+        self.offline.unlink()
+        listed = self.ledger("list")
+        self.assertIn(
+            "Not filed from this Mac: settings sync's feedback at ", listed.stderr
+        )
+        self.assertIn(
+            ": Default apps wait\n    agent-ledger: gh api -X POST failed: error connecting to api.github.com",
+            listed.stderr,
+        )
+        self.assertEqual(self.report().returncode, 0)
+        self.assertNotIn("Not filed", self.ledger("list").stderr)
 
 
 if __name__ == "__main__":

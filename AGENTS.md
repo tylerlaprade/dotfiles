@@ -77,6 +77,13 @@
 - The settings sync reads back every change it writes. One that did not land
   is listed, retried on the next run, and fails the run; the daily sync files
   each new failure to the agent ledger.
+- A script that files to the agent ledger passes `agent-ledger feedback
+  --fit-summary`, because the ledger refuses a summary over 120 characters
+  and a script cannot rewrite one: the flag cuts the summary to fit and
+  opens the evidence with it whole. A filing that fails leaves a note on
+  that Mac, and `agent-ledger list` shows it until the next filing by the
+  same reporter succeeds. A CI run files nothing and prints what it would
+  have filed.
 - Since macOS 26, macOS shows the person at the Mac a dialog for every
   default app change, and duti's old LaunchServices call returns at once
   while nothing changes. So the settings sync never sets a default app on its
