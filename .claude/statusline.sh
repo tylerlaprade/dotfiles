@@ -308,7 +308,7 @@ build_battery() {
       shade=░ percent=25
     fi
     if [[ "$cell" -eq "$mark_cell" ]]; then
-      printf -v mark '\033[48;2;%d;%d;%dm\033[1;38;2;%d;%d;%dm│\033[0m' \
+      printf -v mark '\033[48;2;%d;%d;%dm\033[1;38;2;%d;%d;%dm|\033[0m' \
         $(( background_rgb[0] + (r - background_rgb[0]) * percent / 100 )) \
         $(( background_rgb[1] + (g - background_rgb[1]) * percent / 100 )) \
         $(( background_rgb[2] + (b - background_rgb[2]) * percent / 100 )) "${foreground_rgb[@]}"
