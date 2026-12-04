@@ -5,6 +5,28 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.10.0 — 2026-12-04
+
+- Every tool call is indexed as a row of its own, so a search can find which
+  session ran a command, edited a file, messaged someone, or called a tool.
+  The row holds the tool's name and a short form of its input, capped at
+  1,000 characters: a command, a file path, a message with its recipient and
+  summary, an agent's type, description and the start of its prompt, a
+  skill's name and args, the questions asked, or for any other tool its input
+  as JSON. Each source's own call shape is read: Claude's `tool_use` blocks,
+  Codex's calls and the commands, MCP calls and file changes a code-mode
+  script ran, Grok's `tool_calls` and backend searches, Antigravity's planner
+  calls, and OpenCode's tool parts.
+- Tool results stay out. A call that was denied or failed gets one line in
+  their place: `denied:` and Claude Code's denial kind, or `error`.
+- An excerpt from a tool call starts with `[tool]`. Tool calls are searched by
+  default; `--no-tools` leaves them out and `--tools-only` searches nothing
+  else. Both reach another Mac through `--host`.
+- `read_session.py --tools` prints each tool call after the turn that made
+  it, as the index holds it. Without the flag it prints what it always has.
+- The parser version is now 3, so the next run reads every session still on
+  disk once more to pick up its tool calls.
+
 ## 0.9.0 — 2026-12-04
 
 - `--host HOST` also searches another Mac, in its own index there, through a

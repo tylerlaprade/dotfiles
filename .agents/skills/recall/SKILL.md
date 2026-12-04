@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.9.0"
+  version: "0.10.0"
   license: MIT
 ---
 
@@ -21,7 +21,7 @@ using full-text search with BM25 ranking.
 ## Usage
 
 ```bash
-~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|opencode] [--limit N] [--reindex] [--host HOST|all]... [--json]
+~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|opencode] [--limit N] [--no-tools | --tools-only] [--reindex] [--host HOST|all]... [--json]
 ```
 
 ## Examples
@@ -55,6 +55,14 @@ using full-text search with BM25 ranking.
 ~/.claude/skills/recall/scripts/recall.py "buffer" --source antigravity
 ~/.claude/skills/recall/scripts/recall.py "buffer" --source opencode
 
+# Search only tool calls: which session ran a command, messaged someone, or called a tool
+~/.claude/skills/recall/scripts/recall.py '"rex session new"' --tools-only
+~/.claude/skills/recall/scripts/recall.py '"SendMessage: Queen"' --tools-only
+~/.claude/skills/recall/scripts/recall.py '"computer-use"' --tools-only
+
+# Search only what was said, leaving tool calls out
+~/.claude/skills/recall/scripts/recall.py "buffer" --no-tools
+
 # Force reindex
 ~/.claude/skills/recall/scripts/recall.py --reindex "test"
 
@@ -70,6 +78,31 @@ terminal block Rex opens with no window, and only the results come back. Each
 Mac's results come in their own section, and each source tag names its Mac.
 The `File:` path of such a result is on that Mac, so `read_session.py` reads
 it only there.
+
+## Tool Calls
+
+Each tool call is indexed as a row of its own, beside what was said, and a
+result that matched one shows `[tool]` at the start of its excerpt. The row
+holds the tool's name, then a short form of its input, capped at 1,000
+characters:
+
+- `Bash`, and each source's shell tool: the command.
+- `Read`, `Edit`, `Write`, and each source's file tools: the path.
+- `SendMessage`: who it went to, its summary, and the message.
+- `Agent`: the subagent type, the description, and the first 500 characters of the prompt.
+- `Skill`: its name and args. `AskUserQuestion`: the questions.
+- An MCP tool or any other: its name and its input as JSON. An MCP call keeps
+  Claude Code's name for it, such as `mcp__computer-use__click`, and Codex's
+  are named the same way.
+
+Tool results are left out. A call that was denied or failed gets one line
+instead: `denied: KIND` with Claude Code's denial kind (such as
+`permission-rule` or `user-rejected`), or `error`. Codex and OpenCode put the
+tool's name first, as in `CommandExecution error`. Grok marks no failure, so
+its calls get none.
+
+Tool calls are searched by default. `--no-tools` searches only what was said,
+and `--tools-only` searches only tool calls.
 
 ## Query Syntax (FTS5)
 
@@ -130,6 +163,9 @@ Each result includes a `File:` path. Use it to read the raw transcript (auto-det
 
 ```bash
 ~/.claude/skills/recall/scripts/read_session.py <File-path-from-result>
+
+# With each tool call after the turn that made it, as the index holds it
+~/.claude/skills/recall/scripts/read_session.py --tools <File-path-from-result>
 ```
 
 If results are missing `File:` paths, run `--reindex` to backfill.
@@ -142,10 +178,11 @@ If results are missing `File:` paths, run `--reindex` to backfill.
   `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
   (Antigravity), and `~/.local/share/opencode/opencode.db` (OpenCode)
 - First run indexes all sessions; after that only the bytes a session has added are read, except for Grok, which rewrites its whole history file on every save, and OpenCode, whose sessions are database rows re-read whenever one changes
+- The first run after a parser change, such as the one that added tool calls, reads every session still on disk once more, which takes minutes; a session whose transcript is gone keeps what was indexed before
 - Omit the query to list recent sessions instead of searching
 - The scripts run under Homebrew's `/opt/homebrew/bin/python3` (3.13 or newer) through their shebang; if it is missing, the shell reports a bad interpreter and `brew install python` fixes it
 - Run tests with `PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v` from the skill root
-- Only user and assistant messages are indexed (tool calls, thinking blocks, state snapshots, synthetic harness context skipped)
-- Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, or `[opencode]` tag to indicate the source
+- User and assistant messages are indexed, and each tool call as a row of its own; tool results, thinking blocks, state snapshots, and synthetic harness context are skipped
+- Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, or `[opencode]` tag to indicate the source, and an excerpt from a tool call starts with `[tool]`
 - An OpenCode session's `File:` is `<opencode.db>#<session id>`; pass it to `read_session.py` as-is
 - Antigravity records no working directory, so its sessions show no project and `--project` cannot narrow to them

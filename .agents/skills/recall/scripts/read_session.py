@@ -16,6 +16,7 @@ from recall import (
     EXIT_TRANSCRIPT_GONE,
     GROK_SKIP_MARKERS,
     OPENCODE_PATH_SEP,
+    TOOL_ROW_READERS,
     JSONObject,
     JSONValue,
     Message,
@@ -80,11 +81,15 @@ def entry_message(fmt: str, entry: JSONObject) -> Message | None:
     return turn_message(*turn, SKIP_MARKERS[fmt]) if turn is not None else None
 
 
-def iter_messages(path: str) -> Iterator[Message]:
-    """Yield (role, text) pairs from a session, auto-detecting format."""
+def iter_messages(path: str, *, tools: bool = False) -> Iterator[Message]:
+    """Yield (role, text) pairs from a session, auto-detecting format.
+
+    With `tools`, each tool call follows the turn that made it as a "tool"
+    row, in the form the index holds it.
+    """
     if OPENCODE_PATH_SEP in path:
         db_path, session_id = split_opencode_path(path)
-        yield from opencode_messages(db_path, session_id)
+        yield from opencode_messages(db_path, session_id, tools=tools)
         return
 
     fmt = detect_format(path)
@@ -95,6 +100,8 @@ def iter_messages(path: str) -> Iterator[Message]:
         message = entry_message(fmt, entry)
         if message is not None:
             yield message
+        if tools:
+            yield from TOOL_ROW_READERS[fmt](entry)
 
 
 def detect_format_from_entry(entry: JSONObject) -> str | None:
@@ -132,12 +139,14 @@ def detect_format(path: str) -> str:
 class Arguments(argparse.Namespace):
     path: str
     pretty: bool
+    tools: bool
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pretty-print a Claude Code, Codex, Grok, Antigravity, or OpenCode session transcript")
     parser.add_argument("path", help="Path to a session .jsonl file, or <opencode.db>#<session id>")
     parser.add_argument("--pretty", action="store_true", help="Human-readable output instead of JSON")
+    parser.add_argument("--tools", action="store_true", help="Also print each tool call, as recall indexes it, after the turn that made it")
     args = parser.parse_args(namespace=Arguments())
 
     if not transcript_exists(args.path):
@@ -145,12 +154,12 @@ def main() -> None:
         sys.exit(EXIT_TRANSCRIPT_GONE)
 
     if args.pretty:
-        for role, text in iter_messages(args.path):
+        for role, text in iter_messages(args.path, tools=args.tools):
             print(f"--- {role} ---")
             print(text[:500])
             print()
     else:
-        msgs = [{"role": role, "text": text} for role, text in iter_messages(args.path)]
+        msgs = [{"role": role, "text": text} for role, text in iter_messages(args.path, tools=args.tools)]
         print(json.dumps(msgs, indent=2))
 
 
