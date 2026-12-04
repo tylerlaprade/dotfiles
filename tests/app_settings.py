@@ -207,6 +207,36 @@ class AppSettingsTest(unittest.TestCase):
         self.assertEqual((self.root / "sync.log").read_text(), log)
         self.assertEqual(self.written(), [])
 
+    def test_a_session_undoing_its_edit_undoes_it_in_the_live_copy(self) -> None:
+        self.agreed(ZED)
+        self.repo.write_text(ZED.replace("14", "16"))
+        self.sync("--live-only")
+        self.repo.write_text(ZED)
+        self.sync("--live-only")
+        self.assertEqual(self.live.read_text(), ZED)
+
+    def test_an_apps_change_after_a_sessions_edit_reached_it_stays(self) -> None:
+        self.agreed(ZED)
+        self.repo.write_text(ZED.replace("14", "16"))
+        self.sync("--live-only")
+        self.live.write_text(ZED.replace("14", "18"))
+        self.sync("--live-only")
+        self.assertEqual(self.live.read_text(), ZED.replace("14", "18"))
+        self.assertEqual(self.sync(), "")
+        self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED.replace("14", "18"),) * 2)
+
+    def test_an_apps_change_waits_through_live_only_runs_until_the_daily_sync_carries_it(self) -> None:
+        self.agreed(ZED)
+        self.live.write_text(ZED.replace("false", "true"))
+        self.repo.write_text(ZED.replace('"light"', '"one"'))
+        self.sync("--live-only")
+        self.repo.write_text(ZED.replace('"light"', '"two"'))
+        self.sync("--live-only")
+        both = ZED.replace("false", "true").replace('"light"', '"two"')
+        self.assertEqual(self.live.read_text(), both)
+        self.assertEqual(self.sync(), "")
+        self.assertEqual(self.repo.read_text(), both)
+
     def test_a_live_copy_its_app_wrote_since_it_was_read_is_kept(self) -> None:
         self.agreed(ZED)
         self.live.write_text("written by the app")

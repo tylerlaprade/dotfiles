@@ -119,23 +119,78 @@ def shown(value: object) -> str:
     return "no value" if value is MISSING else canonical(value)
 
 
+def path_key(path: KeyPath) -> str:
+    return json.dumps(list(path))
+
+
+def key_path(key: str) -> KeyPath:
+    return tuple(str(part) for part in cast("list[object]", json.loads(key)))
+
+
+def recorded(values: dict[KeyPath, object]) -> dict[str, str]:
+    return {path_key(path): canonical(value) for path, value in values.items()}
+
+
+@dataclass(frozen=True)
+class Agreed:
+    """What the sync last left on each side: the repo's text as it last read it, which the live copy holds too apart
+    from the apps' changes, and each side's values. The live side's values leave out an app's change no run has
+    carried to the repo yet, so it still counts as the app's."""
+
+    text: str
+    live: dict[str, str]
+    repo: dict[str, str]
+
+
+def load_agreed(copy: Copy) -> Agreed | None:
+    try:
+        loaded = cast("dict[str, object]", json.loads(threeway.base_path(copy.name).read_text()))
+    except (OSError, ValueError):
+        return None
+    text, live, repo = loaded.get("text"), loaded.get("live"), loaded.get("repo")
+    if not isinstance(text, str) or not isinstance(live, dict) or not isinstance(repo, dict):
+        return None
+    return Agreed(text, cast("dict[str, str]", live), cast("dict[str, str]", repo))
+
+
+def save_agreed(copy: Copy, agreed: Agreed) -> None:
+    path = threeway.base_path(copy.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"text": agreed.text, "live": agreed.live, "repo": agreed.repo}, sort_keys=True))
+
+
+def moved(value: object, side: dict[str, str], path: KeyPath) -> bool:
+    return canonical(value) != side.get(path_key(path), canonical(MISSING))
+
+
 @dataclass(frozen=True)
 class Merged:
     values: dict[KeyPath, object]
     given_up: list[str]
+    app_kept: set[KeyPath]
 
 
-def merge(base: dict[KeyPath, object], live: dict[KeyPath, object], repo: dict[KeyPath, object]) -> Merged:
+def given_way(path: KeyPath, app: object, session: object) -> str:
+    return f"{'.'.join(path)}: the app's {shown(app)} gave way to the repo's {shown(session)}"
+
+
+def merge(agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, object]) -> Merged:
+    """Each setting takes the app's value when only the app changed it, and the repo's otherwise."""
     values: dict[KeyPath, object] = {}
     given_up: list[str] = []
-    for path in sorted(set(base) | set(live) | set(repo)):
-        was, app, session = (side.get(path, MISSING) for side in (base, live, repo))
-        chosen = app if same(session, was) else session
-        if not same(app, was) and not same(app, session) and not same(session, was):
-            given_up.append(f"{'.'.join(path)}: the app's {shown(app)} gave way to the repo's {shown(session)}")
+    app_kept: set[KeyPath] = set()
+    agreed_paths = {key_path(key) for key in (*agreed.live, *agreed.repo)}
+    for path in sorted(set(live) | set(repo) | agreed_paths):
+        app, session = live.get(path, MISSING), repo.get(path, MISSING)
+        app_moved, session_moved = moved(app, agreed.live, path), moved(session, agreed.repo, path)
+        chosen = app if app_moved and not session_moved else session
+        if app_moved and session_moved and not same(app, session):
+            given_up.append(given_way(path, app, session))
+        if app_moved and same(chosen, app):
+            app_kept.add(path)
         if chosen is not MISSING:
             values[path] = chosen
-    return Merged(values, given_up)
+    return Merged(values, given_up, app_kept)
 
 
 def rebuilt(values: dict[KeyPath, object], order: list[KeyPath]) -> object:
@@ -168,28 +223,27 @@ def parses_to(copy: Copy, text: str, values: dict[KeyPath, object]) -> bool:
     return found.keys() == values.keys() and all(same(found[path], values[path]) for path in values)
 
 
-Sides = tuple[dict[KeyPath, object], dict[KeyPath, object], dict[KeyPath, object]]
+@dataclass(frozen=True)
+class Settled:
+    text: str
+    given_up: list[str]
+    app_kept: set[KeyPath]
 
 
-def settled_text(copy: Copy, texts: tuple[str, str, str], sides: Sides) -> tuple[str, list[str]]:
-    """The text both files take, and each value of the app's it gives up."""
-    base_text, live_text, repo_text = texts
-    base, live, repo = sides
-    merged = merge(base, live, repo)
-    candidates = [repo_text, live_text, merged_as_text(base_text, live_text, repo_text)]
+def settled(copy: Copy, agreed: Agreed, texts: tuple[str, str], sides: tuple[dict[KeyPath, object], dict[KeyPath, object]]) -> Settled:
+    """The text both files take, each value of the app's it gives up, and each app change it keeps."""
+    live_text, repo_text = texts
+    live, repo = sides
+    merged = merge(agreed, live, repo)
+    candidates = [repo_text, live_text, merged_as_text(agreed.text, live_text, repo_text)]
     if copy.write is not None:
         order = [path for path in (*repo, *live) if path in merged.values]
         candidates.append(copy.write(rebuilt(merged.values, list(dict.fromkeys(order)))))
     for text in candidates:
         if text is not None and parses_to(copy, text, merged.values):
-            return text, merged.given_up
-    given_up = [
-        f"{'.'.join(path)}: the app's {shown(live.get(path, MISSING))} gave way to the repo's {shown(repo.get(path, MISSING))}"
-        for path in sorted(set(base) | set(live) | set(repo))
-        if not same(live.get(path, MISSING), base.get(path, MISSING))
-        and not same(live.get(path, MISSING), repo.get(path, MISSING))
-    ]
-    return repo_text, given_up
+            return Settled(text, merged.given_up, merged.app_kept)
+    lost = [path for path in sorted(merged.app_kept) if not same(live.get(path, MISSING), repo.get(path, MISSING))]
+    return Settled(repo_text, merged.given_up + [given_way(path, live.get(path, MISSING), repo.get(path, MISSING)) for path in lost], set())
 
 
 def live_text(copy: Copy) -> str | None:
@@ -211,45 +265,70 @@ def replace_live(copy: Copy, text: str, read: str | None) -> bool:
     return True
 
 
-def save_agreed(copy: Copy, text: str) -> None:
-    threeway.save_base(copy.name, threeway.Sides({"text": text}, {"text": text}))
+def alike(text: str, values: dict[KeyPath, object]) -> Agreed:
+    return Agreed(text, recorded(values), recorded(values))
 
 
-def agreed_text(copy: Copy) -> str | None:
-    recorded = threeway.load_base(copy.name)
-    return None if recorded is None else threeway.strings(recorded.live).get("text")
+def live_record(agreed: Agreed, final: dict[KeyPath, object], app_kept: set[KeyPath]) -> dict[str, str]:
+    """The live copy's values as the sync left them, keeping the record from before each app change it kept, so the
+    change still counts as the app's until a run carries it to the repo."""
+    record = recorded({path: value for path, value in final.items() if path not in app_kept})
+    return record | {key: value for key, value in agreed.live.items() if key_path(key) in app_kept}
+
+
+@dataclass(frozen=True)
+class Read:
+    repo_text: str
+    live_text: str | None
+    repo: dict[KeyPath, object]
+    live: dict[KeyPath, object]
+
+
+def read_both(copy: Copy) -> Read | None:
+    """Both files and their values, or None, saying why, when the repo's is missing or either does not parse."""
+    if not copy.repo.exists():
+        print(f"{copy.name}: {copy.repo} is missing, so its live copy is left as it is")
+        return None
+    repo_text = copy.repo.read_text()
+    read = live_text(copy)
+    try:
+        repo = leaves(copy.parse(repo_text))
+        live = repo if read is None else leaves(copy.parse(read))
+    except (ValueError, IndexError) as error:
+        print(f"{copy.name}: left both files as they are, since one does not parse ({error}); the next run tries again")
+        return None
+    return Read(repo_text, read, repo, live)
 
 
 def carry(copy: Copy, *, live_only: bool) -> None:
-    if not copy.repo.exists():
-        print(f"{copy.name}: {copy.repo} is missing, so its live copy is left as it is")
+    both = read_both(copy)
+    if both is None:
         return
-    repo_text = copy.repo.read_text()
-    read = live_text(copy)
-    agreed = agreed_text(copy)
-    if read == repo_text:
-        if not live_only and agreed != repo_text:
-            save_agreed(copy, repo_text)
+    read, repo_text, repo = both.live_text, both.repo_text, both.repo
+    agreed = load_agreed(copy)
+    if read is None and not replace_live(copy, repo_text, read):
+        print(f"{copy.name}: its app wrote {copy.live} during the switch to a copy, so the next run merges it")
         return
-    base_text = agreed if agreed is not None else read if read is not None else repo_text
-    texts = (base_text, read if read is not None else base_text, repo_text)
-    try:
-        sides = (leaves(copy.parse(texts[0])), leaves(copy.parse(texts[1])), leaves(copy.parse(texts[2])))
-    except (ValueError, IndexError) as error:
-        print(f"{copy.name}: left both files as they are, since one does not parse ({error}); the next run tries again")
+    if read is None or read == repo_text:
+        if agreed != alike(repo_text, repo):
+            save_agreed(copy, alike(repo_text, repo))
         return
-    text, given_up = settled_text(copy, texts, sides)
-    for line in given_up:
+    if agreed is None:
+        agreed = Agreed(repo_text, recorded(both.live), recorded(repo))
+    result = settled(copy, agreed, (read, repo_text), (both.live, repo))
+    for line in result.given_up:
         print(f"{copy.name}: {line}")
-    if text != read and not replace_live(copy, text, read):
+    if result.text != read and not replace_live(copy, result.text, read):
         print(f"{copy.name}: its app wrote {copy.live} during the merge, so the next run merges it")
         return
+    final = leaves(copy.parse(result.text))
     if live_only:
+        save_agreed(copy, Agreed(repo_text, live_record(agreed, final, result.app_kept), recorded(repo)))
         return
-    if text != repo_text:
-        copy.repo.write_text(text)
+    if result.text != repo_text:
+        copy.repo.write_text(result.text)
         threeway.record_written(copy.repo)
-    save_agreed(copy, text)
+    save_agreed(copy, alike(result.text, final))
 
 
 def main() -> None:
