@@ -14,7 +14,7 @@ from scripts.agent_session import (
     Session,
     SessionError,
     current_session,
-    nearest_harness,
+    harness_chain,
 )
 
 if TYPE_CHECKING:
@@ -37,61 +37,64 @@ def no_lineage() -> Iterator[Ancestor]:
 
 
 @final
-class NearestHarnessTest(unittest.TestCase):
+class HarnessChainTest(unittest.TestCase):
     def test_no_mark_is_no_agent(self) -> None:
-        self.assertIsNone(nearest_harness({"HOME": "/Users/tyler"}, no_lineage))
+        self.assertEqual(harness_chain({"HOME": "/Users/tyler"}, no_lineage), [])
 
     def test_a_single_mark_names_its_harness_without_walking_the_ancestors(
         self,
     ) -> None:
-        self.assertIs(
-            nearest_harness({"CODEX_THREAD_ID": CODEX_THREAD}, no_lineage),
-            Harness.CODEX,
+        self.assertEqual(
+            harness_chain({"CODEX_THREAD_ID": CODEX_THREAD}, no_lineage),
+            [Harness.CODEX],
         )
 
     def test_codex_started_by_a_claude_session_made_the_commit(self) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
         codex = Ancestor(5000, frozenset(("CLAUDE_PID", "HOME")))
         claude = Ancestor(int(CLAUDE_PID), frozenset(("HOME",)))
-        self.assertIs(
-            nearest_harness(
+        self.assertEqual(
+            harness_chain(
                 environ,
                 lineage(shell_with("CLAUDE_PID", "CODEX_THREAD_ID"), codex, claude),
             ),
-            Harness.CODEX,
+            [Harness.CODEX, Harness.CLAUDE],
         )
 
     def test_claude_started_by_a_codex_session_made_the_commit(self) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
         claude = Ancestor(int(CLAUDE_PID), frozenset(("CODEX_THREAD_ID", "HOME")))
         codex = Ancestor(5000, frozenset(("HOME",)))
-        self.assertIs(
-            nearest_harness(
+        self.assertEqual(
+            harness_chain(
                 environ,
                 lineage(shell_with("CLAUDE_PID", "CODEX_THREAD_ID"), claude, codex),
             ),
-            Harness.CLAUDE,
+            [Harness.CLAUDE, Harness.CODEX],
         )
+
+    def test_a_starter_no_ancestor_shows_leaves_only_the_nearest(self) -> None:
+        environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
+        codex = Ancestor(5000, frozenset(("CLAUDE_PID", "HOME")))
+        self.assertEqual(harness_chain(environ, lineage(codex)), [Harness.CODEX])
 
     def test_an_ancestor_whose_environment_cannot_be_read_sets_no_mark(self) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "GROK_SESSION_ID": "grok-1"}
         unreadable = Ancestor(6000, None)
         claude = Ancestor(int(CLAUDE_PID), None)
-        self.assertIs(
-            nearest_harness(environ, lineage(unreadable, claude)), Harness.CLAUDE
+        self.assertEqual(
+            harness_chain(environ, lineage(unreadable, claude)), [Harness.CLAUDE]
         )
 
     def test_two_marks_set_by_one_process_fail_loudly(self) -> None:
         environ = {"CODEX_THREAD_ID": CODEX_THREAD, "GROK_SESSION_ID": "grok-1"}
         with self.assertRaisesRegex(SessionError, "Codex, Grok at once"):
-            nearest_harness(environ, lineage(Ancestor(7000, frozenset(("HOME",)))))
+            harness_chain(environ, lineage(Ancestor(7000, frozenset(("HOME",)))))
 
     def test_marks_no_ancestor_set_fail_loudly(self) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
         with self.assertRaisesRegex(SessionError, "no ancestor set any of their marks"):
-            nearest_harness(
-                environ, lineage(shell_with("CLAUDE_PID", "CODEX_THREAD_ID"))
-            )
+            harness_chain(environ, lineage(shell_with("CLAUDE_PID", "CODEX_THREAD_ID")))
 
 
 @final
@@ -164,6 +167,30 @@ class CurrentSessionTest(unittest.TestCase):
         self.assertEqual(
             self.session({"OPENCODE_PID": "8100"}),
             Session("OpenCode", "", "", str(Path.cwd())),
+        )
+
+    def test_a_session_started_inside_another_names_its_starter(self) -> None:
+        record = {
+            "sessionId": "b627",
+            "name": "Commit forensics",
+            "cwd": "/Users/tyler/Code/dotfiles",
+        }
+        (self.claude_sessions / f"{CLAUDE_PID}.json").write_text(json.dumps(record))
+        environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
+        codex = Ancestor(5000, frozenset(("CLAUDE_PID", "HOME")))
+        claude = Ancestor(int(CLAUDE_PID), frozenset(("HOME",)))
+        session = current_session(
+            environ,
+            lineage(codex, claude),
+            self.claude_sessions,
+            self.codex_threads,
+            self.opencode_db,
+        )
+        starter = Session(
+            "Claude Code", "b627", "Commit forensics", "/Users/tyler/Code/dotfiles"
+        )
+        self.assertEqual(
+            session, Session("Codex", CODEX_THREAD, "", str(Path.cwd()), starter)
         )
 
     def test_grok_and_antigravity_sessions_carry_their_ids(self) -> None:
