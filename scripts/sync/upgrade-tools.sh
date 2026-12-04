@@ -26,7 +26,11 @@ upgrade() {
   "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 || failed+=("$name: $*")
 }
 
-upgrade "Homebrew" brew update --quiet
+if command -v brew >/dev/null 2>&1; then
+  # Homebrew and its taps are public, and come over HTTPS without the global git config's SSH rule, which a Mac whose
+  # SSH key is not on GitHub yet cannot use.
+  upgrade "Homebrew" env GIT_CONFIG_GLOBAL=/dev/null brew update --quiet
+fi
 # Casks marked auto_updates update themselves, so Homebrew leaves them alone here.
 upgrade "Homebrew packages" brew upgrade
 upgrade "Rust" rustup update
