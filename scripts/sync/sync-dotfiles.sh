@@ -299,9 +299,35 @@ if [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
 fi
 
 # Hex — bidirectional settings sync through its own command, and its vocabulary, which lives in the private
-# dotfiles-private repo because it names people.
-[[ -d "$HOME/Code/dotfiles-private" ]] || echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
+# dotfiles-private repo because it names people. Only the syncs write that repo, so every Mac takes its latest first,
+# and the personal Mac, which owns the settings, commits and pushes what they wrote.
+PRIVATE="$HOME/Code/dotfiles-private"
+PRIVATE_SYNCED=(hex/vocabulary.json)
+push_private() {
+  local host
+  host=$(scutil --get LocalHostName) || return 1
+  git -C "$PRIVATE" add -- "${PRIVATE_SYNCED[@]}" || return 1
+  if ! git -C "$PRIVATE" diff --cached --quiet -- "${PRIVATE_SYNCED[@]}"; then
+    git -C "$PRIVATE" commit --quiet -m "Synced from $host" -- "${PRIVATE_SYNCED[@]}" || return 1
+  fi
+  git -C "$PRIVATE" push --quiet
+}
+if [[ -d "$PRIVATE" ]]; then
+  reported_step "dotfiles-private pull" git -C "$PRIVATE" pull --ff-only --quiet
+else
+  echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
+fi
 reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
+if [[ -d "$PRIVATE" ]]; then
+  case "$ROLE" in
+    personal) reported_step "dotfiles-private push" push_private ;;
+    agent) ;;
+    *)
+      echo "sync-dotfiles.sh has no dotfiles-private step for the role $ROLE." >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # install.sh runs the defaults sync and the upgrades itself.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then

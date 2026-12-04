@@ -6,7 +6,8 @@
   `~/Code/dotfiles-private`, and the code that reads it stays here.
   `install.sh` clones it after the GitHub sign-in. It holds Hex's vocabulary as
   `hex/vocabulary.json`, which `sync-hex.py` merges three ways like the other
-  syncs.
+  syncs. Only the syncs write it: the daily sync pulls it on every Mac before
+  they run, and the personal Mac commits and pushes the files they wrote.
 - Two Macs use this repo: Tyler's laptop, whose role is `personal`, and an agent
   host, whose role is `agent`. `scripts/setup/machines.conf` gives each Mac's
   HostName its role, and `machine-role` prints this Mac's. Every Mac gets one
