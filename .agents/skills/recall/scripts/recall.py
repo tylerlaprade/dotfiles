@@ -16,6 +16,8 @@ import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from enum import StrEnum
+from itertools import groupby
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
@@ -292,7 +294,7 @@ TAIL_WINDOW = 4096
 # Stored per session. Bump it when a parser starts keeping or dropping different
 # text, so already-indexed sessions get read again instead of keeping a mix of
 # old and new parsing forever.
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 
 
 class Indexed(NamedTuple):
@@ -448,6 +450,95 @@ def turn_message(role: JSONValue, content: JSONValue, skip_markers: tuple[str, .
     return role, text
 
 
+# — Tool calls —————————————————————————————————————————————————————————————
+
+TOOL_ROLE = "tool"
+MAX_TOOL_ROW_CHARS = 1000
+
+# What a tool call's row keeps of its input, by tool name across every source.
+# A tool not named here keeps its whole input as JSON.
+TOOL_FIELDS: dict[str, tuple[str, ...]] = {
+    "Bash": ("command",),
+    "Read": ("file_path",),
+    "Edit": ("file_path",),
+    "MultiEdit": ("file_path",),
+    "Write": ("file_path",),
+    "NotebookEdit": ("notebook_path",),
+    "SendMessage": ("to", "summary", "message"),
+    "Agent": ("subagent_type", "description", "prompt"),
+    "Task": ("subagent_type", "description", "prompt"),
+    "Skill": ("skill", "args"),
+    "AskUserQuestion": ("questions",),
+    "shell": ("command",),
+    "shell_command": ("command",),
+    "exec_command": ("cmd",),
+    "local_shell_call": ("command",),
+    "CommandExecution": ("command",),
+    "FileChange": ("paths",),
+    "ImageView": ("path",),
+    "run_terminal_command": ("command",),
+    "read_file": ("target_file", "Path"),
+    "search_replace": ("file_path",),
+    "write": ("file_path", "filePath"),
+    "bash": ("command",),
+    "read": ("filePath",),
+    "edit": ("filePath",),
+    "run_command": ("CommandLine",),
+    "view_file": ("AbsolutePath",),
+    "write_to_file": ("TargetFile",),
+}
+# An agent's prompt runs to pages, and its opening says what the agent was for.
+MAX_FIELD_CHARS = {"prompt": 500}
+
+
+def compact_json(value: JSONValue) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def decoded(value: JSONValue) -> JSONValue:
+    """A JSON value some sources store as a string of JSON, decoded where it is one."""
+    if not isinstance(value, str):
+        return value
+    try:
+        return parse_json(value)
+    except json.JSONDecodeError:
+        return value
+
+
+def field_text(field: str, value: JSONValue) -> str:
+    """One kept input field as words: a string as written, a list of strings joined, anything else as JSON."""
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, list) and field == "questions":
+        text = "\n".join(json_text(json_object(question).get("question")) for question in value)
+    elif isinstance(value, list) and all(isinstance(word, str) for word in value):
+        text = " ".join(json_text(word) for word in value)
+    else:
+        text = compact_json(value)
+    return text[: MAX_FIELD_CHARS.get(field, MAX_TOOL_ROW_CHARS)]
+
+
+def tool_call_row(name: str, tool_input: JSONValue) -> Message:
+    """The row one tool call contributes: its name, then what it was asked to do."""
+    fields = json_object(tool_input)
+    kept = [field_text(field, fields[field]) for field in TOOL_FIELDS.get(name, ()) if field in fields]
+    if len(kept) > 0:
+        detail = "\n".join(kept)
+    elif isinstance(tool_input, str):
+        detail = tool_input
+    elif tool_input in (None, {}, []):
+        detail = ""
+    else:
+        detail = compact_json(tool_input)
+    text = f"{name}: {detail}" if detail != "" else name
+    return TOOL_ROLE, text[:MAX_TOOL_ROW_CHARS]
+
+
+def outcome_row(name: str, outcome: str) -> Message:
+    """The one line a denied or failed call gets in place of its result, naming the tool where the result does."""
+    return TOOL_ROLE, f"{name} {outcome}".strip()
+
+
 class SessionMetadata(NamedTuple):
     session_id: str
     source: str
@@ -458,7 +549,7 @@ class SessionMetadata(NamedTuple):
 
 
 class ParsedSession(NamedTuple):
-    """What one parser read: metadata, messages, and where reading stopped.
+    """What one parser read: metadata, messages and tool-call rows, and where reading stopped.
 
     With `start` past 0 only the bytes after it were read, so metadata reflects
     the tail alone and the caller keeps what it already stored.
@@ -498,6 +589,31 @@ def claude_turn(entry: JSONObject) -> tuple[str, JSONValue] | None:
     return role, entry.get("content", "")
 
 
+CLAUDE_CALL_BLOCKS = ("tool_use", "server_tool_use")
+
+
+def claude_tool_rows(entry: JSONObject) -> list[Message]:
+    """The tool calls an assistant turn makes, and a line for each result that was a denial or an error.
+
+    The name of the tool a result answers sits in an earlier entry, which a
+    resumed read may never see, so a result's line says only what happened.
+    """
+    turn = claude_turn(entry)
+    if turn is None:
+        return []
+    role, content = turn
+    if not isinstance(content, list):
+        return []
+    blocks = [json_object(block) for block in content]
+    if role == "assistant":
+        return [tool_call_row(json_text(block.get("name")), block.get("input"))
+                for block in blocks if block.get("type") in CLAUDE_CALL_BLOCKS]
+    denial = json_text(entry.get("toolDenialKind"))
+    outcome = f"denied: {denial}" if denial != "" else "error"
+    return [outcome_row("", outcome) for block in blocks
+            if block.get("type") == "tool_result" and (block.get("is_error") is True or denial != "")]
+
+
 def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
     """Parse a Claude Code JSONL session file.
 
@@ -520,6 +636,7 @@ def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSe
             message = turn_message(*turn, ()) if turn is not None else None
             if message is not None:
                 messages.append(message)
+            messages.extend(claude_tool_rows(entry))
     except OSError as e:
         skipped.append((path, str(e)))
         return None
@@ -568,6 +685,57 @@ def is_legacy_codex_header(entry: JSONObject) -> bool:
     return entry.get("type", "") != "response_item" and "id" in entry and "instructions" in entry
 
 
+# What a finished item reports beside the call itself: its identity, timing and output.
+CODEX_ITEM_BOOKKEEPING = {
+    "type", "id", "status", "aggregated_output", "result", "results", "stdout",
+    "stderr", "output", "exit_code", "duration", "durationMs",
+}
+CODEX_OUTCOMES = {"failed": "error", "declined": "denied"}
+
+
+def codex_item_rows(item: JSONObject) -> list[Message]:
+    """The call a finished Codex item made, and a line when it failed or was declined.
+
+    Code mode runs its tools from inside one exec script, and each tool it ran
+    finishes as an item of its own, carrying its own status.
+    """
+    kind = json_text(item.get("type"))
+    name = kind
+    tool_input: JSONValue
+    match kind:
+        case "UserMessage" | "AgentMessage" | "Reasoning":
+            return []
+        case "CommandExecution":
+            tool_input = {"command": item.get("command")}
+        case "McpToolCall":
+            name = f"mcp__{json_text(item.get('server'))}__{json_text(item.get('tool'))}"
+            tool_input = item.get("arguments")
+        case "FileChange":
+            tool_input = {"paths": [*json_object(item.get("changes"))]}
+        case _:
+            tool_input = {field: value for field, value in item.items() if field not in CODEX_ITEM_BOOKKEEPING}
+    outcome = CODEX_OUTCOMES.get(json_text(item.get("status")))
+    return [tool_call_row(name, tool_input), *([] if outcome is None else [outcome_row(name, outcome)])]
+
+
+def codex_tool_rows(entry: JSONObject) -> list[Message]:
+    """The tool calls one Codex entry records, wrapped in a payload or not."""
+    if entry.get("type") == "event_msg":
+        payload = json_object(entry.get("payload"))
+        return codex_item_rows(json_object(payload.get("item"))) if payload.get("type") == "item_completed" else []
+    item = json_object(entry.get("payload")) if entry.get("type") == "response_item" else entry
+    name = json_text(item.get("name"))
+    match item.get("type"):
+        case "function_call":
+            return [tool_call_row(name, decoded(item.get("arguments")))]
+        case "custom_tool_call":
+            return [tool_call_row(name, item.get("input"))]
+        case "local_shell_call" | "web_search_call":
+            return [tool_call_row(json_text(item.get("type")), item.get("action"))]
+        case _:
+            return []
+
+
 def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
     """Parse a Codex JSONL session file.
 
@@ -592,6 +760,7 @@ def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSes
             if entry.get("record_type") == "state":
                 continue
             earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("timestamp")))
+            messages.extend(codex_tool_rows(entry))
             etype = entry.get("type", "")
 
             # Current format: {type: "session_meta", payload: {id, cwd, ...}}
@@ -664,6 +833,29 @@ def grok_turn(entry: JSONObject) -> tuple[str, JSONValue] | None:
     return role, entry.get("content", "")
 
 
+# A backend search writes the pages it found into the action that asked for them.
+GROK_BACKEND_RESULTS = {"sources"}
+
+
+def grok_tool_rows(entry: JSONObject) -> list[Message]:
+    """The tool calls a Grok assistant turn makes, and the searches Grok's backend runs for it.
+
+    A Grok tool result carries no flag saying it failed, so none adds a line.
+    """
+    match entry.get("type"):
+        case "assistant":
+            calls = entry.get("tool_calls")
+            return [tool_call_row(json_text(json_object(call).get("name")), decoded(json_object(call).get("arguments")))
+                    for call in (calls if isinstance(calls, list) else [])]
+        case "backend_tool_call":
+            kind = json_object(entry.get("kind"))
+            action = {field: value for field, value in json_object(kind.get("action")).items()
+                      if field not in GROK_BACKEND_RESULTS}
+            return [tool_call_row(json_text(kind.get("tool_type")), action)]
+        case _:
+            return []
+
+
 def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
     """Parse a Grok chat_history.jsonl.
 
@@ -688,6 +880,7 @@ def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
             message = turn_message(*turn, GROK_SKIP_MARKERS) if turn is not None else None
             if message is not None:
                 messages.append(message)
+            messages.extend(grok_tool_rows(entry))
     except OSError as e:
         skipped.append((path, str(e)))
         return None
@@ -711,7 +904,7 @@ ANTIGRAVITY_REQUEST_RE = re.compile(
 def antigravity_message(entry: JSONObject) -> Message | None:
     """Return (role, text) for a transcript step, or None to skip it.
 
-    Every other step is a tool call, a system checkpoint, or truncated
+    Every other step is a tool's result, a system checkpoint, or truncated
     conversation history, which the other parsers drop too.
     """
     step = (entry.get("source", ""), entry.get("type", ""))
@@ -725,6 +918,23 @@ def antigravity_message(entry: JSONObject) -> Message | None:
     if step == ANTIGRAVITY_ASSISTANT_STEP:
         return "assistant", content.strip()
     return None
+
+
+def antigravity_tool_rows(entry: JSONObject) -> list[Message]:
+    """The tool calls a planner step makes, and a line for any step that failed.
+
+    Antigravity stores each argument as a string of JSON. A failed step names
+    no tool, only its own kind of step.
+    """
+    calls = entry.get("tool_calls")
+    rows = [
+        tool_call_row(json_text(json_object(call).get("name")),
+                      {field: decoded(value) for field, value in json_object(json_object(call).get("args")).items()})
+        for call in (calls if isinstance(calls, list) else [])
+    ]
+    if json_text(entry.get("error")) != "":
+        rows.append(outcome_row("", "error"))
+    return rows
 
 
 def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
@@ -752,6 +962,7 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
             message = antigravity_message(entry)
             if message is not None:
                 messages.append(message)
+            messages.extend(antigravity_tool_rows(entry))
     except OSError as e:
         skipped.append((path, str(e)))
         return None
@@ -775,36 +986,42 @@ def split_opencode_path(path: str) -> tuple[str, str]:
     return db_path, session_id
 
 
+def opencode_json(data: SqlValue) -> JSONObject:
+    """An OpenCode message or part row's JSON, read as empty when it is not an object."""
+    if not isinstance(data, str):
+        return {}
+    try:
+        return json_object(parse_json(data))
+    except json.JSONDecodeError:
+        return {}
+
+
 def opencode_role(message_data: SqlValue) -> str:
     """The role stored in an OpenCode message row's JSON, or "" when there is none."""
-    if not isinstance(message_data, str):
-        return ""
-    try:
-        decoded = parse_json(message_data)
-    except json.JSONDecodeError:
-        return ""
-    return json_text(json_object(decoded).get("role", ""))
+    return json_text(opencode_json(message_data).get("role", ""))
 
 
-def opencode_part_text(part_data: SqlValue) -> str:
+def opencode_part_text(part: JSONObject) -> str:
     """The text of an OpenCode text part, or "" for any other part."""
-    if not isinstance(part_data, str) or part_data == "":
-        return ""
-    try:
-        part = parse_json(part_data)
-    except json.JSONDecodeError:
-        return ""
-    if isinstance(part, dict) and part.get("type") == "text":
-        return json_text(part.get("text", ""))
-    return ""
+    return json_text(part.get("text", "")) if part.get("type") == "text" else ""
 
 
-def opencode_messages(db_path: str, session_id: str) -> list[Message]:
-    """Every user and assistant message of one OpenCode session, in order.
+def opencode_tool_rows(part: JSONObject) -> list[Message]:
+    """The call an OpenCode tool part made, and a line when it ended in an error."""
+    if part.get("type") != "tool":
+        return []
+    name = json_text(part.get("tool"))
+    state = json_object(part.get("state"))
+    failed = [outcome_row(name, "error")] if state.get("status") == "error" else []
+    return [tool_call_row(name, state.get("input")), *failed]
 
-    Text lives in `part` rows, one message having many; the reasoning and
-    tool-call parts beside them are dropped the way every parser here drops
-    thinking and tool use.
+
+def opencode_messages(db_path: str, session_id: str, *, tools: bool) -> list[Message]:
+    """Every user and assistant message of one OpenCode session, in order, and its tool calls when asked.
+
+    Text lives in `part` rows, one message having many, and is joined into one
+    message. A message's tool calls follow it, one row each. Reasoning parts
+    are dropped the way every parser here drops thinking.
     """
     conn = sqlite3.connect(db_path)
     try:
@@ -820,23 +1037,17 @@ def opencode_messages(db_path: str, session_id: str) -> list[Message]:
         conn.close()
 
     messages: list[Message] = []
-    current_id: SqlValue = None
-    role = ""
-    parts: list[str] = []
-    for message_id, message_data, part_data in rows:
-        if message_id != current_id:
-            if len(parts) > 0:
-                messages.append((role, "\n".join(parts)))
-            current_id = message_id
-            parts = []
-            role = opencode_role(message_data)
+    for _, message_rows in groupby(rows, key=lambda row: row[0]):
+        grouped = list(message_rows)
+        role = opencode_role(grouped[0][1])
         if role not in CONVERSATION_ROLES:
             continue
-        text = opencode_part_text(part_data)
+        parts = [opencode_json(part_data) for _, _, part_data in grouped]
+        text = "\n".join(part_text for part_text in map(opencode_part_text, parts) if part_text != "")
         if text != "":
-            parts.append(text)
-    if len(parts) > 0:
-        messages.append((role, "\n".join(parts)))
+            messages.append((role, text))
+        if tools:
+            messages.extend(row for part in parts for row in opencode_tool_rows(part))
     return messages
 
 
@@ -861,7 +1072,7 @@ def parse_opencode_session(path: str, skipped: list[Skip]) -> ParsedSession | No
             )
         finally:
             conn.close()
-        messages = opencode_messages(db_path, session_id)
+        messages = opencode_messages(db_path, session_id, tools=True)
         directory, title, time_created = ("", "", 0) if row is None else row
         metadata = SessionMetadata(
             session_id, "opencode", path,
@@ -883,6 +1094,13 @@ FILE_PARSERS: dict[str, Callable[[str, int, list[Skip]], ParsedSession | None]] 
     "antigravity": parse_antigravity_session,
 }
 SOURCES = sorted([*FILE_PARSERS, "opencode"])
+# The same readers the parsers use, for read_session.py to print what was indexed.
+TOOL_ROW_READERS: dict[str, Callable[[JSONObject], list[Message]]] = {
+    "claude": claude_tool_rows,
+    "codex": codex_tool_rows,
+    "grok": grok_tool_rows,
+    "antigravity": antigravity_tool_rows,
+}
 
 
 def parse_session(path: str, source: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
@@ -1154,7 +1372,7 @@ def gone_session_text(conn: sqlite3.Connection, row: Sequence[SqlValue]) -> str:
         f"- Name: {first_text(sql_text(slug), 'none')}",
         f"- Transcript was: {first_text(sql_text(file_path), 'unknown')}",
         "",
-        "Only the user and assistant messages recall indexed survive here; tool calls and their output were never indexed.",
+        "Only what recall indexed survives here: the user and assistant messages and, for a session indexed by recall 0.11.0 or later, each tool call in short form. Tool output was never indexed.",
     ]
     messages = fetch_all(conn, "SELECT role, text FROM messages WHERE session_id = ? ORDER BY rowid", (sql_text(session_id),))
     for role, text in messages:
@@ -1243,17 +1461,27 @@ SECONDS_PER_DAY = 86400
 MS_PER_DAY = SECONDS_PER_DAY * 1000
 
 
+class ToolRows(StrEnum):
+    """Whether a search covers tool-call rows beside what was said."""
+
+    INCLUDE = "include"
+    EXCLUDE = "exclude"
+    ONLY = "only"
+
+
 class Scope(NamedTuple):
     """Which sessions a search or listing covers, and how many it returns.
 
     `project` matches by prefix. An empty project or source, or zero days,
-    leaves that filter off.
+    leaves that filter off. `tools` narrows only a search, since a listing
+    matches no rows.
     """
 
     project: str | None = None
     days: int | None = None
     source: str | None = None
     limit: int = 10
+    tools: ToolRows = ToolRows.INCLUDE
 
 
 class Result(NamedTuple):
@@ -1280,6 +1508,17 @@ def scope_params(scope: Scope) -> dict[str, SqlValue]:
     }
 
 
+def role_params(tools: ToolRows) -> dict[str, SqlValue]:
+    """Named parameters for the tool-row filter, NULL where it is off."""
+    match tools:
+        case ToolRows.INCLUDE:
+            return {"only_role": None, "skip_role": None}
+        case ToolRows.EXCLUDE:
+            return {"only_role": None, "skip_role": TOOL_ROLE}
+        case ToolRows.ONLY:
+            return {"only_role": TOOL_ROLE, "skip_role": None}
+
+
 LIST_SQL = """
     SELECT session_id, source, file_path, project, slug, timestamp
     FROM sessions
@@ -1297,6 +1536,8 @@ RANKED_SQL = """
     SELECT session_id, MIN(rank) as best_rank
     FROM messages
     WHERE messages MATCH :query
+        AND (:only_role IS NULL OR role = :only_role)
+        AND (:skip_role IS NULL OR role != :skip_role)
     GROUP BY session_id
     ORDER BY best_rank
     LIMIT :limit
@@ -1304,15 +1545,25 @@ RANKED_SQL = """
 FILTERED_RANKED_SQL = """
     SELECT session_id, MIN(rank) as best_rank
     FROM messages
-    WHERE messages MATCH :query AND session_id IN (
-        SELECT session_id FROM sessions
-        WHERE (:project IS NULL OR project LIKE :project || '%')
-            AND (:cutoff IS NULL OR timestamp >= :cutoff)
-            AND (:source IS NULL OR source = :source)
-    )
+    WHERE messages MATCH :query
+        AND (:only_role IS NULL OR role = :only_role)
+        AND (:skip_role IS NULL OR role != :skip_role)
+        AND session_id IN (
+            SELECT session_id FROM sessions
+            WHERE (:project IS NULL OR project LIKE :project || '%')
+                AND (:cutoff IS NULL OR timestamp >= :cutoff)
+                AND (:source IS NULL OR source = :source)
+        )
     GROUP BY session_id
     ORDER BY best_rank
     LIMIT :limit
+"""
+EXCERPT_SQL = """
+    SELECT role, snippet(messages, 2, '**', '**', '...', 20) FROM messages
+    WHERE messages MATCH :query AND session_id = :session_id
+        AND (:only_role IS NULL OR role = :only_role)
+        AND (:skip_role IS NULL OR role != :skip_role)
+    LIMIT 1
 """
 
 
@@ -1387,9 +1638,10 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
     query = sanitize_fts_query(query)
     filters = scope_params(scope)
     filtered = any(value is not None for value in filters.values())
+    roles = role_params(scope.tools)
     # Over-fetch candidates so recency re-ranking can surface recent results
     # that pure BM25 might have ranked just outside the cutoff.
-    params = {**filters, "query": query, "limit": scope.limit * 3}
+    params = {**filters, **roles, "query": query, "limit": scope.limit * 3}
 
     try:
         ranked = fetch_all(conn, FILTERED_RANKED_SQL if filtered else RANKED_SQL, params)
@@ -1423,20 +1675,19 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
     # picking the best-ranking one costs roughly twice as much for an excerpt
     # the reader cannot tell apart.
     return [
-        result._replace(excerpt=excerpt_for(conn, query, result.session_id))
+        result._replace(excerpt=excerpt_for(conn, query, result.session_id, roles))
         for result in results[:scope.limit]
     ]
 
 
-def excerpt_for(conn: sqlite3.Connection, query: str, session_id: str) -> str:
-    """A highlighted line from this session that matched the query."""
-    row = fetch_one(
-        conn,
-        "SELECT snippet(messages, 2, '**', '**', '...', 20) FROM messages "
-        "WHERE messages MATCH ? AND session_id = ? LIMIT 1",
-        (query, session_id),
-    )
-    return sql_text(row[0]) if row is not None else ""
+def excerpt_for(conn: sqlite3.Connection, query: str, session_id: str,
+                roles: Mapping[str, SqlValue]) -> str:
+    """A highlighted line from this session that matched the query, tagged [tool] when a tool call matched."""
+    row = fetch_one(conn, EXCERPT_SQL, {**roles, "query": query, "session_id": session_id})
+    if row is None:
+        return ""
+    role, snippet = sql_text(row[0]), sql_text(row[1])
+    return f"[{TOOL_ROLE}] {snippet}" if role == TOOL_ROLE else snippet
 
 
 def format_timestamp(ts_ms: float | None) -> str:
@@ -1489,6 +1740,7 @@ class Arguments(argparse.Namespace):
     days: int | None
     source: str | None
     limit: int
+    tools: ToolRows
     reindex: bool
     host: list[str] | None
     json: bool
@@ -1501,6 +1753,10 @@ def parse_arguments() -> Arguments:
     parser.add_argument("--days", type=int, help="Only sessions from last N days")
     parser.add_argument("--source", choices=SOURCES, help=f"Filter by source ({', '.join(SOURCES)})")
     parser.add_argument("--limit", type=positive_int, default=10, help="Max results (default: 10)")
+    tool_rows = parser.add_mutually_exclusive_group()
+    tool_rows.add_argument("--no-tools", dest="tools", action="store_const", const=ToolRows.EXCLUDE, help="Search only what was said, leaving tool calls out")
+    tool_rows.add_argument("--tools-only", dest="tools", action="store_const", const=ToolRows.ONLY, help="Search only tool calls")
+    parser.set_defaults(tools=ToolRows.INCLUDE)
     parser.add_argument("--reindex", action="store_true", help="Force full rebuild of the index")
     parser.add_argument("--host", action="append", metavar="HOST", help=f"Also search the Mac a Rex host names (rex hosts lists them), in that Mac's own index; repeat for more, or give {ALL_HOSTS} for every Rex host")
     parser.add_argument("--json", action="store_true", help="Print this Mac's results as one line of JSON, the form --host reads back")
@@ -1584,7 +1840,7 @@ def search_here(args: Arguments) -> Listing:
         report_skipped(run.skipped)
 
     # Search for a query, or list what is there when there is none
-    scope = Scope(args.project, args.days, args.source, args.limit)
+    scope = Scope(args.project, args.days, args.source, args.limit, args.tools)
     if args.query is not None and args.query != "":
         results = search(conn, args.query, scope)
         nothing_found = "No matching sessions found"
@@ -1683,12 +1939,23 @@ def listing_from_json(text: str, host: str) -> Listing:
     )
 
 
+def tool_rows_flags(tools: ToolRows) -> list[str]:
+    match tools:
+        case ToolRows.INCLUDE:
+            return []
+        case ToolRows.EXCLUDE:
+            return ["--no-tools"]
+        case ToolRows.ONLY:
+            return ["--tools-only"]
+
+
 def remote_arguments(args: Arguments) -> list[str]:
     words: list[str] = [] if args.query is None else [args.query]
     for flag, value in (("--project", args.project), ("--days", args.days), ("--source", args.source)):
         if value is not None:
             words += [flag, str(value)]
-    words += ["--limit", str(args.limit), *(["--reindex"] if args.reindex else []), "--json"]
+    words += ["--limit", str(args.limit), *tool_rows_flags(args.tools),
+              *(["--reindex"] if args.reindex else []), "--json"]
     return words
 
 
