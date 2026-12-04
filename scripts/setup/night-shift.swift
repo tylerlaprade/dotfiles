@@ -58,8 +58,10 @@ case "read":
     guard statusRead, readStrength(client, strengthSelector, &strength) else {
         fail("Night Shift did not report its settings")
     }
-    // The status's last field says whether this Mac's display can warm at all; a virtual machine's cannot.
-    guard status[32] != 0 else {
+    // A virtual machine's display cannot warm, though Night Shift's own status and support check both say it can.
+    var virtualMachine: Int32 = 0
+    var virtualMachineSize = MemoryLayout<Int32>.size
+    guard sysctlbyname("kern.hv_vmm_present", &virtualMachine, &virtualMachineSize, nil, 0) != 0 || virtualMachine == 0 else {
         fail("Night Shift is not available on this Mac")
     }
     let number = { (offset: Int) in status.withUnsafeBytes { $0.load(fromByteOffset: offset, as: Int32.self) } }
