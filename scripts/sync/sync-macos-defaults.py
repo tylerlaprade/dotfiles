@@ -702,7 +702,7 @@ for domain in sorted(domains_to_export):
         # file and the base, so a repo change still lands once the domain appears.
         continue
 
-    merged = threeway.reconcile(base, local_entries, repo_entries, repo_can_delete=False)
+    merged = threeway.reconcile(base, local_entries, repo_entries, repo_can_delete=False, report_as=f"macOS setting {domain}")
     updates, _ = threeway.changes(local_entries, merged)
     missed = write_to_system(domain, updates)
     if options.dry_run:
@@ -899,7 +899,7 @@ def sync_login_items() -> None:
     recorded_base = None if options.adopt else threeway.load_base(LOGIN_ITEMS_BASE)
     base = None if recorded_base is None else threeway.strings(recorded_base)
     comparable = keep_uninstalled(local_map, repo_map, base)
-    merged = threeway.reconcile(base, comparable, repo_map)
+    merged = threeway.reconcile(base, comparable, repo_map, report_as="login item")
 
     if options.dry_run:
         preview_login_items(local_map, merged)
@@ -1187,7 +1187,7 @@ def sync_dock() -> None:
     # An app or folder that is not on this Mac is left out here, and lands once it is.
     usable: dict[str, threeway.JSONValue] = {key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo}
     recorded = None if options.adopt else threeway.load_base(DOCK_BASE)
-    merged = threeway.reconcile(recorded, local, usable)
+    merged = threeway.reconcile(recorded, local, usable, report_as="the Dock's")
     updates, _ = threeway.changes(local, merged)
 
     if options.dry_run:
@@ -1242,7 +1242,7 @@ def sync_night_shift() -> None:
     repo_raw = threeway.read_json_object(NIGHT_SHIFT_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     recorded = None if options.adopt else threeway.load_base(NIGHT_SHIFT_BASE)
-    merged = threeway.reconcile(recorded, local, repo)
+    merged = threeway.reconcile(recorded, local, repo, report_as="Night Shift")
     updates, _ = threeway.changes(local, merged)
 
     if options.dry_run:
@@ -1339,6 +1339,8 @@ sync_dock()
 sync_night_shift()
 if options.power:
     sync_power()
+if not options.dry_run:
+    threeway.report_put_back()
 
 if len(not_landed) > 0:
     print(f"{len(not_landed)} settings did not land; the next run tries each again:", file=sys.stderr)

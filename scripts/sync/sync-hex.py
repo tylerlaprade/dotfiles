@@ -179,7 +179,7 @@ def main() -> None:
     repo_raw = threeway.read_json_object(SETTINGS_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     base = threeway.load_base(BASE_NAME)
-    merged = threeway.reconcile(base, local, repo)
+    merged = threeway.reconcile(base, local, repo, report_as="Hex setting")
     updates, _ = threeway.changes(local, merged)
     landed = merged
     if len(updates) > 0:
@@ -190,6 +190,7 @@ def main() -> None:
     if threeway.owns_settings() and merged != repo:
         threeway.write_json(SETTINGS_PATH, merged, sort_keys=True)
     threeway.save_base(BASE_NAME, landed)
+    threeway.report_put_back()
     not_landed = sync_vocabulary(hex_command)
     if len(not_landed) > 0:
         print(f"{len(not_landed)} Hex changes did not land; the next run tries each again:", file=sys.stderr)

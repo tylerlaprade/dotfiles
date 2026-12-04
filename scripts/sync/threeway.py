@@ -14,13 +14,12 @@ base it adopts a repo that already has content and does not export the live
 machine over it; an empty repo still takes the live side, so the first export
 from the original machine works.
 
-The agent Mac follows: it takes the repo's changes and never writes the repo,
-so two working copies cannot drift or conflict. Its base is the repo as it last
-saw it, so a setting changed on the agent Mac stays as changed there. A key the
-repo carries and its base lacks takes the repo's value, even where the agent
-Mac has its own: that value was there before the repo carried the key, so it
-was never a change made on the agent Mac. With no base it takes every repo
-value and keeps the keys only it has.
+The agent Mac follows: it takes every value the repo carries and never writes
+the repo, so two working copies cannot drift or conflict, and keeps the keys
+only it has. A change made on the agent Mac, whether by Tyler, an app, an agent
+or a macOS update, cannot be told from the others, so the next run puts it back
+and report_put_back() files it to the agent ledger once: one Tyler made on
+purpose is then made on the personal Mac, which carries it to both.
 """
 
 # Python 3.9 syntax on purpose: the syncs that need macOS Automation and App Data grants
@@ -30,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -49,6 +49,10 @@ parse_json: Callable[[str], JSONValue] = json.loads
 BASE_DIR = Path("~/.local/state/dotfiles-sync").expanduser()
 LOG_PATH = Path("~/Library/Logs/dotfiles-sync.log").expanduser()
 MACHINE_ROLE = Path(__file__).resolve().parents[1] / "bin" / "machine-role.sh"
+AGENT_LEDGER = Path(__file__).resolve().parents[1] / "bin" / "agent-ledger"
+PUT_BACK_REPORTED = BASE_DIR / "put-back-reported.json"
+SHOWN_LENGTH = 80
+put_back_lines: list[str] = []
 
 
 def read_json_object(path: Path) -> JSONObject | None:
@@ -129,18 +133,39 @@ def merge(
     repo: Mapping[str, Value],
     *,
     repo_can_delete: bool = True,
-    follows: bool = False,
 ) -> dict[str, Value]:
     if base is None:
         return dict(local)
     merged: dict[str, Value] = {}
     for key in sorted(set(base) | set(local) | set(repo)):
-        newly_carried = follows and key in repo and key not in base
-        repo_moved = not same(local, repo, key) and (same(local, base, key) or newly_carried)
+        repo_moved = not same(local, repo, key) and same(local, base, key)
         source = repo if repo_moved and (key in repo or repo_can_delete) else local
         if key in source:
             merged[key] = source[key]
     return merged
+
+
+def follow(
+    base: Mapping[str, Value],
+    local: Mapping[str, Value],
+    repo: Mapping[str, Value],
+    *,
+    repo_can_delete: bool = True,
+) -> dict[str, Value]:
+    """The agent Mac's merge: the repo's value for every key it carries, and the keys only this Mac has, less any the
+    repo dropped since this Mac last took it when the repo may delete."""
+    kept = {key: value for key, value in local.items() if key not in repo and not (repo_can_delete and key in base)}
+    return dict(sorted({**kept, **repo}.items()))
+
+
+def put_back(base: Mapping[str, Value], local: Mapping[str, Value], repo: Mapping[str, Value]) -> list[str]:
+    """The keys this Mac changed since it last took the repo's values, which follow() puts back."""
+    return [key for key in sorted(repo) if key in base and not same(local, base, key) and not same(local, repo, key)]
+
+
+def shown(value: object) -> str:
+    text = json.dumps(value, sort_keys=True)
+    return text if len(text) <= SHOWN_LENGTH else text[: SHOWN_LENGTH - 3] + "..."
 
 
 def reconcile(
@@ -149,11 +174,47 @@ def reconcile(
     repo: Mapping[str, Value],
     *,
     repo_can_delete: bool = True,
+    report_as: str | None = None,
 ) -> dict[str, Value]:
-    """The merge for this Mac's role, as the module docstring describes it."""
+    """The merge for this Mac's role, as the module docstring describes it. On the agent Mac, each of its own changes
+    this puts back is noted under report_as for report_put_back()."""
     if owns_settings():
         return merge_unbased(local, repo) if base is None else merge(base, local, repo, repo_can_delete=repo_can_delete)
-    return merge({} if base is None else base, local, repo, repo_can_delete=repo_can_delete, follows=True)
+    agreed: Mapping[str, Value] = {} if base is None else base
+    if report_as is not None:
+        put_back_lines.extend(
+            f"{report_as} {key}: this Mac had {shown(local[key]) if key in local else 'nothing'}, put back to {shown(repo[key])}"
+            for key in put_back(agreed, local, repo)
+        )
+    return follow(agreed, local, repo, repo_can_delete=repo_can_delete)
+
+
+def report_put_back() -> None:
+    """Files the agent Mac's own changes this run put back to the agent ledger, once each."""
+    if len(put_back_lines) == 0:
+        return
+    reported: set[str] = set()
+    if PUT_BACK_REPORTED.exists():
+        with PUT_BACK_REPORTED.open() as f:
+            loaded = load_json(f)
+        reported = {line for line in loaded if isinstance(line, str)} if isinstance(loaded, list) else set()
+    new = [line for line in put_back_lines if line not in reported]
+    if len(new) == 0:
+        return
+    host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, check=False).stdout.strip()
+    evidence = "\n".join(new) + (
+        "\n\nEach was changed on this Mac since it last took the personal Mac's settings, by Tyler, an app, an agent or a"
+        " macOS update. If Tyler made one on purpose, make the same change on the personal Mac, and its sync carries it"
+        " to both."
+    )
+    summary = f"The settings sync on {host} put back {len(new)} changes made there"
+    command = [str(AGENT_LEDGER), "feedback", "--as", "settings sync", "--project", "dotfiles", "--evidence", evidence, summary]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print(f"settings sync: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
+        return
+    PUT_BACK_REPORTED.parent.mkdir(parents=True, exist_ok=True)
+    write_json(PUT_BACK_REPORTED, sorted(reported | set(new)))
 
 
 def changes(local: Mapping[str, Value], merged: Mapping[str, Value]) -> tuple[dict[str, Value], list[str]]:
