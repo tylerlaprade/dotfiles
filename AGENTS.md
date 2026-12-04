@@ -63,8 +63,13 @@
   time: it installs what is missing, upgrades every tool to its latest release
   through `scripts/sync/upgrade-tools.sh`, keeps live settings through the
   three-way sync, and runs sudo only for a change that needs it, which asks for
-  Touch ID on the Mac's screen. With no terminal attached it asks nothing and
-  lists what needs Tyler at the end, so an agent can run it. A second run
+  Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
+  that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
+  the power settings, goes through `scripts/bin/needs-you.sh`. Run from Rex, or
+  from no terminal while a Rex app is connected, the step gets its own tab in
+  the Rex session "Needs you", which closes the moment the step ends, so an
+  agent can run `install.sh` in Workers and only the steps reach Tyler. With
+  neither, it asks nothing and lists what needs Tyler at the end. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the

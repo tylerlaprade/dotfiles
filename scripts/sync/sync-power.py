@@ -1,7 +1,8 @@
 #!/opt/homebrew/bin/python3
 """Applies this Mac's role's power settings with pmset, merged three ways like the settings syncs (see threeway.py), so
 a setting changed here stays. They need sudo, which can ask the person at the Mac, so install.sh runs this apart from
-the steps that take turns with the daily sync, and the daily sync never runs it.
+the steps that take turns with the daily sync, and the daily sync never runs it. Every change runs under one sudo,
+which, while sudo needs Tyler, waits on him through needs-you.
 
   --adopt    put back every power setting for this Mac's role
   --dry-run  print what would be run and change nothing
@@ -10,8 +11,10 @@ the steps that take turns with the daily sync, and the daily sync never runs it.
 from __future__ import annotations
 
 import argparse
+import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 import threeway
 
@@ -24,6 +27,7 @@ POWER_SETTINGS: dict[str, dict[str, str]] = {
 }
 POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
 POWER_BASE = "power-settings"
+NEEDS_YOU = Path(__file__).absolute().parent.parent / "bin" / "needs-you.sh"
 
 
 class Options(argparse.Namespace):
@@ -52,6 +56,14 @@ def read_power() -> dict[str, str] | None:
     return live
 
 
+def as_root(command: list[str]) -> list[str]:
+    with_sudo = ["sudo", *command]
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode == 0:
+        return with_sudo
+    where = subprocess.run([str(NEEDS_YOU), "--where"], capture_output=True, text=True, check=True).stdout.strip()
+    return with_sudo if where == "nowhere" else [str(NEEDS_YOU), "Approve sudo: power settings", *with_sudo]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--adopt", action="store_true")
@@ -75,9 +87,9 @@ def main() -> None:
             print(f"would run pmset {key} {value}")
         return
 
-    for key, value in updates.items():
-        scope, setting = key.split(" ")
-        subprocess.run(["sudo", "pmset", scope, setting, value], capture_output=True, text=True, check=False)
+    if len(updates) > 0:
+        writes = "; ".join(shlex.join(["pmset", *key.split(" "), value]) for key, value in updates.items())
+        subprocess.run(as_root(["/bin/sh", "-c", writes]), capture_output=True, text=True, check=False)
     after = read_power() if len(updates) > 0 else before
     after = before if after is None else after
     missed = [key for key, value in updates.items() if after.get(key) != value]

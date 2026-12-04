@@ -203,7 +203,7 @@ class Mac:
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
             ("launchctl", '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n'),
-            ("sudo", '#!/bin/bash\nexec "$@"\n'),
+            ("sudo", '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n'),
         ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)

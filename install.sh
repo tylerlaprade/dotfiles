@@ -1,7 +1,9 @@
 #!/bin/bash
 # Sets up this Mac, or brings it up to date, and is safe to run again on any Mac at any time: it installs what is
 # missing, upgrades everything to its latest release, keeps the settings already live, and ends with what needs Tyler.
-# With no terminal to answer in, it asks nothing and lists those steps instead. macOS updates are Tyler's to start.
+# Each step that waits on Tyler goes through needs-you, which shows it to him in its own tab in Rex's "Needs you"
+# session only while it waits; with nowhere to show it, the run asks nothing and lists those steps instead. macOS
+# updates are Tyler's to start.
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
 # make the run read the wrong lines.
 {
@@ -14,15 +16,25 @@ take_turns="$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
 echo "=== Dotfiles Setup ==="
 
-terminal=0
-if { : </dev/tty; } 2>/dev/null; then
-  terminal=1
-else
-  echo "No terminal is attached, so install.sh asks nothing: what needs you is listed at the end."
-fi
+needs_you="$DOTFILES/scripts/bin/needs-you.sh"
+asks_tyler=$("$needs_you" --where)
+case $asks_tyler in
+  here)
+    ;;
+  tab)
+    echo "Each step that waits on you opens its own tab in Rex's \"Needs you\" session, which closes when the step is done."
+    ;;
+  nowhere)
+    echo "No terminal or Rex app here can show you a step, so install.sh asks nothing: what needs you is listed at the end."
+    ;;
+  *)
+    echo "install.sh has no handling for the place $asks_tyler that needs-you named." >&2
+    exit 1
+    ;;
+esac
 touch_id_sudo=0
 grep -q '^auth[[:space:]]*sufficient[[:space:]]*pam_tid\.so' /etc/pam.d/sudo_local 2>/dev/null && touch_id_sudo=1
-if [[ $terminal -eq 0 ]] && ! sudo -n true 2>/dev/null && [[ $touch_id_sudo -eq 0 || -n ${SSH_CONNECTION:-} ]]; then
+if [[ $asks_tyler == nowhere ]] && ! sudo -n true 2>/dev/null && [[ $touch_id_sudo -eq 0 || -n ${SSH_CONNECTION:-} ]]; then
   echo "sudo cannot ask here: there is no terminal for a password, and no Touch ID for sudo in this session."
   echo "Each step that needs it, such as a cask that installs a package, fails and is listed at the end."
   echo "Run install.sh once in a terminal on this Mac; it sets up Touch ID for sudo."
@@ -50,6 +62,16 @@ step() {
   "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" && return 0
   failed_steps+=("$name: $(printf '%q ' "$@")")
 }
+# A step that needs sudo runs right here while sudo needs no one, and otherwise waits on Tyler through needs-you.
+as_root() {
+  local name=$1
+  shift
+  if [[ $asks_tyler == nowhere ]] || sudo -n true 2>/dev/null; then
+    step "$name" sudo "$@"
+  else
+    step "$name" "$needs_you" "Approve sudo: $name" sudo "$@"
+  fi
+}
 install_script() {
   local name=$1 url=$2 script
   shift 2
@@ -61,14 +83,14 @@ install_script() {
 }
 
 if [[ $touch_id_sudo -eq 0 ]]; then
-  step "Touch ID for sudo" sudo sh -c "sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template >/etc/pam.d/sudo_local"
+  as_root "Touch ID for sudo" sh -c "sed -e 's/^#auth/auth/' /etc/pam.d/sudo_local.template >/etc/pam.d/sudo_local"
 fi
 
 # A hostname that flips breaks GPG's stale-lock reclamation (a dead-process lock
 # is only auto-broken when its recorded hostname matches the current one).
 if ! scutil --get HostName &>/dev/null; then
   local_host_name=$(scutil --get LocalHostName)
-  step "Host name" sudo scutil --set HostName "$local_host_name"
+  as_root "Host name" scutil --set HostName "$local_host_name"
 fi
 
 role=$("$DOTFILES/scripts/bin/machine-role.sh")
@@ -86,9 +108,11 @@ export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:
 
 # Apple's bundled apps go only on a new Mac; one installed later stays.
 if [[ $first_setup -eq 1 ]]; then
+  bundled_apps=()
   for app in GarageBand iMovie Keynote Numbers Pages; do
-    [[ -d "/Applications/$app.app" ]] && step "Remove $app" sudo rm -rf "/Applications/$app.app"
+    [[ -d "/Applications/$app.app" ]] && bundled_apps+=("/Applications/$app.app")
   done
+  [[ ${#bundled_apps[@]} -eq 0 ]] || as_root "Remove Apple's bundled apps" rm -rf "${bundled_apps[@]}"
 fi
 
 # Software Update lists the macOS updates, which wait for Tyler, and the Command Line Tools made for this macOS, which
@@ -97,7 +121,7 @@ software_updates=$(softwareupdate --list 2>&1) || true
 tools_update=$(sed -n 's/^\* Label: \(Command Line Tools for Xcode.*\)$/\1/p' <<<"$software_updates" | sort -V | tail -1)
 if [[ -n $tools_update ]]; then
   echo "Installing $tools_update..."
-  step "Command Line Tools" sudo softwareupdate --install "$tools_update"
+  as_root "Command Line Tools" softwareupdate --install "$tools_update"
 fi
 
 echo "Upgrading what is installed..."
@@ -112,9 +136,9 @@ session_kind=$(launchctl managername)
 # Outside the logged-in desktop, as over SSH, gh cannot read its token from the login keychain and reports it invalid.
 if [[ $github_ready -eq 0 && $github_status == *"Failed to log in"* && $session_kind != Aqua ]]; then
   next_steps+=("GitHub:             gh cannot read its sign-in from the login keychain outside the desktop session, as over SSH. Run install.sh in Rex on this Mac")
-elif [[ $github_ready -eq 0 && $terminal -eq 1 ]]; then
+elif [[ $github_ready -eq 0 && $asks_tyler != nowhere ]]; then
   echo "GitHub CLI auth required..."
-  step "GitHub sign-in" "${github_sign_in[@]}" --clipboard
+  step "GitHub sign-in" "$needs_you" "Sign in to GitHub in the browser" "${github_sign_in[@]}" --clipboard
   gh auth status >/dev/null 2>&1 && github_ready=1
 elif [[ $github_ready -eq 0 ]]; then
   next_steps+=("GitHub:             Sign in with ${github_sign_in[*]}, then run install.sh again")
@@ -319,20 +343,22 @@ fi
 if [[ -n $installed_xcode ]]; then
   developer="$xcode/Contents/Developer"
   if ! DEVELOPER_DIR="$developer" xcodebuild -license check >/dev/null 2>&1; then
-    step "Xcode license" sudo env DEVELOPER_DIR="$developer" xcodebuild -license accept
+    as_root "Xcode license" env DEVELOPER_DIR="$developer" xcodebuild -license accept
   fi
   if ! DEVELOPER_DIR="$developer" xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-    step "Xcode first launch" sudo env DEVELOPER_DIR="$developer" xcodebuild -runFirstLaunch
+    as_root "Xcode first launch" env DEVELOPER_DIR="$developer" xcodebuild -runFirstLaunch
   fi
 fi
 
 step "Rex" "$DOTFILES/scripts/setup/install-rex.sh"
 step "Hex" "$DOTFILES/scripts/setup/install-hex.sh"
 
+missing_hosts=()
 while IFS= read -r entry || [[ -n "$entry" ]]; do
   [[ -z "$entry" ]] && continue
-  grep -qxF "$entry" /etc/hosts || step "Hosts entry" sudo tee -a /etc/hosts >/dev/null <<<"$entry"
+  grep -qxF "$entry" /etc/hosts || missing_hosts+=("$entry")
 done < "$DOTFILES/scripts/setup/hosts"
+[[ ${#missing_hosts[@]} -eq 0 ]] || as_root "Hosts entries" sh -c "printf '%s\n' \"\$@\" >>/etc/hosts" sh "${missing_hosts[@]}"
 
 echo ""
 echo "Applying macOS settings..."
