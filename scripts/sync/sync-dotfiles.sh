@@ -75,10 +75,14 @@ listed_written() {
   [[ -f $DOTFILES_SYNC_WRITTEN ]] || return 0
   sort -u "$DOTFILES_SYNC_WRITTEN"
 }
+# The run's first pull can be minutes old by now, so the repo is pulled again just before the commit, which then
+# fast-forwards the upstream. A pull that waits leaves the checkout behind its upstream, so the push waits with it:
+# the commit stays here for the next run, or for the next session that pushes.
 carry_repo() {
   local repo=$1 host listed path status changed=()
   on_default_branch "$repo" || return 1
   host=$(scutil --get LocalHostName) || return 1
+  pull_repo "$repo" || return 1
   listed=$(listed_written) || return 1
   while IFS= read -r path; do
     [[ $path == "$repo"/* ]] || continue
@@ -88,6 +92,7 @@ carry_repo() {
   if [[ ${#changed[@]} -gt 0 ]]; then
     (cd "$repo" && "$DOTFILES/scripts/bin/commit-own" -m "Synced from $host" -- "${changed[@]}") || return 1
   fi
+  git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD || return 0
   git -C "$repo" push --quiet
 }
 # A listed file stays listed while it differs from its repo's last commit, so a commit that failed is tried again.
