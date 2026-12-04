@@ -108,6 +108,8 @@ check allow 'cat <<< "cargo build"'
 check allow $'git commit -m "Gate builds\n\ncargo test now waits"'
 check allow "rg -v '^ok|^(cargo|xcodebuild|node)' out.txt"
 check allow 'echo "done; cargo build"'
+check allow 'X=/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild; $X -help > out.txt'
+check 'heavy /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build' '/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build'
 check allow 'open -g -a Ghostty'
 check allow 'open -ga Ghostty'
 check allow 'open -a Ghostty -g'
