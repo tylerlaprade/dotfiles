@@ -44,10 +44,10 @@ reported_step() {
   report_once "$name" "The daily sync on $host: $name failed" "${said:-It printed nothing and exited $status.}"
 }
 
-# The personal Mac writes its live settings into this repo and dotfiles-private, and the agent Mac follows them, so
-# the daily sync carries both repos between the Macs: each Mac takes a repo's latest before it applies anything from
-# it, and the personal Mac commits and pushes the files the syncs wrote, which they list in DOTFILES_SYNC_WRITTEN
-# (carry_repo, at the end). A checkout on any branch but its default one is left alone.
+# Each Mac writes its own settings changes into this repo and dotfiles-private and takes the other's, so the daily
+# sync carries both repos between the Macs: each Mac takes a repo's latest before it applies anything from it, and
+# commits and pushes the files the syncs wrote, which they list in DOTFILES_SYNC_WRITTEN (carry_repo, at the end). A
+# checkout on any branch but its default one is left alone.
 PRIVATE="$HOME/Code/dotfiles-private"
 export DOTFILES_SYNC_WRITTEN="$HOME/.local/state/dotfiles-sync/written"
 mkdir -p "${DOTFILES_SYNC_WRITTEN%/*}"
@@ -80,15 +80,18 @@ listed_written() {
   sort -u "$DOTFILES_SYNC_WRITTEN"
 }
 # The run's first pull can be minutes old by now, so the repo is pulled again just before the commit, which then
-# fast-forwards the upstream. A pull that waits leaves the checkout behind its upstream, so the push waits with it:
-# the commit stays here for the next run, or for the next session that pushes.
+# sits on the newest commits. When that pull waits on files this run wrote, because the other Mac's sync changed them
+# too, the commit goes first and a second pull merges the two, settling each setting by the newer change
+# (merge-settings.py); the commit is dated to when this run's syncs read the live settings, which is when it first saw
+# each change in it. A pull that waits on another session's edits leaves the checkout behind its upstream, so the
+# push waits with it: the commit stays here for the next run, or for the next session that pushes.
 # Nobody reads these commits before they go out, so a file that would add a private string to the public repo
 # (private-strings.py) stays uncommitted on this Mac, where no push can take it, and the ledger hears where it is.
 carry_repo() {
   local repo=$1 host listed path status hits checked changed=() clean=()
   on_default_branch "$repo" || return 1
   host=$(scutil --get LocalHostName) || return 1
-  pull_repo "$repo" || return 1
+  "$DOTFILES/scripts/sync/pull-repo.sh" "$repo" >/dev/null || return 1
   listed=$(listed_written) || return 1
   while IFS= read -r path; do
     [[ $path == "$repo"/* ]] || continue
@@ -112,9 +115,12 @@ carry_repo() {
     esac
   fi
   if [[ ${#changed[@]} -gt 0 ]]; then
-    (cd "$repo" && "$DOTFILES/scripts/bin/commit-own" -m "Synced from $host" -- "${changed[@]}") || return 1
+    (cd "$repo" && GIT_AUTHOR_DATE="@$settings_read_at" "$DOTFILES/scripts/bin/commit-own" -m "Synced from $host" -- "${changed[@]}") || return 1
   fi
-  git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD || return 0
+  if ! git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD; then
+    pull_repo "$repo" || return 1
+    git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD || return 0
+  fi
   git -C "$repo" push --quiet
 }
 # A listed file stays listed while it differs from its repo's last commit, so a commit that failed is tried again.
@@ -157,6 +163,7 @@ fi
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
 fi
+settings_read_at=$(date +%s)
 
 # Paths handled by dedicated sync scripts below. link_tree skips these so
 # it doesn't symlink-then-clobber (which accumulated `.pre-dotfiles-*`
@@ -447,21 +454,12 @@ fi
 "$DOTFILES/scripts/sync/check-app-settings.py"
 
 # install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
-case "$ROLE" in
-  personal)
-    if settings_ready; then
-      [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
-      if [[ -d "$PRIVATE" ]]; then
-        reported_step "dotfiles-private push" carry_repo "$PRIVATE"
-      fi
-    fi
-    ;;
-  agent) ;;
-  *)
-    echo "sync-dotfiles.sh has no carrying step for the role $ROLE." >&2
-    exit 1
-    ;;
-esac
+if settings_ready; then
+  [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
+  if [[ -d "$PRIVATE" ]]; then
+    reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+  fi
+fi
 keep_uncommitted_written
 exit
 }

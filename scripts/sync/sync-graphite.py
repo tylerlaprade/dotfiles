@@ -38,14 +38,11 @@ if config is None:
 local_only = {k: v for k, v in config.items() if k in LOCAL_ONLY_KEYS}
 local_prefs = {k: v for k, v in config.items() if k not in LOCAL_ONLY_KEYS}
 
-base = threeway.load_base("graphite")
-if base is None:
-    merged_prefs = threeway.merge_unbased(local_prefs, prefs)
-else:
-    merged_prefs = threeway.merge(base, local_prefs, prefs)
+targets = threeway.merge(threeway.load_base("graphite"), local_prefs, prefs)
+merged_prefs = targets.live
 
 # Strip machine-local gtiConfigs entries before writing to repo.
-repo_prefs = {**merged_prefs}
+repo_prefs = {**targets.repo}
 gti_configs = repo_prefs.get("gtiConfigs")
 if isinstance(gti_configs, list):
     repo_prefs["gtiConfigs"] = [c for c in gti_configs if not is_local_only_gti_config(c)]
@@ -62,4 +59,4 @@ if config != merged_config:
     if created and "authToken" not in local_only:
         print("\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  Graphite preferences adopted. Run 'gt auth' to add your auth token.")
 
-threeway.save_base("graphite", merged_prefs)
+threeway.save_base("graphite", targets)

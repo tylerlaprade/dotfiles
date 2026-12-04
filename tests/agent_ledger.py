@@ -266,6 +266,14 @@ class Filing(unittest.TestCase):
             result.stderr,
         )
 
+    def test_a_script_closes_with_a_reason_of_any_length(self) -> None:
+        reason = "Tyler answered " * 20
+        refused = self.ledger("close", "--as", "ask check", "5", reason)
+        self.assertNotEqual(refused.returncode, 0)
+        closed = self.ledger("close", "--as", "ask check", "--fit-reason", "5", reason)
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertIn("issues/5", self.gh_calls.read_text())
+
     def test_a_failed_filing_leaves_a_note_that_list_shows_until_it_files(
         self,
     ) -> None:

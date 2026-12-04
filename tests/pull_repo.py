@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -33,8 +35,9 @@ class PullRepoTest(unittest.TestCase):
         self.git(root, "clone", "--quiet", str(self.origin), str(self.checkout))
         self.identify(self.checkout)
 
-    def git(self, repo: Path, *arguments: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True).stdout
+    def git(self, repo: Path, *arguments: str, date: str | None = None) -> str:
+        dated = {} if date is None else {"GIT_AUTHOR_DATE": date}
+        return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True, env={**os.environ, **dated}).stdout
 
     def identify(self, repo: Path) -> None:
         self.git(repo, "config", "user.name", "Test")
@@ -104,6 +107,97 @@ class PullRepoTest(unittest.TestCase):
         self.assertEqual((self.checkout / "a.txt").read_text(), "local\n")
         self.assertEqual((self.checkout / "b.txt").read_text(), "in progress\n")
         self.assertFalse((self.checkout / ".git/MERGE_HEAD").exists())
+
+
+@final
+class SettingsConflictTest(unittest.TestCase):
+    """Both Macs' sync commits change one settings file before either has the other's."""
+
+    DOMAIN_FILE = "scripts/setup/macos-defaults/com.example.app.json"
+    LOGIN_ITEMS = "scripts/setup/login-items.json"
+
+    @override
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.origin = root / "origin.git"
+        self.other_mac = root / "other"
+        self.checkout = root / "checkout"
+        self.git(root, "init", "--quiet", "--bare", str(self.origin))
+        self.git(root, "clone", "--quiet", str(self.origin), str(self.other_mac))
+        self.identify(self.other_mac)
+        self.write(self.other_mac, self.DOMAIN_FILE, {"a": 1, "b": 1, "c": 1})
+        self.write(self.other_mac, self.LOGIN_ITEMS, [{"name": "Rex", "path": "/Applications/Rex.app"}])
+        (self.other_mac / "notes.txt").write_text("base\n")
+        self.git(self.other_mac, "add", ".")
+        self.git(self.other_mac, "commit", "--quiet", "-m", "base", date="@1700000000")
+        self.git(self.other_mac, "push", "--quiet", "-u", "origin", "HEAD")
+        self.git(root, "clone", "--quiet", str(self.origin), str(self.checkout))
+        self.identify(self.checkout)
+
+    def git(self, repo: Path, *arguments: str, date: str | None = None) -> str:
+        dated = {} if date is None else {"GIT_AUTHOR_DATE": date}
+        return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True, env={**os.environ, **dated}).stdout
+
+    def identify(self, repo: Path) -> None:
+        self.git(repo, "config", "user.name", "Test")
+        self.git(repo, "config", "user.email", "test@example.com")
+
+    def write(self, repo: Path, name: str, value: object) -> None:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, indent=2) + "\n")
+
+    def read(self, name: str) -> object:
+        return json.loads((self.checkout / name).read_text())
+
+    def commit(self, repo: Path, name: str, value: object, date: str) -> None:
+        self.write(repo, name, value)
+        self.git(repo, "commit", "--quiet", "-am", f"Synced {name}", date=date)
+
+    def pull(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(SCRIPT), str(self.checkout)], capture_output=True, text=True, check=False)
+
+    def test_each_setting_takes_the_side_that_changed_it_and_the_newer_commit_when_both_did(self) -> None:
+        self.commit(self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 3}, "@1700001000")
+        self.git(self.other_mac, "push", "--quiet")
+        self.commit(self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 5, "c": 1}, "@1700002000")
+        result = self.pull()
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 4, "b": 5, "c": 3})
+        self.git(self.checkout, "merge-base", "--is-ancestor", "@{upstream}", "HEAD")
+        self.assertEqual(self.git(self.checkout, "status", "--porcelain"), "")
+
+    def test_the_other_macs_newer_change_wins(self) -> None:
+        self.commit(self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 1, "c": 1}, "@1700001000")
+        self.commit(self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 1}, "@1700002000")
+        self.git(self.other_mac, "push", "--quiet")
+        self.assertEqual(self.pull().returncode, 0)
+        self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 2, "b": 1, "c": 1})
+
+    def test_login_items_added_on_both_macs_are_both_kept(self) -> None:
+        rex = {"name": "Rex", "path": "/Applications/Rex.app"}
+        chrome = {"name": "Chrome", "path": "/Applications/Chrome.app"}
+        discord = {"name": "Discord", "path": "/Applications/Discord.app"}
+        self.commit(self.other_mac, self.LOGIN_ITEMS, [chrome, rex], "@1700001000")
+        self.git(self.other_mac, "push", "--quiet")
+        self.commit(self.checkout, self.LOGIN_ITEMS, [discord, rex], "@1700002000")
+        self.assertEqual(self.pull().returncode, 0)
+        self.assertEqual(self.read(self.LOGIN_ITEMS), [chrome, discord, rex])
+
+    def test_a_conflict_in_any_other_file_still_undoes_the_merge(self) -> None:
+        (self.other_mac / "notes.txt").write_text("theirs\n")
+        self.git(self.other_mac, "commit", "--quiet", "-am", "theirs")
+        self.git(self.other_mac, "push", "--quiet")
+        (self.checkout / "notes.txt").write_text("ours\n")
+        self.git(self.checkout, "commit", "--quiet", "-am", "ours")
+        before = self.git(self.checkout, "rev-parse", "HEAD")
+        result = self.pull()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not settings files: notes.txt", result.stderr)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), before)
+        self.assertEqual((self.checkout / "notes.txt").read_text(), "ours\n")
 
 
 if __name__ == "__main__":

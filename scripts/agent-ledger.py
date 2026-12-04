@@ -75,6 +75,7 @@ class Args(argparse.Namespace):
     summary: str = ""
     evidence: str = ""
     fit_summary: bool = False
+    fit_reason: bool = False
     project: str | None = None
     owner: str | None = None
     waiting: bool | None = None
@@ -300,7 +301,11 @@ def update(args: Args) -> None:
 
 def close(args: Args) -> None:
     session = find_session(args.as_name)
-    reason = one_line(args.reason, "reason")
+    reason = (
+        " ".join(args.reason.split())
+        if args.fit_reason
+        else one_line(args.reason, "reason")
+    )
     api("POST", f"issues/{args.number}/comments", {"body": signed(reason, session)})
     issue = api(
         "PATCH",
@@ -451,6 +456,11 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("number", type=int)
     command.add_argument("reason", help="one line on why it's done or dropped")
     command.add_argument("--dropped", action="store_true")
+    command.add_argument(
+        "--fit-reason",
+        action="store_true",
+        help="for scripts: take a reason of any length, joined into one line",
+    )
     command.set_defaults(run=close)
 
     command = commands.add_parser(

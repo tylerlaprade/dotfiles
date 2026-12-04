@@ -3,6 +3,24 @@
     "type": "bool",
     "value": true
   },
+  "KeyboardShortcutPreSAE": {
+    "type": "plist",
+    "value": {
+      "enabled": false,
+      "value": {
+        "type": "standard"
+      }
+    }
+  },
+  "KeyboardShortcutSAE": {
+    "type": "plist",
+    "value": {
+      "enabled": false,
+      "value": {
+        "type": "SAE1.0"
+      }
+    }
+  },
   "StatusMenuVisible": {
     "type": "bool",
     "value": false

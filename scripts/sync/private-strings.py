@@ -1,8 +1,8 @@
 #!/opt/homebrew/bin/python3
 """Finds private strings in the lines that committing these files would add to the public dotfiles repo.
 
-The daily sync runs it before the personal Mac commits the settings files the syncs wrote, because nobody reads those
-commits before they are pushed. A private string is a line of dotfiles-private's private-strings.txt, or a term of
+The daily sync runs it before each Mac commits the settings files the syncs wrote, because nobody reads those commits
+before they are pushed. A private string is a line of dotfiles-private's private-strings.txt, or a term of
 Hex's vocabulary that the public repo's last commit does not already use: a name added to the vocabulary is private
 from the start, while a product name the repo already uses passes. A string matches as a whole word in any case, and
 a hyphen counts as part of a word, so "Quillon" does not match "quillon-label".
