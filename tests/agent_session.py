@@ -73,17 +73,32 @@ class HarnessChainTest(unittest.TestCase):
             [Harness.CLAUDE, Harness.CODEX],
         )
 
-    def test_a_starter_no_ancestor_shows_leaves_only_the_nearest(self) -> None:
+    def test_a_starter_that_is_no_ancestor_is_known_by_its_inherited_mark(self) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "CODEX_THREAD_ID": CODEX_THREAD}
-        codex = Ancestor(5000, frozenset(("CLAUDE_PID", "HOME")))
-        self.assertEqual(harness_chain(environ, lineage(codex)), [Harness.CODEX])
+        codex_daemon = Ancestor(5000, frozenset(("HOME",)))
+        self.assertEqual(
+            harness_chain(environ, lineage(codex_daemon)),
+            [Harness.CODEX, Harness.CLAUDE],
+        )
 
-    def test_an_ancestor_whose_environment_cannot_be_read_sets_no_mark(self) -> None:
+    def test_two_starters_that_are_no_ancestors_cannot_be_ordered(self) -> None:
+        environ = {
+            "CLAUDE_PID": CLAUDE_PID,
+            "CODEX_THREAD_ID": CODEX_THREAD,
+            "GROK_SESSION_ID": "grok-1",
+        }
+        codex_daemon = Ancestor(5000, frozenset(("HOME", "GROK_SESSION_ID")))
+        self.assertEqual(harness_chain(environ, lineage(codex_daemon)), [Harness.CODEX])
+
+    def test_an_unreadable_ancestor_places_no_mark_so_it_counts_as_inherited(
+        self,
+    ) -> None:
         environ = {"CLAUDE_PID": CLAUDE_PID, "GROK_SESSION_ID": "grok-1"}
         unreadable = Ancestor(6000, None)
         claude = Ancestor(int(CLAUDE_PID), None)
         self.assertEqual(
-            harness_chain(environ, lineage(unreadable, claude)), [Harness.CLAUDE]
+            harness_chain(environ, lineage(unreadable, claude)),
+            [Harness.CLAUDE, Harness.GROK],
         )
 
     def test_two_marks_set_by_one_process_fail_loudly(self) -> None:
