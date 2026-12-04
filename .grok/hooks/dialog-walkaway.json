@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -d \"${TMPDIR%/}/claude-dialogs\" ] || exec ~/.claude/hooks/dialog-walkaway.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
