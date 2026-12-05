@@ -78,14 +78,17 @@ unset REX_SESSION REX_BLOCK
 # Rex puts its own PATH ahead of one passed with --env, so the step sets the caller's PATH itself.
 step=(/usr/bin/env "PATH=$PATH" NEEDS_YOU_STEP=1 "$script" "$what" "$@")
 tab_options=(-c "$PWD" --shell=none --keep-open --json)
+# Rex refuses a tab label over 128 characters; the step's own screen shows the full text.
+tab_label=$what
+((${#tab_label} <= 128)) || tab_label="${tab_label:0:127}…"
 sessions=$("$rex" ls --json)
 session=$(jq -r --arg label "$session_label" 'first(.sessions[] | select(.label == $label) | .session_id) // empty' <<<"$sessions")
 if [[ -n $session ]]; then
-  created=$("$rex" window new -s "$session" "$what" --focus=false "${tab_options[@]}" -- "${step[@]}")
+  created=$("$rex" window new -s "$session" "$tab_label" --focus=false "${tab_options[@]}" -- "${step[@]}")
   block=$(jq -er '.block_ids[0]' <<<"$created")
   window=$(jq -er '.window_id' <<<"$created")
 else
-  created=$("$rex" new "$session_label" --window "$what" "${tab_options[@]}" -- "${step[@]}")
+  created=$("$rex" new "$session_label" --window "$tab_label" "${tab_options[@]}" -- "${step[@]}")
   session=$(jq -er '.session_id' <<<"$created")
   block=$(jq -er '.initial_windows[0].block_ids[0]' <<<"$created")
   window=$(jq -er '.initial_windows[0].window_id' <<<"$created")

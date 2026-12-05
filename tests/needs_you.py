@@ -173,6 +173,15 @@ class NeedsYouTest(unittest.TestCase):
         self.assertIn("window close window:step", self.calls())
         self.assertIn("kill session:needs", self.calls())
 
+    def test_a_long_step_gets_a_shortened_tab_label_and_its_full_text_in_the_tab(self) -> None:
+        what = "Files & Folders: " + "turn on Brave Browser and Google Chrome " * 4
+        result = self.needs_you(what, "/bin/sh", "-c", "exit 0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        opened = next(call for call in self.calls() if call.startswith("window new"))
+        label = opened.removeprefix("window new -s session:needs ").split(" --focus=false", 1)[0]
+        self.assertEqual(label, what[:127] + "…")
+        self.assertIn(f" {what}", opened.split("NEEDS_YOU_STEP=1", 1)[1])
+
     def test_a_tab_tyler_opened_in_needs_you_keeps_the_session(self) -> None:
         self.tabs_left("window:his")
         result = self.needs_you("Approve sudo: Xcode license", "/bin/sh", "-c", "exit 0")
