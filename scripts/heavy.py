@@ -11,7 +11,7 @@ how many cores it takes. Jobs start one at a time: the next waits until the
 newest has run for SETTLE_SECONDS, about when a build reaches most of its peak
 memory. None starts while the kernel reports critical memory pressure
 (kern.memorystatus_vm_pressure_level), or while it shows a heavy job stopped,
-as the memory brake leaves one, so new work never starts beside work held
+as memory-watch leaves one it pauses, so new work never starts beside work held
 back. Warn pressure does not hold jobs back, since a Mac with many agent
 sessions open sits at warn with memory to spare.
 
@@ -34,8 +34,8 @@ other running and none waiting starts it in the background, logging to
 
 With --for-tyler, for a job Tyler waits on, the job goes ahead of every other
 waiter, behind only earlier jobs Tyler waits on, and does not wait for the
-newest job to settle. Its record says Tyler waits on it, so the memory brake
-never stops it.
+newest job to settle. Its record says Tyler waits on it, so memory-watch never
+pauses it.
 
 Every other job runs at a lower CPU priority (nice 10), so a pile of builds
 yields the CPU to the apps Tyler is using, such as Hex, instead of holding a
@@ -47,8 +47,10 @@ job that runs alone.
 
 Each running job keeps a record, a file named slot-<pid> beside the line,
 locked while the job runs and naming its command, folder, start time and
-process group, so the stuck scan can name what runs and its memory brake can
-stop a job and resume it.
+process group, so the stuck scan can name what runs and memory-watch can pause
+a job and resume it. When the job stops or continues, heavy says so on stderr,
+naming memory-watch when its record of paused jobs lists the job, so the session
+running it knows a paused job resumes by itself and needn't kill it.
 """
 from __future__ import annotations
 
@@ -113,6 +115,9 @@ UNCATCHABLE = (signal.SIGKILL, signal.SIGSTOP)
 COMMAND_NOT_FOUND = 127
 COMMAND_NOT_EXECUTABLE = 126
 SIGNAL_EXIT_BASE = 128
+# Python's select names no NOTE_SIGNAL; this is its value in macOS's sys/event.h.
+NOTE_SIGNAL = 0x08000000
+MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
 USAGE_ERROR = 2
 PENDING = 75
 PENDING_MARK = "alone-pending.json"
@@ -147,7 +152,7 @@ def memory_pressure() -> int:
 
 
 def is_stopped(pid: int) -> bool:
-    """Whether the kernel has the process stopped, as the memory brake's SIGSTOP leaves it."""
+    """Whether the kernel has the process stopped, as memory-watch's SIGSTOP leaves it."""
     info = ctypes.create_string_buffer(PROC_BSDINFO_SIZE)
     filled = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info, PROC_BSDINFO_SIZE)
     return filled == PROC_BSDINFO_SIZE and int.from_bytes(info.raw[4:8], "little") == STOPPED
@@ -351,7 +356,7 @@ def wait_in_line(ticket: int, *, for_tyler: bool) -> int:
         elif critical:
             say_once("pressure", "waiting while the kernel reports critical memory pressure")
         elif stopped != "":
-            say_once("stopped", f"waiting while the memory brake holds {stopped} stopped")
+            say_once("stopped", f"waiting while a heavy job is stopped: {stopped}")
         elif settling != "":
             say_once("settling", f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first")
         elif try_lock(gate, fcntl.LOCK_SH):
@@ -378,12 +383,53 @@ def exit_as(status: int) -> NoReturn:
     sys.exit(SIGNAL_EXIT_BASE + signum)
 
 
+def paused_by_memory_watch(group: int) -> bool:
+    try:
+        record = cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
+    except OSError, ValueError:
+        return False
+    paused = record.get("paused")
+    entries = cast("list[JSON]", paused) if isinstance(paused, list) else []
+    return any(cast("JSON", entry.get("job", {})).get("group") == group for entry in entries)
+
+
+def told_changes(pid: int, *, stopped: bool) -> bool:
+    """Says on stderr each time the job stops or continues, and returns whether it is stopped now."""
+    while (seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)) is not None:
+        at = datetime.now().astimezone().strftime("%H:%M")
+        match seen.si_code:
+            case os.CLD_STOPPED if not stopped:
+                if paused_by_memory_watch(pid):
+                    said = f"paused by memory-watch at {at} because memory is strained; it resumes on its own"
+                else:
+                    said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
+                print(f"heavy: {said}", file=sys.stderr, flush=True)
+                stopped = True
+            case os.CLD_CONTINUED if stopped:
+                print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
+                stopped = False
+            case os.CLD_STOPPED | os.CLD_CONTINUED:
+                continue
+            case other:
+                raise ValueError(f"waitid reported si_code {other} for a stop or continue")
+    return stopped
+
+
 def wait_for_exit(pid: int) -> None:
-    exits = select.kevent(
-        pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT
-    )
+    """Waits until the job exits, without reaping it, so its record never names a pid the system reused. The kernel
+    sends heavy SIGCHLD once the job has stopped, and posts NOTE_SIGNAL when it is sent SIGCONT."""
+    watched = [
+        select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT | NOTE_SIGNAL),
+        select.kevent(signal.SIGCHLD, select.KQ_FILTER_SIGNAL, select.KQ_EV_ADD),
+    ]
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
-        queue.control([exits], 1)
+        _ = queue.control(watched, 0)
+        stopped = told_changes(pid, stopped=False)
+        while True:
+            events = queue.control(None, len(watched))
+            if any(event.filter == select.KQ_FILTER_PROC and event.fflags & select.KQ_NOTE_EXIT for event in events):
+                return
+            stopped = told_changes(pid, stopped=stopped)
 
 
 def leave_pending(command: list[str]) -> str:

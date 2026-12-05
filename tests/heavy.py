@@ -8,9 +8,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, suppress
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -425,7 +426,7 @@ class Gate(unittest.TestCase):
         self.assertIn(f"waiting {gate.SETTLE_SECONDS}s from the start of `cargo build`", said.getvalue())
         record.unlink()
 
-    def test_no_job_starts_while_the_brake_holds_one_stopped(self) -> None:
+    def test_no_job_starts_while_a_heavy_job_is_stopped(self) -> None:
         braked = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
         self.addCleanup(braked.wait)
         self.addCleanup(braked.kill)
@@ -438,7 +439,7 @@ class Gate(unittest.TestCase):
         said = io.StringIO()
         with mock.patch("time.sleep", side_effect=resumed), redirect_stderr(said):
             os.close(wait_for_turn(["cargo", "test"]))
-        self.assertIn("waiting while the memory brake holds `cargo build`", said.getvalue())
+        self.assertIn("waiting while a heavy job is stopped: `cargo build`", said.getvalue())
 
     def test_unknown_command_fails_before_waiting_for_a_slot(self) -> None:
         def no_turn(_command: list[str]) -> int:
@@ -462,6 +463,43 @@ class Gate(unittest.TestCase):
         self.assertEqual(kept["alone"], False)
         self.assertEqual(kept["command"], f'sh -c \'cat "$0" > "$1"; exit 3\' {record} {seen}')
         self.assertFalse(record.exists())
+
+    def paused_and_resumed(self, *, listed: bool) -> list[str]:
+        record = self.slots / f"slot-{os.getpid()}"
+        episode = self.slots / "memory-episode.json"
+
+        def pause_and_resume() -> None:
+            group: int | None = None
+            while group is None:
+                with suppress(OSError, ValueError, KeyError):
+                    group = cast("int", json.loads(record.read_text())["group"])
+                time.sleep(0.01)
+            if listed:
+                _ = episode.write_text(json.dumps({"paused": [{"at": "now", "job": {"group": group}}]}))
+            os.killpg(group, signal.SIGSTOP)
+            time.sleep(0.3)
+            os.killpg(group, signal.SIGCONT)
+
+        threading.Thread(target=pause_and_resume, daemon=True).start()
+        said = io.StringIO()
+        with mock.patch.object(gate, "MEMORY_EPISODE", episode), redirect_stderr(said):
+            status = run([sys.executable, "-I", "-c", "import time; time.sleep(1)"])
+        self.assertEqual(status, 0)
+        return said.getvalue().splitlines()
+
+    def test_a_job_memory_watch_pauses_says_so_and_says_when_it_resumes(self) -> None:
+        paused, resumed = self.paused_and_resumed(listed=True)
+        self.assertRegex(
+            paused, r"^heavy: paused by memory-watch at \d\d:\d\d because memory is strained; it resumes on its own$"
+        )
+        self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
+
+    def test_a_job_stopped_by_anything_else_says_nothing_resumes_it_by_itself(self) -> None:
+        stopped, resumed = self.paused_and_resumed(listed=False)
+        self.assertRegex(
+            stopped, r"^heavy: stopped at \d\d:\d\d by something other than memory-watch; it waits until that resumes it$"
+        )
+        self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
 
     def test_job_runs_in_its_own_process_group(self) -> None:
         seen = self.slots / "group"
