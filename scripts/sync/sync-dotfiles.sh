@@ -144,13 +144,14 @@ if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
 fi
 
-# The agents repo comes right after dotfiles' own pull, since the hooks and launch agents dotfiles just pulled may run
-# agents code from its snapshot (scripts/bin/agents-snapshot.sh). Its pull reports any uncommitted edit it waits on, as
-# the other pulls do, and refreshes the snapshot through the repo's git hooks; agents-snapshot then makes sure one
-# exists, as a new Mac needs.
+# The snapshots come right after dotfiles' own pull, since the hooks, scripts and launch agents it just pulled run from
+# them (scripts/bin/repo-snapshot.sh): dotfiles' own, which the pull's git hook already refreshed and this makes sure
+# exists, as a new Mac needs, and the agents repo's. The agents pull reports any uncommitted edit it waits on, as the
+# other pulls do.
+reported_step "dotfiles snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" dotfiles
 if [[ -d "$HOME/Code/agents/.git" ]]; then
   reported_step "agents pull" pull_repo "$HOME/Code/agents"
-  reported_step "agents snapshot" "$DOTFILES/scripts/bin/agents-snapshot.sh"
+  reported_step "agents snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" agents
 fi
 
 # Only committed code may write the settings both Macs take: the personal Mac pushes what its syncs write and the

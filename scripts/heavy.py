@@ -118,6 +118,7 @@ SIGNAL_EXIT_BASE = 128
 # Python's select names no NOTE_SIGNAL; this is its value in macOS's sys/event.h.
 NOTE_SIGNAL = 0x08000000
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
+DOTFILES_SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
 USAGE_ERROR = 2
 PENDING = 75
 PENDING_MARK = "alone-pending.json"
@@ -383,6 +384,17 @@ def exit_as(status: int) -> NoReturn:
     sys.exit(SIGNAL_EXIT_BASE + signum)
 
 
+def held_snapshot(script: Path) -> int | None:
+    """Run from a snapshot of dotfiles, heavy holds a shared lock on its .in-use file while it lives, so repo-snapshot
+    never removes the snapshot it later starts a pending job from."""
+    commit = script.resolve().parents[1]
+    if commit.parent != DOTFILES_SNAPSHOTS:
+        return None
+    descriptor = os.open(commit / ".in-use", os.O_RDONLY)
+    fcntl.lockf(descriptor, fcntl.LOCK_SH)
+    return descriptor
+
+
 def paused_by_memory_watch(group: int) -> bool:
     try:
         record = cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
@@ -572,6 +584,7 @@ def replace_with(command: list[str]) -> NoReturn:
 
 def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    _ = held_snapshot(Path(__file__))
     arguments = sys.argv[1:]
     alone = arguments[:1] == ["--alone"]
     arguments = arguments[1:] if alone else arguments

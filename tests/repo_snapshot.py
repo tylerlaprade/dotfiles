@@ -8,11 +8,11 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "agents-snapshot.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "repo-snapshot.sh"
 
 
 @final
-class AgentsSnapshotTest(unittest.TestCase):
+class RepoSnapshotTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -38,8 +38,13 @@ class AgentsSnapshotTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def refreshed(self) -> None:
-        ran = subprocess.run([str(SCRIPT)], capture_output=True, text=True, check=False, env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"})
+        ran = self.snapshot()
         self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def snapshot(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(SCRIPT), "agents"], capture_output=True, text=True, check=False, env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+        )
 
     def kept(self) -> set[str]:
         return {path.name for path in self.snapshots.iterdir() if path.is_dir() and not path.is_symlink()}
@@ -57,6 +62,16 @@ class AgentsSnapshotTest(unittest.TestCase):
         (self.repository / "lib" / "memory.py").write_text("half an edit\n")
         self.refreshed()
         self.assertEqual((self.snapshots / commit / "lib" / "memory.py").read_text(), "ONE = 1\n")
+
+    def test_a_commit_whose_python_does_not_compile_never_goes_live(self) -> None:
+        good = self.committed("ONE = 1\n")
+        self.refreshed()
+        self.committed("def broken(:\n")
+        ran = self.snapshot()
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("SyntaxError", ran.stdout + ran.stderr)
+        self.assertEqual((self.snapshots / "current").readlink().name, good)
+        self.assertEqual(self.kept(), {good})
 
     def test_it_keeps_the_commit_before_and_removes_older_ones_nothing_holds(self) -> None:
         first = self.committed("ONE = 1\n")

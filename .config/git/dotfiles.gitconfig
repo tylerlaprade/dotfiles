@@ -1,0 +1,9 @@
+# Hooks for ~/Code/dotfiles only, which .gitconfig includes for that repo: each commit, merge, rewrite or checkout
+# there extracts its last commit into the snapshot that its executables run: scripts/bin on PATH, and the hooks,
+# status line and launch agent programs the sync links.
+[hook "snapshot"]
+	event = post-commit
+	event = post-merge
+	event = post-rewrite
+	event = post-checkout
+	command = ~/Code/dotfiles/scripts/bin/repo-snapshot.sh dotfiles

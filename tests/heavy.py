@@ -94,6 +94,8 @@ class Heavy(Protocol):
 
     def record_alone(self, command: list[str], status: int, /) -> None: ...
 
+    def held_snapshot(self, script: Path, /) -> int | None: ...
+
 
 def load_gate() -> Heavy:
     spec = spec_from_file_location("heavy", GATE)
@@ -500,6 +502,23 @@ class Gate(unittest.TestCase):
             stopped, r"^heavy: stopped at \d\d:\d\d by something other than memory-watch; it waits until that resumes it$"
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
+
+    def test_run_from_a_dotfiles_snapshot_it_holds_that_snapshot(self) -> None:
+        snapshots = self.slots.resolve() / "snapshots"
+        script = snapshots / "abc123" / "scripts" / "heavy.py"
+        script.parent.mkdir(parents=True)
+        script.touch()
+        in_use = snapshots / "abc123" / ".in-use"
+        in_use.touch()
+        probe = [sys.executable, "-I", "-c", PROBE_LOCK, str(in_use)]
+        with mock.patch.object(gate, "DOTFILES_SNAPSHOTS", snapshots):
+            held = gate.held_snapshot(script)
+            if held is None:
+                self.fail("heavy took no lock from a snapshot")
+            self.assertEqual(subprocess.run(probe, check=False).returncode, 1)
+            os.close(held)
+            self.assertEqual(subprocess.run(probe, check=False).returncode, 0)
+            self.assertIsNone(gate.held_snapshot(GATE))
 
     def test_job_runs_in_its_own_process_group(self) -> None:
         seen = self.slots / "group"

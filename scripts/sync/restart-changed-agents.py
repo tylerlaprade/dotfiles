@@ -27,8 +27,9 @@ from pathlib import Path
 from typing import cast
 
 AGENTS = Path.home() / "Library" / "LaunchAgents"
-AGENTS_REPOSITORY = Path.home() / "Code" / "agents"
-AGENTS_SNAPSHOTS = Path.home() / ".local" / "share" / "agents"
+SNAPSHOT_SOURCES = {
+    Path.home() / ".local" / "share" / name: Path.home() / "Code" / name for name in ("agents", "dotfiles")
+}
 DOMAIN = f"gui/{os.getuid()}"
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 NAMED = re.compile(r"\$\{(\w+)\}|\$(\w+)")
@@ -82,11 +83,12 @@ def expanded(text: str) -> str:
 
 
 def source_of(path: Path) -> Path:
-    """A program agents-snapshot extracted is its file in the agents repo, as committed."""
-    if not path.is_relative_to(AGENTS_SNAPSHOTS):
-        return path
-    _commit, *rest = path.relative_to(AGENTS_SNAPSHOTS).parts
-    return AGENTS_REPOSITORY.joinpath(*rest)
+    """A program repo-snapshot extracted is its file in the repo it came from, as committed."""
+    for snapshots, repository in SNAPSHOT_SOURCES.items():
+        if path.is_relative_to(snapshots):
+            _commit, *rest = path.relative_to(snapshots).parts
+            return repository.joinpath(*rest)
+    return path
 
 
 def program_files(job: dict[str, object]) -> set[Path]:
