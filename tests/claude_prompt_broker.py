@@ -87,7 +87,7 @@ class BrokerTest(unittest.TestCase):
         self.transcript = root / "projects" / f"{SESSION}.jsonl"
         self.fake = root / "fake"
         self.fake.mkdir()
-        tools = root / "home" / "Code" / "agents" / "bossman" / "bin"
+        tools = root / "home" / ".local" / "share" / "agents" / "current" / "bossman" / "bin"
         tools.mkdir(parents=True)
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
         (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")

@@ -24,4 +24,4 @@ fi
 session=$match[1]
 transcript=
 [[ $input == *'"transcript'(_path|Path)'":'[[:space:]]#'"'(#b)([^\"]##)'"'* ]] && transcript=$match[1]
-$HOME/Code/agents/bossman/bin/dialogs typed $session "${REX_BLOCK:-}" $PPID "$transcript" < /dev/null > /dev/null 2>&1 &!
+$HOME/.local/share/agents/current/bossman/bin/dialogs typed $session "${REX_BLOCK:-}" $PPID "$transcript" < /dev/null > /dev/null 2>&1 &!

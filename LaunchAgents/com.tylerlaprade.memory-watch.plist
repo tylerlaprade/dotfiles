@@ -13,7 +13,7 @@
 	<array>
 		<string>/bin/sh</string>
 		<string>-c</string>
-		<string>exec "$HOME/Code/agents/bossman/bin/memory-watch"</string>
+		<string>exec "$HOME/.local/share/agents/current/bossman/bin/memory-watch"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

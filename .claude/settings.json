@@ -104,7 +104,7 @@
           },
           {
             "type": "command",
-            "command": "$HOME/Code/agents/bossman/bin/dictation-wait --everywhere",
+            "command": "$HOME/.local/share/agents/current/bossman/bin/dictation-wait --everywhere",
             "timeout": 1800
           }
         ]

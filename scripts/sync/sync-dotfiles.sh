@@ -144,6 +144,15 @@ if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
 fi
 
+# The agents repo comes right after dotfiles' own pull, since the hooks and launch agents dotfiles just pulled may run
+# agents code from its snapshot (scripts/bin/agents-snapshot.sh). Its pull reports any uncommitted edit it waits on, as
+# the other pulls do, and refreshes the snapshot through the repo's git hooks; agents-snapshot then makes sure one
+# exists, as a new Mac needs.
+if [[ -d "$HOME/Code/agents/.git" ]]; then
+  reported_step "agents pull" pull_repo "$HOME/Code/agents"
+  reported_step "agents snapshot" "$DOTFILES/scripts/bin/agents-snapshot.sh"
+fi
+
 # Only committed code may write the settings both Macs take: the personal Mac pushes what its syncs write and the
 # agent Mac applies it, so a bug in an edit a session has in progress would reach both. While the settings syncs' own
 # code has uncommitted edits, those syncs and the push wait for the commit, and the ledger hears once which files.
@@ -472,14 +481,6 @@ if [[ -d "$PRIVATE" ]]; then
   reported_step "dotfiles-private pull" pull_repo "$PRIVATE"
 else
   echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
-fi
-
-# The agents repo, whose last commit the hooks, the leads' watchers and launch agents run from a snapshot. Its pull
-# reports any uncommitted edit it waits on, as the other pulls do, and refreshes the snapshot through the repo's git
-# hooks; agents-snapshot then makes sure one exists, as a new Mac needs.
-if [[ -d "$HOME/Code/agents/.git" ]]; then
-  reported_step "agents pull" pull_repo "$HOME/Code/agents"
-  reported_step "agents snapshot" "$DOTFILES/scripts/bin/agents-snapshot.sh"
 fi
 settings_ready && reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
 

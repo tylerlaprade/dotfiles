@@ -17,7 +17,7 @@ from pathlib import Path
 
 from agent_session import Session, SessionError, current_session
 
-LEADS = Path.home() / "Code" / "agents" / "bossman" / "bin" / "leads"
+LEADS = Path.home() / ".local" / "share" / "agents" / "current" / "bossman" / "bin" / "leads"
 
 
 def session_words(session: Session) -> list[str]:

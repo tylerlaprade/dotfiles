@@ -10,11 +10,11 @@ failures=0
 
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-mkdir -p "$root/home/.local/state/agents" "$root/home/Code/agents/bossman/bin"
+mkdir -p "$root/home/.local/state/agents" "$root/home/.local/share/agents/current/bossman/bin"
 print -r -- '#!/bin/sh
 case $4 in *[!0-9]* | "") pid=bad ;; *) pid=pid ;; esac
-echo "$1 $2 $3 $pid [$5]" >> "$CALLS"' > "$root/home/Code/agents/bossman/bin/dialogs"
-chmod +x "$root/home/Code/agents/bossman/bin/dialogs"
+echo "$1 $2 $3 $pid [$5]" >> "$CALLS"' > "$root/home/.local/share/agents/current/bossman/bin/dialogs"
+chmod +x "$root/home/.local/share/agents/current/bossman/bin/dialogs"
 export CALLS=$root/calls
 
 pass() { print -- "ok - $1"; }

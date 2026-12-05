@@ -37,7 +37,7 @@ class AgentTrailersTest(unittest.TestCase):
         sessions = self.home / ".claude" / "sessions"
         sessions.mkdir(parents=True)
         (sessions / f"{CLAUDE_PID}.json").write_text(json.dumps(RECORD))
-        self.leads = self.home / "Code" / "agents" / "bossman" / "bin" / "leads"
+        self.leads = self.home / ".local" / "share" / "agents" / "current" / "bossman" / "bin" / "leads"
         self.leads.parent.mkdir(parents=True)
 
     def write_leads(self, body: str) -> None:

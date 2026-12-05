@@ -21,7 +21,7 @@ dir=$state/claude-prompts
 log=$state/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
-bin=$HOME/Code/agents/bossman/bin
+bin=$HOME/.local/share/agents/current/bossman/bin
 IFS=$'\t' read -r session transcript tool < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and .transcript_path != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name] | @tsv')
 size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
