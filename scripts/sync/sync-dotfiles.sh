@@ -500,11 +500,12 @@ fi
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"
 
-# Most of Tyler's agent history is on the personal Mac's disk alone, with no backup, so its transcripts and recall's
-# copies of the gone ones get a second copy on the agent Mac, which takes SSH where the personal Mac doesn't.
+# Each Mac's agent history, its transcripts and recall's copies of the gone ones, is on its own disk alone with no
+# backup, so each gets a second copy on the other Mac. Only the agent Mac takes SSH, so the personal Mac does both.
 if [[ -z "${RUN_BY_INSTALL:-}" && $ROLE == personal ]]; then
-  agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf")
-  reported_step "agent history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$agent_mac.local:Backups/air/"
+  agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
+  reported_step "agent history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$HOME" "$agent_mac:Backups/air/"
+  reported_step "agent Mac's history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$agent_mac:" "$HOME/Backups/pro/"
 fi
 
 # install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.

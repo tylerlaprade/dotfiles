@@ -1,39 +1,57 @@
 #!/bin/bash
-# back-up-agent-history.sh DESTINATION: copies this Mac's agent transcripts (Claude Code, Codex, Grok) and recall's
-# saved copies of the gone ones to DESTINATION, an rsync target such as host:Backups/air/, keeping their paths under
-# the home folder. It adds and updates files and never deletes one, so a transcript gone here stays there. The daily
-# sync runs it on the personal Mac, whose disk holds most of Tyler's agent history and has no backup. When the host
-# can't be reached, as when the Mac is away from home, it waits for a later run, and fails only once its last copy is
-# more than a week old.
+# back-up-agent-history.sh SOURCE_HOME DESTINATION: copies the agent transcripts (Claude Code, Codex, Grok) under
+# SOURCE_HOME, and recall's saved copies of the gone ones, to DESTINATION, keeping their paths under the home folder.
+# Either side can be another Mac, as HOST: for its home or HOST:FOLDER. It adds and updates files and never deletes
+# one, so a transcript gone at the source stays in the copy. The daily sync runs it on the personal Mac both ways,
+# since only the agent Mac takes SSH: the personal Mac's history to the agent Mac, and the agent Mac's back. When the
+# other Mac can't be reached, as when the personal Mac is away from home, it waits for a later run, and fails only once
+# its last copy is more than a week old. A copy into this Mac that would leave its disk with less than 10 GB free is
+# refused before it starts.
 {
 set -euo pipefail
 
-destination=$1
+source_home=${1%/}
+destination=$2
+[[ $source_home == *: ]] || source_home+=/
 state="$HOME/.local/state/agent-history-backup"
-last_copied="$state/last-copied"
+last_copied="$state/last-copied-${destination//[^[:alnum:]]/-}"
 stale_after=$((7 * 24 * 60 * 60))
+free_floor_kb=$((10 * 1024 * 1024))
 mkdir -p "$state"
 
 sources=()
 for folder in .local/share/recall/gone .claude/projects .codex/sessions .codex/archived_sessions .grok/sessions; do
-  [[ -d "$HOME/$folder" ]] && sources+=("$HOME/./$folder")
+  sources+=("$source_home./$folder")
 done
 
-if [[ $destination == *:* ]]; then
-  host=${destination%%:*}
-  if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" true 2>/dev/null; then
-    copied_at=$(cat "$last_copied" 2>/dev/null || echo 0)
-    now=$(date +%s)
-    copied_on=$(date -r "$copied_at" '+%F %R')
-    if ((now - copied_at > stale_after)); then
-      echo "$host has not been reachable over SSH for a week, so the agent history here has no second copy newer than $copied_on." >&2
-      exit 1
-    fi
-    echo "$host is not reachable over SSH; the last copy there is from $copied_on."
-    exit 0
+remote=
+[[ $source_home == *:* ]] && remote=${source_home%%:*}
+[[ $destination == *:* ]] && remote=${destination%%:*}
+if [[ -n $remote ]] && ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$remote" true 2>/dev/null; then
+  copied_at=$(cat "$last_copied" 2>/dev/null || echo 0)
+  now=$(date +%s)
+  copied_on=$(date -r "$copied_at" '+%F %R')
+  if ((now - copied_at > stale_after)); then
+    echo "$remote has not been reachable over SSH for a week, so the copy at $destination is no newer than $copied_on." >&2
+    exit 1
+  fi
+  echo "$remote is not reachable over SSH; the last copy at $destination is from $copied_on."
+  exit 0
+fi
+
+copy=(rsync --archive --relative --mkpath --ignore-missing-args --rsync-path=/opt/homebrew/bin/rsync "${sources[@]}" "$destination")
+
+if [[ $destination != *:* ]]; then
+  transfer_bytes=$("${copy[@]}" --dry-run --stats | awk -F': ' '/^Total transferred file size/ { gsub(/[^0-9]/, "", $2); print $2 }')
+  existing=$destination
+  until [[ -d $existing ]]; do existing=$(dirname "$existing"); done
+  free_kb=$(df -k "$existing" | awk 'NR == 2 { print $4 }')
+  if ((free_kb - transfer_bytes / 1024 < free_floor_kb)); then
+    echo "Copying $((transfer_bytes / 1024 / 1024)) MB into $destination would leave $(((free_kb - transfer_bytes / 1024) / 1024 / 1024)) GB free here, under the 10 GB this copy keeps free, so nothing was copied." >&2
+    exit 1
   fi
 fi
 
-rsync --archive --relative --mkpath --rsync-path=/opt/homebrew/bin/rsync "${sources[@]}" "$destination"
+"${copy[@]}"
 date +%s >"$last_copied"
 }

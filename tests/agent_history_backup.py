@@ -1,8 +1,9 @@
-"""Runs back-up-agent-history.sh with a scratch home, against a folder here or a host that can't be reached."""
+"""Runs back-up-agent-history.sh between scratch homes and folders, and against a host that can't be reached."""
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -18,6 +19,7 @@ SCRIPT = (
 )
 UNREACHABLE = "unreachable.invalid:Backups/air/"
 DAY = 24 * 60 * 60
+PEBIBYTE = 2**50
 
 
 @final
@@ -26,6 +28,7 @@ class AgentHistoryBackupTest(unittest.TestCase):
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home = root / "home"
+        self.other_home = root / "other-home"
         self.backup = root / "backup"
         self.backup.mkdir()
         self.transcript = self.home / ".claude/projects/-Users-tyler-Code/session.jsonl"
@@ -38,11 +41,17 @@ class AgentHistoryBackupTest(unittest.TestCase):
         ):
             path.parent.mkdir(parents=True)
             path.write_text(text)
-        self.last_copied = self.home / ".local/state/agent-history-backup/last-copied"
 
-    def run_backup(self, destination: str) -> subprocess.CompletedProcess[str]:
+    def last_copied(self, destination: str) -> Path:
+        name = "last-copied-" + re.sub("[^A-Za-z0-9]", "-", destination)
+        return self.home / ".local/state/agent-history-backup" / name
+
+    def run_backup(
+        self, destination: str, source_home: Path | str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        source = self.home if source_home is None else source_home
         return subprocess.run(
-            [SCRIPT, destination],
+            [SCRIPT, str(source), destination],
             env={**os.environ, "HOME": str(self.home)},
             capture_output=True,
             text=True,
@@ -65,12 +74,23 @@ class AgentHistoryBackupTest(unittest.TestCase):
         )
         self.assertFalse((self.backup / ".codex").exists())
 
+    def test_another_macs_history_is_copied_into_a_folder_here(self) -> None:
+        theirs = (
+            self.other_home / ".grok/sessions/%2FUsers%2Ftyler/abc/chat_history.jsonl"
+        )
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("grok turn\n")
+        destination = self.home / "Backups" / "pro"
+        result = self.run_backup(f"{destination}/", self.other_home)
+        self.assertEqual(result.returncode, 0)
+        copied = destination / ".grok/sessions/%2FUsers%2Ftyler/abc/chat_history.jsonl"
+        self.assertEqual(copied.read_text(), "grok turn\n")
+
     def test_a_destination_whose_folders_are_missing_is_made(self) -> None:
         destination = self.backup / "Backups" / "air"
         self.assertEqual(self.run_backup(f"{destination}/").returncode, 0)
-        self.assertTrue(
-            (destination / ".claude/projects/-Users-tyler-Code/session.jsonl").exists()
-        )
+        copied = destination / ".claude/projects/-Users-tyler-Code/session.jsonl"
+        self.assertTrue(copied.exists())
 
     def test_a_transcript_gone_here_stays_there_and_a_grown_one_is_updated(
         self,
@@ -92,23 +112,43 @@ class AgentHistoryBackupTest(unittest.TestCase):
             "turn one\nturn two\n",
         )
 
+    def test_a_copy_that_would_leave_under_10_gb_free_is_refused(self) -> None:
+        huge = self.home / ".claude/projects/-Users-tyler-Code/huge.jsonl"
+        with huge.open("wb") as sparse:
+            sparse.truncate(PEBIBYTE)
+        result = self.run_backup(f"{self.backup}/")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "under the 10 GB this copy keeps free, so nothing was copied",
+            result.stderr,
+        )
+        self.assertFalse((self.backup / ".claude").exists())
+
     def test_a_copy_records_when_it_was_made(self) -> None:
-        self.run_backup(f"{self.backup}/")
-        self.assertAlmostEqual(int(self.last_copied.read_text()), time.time(), delta=60)
+        destination = f"{self.backup}/"
+        self.run_backup(destination)
+        copied_at = int(self.last_copied(destination).read_text())
+        self.assertAlmostEqual(copied_at, time.time(), delta=60)
 
     def test_an_unreachable_host_waits_while_the_last_copy_is_recent(self) -> None:
-        self.run_backup(f"{self.backup}/")
+        self.last_copied(UNREACHABLE).parent.mkdir(parents=True)
+        self.last_copied(UNREACHABLE).write_text(f"{int(time.time()) - DAY}\n")
         result = self.run_backup(UNREACHABLE)
         self.assertEqual(result.returncode, 0)
         self.assertIn(
-            "unreachable.invalid is not reachable over SSH; the last copy there is from",
+            "unreachable.invalid is not reachable over SSH; the last copy at",
             result.stdout,
         )
 
     def test_an_unreachable_host_fails_once_the_last_copy_is_a_week_old(self) -> None:
-        self.last_copied.parent.mkdir(parents=True)
-        self.last_copied.write_text(f"{int(time.time()) - 8 * DAY}\n")
+        self.last_copied(UNREACHABLE).parent.mkdir(parents=True)
+        self.last_copied(UNREACHABLE).write_text(f"{int(time.time()) - 8 * DAY}\n")
         result = self.run_backup(UNREACHABLE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("has not been reachable over SSH for a week", result.stderr)
+
+    def test_an_unreachable_source_mac_is_handled_the_same_way(self) -> None:
+        result = self.run_backup(f"{self.backup}/", "unreachable.invalid:")
         self.assertEqual(result.returncode, 1)
         self.assertIn("has not been reachable over SSH for a week", result.stderr)
 
