@@ -416,9 +416,9 @@ if [[ $can_sign -eq 1 ]]; then
   browser_access=0
   "$DOTFILES/scripts/sync/browser-settings.sh" --check >/dev/null 2>&1 || browser_access=$?
   if [[ $browser_access -eq 77 ]]; then
-    browser_switches="In System Settings › Privacy & Security › Files & Folders, under Dotfiles Settings Sync, turn on Brave Browser and Google Chrome"
+    browser_switches="Files & Folders: under Dotfiles Settings Sync, turn on Brave Browser and Google Chrome"
     if [[ $asks_tyler == nowhere ]]; then
-      next_steps+=("Browser settings:   $browser_switches, so the settings sync can read their settings")
+      next_steps+=("Browser settings:   In Privacy & Security › $browser_switches, so the settings sync can read their settings")
     else
       step "Browser settings access" "$needs_you" "$browser_switches" "$DOTFILES/scripts/sync/browser-settings.sh" --authorize
     fi

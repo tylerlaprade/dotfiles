@@ -25,6 +25,10 @@ if [[ ! -x "$app/Contents/MacOS/DotfilesSettingsSync" ]]; then
   echo "Dotfiles Settings Sync.app is not in ~/Applications, so browser settings do not sync: run install.sh" >&2
   exit 1
 fi
+if [[ $mode == authorize ]]; then
+  echo "In System Settings › Privacy & Security › Files & Folders, under Dotfiles Settings Sync, turn on Brave Browser"
+  echo "and Google Chrome. This waits up to half an hour, and ends the moment the app may read both."
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 /usr/bin/open -W -n -g --stdout "$work/out" --stderr "$work/err" "$app" --args "$mode" "$work/status"
