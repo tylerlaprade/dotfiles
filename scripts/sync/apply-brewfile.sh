@@ -31,6 +31,6 @@ while IFS= read -r tap; do
   [[ -z "$tap" ]] && continue
   brew tap "$tap"
 done < <(grep -E '^tap "[^"]+"$' <<<"$brewfile" | sed -E 's/^tap "([^"]+)"$/\1/' || true)
-"$DOTFILES/scripts/sync/trust-brew-taps.sh" "${brewfiles[@]}"
+DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
 
 brew bundle --no-upgrade --file=- <<<"$brewfile"

@@ -99,10 +99,12 @@
   the settings sync's turn, and only from `install.sh`. Monologue is the
   Homebrew cask.
 - Homebrew loads a formula, cask or command from a tap outside its own only
-  once it is trusted on that Mac. `scripts/sync/trust-brew-taps.sh`, run
-  before the Brewfile step and before the daily upgrade, trusts Tyler's own
-  taps whole and, from any other tap, each formula and cask the Brewfile names
-  or the Mac has installed, one by one, as Homebrew advises.
+  once it is trusted on that Mac, and trust follows a review: a commit.
+  `scripts/sync/trust-brew-taps.sh`, run before the Brewfile step and before
+  the daily upgrade, trusts Tyler's own taps whole and, from any other tap,
+  each formula and cask the committed Brewfiles name by its full name. Anything
+  else installed from another tap stays untrusted, so Homebrew skips it, and
+  the agent ledger hears of it once: add it to the Brewfile or uninstall it.
 - Third-party installers and updaters run under
   `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file
   they change and fails naming them. When it names one, change how

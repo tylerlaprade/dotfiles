@@ -33,7 +33,7 @@ upgrade "Homebrew" brew update --quiet
 # and exits 75, which is not a failure: the next heavy job to end with none other running or waiting starts it, and
 # logs it to ~/Library/Logs/heavy.log.
 if command -v brew >/dev/null 2>&1; then
-  upgrade "Homebrew trust" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
+  upgrade "Homebrew trust" env DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
   echo "--- Homebrew packages: brew upgrade --yes"
   "$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages" \
     brew upgrade --yes 2>&1
