@@ -63,7 +63,8 @@ check_session_stores() {
   local option_value='^(-[BbcDEeFIiJLlmOoPpQRSWw]|--(remote|enable|disable|remote-auth-token-env|config|debug-file|leader-socket|log-level|profile))$'
   local temporary_folder="^(/private)?(/tmp/|/var/folders/)|^$HOME/\\.cache/"
   local relevant_piece="$removal_word|$script_file"'|(^|[^[:alnum:]_])(cd|pushd|for|read|codex|grok|opencode|agy|ssh|eval|bash|sh|zsh|dash)([[:space:]]|$)|^[[:space:]]*((export|local|readonly|declare)[[:space:]]+)?[[:alpha:]_][[:alnum:]_]*='
-  local command_name=$'([^"\'`({\\\\/]*)$'
+  local command_name=$'^[\'"`({$\\\\]*(.*/)?([^/]*)$'
+  local inner_command=$'[$][(]([^)]*)(.*)$|`([^`]*)(.*)$'
   local cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
   local base=$PWD
   [[ $input =~ $cwd_field ]] && base=${BASH_REMATCH[2]}
@@ -272,18 +273,25 @@ check_session_stores() {
   # Checks one shell line: each command in it that deletes, changes folder, assigns, or runs a temporary script.
   check_line() {
     local depth=$2 piece word name i targets fed file mover assigned tail skip_next span quoted_rest assignment_value
+    local after_wrapper inner
     local -a words arguments looped
     split_commands "$1"
     for piece in "${pieces[@]}"; do
       [[ $piece =~ $relevant_piece ]] || continue
+      inner=$piece
+      while [[ $inner =~ $inner_command ]]; do
+        inner=${BASH_REMATCH[2]}${BASH_REMATCH[4]}
+        check_line "${BASH_REMATCH[1]}${BASH_REMATCH[3]}" "$depth"
+      done
       split_on $' \t' "$piece"
       words=("${fields[@]}")
       i=0
       fed=
+      after_wrapper=
       while ((i < ${#words[@]})); do
         word=${words[i]}
         [[ $word =~ $command_name ]]
-        name=${BASH_REMATCH[1]}
+        name=${BASH_REMATCH[2]}
         if [[ $word =~ $assignment_word ]]; then
           assigned=${BASH_REMATCH[1]}
           assignment_value="(^|[[:space:]])$assigned=(.*)$"
@@ -291,7 +299,10 @@ check_session_stores() {
           assigned_names+=("$assigned")
           assigned_values+=("${BASH_REMATCH[2]}")
           ((i++))
-        elif [[ $name =~ $wrapper || ($i -gt 0 && ($word == -* || $word =~ $duration)) ]]; then
+        elif [[ $name =~ $wrapper ]]; then
+          after_wrapper=1
+          ((i++))
+        elif [[ -n $after_wrapper && ($word == -* || $word =~ $duration) ]]; then
           ((i++))
         elif [[ ($name =~ $shell_name && ${words[i + 1]} == -*c) || $name == eval || $name == ssh ]] && [[ $piece =~ $line_quoted ]]; then
           quoted_rest=$piece
