@@ -3,8 +3,9 @@
 # stay GPG-signed, so a command that switches signing off is denied. It reads
 # the raw event with builtins only, since it runs before every shell command;
 # only a command that mentions GIT_CONFIG_GLOBAL= is parsed, with shfmt, to
-# tell setting it from mentioning it. See the commit messages for what it
-# matches and what it cannot see.
+# tell setting it from mentioning it. Setting it for one git clone, fetch or
+# ls-remote, which make no commit, is allowed. See the commit messages for
+# what it matches and what it cannot see.
 # Before any check it lets through the exact command that points a repo's
 # snapshot back at its working tree, ln -sfh ~/Code/dotfiles
 # ~/.local/share/dotfiles/current or its agents twin, so if a committed guard
@@ -53,11 +54,30 @@ while (( ${#code_to_check[@]} )); do
     def is_shell: command_name | IN("sh", "bash", "zsh", "dash", "ksh");
     def runs_string_flag: literal_text | test("^-[a-z]*c[a-z]*$");
     def reads_stdin_as_shell: is_call and any(.Args[]?; is_shell or command_name == "ssh");
-    def sets_global_config:
-      (.Name?.Value? == "GIT_CONFIG_GLOBAL" and (.Naked? | not))
-      or (is_call and (.Args as $args | any(range($args | length);
+    def is_global_assign: .Name?.Value? == "GIT_CONFIG_GLOBAL" and (.Naked? | not);
+    def git_reads_from_remote:
+      map(literal_text) as $words
+      | ($words[0] // "" | sub(".*/"; "")) == "git"
+      and (reduce $words[1:][] as $word ({skip: false, subcommand: null};
+          if .subcommand != null then .
+          elif .skip then .skip = false
+          elif ($word | IN("-c", "-C")) then .skip = true
+          elif ($word | startswith("-")) then .
+          else .subcommand = $word end)
+        | .subcommand | IN("clone", "fetch", "ls-remote"));
+    def command_words:
+      . as $words
+      | ([$words[] | literal_text | startswith("-") or test("^[A-Za-z_][A-Za-z0-9_]*=")] | index(false)) as $first
+      | if $first == null then [] else $words[$first:] end;
+    def assign_reaches_more_than_git_reads:
+      . as $root
+      | any(paths(objects | is_global_assign); . as $path
+          | ($path[-2] == "Assigns" and ($root | getpath($path[:-2]) | (.Args // []) | git_reads_from_remote)) | not);
+    def env_sets_global_config:
+      is_call and (.Args as $args | any(range($args | length);
         ($args[.] | literal_text | startswith("GIT_CONFIG_GLOBAL="))
-        and any($args[:.][]; command_name | IN("env", "sudo")))));
+        and any($args[:.][]; command_name | IN("env", "sudo"))
+        and ($args[. + 1:] | command_words | git_reads_from_remote | not)));
     def strings_run_as_shell:
       select(is_call) | .Args as $args | range($args | length) as $i
       | select(($args[$i] | command_name | IN("eval", "ssh"))
@@ -68,7 +88,7 @@ while (( ${#code_to_check[@]} )); do
         | .Redirs[]? | select(.Op | IN("<<", "<<-", "<<<")) | .Hdoc // .Word | literal_text),
       (select(.Type? == "BinaryCmd" and (.Op | IN("|", "|&")) and any(.Y | .. | objects; reads_stdin_as_shell))
         | .X | .. | objects | select(has("Parts") and (has("Type") | not)) | literal_text);
-    if any(.. | objects; sets_global_config) then true
+    if assign_reaches_more_than_git_reads or any(.. | objects; env_sets_global_config) then true
     else .. | objects | strings_run_as_shell, stdin_run_as_shell | select(contains("GIT_CONFIG_GLOBAL="))
     end
   ') || deny "$unparsed_reason"

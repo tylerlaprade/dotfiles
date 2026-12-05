@@ -69,6 +69,13 @@ check deny  "echo 'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' | sh"
 check deny  "ssh agent-mac 'cd ~/Code/dotfiles && GIT_CONFIG_GLOBAL=/dev/null git commit -m x'"
 check deny  'echo "unterminated GIT_CONFIG_GLOBAL=/dev/null'
 check deny  $'git add a\ngit -c commit.gpgsign=false commit -m x'
+check deny  $'GIT_CONFIG_GLOBAL=/dev/null\ngit clone https://github.com/tylerlaprade/session-guard'
+check deny  'export GIT_CONFIG_GLOBAL=/dev/null && git clone https://github.com/tylerlaprade/session-guard'
+check deny  'GIT_CONFIG_GLOBAL=/dev/null git pull'
+check deny  'GIT_CONFIG_GLOBAL=/dev/null git -c alias.x=clone commit -m x'
+check deny  'env GIT_CONFIG_GLOBAL=/dev/null sh -c "git clone https://github.com/tylerlaprade/session-guard"'
+check deny  'GIT_CONFIG_GLOBAL=/dev/null brew update'
+check deny  'GIT_CONFIG_GLOBAL=/dev/null git clone x && GIT_CONFIG_GLOBAL=/dev/null git -C x commit -m y'
 
 check allow 'git commit -m "Fix the feed"'
 check allow 'git commit --amend --no-edit -S'
@@ -92,5 +99,11 @@ check allow "sd 'git clone' 'env GIT_CONFIG_GLOBAL=/dev/null git clone' install.
 check allow $'agent-ledger feedback --project dotfiles <<\'EOF\'\nGIT_CONFIG_GLOBAL=/dev/null git clone was refused\nEOF'
 check allow "bash -c 'echo \"GIT_CONFIG_GLOBAL=/dev/null drops the global config\"'"
 check allow "ssh agent-mac 'rg -n \"GIT_CONFIG_GLOBAL=\" ~/Code/dotfiles/install.sh'"
+check allow "env GIT_CONFIG_GLOBAL=/dev/null git -c credential.helper= -c 'credential.helper=!gh auth git-credential' clone https://github.com/tylerlaprade/dotfiles-private.git ~/Code/dotfiles-private"
+check allow 'GIT_CONFIG_GLOBAL=/dev/null git clone https://github.com/tylerlaprade/session-guard'
+check allow 'GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git -C repo fetch origin'
+check allow 'GIT_CONFIG_GLOBAL=/dev/null git ls-remote https://github.com/tylerlaprade/dotfiles HEAD'
+check allow 'GIT_CONFIG_GLOBAL=/dev/null git clone https://github.com/tylerlaprade/session-guard && cd session-guard && git commit -m x'
+check allow "bash -c 'GIT_CONFIG_GLOBAL=/dev/null git fetch origin'"
 
 (( failures == 0 )) || exit 1
