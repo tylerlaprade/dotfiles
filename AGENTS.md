@@ -27,9 +27,10 @@
   `.grok/config.toml`. Each app writes its own copy, and a session edits the repo's, which the
   `com.tylerlaprade.app-settings` launch agent merges into the app's copy within seconds.
   `scripts/sync/sync-app-settings.py` merges the two key by key against the text they last agreed on: a key
-  changed on one side takes that side's value, and a key changed on both takes the repo's, and the run prints
-  the app's value it gave up. The daily sync carries the apps' changes into the repo and commits them, so an
-  app's write never blocks a pull.
+  changed on one side takes that side's value, and a key changed on both takes the repo's. It changes each
+  setting in the file's own text, so comments and formatting stay. An app value that gives way is printed and
+  filed once to the agent ledger with its file, key and both values, so a lead brings it to Tyler. The daily
+  sync carries the apps' changes into the repo and commits them, so an app's write never blocks a pull.
 - For Claude Code flags, model settings, or hook behavior, check current official
   docs and the installed bundle under `~/.local/share/claude/versions/` before
   editing. Version-specific memory and old presets are not current evidence.

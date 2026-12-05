@@ -3,11 +3,11 @@
 
 Claude Code, Zed, Antigravity and Grok each read and write a live copy outside the repo, and sessions edit the repo's.
 Each run merges the two against the text they last agreed on, key by key: a key changed on one side takes that side's
-value, and a key changed on both takes the repo's, since a session's deliberate edit beats an app's toggle, and the
-run prints the app's value it gave up. The text written is one side's own, or the two sides merged as text when that
-gives the same keys and values, so comments and formatting stay. Otherwise a JSON file is written out in its app's
-own format, while Zed's commented JSON and Grok's TOML, which this script cannot write, take the repo's text, and the
-run prints each change of the app's it gave up.
+value, and a key changed on both takes the repo's, since a session's deliberate edit beats an app's toggle. The text
+written is one side's own, the two sides merged as text, or the repo's text with each change of the app's made to
+that key alone, whichever holds the merged values first, so comments and formatting stay. When none does, the repo's
+text wins. Each app value that gives way, there or to a repo change of the same key, is printed and filed once to
+the agent ledger with its file, key and both values, so a lead brings it to Tyler.
 
 Run by the daily sync, it writes both files and records the text they agree on, and the sync commits the repo file
 with its other settings files. With --live-only, as the com.tylerlaprade.app-settings launch agent runs it when a
@@ -22,7 +22,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import threeway
+from settings_text import MISSING, KeyPath, parse_jsonc, patch_json, patch_toml
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -39,35 +40,7 @@ if TYPE_CHECKING:
 DOTFILES = Path(__file__).resolve().parents[2]
 HOME = Path.home()
 LOCK = threeway.BASE_DIR / "app-settings.lock"
-TRAILING_COMMA = re.compile(r",(\s*[}\]])")
-
-
-def parse_jsonc(text: str) -> object:
-    """Parses JSON with comments and trailing commas, as Zed writes it."""
-    pieces: list[str] = []
-    index = 0
-    while index < len(text):
-        if text[index] == '"':
-            end = index + 1
-            while text[end] != '"':
-                end += 2 if text[end] == "\\" else 1
-            pieces.append(text[index : end + 1])
-            index = end + 1
-        elif text.startswith("//", index):
-            end = text.find("\n", index)
-            index = len(text) if end == -1 else end
-        elif text.startswith("/*", index):
-            index = text.index("*/", index) + 2
-        else:
-            end = min((found for found in (text.find(mark, index) for mark in ('"', "//", "/*")) if found != -1), default=len(text))
-            pieces.append(text[index:end])
-            index = end
-    return json.loads("".join(piece if piece.startswith('"') else TRAILING_COMMA.sub(r"\1", piece) for piece in pieces))
-
-
-def write_json(value: object) -> str:
-    """JSON as format-claude-settings.py writes it, matching Claude Code's JSON.stringify(value, null, 2)."""
-    return json.dumps(value, indent=2) + "\n"
+GIVEN_UP = threeway.BASE_DIR / "app-settings-given-up.json"
 
 
 @dataclass(frozen=True)
@@ -76,25 +49,21 @@ class Copy:
     repo: Path
     live: Path
     parse: Callable[[str], object]
-    write: Callable[[object], str] | None
+    patch: Callable[[str, dict[KeyPath, object]], str | None]
 
 
 COPIES = (
-    Copy("claude-settings", DOTFILES / ".claude/settings.json", HOME / ".claude/settings.json", json.loads, write_json),
-    Copy("zed-settings", DOTFILES / ".config/zed/settings.json", HOME / ".config/zed/settings.json", parse_jsonc, None),
+    Copy("claude-settings", DOTFILES / ".claude/settings.json", HOME / ".claude/settings.json", json.loads, patch_json),
+    Copy("zed-settings", DOTFILES / ".config/zed/settings.json", HOME / ".config/zed/settings.json", parse_jsonc, patch_json),
     Copy(
         "antigravity-settings",
         DOTFILES / ".gemini/antigravity-cli/settings.json",
         HOME / ".gemini/antigravity-cli/settings.json",
         json.loads,
-        write_json,
+        patch_json,
     ),
-    Copy("grok-config", DOTFILES / ".grok/config.toml", HOME / ".grok/config.toml", tomllib.loads, None),
+    Copy("grok-config", DOTFILES / ".grok/config.toml", HOME / ".grok/config.toml", tomllib.loads, patch_toml),
 )
-
-KeyPath = tuple[str, ...]
-MISSING = object()
-
 
 def leaves(value: object, path: KeyPath = ()) -> dict[KeyPath, object]:
     """Each setting as its path of keys and its value; a list, like any value that is not a table, is one setting."""
@@ -193,19 +162,6 @@ def merge(agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, objec
     return Merged(values, given_up, app_kept)
 
 
-def rebuilt(values: dict[KeyPath, object], order: list[KeyPath]) -> object:
-    """The document holding values, its keys in the order given."""
-    if () in values:
-        return values[()]
-    document: dict[str, object] = {}
-    for path in order:
-        table = document
-        for key in path[:-1]:
-            table = cast("dict[str, object]", table.setdefault(key, {}))
-        table[path[-1]] = values[path]
-    return document
-
-
 def merged_as_text(base_text: str, live_text: str, repo_text: str) -> str | None:
     with tempfile.TemporaryDirectory() as folder:
         files = [Path(folder) / side for side in ("repo", "base", "live")]
@@ -235,11 +191,15 @@ def settled(copy: Copy, agreed: Agreed, texts: tuple[str, str], sides: tuple[dic
     live_text, repo_text = texts
     live, repo = sides
     merged = merge(agreed, live, repo)
-    candidates = [repo_text, live_text, merged_as_text(agreed.text, live_text, repo_text)]
-    if copy.write is not None:
-        order = [path for path in (*repo, *live) if path in merged.values]
-        candidates.append(copy.write(rebuilt(merged.values, list(dict.fromkeys(order)))))
-    for text in candidates:
+    app_changes = {path: live.get(path, MISSING) for path in merged.app_kept}
+    candidates = (
+        lambda: repo_text,
+        lambda: live_text,
+        lambda: merged_as_text(agreed.text, live_text, repo_text),
+        lambda: copy.patch(repo_text, app_changes),
+    )
+    for candidate in candidates:
+        text = candidate()
         if text is not None and parses_to(copy, text, merged.values):
             return Settled(text, merged.given_up, merged.app_kept)
     lost = [path for path in sorted(merged.app_kept) if not same(live.get(path, MISSING), repo.get(path, MISSING))]
@@ -300,6 +260,33 @@ def read_both(copy: Copy) -> Read | None:
     return Read(repo_text, read, repo, live)
 
 
+def file_to_ledger(copy: Copy, given_up: list[str]) -> bool:
+    host = socket.gethostname().split(".")[0]
+    summary = f"{copy.name} on {host}: {len(given_up)} setting(s) changed in the app gave way to the repo's"
+    evidence = "\n".join(given_up) + (
+        f"\n\nThe app's copy is {copy.live} and the repo's is {copy.repo}. Ask Tyler which value he wants, then set"
+        " it in the repo's copy, which reaches the app within seconds."
+    )
+    command = [str(DOTFILES / "scripts/bin/agent-ledger"), "feedback", "--as", "app settings sync", "--project", "dotfiles"]
+    result = subprocess.run([*command, "--fit-summary", "--evidence", evidence, summary], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        print(f"{copy.name}: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
+    return result.returncode == 0
+
+
+def report_given_up(copy: Copy, given_up: list[str]) -> None:
+    """Prints each app value that gave way, and files the ones not filed before to the agent ledger."""
+    for line in given_up:
+        print(f"{copy.name}: {line}")
+    reported: list[str] = []
+    if GIVEN_UP.exists():
+        reported = cast("list[str]", json.loads(GIVEN_UP.read_text()))
+    new = [line for line in given_up if f"{copy.name}: {line}" not in reported]
+    if len(new) > 0 and file_to_ledger(copy, new):
+        GIVEN_UP.parent.mkdir(parents=True, exist_ok=True)
+        GIVEN_UP.write_text(json.dumps([*reported, *(f"{copy.name}: {line}" for line in new)], indent=2))
+
+
 def carry(copy: Copy, *, live_only: bool) -> None:
     both = read_both(copy)
     if both is None:
@@ -316,8 +303,7 @@ def carry(copy: Copy, *, live_only: bool) -> None:
     if agreed is None:
         agreed = Agreed(repo_text, recorded(both.live), recorded(repo))
     result = settled(copy, agreed, (read, repo_text), (both.live, repo))
-    for line in result.given_up:
-        print(f"{copy.name}: {line}")
+    report_given_up(copy, result.given_up)
     if result.text != read and not replace_live(copy, result.text, read):
         print(f"{copy.name}: its app wrote {copy.live} during the merge, so the next run merges it")
         return

@@ -7,14 +7,12 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast, override
+from typing import Protocol, cast, override
 from unittest import mock
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts" / "sync" / "sync-app-settings.py"
@@ -39,14 +37,20 @@ class Copy(Protocol):
     live: Path
 
 
+Patch = Callable[[str, dict[tuple[str, ...], object]], str | None]
+
+
 class Script(Protocol):
     LOCK: Path
+    GIVEN_UP: Path
     COPIES: tuple[Copy, ...]
-    Copy: Callable[[str, Path, Path, Callable[[str], object], Callable[[object], str] | None], Copy]
-
-    def write_json(self, value: object, /) -> str: ...
+    Copy: Callable[[str, Path, Path, Callable[[str], object], Patch], Copy]
 
     def parse_jsonc(self, text: str, /) -> object: ...
+
+    def patch_json(self, text: str, changes: dict[tuple[str, ...], object], /) -> str | None: ...
+
+    def patch_toml(self, text: str, changes: dict[tuple[str, ...], object], /) -> str | None: ...
 
     def replace_live(self, copy: Copy, text: str, read: str | None, /) -> bool: ...
 
@@ -71,29 +75,32 @@ class AppSettingsTest(unittest.TestCase):
     root: Path
     repo: Path
     live: Path
+    filed: mock.MagicMock
 
     @override
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.use("zed.json", script.parse_jsonc, None)
+        self.use("zed.json", script.parse_jsonc, script.patch_json)
+        self.filed = self.enterContext(mock.patch.object(script, "file_to_ledger", return_value=True))
         for target, name, value in (
             (threeway, "BASE_DIR", self.root / "state"),
             (threeway, "LOG_PATH", self.root / "sync.log"),
             (script, "LOCK", self.root / "state" / "app-settings.lock"),
+            (script, "GIVEN_UP", self.root / "state" / "app-settings-given-up.json"),
         ):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.enterContext(mock.patch.dict(os.environ, {"DOTFILES_SYNC_WRITTEN": str(self.root / "written")}))
 
-    def use(self, name: str, parse: Callable[[str], object], write: Callable[[object], str] | None) -> None:
+    def use(self, name: str, parse: Callable[[str], object], patch: Patch) -> None:
         self.repo = self.root / "repo" / name
         self.live = self.root / "live" / name
         self.repo.parent.mkdir(exist_ok=True)
         self.live.parent.mkdir(exist_ok=True)
-        patcher = mock.patch.object(script, "COPIES", (script.Copy("app", self.repo, self.live, parse, write),))
+        patcher = mock.patch.object(script, "COPIES", (script.Copy("app", self.repo, self.live, parse, patch),))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -152,29 +159,57 @@ class AppSettingsTest(unittest.TestCase):
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.repo.write_text(ZED.replace('"light"', '"one"'))
         said = self.sync()
-        self.assertEqual(said, 'app: theme: the app\'s "dark" gave way to the repo\'s "one"\n')
+        given_up = 'theme: the app\'s "dark" gave way to the repo\'s "one"'
+        self.assertEqual(said, f"app: {given_up}\n")
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED.replace('"light"', '"one"'),) * 2)
+        self.assertEqual(cast("list[str]", self.filed.call_args.args[1]), [given_up])
+        self.live.write_text(ZED.replace('"light"', '"dark"'))
+        self.sync()
+        self.filed.assert_called_once()
 
-    def test_json_whose_texts_cannot_merge_is_written_out_with_both_changes(self) -> None:
-        self.use("claude.json", json.loads, script.write_json)
+    def test_json_whose_texts_cannot_merge_keeps_both_changes_in_its_formatting(self) -> None:
+        self.use("claude.json", json.loads, script.patch_json)
         agreed = '{\n  "model": "opus",\n  "theme": "light",\n  "hooks": {\n    "Stop": []\n  }\n}\n'
         self.agreed(agreed)
         self.live.write_text(agreed.replace('"opus"', '"fable"').replace('  "hooks"', '  "verbose": true,\n  "hooks"'))
         self.repo.write_text(agreed.replace('"light"', '"dark"').replace("[]", '["chime"]'))
         self.assertEqual(self.sync(), "")
-        both = '{\n  "model": "fable",\n  "theme": "dark",\n  "hooks": {\n    "Stop": [\n      "chime"\n    ]\n  },\n  "verbose": true\n}\n'
+        both = '{\n  "model": "fable",\n  "theme": "dark",\n  "hooks": {\n    "Stop": ["chime"]\n  },\n  "verbose": true\n}\n'
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
 
-    def test_commented_json_whose_texts_cannot_merge_takes_the_repos_and_says_what_the_app_gave_up(self) -> None:
+    def test_an_apps_change_beside_a_sessions_edit_in_commented_json_both_stay(self) -> None:
         self.agreed(ZED)
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.repo.write_text(ZED.replace("14", "16"))
+        self.assertEqual(self.sync(), "")
+        both = ZED.replace('"light"', '"dark"').replace("14", "16")
+        self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
+        self.filed.assert_not_called()
+
+    def test_an_apps_change_beside_a_sessions_edit_in_toml_both_stay_with_their_comments(self) -> None:
+        self.use("grok.toml", tomllib.loads, script.patch_toml)
+        commented = GROK.replace('theme = "auto"', 'theme = "auto"  # follows the system')
+        self.agreed(commented)
+        self.live.write_text(commented.replace('"auto"', '"dark"'))
+        self.repo.write_text(commented.replace("compact_mode = true", "compact_mode = false"))
+        self.assertEqual(self.sync(), "")
+        both = commented.replace('"auto"', '"dark"').replace("compact_mode = true", "compact_mode = false")
+        self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
+
+    def test_an_apps_change_the_text_cannot_hold_is_filed_with_both_values(self) -> None:
+        self.use("grok.toml", tomllib.loads, script.patch_toml)
+        noted = GROK + 'notes = """\nkept\n"""\n'
+        self.agreed(noted)
+        self.live.write_text(noted.replace('"auto"', '"dark"'))
+        self.repo.write_text(noted.replace("compact_mode = true", "compact_mode = false"))
         said = self.sync()
-        self.assertEqual(said, 'app: theme: the app\'s "dark" gave way to the repo\'s "light"\n')
-        self.assertEqual(self.live.read_text(), ZED.replace("14", "16"))
+        given_up = 'ui.theme: the app\'s "dark" gave way to the repo\'s "auto"'
+        self.assertEqual(said, f"app: {given_up}\n")
+        self.assertEqual(self.live.read_text(), noted.replace("compact_mode = true", "compact_mode = false"))
+        self.assertEqual(cast("list[str]", self.filed.call_args.args[1]), [given_up])
 
     def test_toml_changes_on_both_sides_both_stay(self) -> None:
-        self.use("grok.toml", tomllib.loads, None)
+        self.use("grok.toml", tomllib.loads, script.patch_toml)
         self.agreed(GROK)
         self.live.write_text(GROK.replace('"auto"', '"dark"'))
         self.repo.write_text(GROK.replace('"internal"', '"brew"'))
