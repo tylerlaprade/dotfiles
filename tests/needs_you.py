@@ -41,7 +41,12 @@ case "$1 ${2:-}" in
       echo '{"window_id":"window:step","block_ids":["block:step"]}'
     fi
     ;;
-  "wait block:step") exit "$(cat "$STATE/status")" ;;
+  "wait block:step")
+    if [[ -f $STATE/closed ]]; then echo '{"block_id":"block:step"}'; exit 1; fi
+    code=$(cat "$STATE/status")
+    printf '{"exit_code":%s}\\n' "$code"
+    exit "$code"
+    ;;
   "capture -b") cat "$STATE/screen" ;;
   "window close") ;;
   "session inspect") cat "$STATE/windows" ;;
@@ -185,11 +190,18 @@ class NeedsYouTest(unittest.TestCase):
         self.assertIn("window close window:step", self.calls())
         self.assertIn("kill session:made", self.calls())
 
+    def test_a_tab_tyler_closes_leaves_the_step_for_later(self) -> None:
+        (self.state / "closed").touch()
+        result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", "exit 0")
+        self.assertEqual(result.returncode, 75)
+        self.assertIn('Tyler closed the tab for "Approve sudo: Host name"', result.stderr)
+        self.assertIn("kill session:needs", self.calls())
+
     def test_with_nowhere_to_show_it_the_step_does_not_run(self) -> None:
         self.connect()
         ran = self.state / "ran"
         result = self.needs_you("Turn on Accessibility for python3", "/usr/bin/touch", str(ran))
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 75)
         self.assertIn('nothing here can show Tyler "Turn on Accessibility for python3"', result.stderr)
         self.assertFalse(ran.exists())
 

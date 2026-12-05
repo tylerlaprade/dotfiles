@@ -17,6 +17,8 @@ take_turns="$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 echo "=== Dotfiles Setup ==="
 
 needs_you="$DOTFILES/scripts/bin/needs-you.sh"
+# needs-you's status for a step Tyler left for later, such as by closing its tab.
+later=75
 asks_tyler=$("$needs_you" --where)
 case $asks_tyler in
   here)
@@ -57,10 +59,20 @@ fi
 
 failed_steps=()
 step() {
-  local name=$1
+  local name=$1 status=0 skipped
   shift
-  "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" && return 0
-  failed_steps+=("$name: $(printf '%q ' "$@")")
+  "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" || status=$?
+  case $status in
+    0)
+      ;;
+    "$later")
+      printf -v skipped '%-20s%s' "$name:" "Skipped when you closed its tab in Needs you; run install.sh again to do it"
+      next_steps+=("$skipped")
+      ;;
+    *)
+      failed_steps+=("$name: $(printf '%q ' "$@")")
+      ;;
+  esac
 }
 # A step that needs sudo runs right here while sudo needs no one, and otherwise waits on Tyler through needs-you.
 as_root() {

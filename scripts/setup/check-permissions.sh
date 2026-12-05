@@ -24,9 +24,14 @@ else
   where=nowhere
 fi
 
+# The tab runs this whole check again and asks there. When Tyler closes it to mean "not now", needs-you exits 75, and
+# this check goes on with nowhere to ask, so each permission still missing is listed for a later run.
 ask_in_its_tab() {
-  [[ $where == tab ]] || return 0
-  exec "$needs_you" "$1" /bin/bash "$script" ${arguments[@]+"${arguments[@]}"}
+  local status=0
+  "$needs_you" "$1" /bin/bash "$script" ${arguments[@]+"${arguments[@]}"} || status=$?
+  [[ $status -eq 75 ]] || exit "$status"
+  echo "  Skipped: you closed the tab for \"$1\", so what it asks waits for a later run."
+  where=nowhere
 }
 
 system_permissions="/Library/Application Support/com.apple.TCC/TCC.db"
@@ -51,11 +56,11 @@ needs_you() {
 
 ask() {
   local pane=$1 permission=$2 instruction=$3
+  [[ $where != tab ]] || ask_in_its_tab "Turn on ${instruction%%:*} for $name"
   if [[ $where == nowhere ]]; then
     needs_you "$instruction"
     return 0
   fi
-  ask_in_its_tab "Turn on ${instruction%%:*} for $name"
   open "$settings_pane?$pane"
   open -R "$reveal"
   echo ""
@@ -180,10 +185,12 @@ if [[ $reopen -eq 1 && $where == here ]]; then
   exit 1
 fi
 
+if [[ $system_events -eq 0 && $where == tab ]]; then
+  ask_in_its_tab "Allow $name to control System Events"
+fi
 if [[ $system_events -eq 0 && $where == nowhere ]]; then
   [[ $full_disk_access -eq 0 ]] || needs_you "Automation: under $name, turn on System Events, so the settings sync can set login items"
 elif [[ $system_events -eq 0 ]]; then
-  ask_in_its_tab "Allow $name to control System Events"
   echo "Allow $name to control System Events in the dialog that opens: the settings sync sets login items through it."
   if ! osascript -e 'tell application "System Events" to count login items' >/dev/null 2>&1; then
     ask Privacy_Automation system_events \

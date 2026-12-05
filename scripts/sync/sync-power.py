@@ -28,6 +28,8 @@ POWER_SETTINGS: dict[str, dict[str, str]] = {
 POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
 POWER_BASE = "power-settings"
 NEEDS_YOU = Path(__file__).absolute().parent.parent / "bin" / "needs-you.sh"
+# needs-you's status for a step Tyler left for later, such as by closing its tab.
+LATER = 75
 
 
 class Options(argparse.Namespace):
@@ -87,14 +89,19 @@ def main() -> None:
             print(f"would run pmset {key} {value}")
         return
 
+    left_for_later = False
     if len(updates) > 0:
         writes = "; ".join(shlex.join(["pmset", *key.split(" "), value]) for key, value in updates.items())
-        subprocess.run(as_root(["/bin/sh", "-c", writes]), capture_output=True, text=True, check=False)
+        written = subprocess.run(as_root(["/bin/sh", "-c", writes]), capture_output=True, text=True, check=False)
+        left_for_later = written.returncode == LATER
     after = read_power() if len(updates) > 0 else before
     after = before if after is None else after
     missed = [key for key, value in updates.items() if after.get(key) != value]
     threeway.log_applied("power", "pmset", {key: value for key, value in updates.items() if key not in missed})
     threeway.save_base(POWER_BASE, targets.landed(local, missed))
+    if len(missed) > 0 and left_for_later:
+        print(f"{len(missed)} power settings wait: you closed the tab that asked for sudo; the next run asks again", file=sys.stderr)
+        sys.exit(LATER)
     if len(missed) > 0:
         print(f"{len(missed)} power settings did not land; the next run tries each again:", file=sys.stderr)
         for key in missed:

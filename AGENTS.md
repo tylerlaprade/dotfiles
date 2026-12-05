@@ -80,7 +80,9 @@
   you", which closes the moment the step ends, so only the steps reach Tyler.
   Run from a tab he has open anywhere else, or from a terminal outside Rex, it
   asks right there. With neither a terminal nor a Rex app, it asks nothing and
-  lists what needs Tyler at the end. A second run
+  lists what needs Tyler at the end. When he closes a step's tab to mean "not
+  now", the step waits for later: `install.sh` goes on and lists it as a
+  skipped next step instead of a failure. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the

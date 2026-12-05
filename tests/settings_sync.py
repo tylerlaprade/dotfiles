@@ -203,7 +203,7 @@ class Mac:
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
             ("launchctl", '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n'),
-            ("sudo", '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n'),
+            ("sudo", '#!/bin/bash\nif [[ $1 == -n ]]; then\n  [[ -z ${SUDO_ASKS:-} ]] || exit 1\n  shift\nfi\nexec "$@"\n'),
         ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
@@ -840,6 +840,19 @@ class PowerTest(SettingsTest):
         self.host.set_power({"-c sleep": "1"})
         self.host.sync()
         self.assertEqual(self.host.power(), {"-c sleep": "1"})
+
+    def test_power_settings_tyler_leaves_for_later_wait_for_the_next_run(self) -> None:
+        needs_you = self.host.repo / "scripts/bin/needs-you.sh"
+        needs_you.write_text('#!/bin/bash\n[[ $1 == --where ]] && { echo tab; exit 0; }\nexit 75\n')
+        needs_you.chmod(0o755)
+        before = {"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"}
+        self.host.set_power(before)
+        result = self.host.run_sync("sync-power.py", SUDO_ASKS="1")
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertIn("you closed the tab that asked for sudo; the next run asks again", result.stderr)
+        self.assertEqual(self.host.power(), before)
+        self.host.sync("sync-power.py")
+        self.assertEqual(self.host.power(), {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5", "-a disablesleep": "1"})
 
     def test_a_power_setting_that_does_not_stick_is_named_and_retried(self) -> None:
         self.host.set_power({"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"})

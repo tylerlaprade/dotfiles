@@ -12,11 +12,14 @@
 #   here     Called from any other terminal: a Rex tab outside Workers and Named, such as one in Bosses, a
 #            terminal outside Rex, such as Terminal during a first setup or an SSH login, or a Needs you tab. The step
 #            runs right here.
-#   nowhere  Neither: the step does not run, and needs-you exits 1, so the caller lists it for later.
+#   nowhere  Neither: the step does not run.
+# A step that doesn't run, because nothing can show it or because Tyler closed its tab to mean "not now", waits for
+# later: needs-you exits 75, and the caller lists it as a next step it skipped rather than as a failure.
 # Runs on macOS's Bash 3.2, before Homebrew.
 set -euo pipefail
 
 session_label="Needs you"
+later=75
 script=$(readlink -f "${BASH_SOURCE[0]}")
 rex=""
 
@@ -60,7 +63,7 @@ case $place in
     ;;
   nowhere)
     echo "needs-you: nothing here can show Tyler \"$what\": no terminal, and no Rex app is connected." >&2
-    exit 1
+    exit "$later"
     ;;
   tab)
     ;;
@@ -97,9 +100,18 @@ trap close_tab EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-"$rex" wait "$block" >/dev/null &
+waited=$(mktemp)
+"$rex" wait "$block" --json >"$waited" 2>/dev/null &
 waiter=$!
-status=0
-wait "$waiter" || status=$?
-"$rex" capture -b "$block" --trim 2>/dev/null || true
-exit "$status"
+wait "$waiter" || true
+ended=$(<"$waited")
+rm -f "$waited"
+if exit_code=$(jq -er '.exit_code' <<<"$ended" 2>/dev/null); then
+  "$rex" capture -b "$block" --trim 2>/dev/null || true
+  exit "$exit_code"
+elif jq -e 'has("block_id")' <<<"$ended" >/dev/null 2>&1; then
+  echo "needs-you: Tyler closed the tab for \"$what\", so it waits for a later run." >&2
+  exit "$later"
+fi
+echo "needs-you: Rex stopped reporting on the tab for \"$what\": ${ended:-it said nothing}" >&2
+exit 1
