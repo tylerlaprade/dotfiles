@@ -369,7 +369,8 @@ def wait_in_line(ticket: int, *, for_tyler: bool) -> int:
 
 
 def forward(group: int, signum: int) -> None:
-    with suppress(ProcessLookupError):
+    # macOS answers EPERM, not ESRCH, for a group whose only process has exited and not been reaped yet.
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(group, signum)
         os.killpg(group, signal.SIGCONT)
 

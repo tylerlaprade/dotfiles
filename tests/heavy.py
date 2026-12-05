@@ -94,6 +94,8 @@ class Heavy(Protocol):
 
     def record_alone(self, command: list[str], status: int, /) -> None: ...
 
+    def forward(self, group: int, signum: int, /) -> None: ...
+
     def held_snapshot(self, script: Path, /) -> int | None: ...
 
 
@@ -502,6 +504,17 @@ class Gate(unittest.TestCase):
             stopped, r"^heavy: stopped at \d\d:\d\d by something other than memory-watch; it waits until that resumes it$"
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
+
+    def test_a_signal_for_a_job_whose_group_is_gone_is_dropped_quietly(self) -> None:
+        job = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
+        _ = os.waitid(os.P_PID, job.pid, os.WEXITED | os.WNOWAIT)
+        said = io.StringIO()
+        with redirect_stderr(said):
+            gate.forward(job.pid, signal.SIGTERM)
+        self.assertEqual(job.wait(), 0)
+        with redirect_stderr(said):
+            gate.forward(job.pid, signal.SIGTERM)
+        self.assertEqual(said.getvalue(), "")
 
     def test_run_from_a_dotfiles_snapshot_it_holds_that_snapshot(self) -> None:
         snapshots = self.slots.resolve() / "snapshots"
