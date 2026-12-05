@@ -9,10 +9,12 @@
 # -S (an unannounced restart cuts off every session running in Rex). It reads
 # the raw event with builtins only, since it runs before every shell command.
 # It also denies claude purge, because purging a folder deletes the project
-# entry of the git repo around it; probe-purge is the checked route. That check
-# lives here rather than in a hook of its own so no extra process starts before
-# every shell command, and it cuts text with regex captures, since bash's
-# pattern cuts take seconds on a long command.
+# entry of the git repo around it; probe-purge is the checked route. It denies
+# git commit --amend when HEAD's Agent-Session-Id trailers name any session but
+# the one amending, or none, since the amend would replace another session's or
+# Tyler's commit. Those checks live here rather than in hooks of their own so no
+# extra process starts before every shell command, and they cut text with regex
+# captures, since bash's pattern cuts take seconds on a long command.
 
 IFS= read -r -d '' input
 
@@ -36,6 +38,43 @@ if [[ "$command" == *purge* ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
     exit 0
   done
+fi
+
+if [[ "$command" == *--amend* ]]; then
+  amend_call='^((.*[^[:alnum:]_.-])?)git(([[:space:]]+[^;&|[:space:]]+)*)[[:space:]]+commit([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+--amend([^[:alnum:]-]|$)'
+  if [[ "$command" =~ $amend_call ]]; then
+    before=${BASH_REMATCH[1]}
+    git_options=${BASH_REMATCH[3]}
+    folder_option='-C[[:space:]]+(\\"([^\\]*)\\"|([^[:space:]\\]+))'
+    last_change_folder='^((.*[;&|(`{[:space:]]|.*\\n)?)cd[[:space:]]+(\\"([^\\]*)\\"|([^[:space:];&|\\]+))'
+    cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+    session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+    repo=
+    if [[ "$git_options" =~ $folder_option ]]; then
+      repo=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
+    elif [[ "$before" =~ $last_change_folder ]]; then
+      repo=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
+    fi
+    cwd=$PWD
+    [[ "$input" =~ $cwd_field ]] && cwd=${BASH_REMATCH[2]}
+    session=${GROK_SESSION_ID:-}
+    [[ "$input" =~ $session_field ]] && session=${BASH_REMATCH[2]}
+    repo=${repo/#\~/$HOME}
+    repo=${repo/#\$HOME/$HOME}
+    [[ -z "$repo" ]] && repo=$cwd
+    [[ "$repo" == /* ]] || repo="$cwd/$repo"
+    if head_sessions=$(git -C "$repo" log -1 --format='%(trailers:key=Agent-Session-Id,valueonly)' 2>/dev/null); then
+      others=$(grep -vxF -e "$session" -e '' <<<"$head_sessions")
+      if [[ -z "$session" || -z "${head_sessions//[[:space:]]/}" || -n "$others" ]]; then
+        maker=$(git -C "$repo" log -1 --format='%(trailers:key=Agent-Session,valueonly,separator=%x2C )' 2>/dev/null)
+        [[ -z "${head_sessions//[[:space:]]/}" ]] && maker="no agent session: a commit of Tyler's, or one older than the Agent-Session trailers"
+        [[ -z "$maker" ]] && maker="another session"
+        reason="git commit --amend rewrites HEAD, and HEAD in ${repo//[\"\\]/} was made by ${maker//[\"\\]/}, not this session, so amending would replace a commit that another session or Tyler made. Make a new commit instead. If --amend appears only in text, such as a commit message, put that text in a file and pass it with -F."
+        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+        exit 0
+      fi
+    fi
+  fi
 fi
 
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-'

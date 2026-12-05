@@ -172,4 +172,55 @@ check_purge allow 'claude-title purge'
 check_purge allow 'echo purge'
 check_purge allow 'git status --short'
 
+# git commit --amend: HEAD must carry only the amending session's Agent-Session-Id.
+amend_root=$(mktemp -d)
+trap 'rm -rf "$amend_root"' EXIT
+make_repo() {
+  local repo="$amend_root/$1" message="$2"
+  git init -q "$repo"
+  git -C "$repo" config user.name Test
+  git -C "$repo" config user.email test@example.com
+  print first > "$repo/file"
+  git -C "$repo" add file
+  git -C "$repo" -c hook.agent-trailers.enabled=false commit -q -m "$message"
+}
+make_repo mine $'Mine\n\nAgent-Session: Amender\nAgent-Session-Id: s-mine'
+make_repo other $'Theirs\n\nAgent-Session: Durable machinery\nAgent-Session-Id: s-other'
+make_repo tyler 'Tyler made this one'
+make_repo shared $'Both\n\nAgent-Session-Id: s-other\nAgent-Session-Id: s-mine'
+mkdir -p "$amend_root/plain"
+
+check_amend() {
+  local expected="$1" session="$2" cwd="$3" command="$4" got event
+  for event in \
+    "$(jq -nc --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:$s,cwd:$d}')" \
+    "$(jq -n --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:$s,workspaceRoot:$d}')"; do
+    got="$(print -r -- "$event" | "$hook")"
+    if [[ "$expected" == allow ]]; then
+      [[ -z "$got" ]] && continue
+    else
+      [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"was made by $expected"*"Make a new commit instead."* ]] && continue
+    fi
+    print -u2 -- "not ok - expected [$expected], got [$got]: $session in $cwd: $command"
+    (( failures++ ))
+    return
+  done
+  print -- "ok - amend: $session in ${cwd:t}: $command"
+}
+
+check_amend allow s-mine "$amend_root/mine" 'git commit --amend --no-edit'
+check_amend 'Durable machinery' s-mine "$amend_root/other" 'git commit --amend -m "Reworded"'
+check_amend 'no agent session' s-mine "$amend_root/tyler" 'git commit -q --amend --no-edit'
+check_amend 'another session' s-mine "$amend_root/shared" 'git commit --amend --no-edit'
+check_amend allow s-mine "$amend_root/plain" "git -C $amend_root/mine commit --amend --no-edit"
+check_amend 'Durable machinery' s-mine "$amend_root/mine" "git -C $amend_root/other commit --amend --no-edit"
+check_amend 'Durable machinery' s-mine "$amend_root/mine" "cd $amend_root/other && git add file && git commit --amend --no-edit"
+check_amend allow s-mine "$amend_root/other" "cd $amend_root/other && cd $amend_root/mine && git commit --amend --no-edit"
+check_amend 'Durable machinery' s-mine "$amend_root/mine" "git log -1 && cd \"$amend_root/other\" && git commit --amend --no-edit"
+check_amend 'Amender' s-other "$amend_root/mine" 'git commit --amend --no-edit'
+check_amend 'Amender' '' "$amend_root/mine" 'git commit --amend --no-edit'
+check_amend 'Durable machinery' s-mine "$amend_root/other" 'git commit -m "Leave the old --amend flag out"; git log -1'
+check_amend allow s-mine "$amend_root/other" 'git commit -m "Normal commit"'
+check_amend allow s-mine "$amend_root/plain" 'git commit --amend --no-edit'
+
 (( failures == 0 )) || exit 1
