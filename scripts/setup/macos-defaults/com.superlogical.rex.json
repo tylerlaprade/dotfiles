@@ -155,6 +155,10 @@
     "type": "bool",
     "value": true
   },
+  "playsProgramActivitySounds": {
+    "type": "bool",
+    "value": true
+  },
   "rex.agents.names-sessions": {
     "type": "bool",
     "value": false

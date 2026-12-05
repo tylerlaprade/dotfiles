@@ -5,7 +5,7 @@
   },
   "location": {
     "type": "string",
-    "value": "~/Documents/"
+    "value": "~/Desktop/"
   },
   "showsClicks": {
     "type": "bool",
