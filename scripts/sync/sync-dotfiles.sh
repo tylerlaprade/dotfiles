@@ -234,7 +234,11 @@ dedicated_sync "$HOME/.config/helix/languages.toml" \
 
 # The settings files apps write for themselves are each app's own copy, which sync-app-settings.py merges with the
 # repo's below and the com.tylerlaprade.app-settings launch agent updates when a session edits the repo's.
-DEDICATED_SYNC_PATHS+=("$HOME/.config/zed/settings.json")
+DEDICATED_SYNC_PATHS+=(
+  "$HOME/.config/zed/settings.json"
+  "$HOME/.gemini/antigravity-cli/settings.json"
+  "$HOME/.grok/config.toml"
+)
 
 # ~/.config/*
 for dir in "$DOTFILES"/.config/*/; do

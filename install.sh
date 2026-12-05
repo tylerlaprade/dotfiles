@@ -193,6 +193,14 @@ if command -v rustup >/dev/null 2>&1; then
   rustup completions zsh cargo >"$HOME/.local/share/zsh/site-functions/_cargo"
 fi
 
+# Claude Code's first start, which its installer makes, removes skipAutoPermissionPrompt from the user settings once
+# per Mac, and the settings sync would carry that removal to every Mac. Installed before the link step, it starts
+# while there are no settings yet. Its installer touches no shell file.
+if ! command -v claude >/dev/null 2>&1; then
+  echo "Installing Claude Code..."
+  install_script "Claude Code" https://claude.ai/install.sh bash
+fi
+
 # Linked after Rust, whose installs and updates put rustup's own proxy where the cargo-clippy link goes, and before
 # the installers below, so each sees the shell files it would otherwise add to.
 echo "Linking dotfiles..."
@@ -259,16 +267,9 @@ if ! command -v sourcery >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
   step "Sourcery" uv tool install sourcery
 fi
 
-if ! command -v claude >/dev/null 2>&1; then
-  echo "Installing Claude Code..."
-  install_script "Claude Code" https://claude.ai/install.sh bash
-fi
-
 if ! command -v grok >/dev/null 2>&1; then
   echo "Installing Grok..."
   install_script "Grok" https://x.ai/cli/install.sh env SHELL=/bin/sh bash
-  # Its installer rewrites ~/.grok/config.toml through a temporary file, which replaces the link with a copy.
-  ln -sf "$DOTFILES/.grok/config.toml" "$HOME/.grok/config.toml"
 fi
 
 if ! command -v codex >/dev/null 2>&1; then
