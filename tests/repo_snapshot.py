@@ -30,12 +30,15 @@ class RepoSnapshotTest(unittest.TestCase):
             ["git", "-C", str(self.repository), *arguments], capture_output=True, text=True, check=True
         ).stdout.strip()
 
-    def committed(self, text: str) -> str:
-        (self.repository / "lib").mkdir(exist_ok=True)
-        (self.repository / "lib" / "memory.py").write_text(text)
+    def committed(self, text: str, path: str = "lib/memory.py") -> str:
+        (self.repository / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repository / path).write_text(text)
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", text)
         return self.git("rev-parse", "HEAD")
+
+    def failure(self) -> Path:
+        return self.home / ".local" / "state" / "repo-snapshot" / "agents.failed"
 
     def refreshed(self) -> None:
         ran = self.snapshot()
@@ -72,7 +75,7 @@ class RepoSnapshotTest(unittest.TestCase):
         self.assertIn("SyntaxError", ran.stderr)
         self.assertEqual((self.snapshots / "current").readlink().name, good)
         self.assertEqual(self.kept(), {good})
-        failure = self.home / ".local" / "state" / "repo-snapshot" / "agents.failed"
+        failure = self.failure()
         commit, *error = failure.read_text().splitlines()
         self.assertEqual(commit, broken)
         self.assertEqual(error[0], "*** Error compiling 'lib/memory.py'...")
@@ -82,6 +85,49 @@ class RepoSnapshotTest(unittest.TestCase):
         self.refreshed()
         self.assertEqual((self.snapshots / "current").readlink().name, fixed)
         self.assertFalse(failure.exists())
+
+    def test_a_commit_with_a_broken_bash_hook_never_goes_live(self) -> None:
+        good = self.committed("#!/bin/bash\necho ok\n", ".claude/hooks/heavy-guard.sh")
+        self.refreshed()
+        broken = self.committed("#!/bin/bash\nif true; then\n  echo ok\n", ".claude/hooks/heavy-guard.sh")
+        ran = self.snapshot()
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual((self.snapshots / "current").readlink().name, good)
+        commit, *error = self.failure().read_text().splitlines()
+        self.assertEqual(commit, broken)
+        self.assertIn(".claude/hooks/heavy-guard.sh: line 4: syntax error: unexpected end of file", error)
+        later = self.committed("ONE = 1\n")
+        self.assertNotEqual(self.snapshot().returncode, 0)
+        self.assertEqual(self.failure().read_text().splitlines()[0], later)
+        fixed = self.committed("#!/bin/bash\necho fixed\n", ".claude/hooks/heavy-guard.sh")
+        self.refreshed()
+        self.assertEqual((self.snapshots / "current").readlink().name, fixed)
+        self.assertFalse(self.failure().exists())
+
+    def test_a_zsh_script_is_checked_with_zsh_through_env(self) -> None:
+        self.committed("ONE = 1\n")
+        self.refreshed()
+        self.committed('#!/usr/bin/env zsh\nprint ${(f)"$(true)"}\nfor x in a; do\n', "scripts/bin/tool")
+        self.assertNotEqual(self.snapshot().returncode, 0)
+        self.assertIn("scripts/bin/tool:4: parse error", self.failure().read_text())
+
+    def test_only_scripts_changed_since_the_live_commit_are_checked(self) -> None:
+        live = self.committed("#!/bin/bash\nif true; then\n", "scripts/old.sh")
+        (self.snapshots / live).mkdir(parents=True)
+        (self.snapshots / live / ".in-use").touch()
+        (self.snapshots / "current").symlink_to(live)
+        later = self.committed("ONE = 1\n")
+        self.refreshed()
+        self.assertEqual((self.snapshots / "current").readlink().name, later)
+
+    def test_with_current_on_the_working_tree_every_script_is_checked(self) -> None:
+        self.committed("#!/bin/sh\nif true; then\n", "scripts/old.sh")
+        self.snapshots.mkdir(parents=True)
+        (self.snapshots / "current").symlink_to(self.repository)
+        self.committed("ONE = 1\n")
+        self.assertNotEqual(self.snapshot().returncode, 0)
+        self.assertIn("scripts/old.sh:", self.failure().read_text())
+        self.assertEqual((self.snapshots / "current").readlink(), self.repository)
 
     def test_it_keeps_the_commit_before_and_removes_older_ones_nothing_holds(self) -> None:
         first = self.committed("ONE = 1\n")
