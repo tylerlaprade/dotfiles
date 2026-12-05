@@ -40,6 +40,11 @@ agents = false
 [privacy]
 privacy_banner_acked = "2026-08-05T16:27:08Z"
 
+# Grok deletes a session folder idle this many days, and 0 turns that off. Unset also means off today, but Tyler keeps
+# every session, so it is written out in case Grok's default changes.
+[storage]
+cleanup_ttl_days = 0
+
 [models]
 default = "grok-4.7-build-fast"
 default_reasoning_effort = "high"
