@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import sys
 import time
+from compression import zstd
 from contextlib import contextmanager
 from datetime import datetime
 from enum import StrEnum
@@ -26,6 +27,7 @@ from hosts import ALL_HOSTS, HostError, hosts_named, objects, parse_object, run_
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+    from io import BufferedIOBase
 
 CLAUDE_DIR = Path.home() / ".claude"
 CODEX_DIR = Path.home() / ".codex"
@@ -44,6 +46,8 @@ ANTIGRAVITY_TRANSCRIPT = PurePath("*", ".system_generated", "logs", "transcript.
 OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 # Separates that database from the session inside it, in the path column.
 OPENCODE_PATH_SEP = "#"
+# Codex compresses a rollout it is done with in place, as rollout-<ts>-<uuid>.jsonl.zst.
+COMPRESSED = ".zst"
 # What the index holds for each session whose transcript is gone, one file a session. It lives on this Mac, beside
 # nothing that deletes transcripts, so it outlives the index too.
 GONE_DIR = Path.home() / ".local" / "share" / "recall" / "gone"
@@ -329,6 +333,23 @@ class Indexed(NamedTuple):
     timestamp: int
 
 
+def open_transcript(path: str) -> BufferedIOBase:
+    """A transcript's bytes, decompressed when Codex has compressed it."""
+    if path.endswith(COMPRESSED):
+        return zstd.open(path, "rb")
+    return Path(path).open("rb")
+
+
+def transcript_stem(path: str) -> str:
+    """A transcript's file name without its .jsonl, or its .jsonl.zst."""
+    return Path(path.removesuffix(COMPRESSED)).stem
+
+
+def resumable(scanned: ScannedFile) -> bool:
+    """Whether a session is read from where the last run left off: one only appended to, and not compressed."""
+    return scanned.source in APPEND_ONLY_SOURCES and not scanned.path.endswith(COMPRESSED)
+
+
 def read_complete_lines(path: str, start: int = 0) -> Iterator[tuple[str, int]]:
     """Yield (line, offset just past it) for whole lines from `start`.
 
@@ -337,7 +358,7 @@ def read_complete_lines(path: str, start: int = 0) -> Iterator[tuple[str, int]]:
     an agent is writing right now can end mid-line, and that trailing fragment
     is left for the next run rather than parsed into half a message.
     """
-    with Path(path).open("rb") as f:
+    with open_transcript(path) as f:
         f.seek(start)
         offset = start
         for raw in f:
@@ -761,12 +782,13 @@ def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSes
     A file that cannot be read costs nothing: its (path, reason) goes into
     `skipped` and it returns None.
 
-    Codex sessions live in ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl.
+    Codex sessions live in ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl,
+    and in rollout-<ts>-<uuid>.jsonl.zst once Codex has compressed one.
     Supports two formats:
       - Legacy: flat entries with {role, content, record_type, id, ...}
       - Current: wrapped entries with {timestamp, type, payload: {role, content, ...}}
     """
-    session_id = Path(path).stem
+    session_id = transcript_stem(path)
     project = ""
     earliest_ts: int | None = None
     messages: list[Message] = []
@@ -1229,6 +1251,7 @@ def scan_session_files(skipped: list[Skip]) -> list[ScannedFile]:
     patterns = (
         (CLAUDE_PROJECTS_DIR, PurePath("**", "*.jsonl"), "claude"),
         (CODEX_SESSIONS_DIR, PurePath("**", "*.jsonl"), "codex"),
+        (CODEX_SESSIONS_DIR, PurePath("**", f"*.jsonl{COMPRESSED}"), "codex"),
         (GROK_SESSIONS_DIR, PurePath("**", "chat_history.jsonl"), "grok"),
         (ANTIGRAVITY_BRAIN_DIR, ANTIGRAVITY_TRANSCRIPT, "antigravity"),
     )
@@ -1332,7 +1355,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     # Read only what is new, where the source is one that only appends and
     # the bytes we left off after are still the ones we hashed.
     start = 0
-    if prior is not None and scanned.source in APPEND_ONLY_SOURCES:
+    if prior is not None and resumable(scanned):
         start = resume_offset(scanned.path, prior.byte_offset, prior.tail_hash,
                               prior.parser_version)
 
@@ -1349,7 +1372,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
         delete_messages(conn, prior.session_id)
 
     # Only record a resume point for a source we would resume from.
-    end_offset = result.end_offset if scanned.source in APPEND_ONLY_SOURCES else 0
+    end_offset = result.end_offset if resumable(scanned) else 0
     resume_point = (mtime, end_offset, tail_hash_at(scanned.path, end_offset))
 
     if prior is not None and start != 0:

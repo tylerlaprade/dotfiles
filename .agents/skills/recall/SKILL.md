@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.11.1"
+  version: "0.12.0"
   license: MIT
 ---
 
@@ -173,7 +173,7 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 ## Notes
 
 - Index is stored at `~/.recall.db` (SQLite FTS5, auto-migrated from `~/.claude/recall.db`), created readable only by you, with `~/.recall.db.lock` serializing index updates across concurrent sessions
-- Indexes `~/.claude/projects/` (Claude Code), `~/.codex/sessions/` (Codex),
+- Indexes `~/.claude/projects/` (Claude Code), `~/.codex/sessions/` (Codex, its compressed `.jsonl.zst` rollouts included),
   `~/.grok/sessions/**/chat_history.jsonl` (Grok),
   `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
   (Antigravity), and `~/.local/share/opencode/opencode.db` (OpenCode)

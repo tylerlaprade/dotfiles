@@ -5,6 +5,15 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.12.0 — 2026-12-05
+
+- Codex rollouts it has compressed in place, `rollout-<ts>-<uuid>.jsonl.zst`,
+  are indexed and read, through Python's own zstd. Codex 0.174 compresses a
+  rollout it is done with, so each one looked gone, and one compressed before
+  it was ever indexed was never found. A compressed rollout is read whole, not
+  resumed, and one indexed before it was compressed keeps its messages, which
+  move to the compressed file.
+
 ## 0.11.1 — 2026-12-04
 
 - A session read again no longer scans the whole index to drop its old rows.

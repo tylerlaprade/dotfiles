@@ -24,6 +24,7 @@ from recall import (
     claude_turn,
     codex_turn,
     grok_turn,
+    open_transcript,
     opencode_messages,
     parse_json,
     split_opencode_path,
@@ -46,9 +47,9 @@ __all__ = ["SKIP_MARKERS", "detect_format", "iter_messages", "turn_message"]
 
 def iter_json_objects(path: str) -> Iterator[JSONObject]:
     """Every JSON object line of a transcript, skipping blank and unparseable ones."""
-    with Path(path).open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            stripped = line.strip()
+    with open_transcript(path) as f:
+        for raw in f:
+            stripped = raw.decode("utf-8", errors="replace").strip()
             if stripped == "":
                 continue
             try:
