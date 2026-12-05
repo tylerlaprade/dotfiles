@@ -34,6 +34,6 @@ if [[ $destination == *:* ]]; then
   fi
 fi
 
-rsync --archive --relative --rsync-path=/opt/homebrew/bin/rsync "${sources[@]}" "$destination"
+rsync --archive --relative --mkpath --rsync-path=/opt/homebrew/bin/rsync "${sources[@]}" "$destination"
 date +%s >"$last_copied"
 }

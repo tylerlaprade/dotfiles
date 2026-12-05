@@ -65,6 +65,13 @@ class AgentHistoryBackupTest(unittest.TestCase):
         )
         self.assertFalse((self.backup / ".codex").exists())
 
+    def test_a_destination_whose_folders_are_missing_is_made(self) -> None:
+        destination = self.backup / "Backups" / "air"
+        self.assertEqual(self.run_backup(f"{destination}/").returncode, 0)
+        self.assertTrue(
+            (destination / ".claude/projects/-Users-tyler-Code/session.jsonl").exists()
+        )
+
     def test_a_transcript_gone_here_stays_there_and_a_grown_one_is_updated(
         self,
     ) -> None:
