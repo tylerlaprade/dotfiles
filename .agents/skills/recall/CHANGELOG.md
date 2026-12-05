@@ -5,6 +5,20 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.11.1 — 2026-12-04
+
+- A session read again no longer scans the whole index to drop its old rows.
+  FTS5 cannot index a column it does not search, so every re-read session cost
+  a full scan, and the full reindex that 0.11.0's parser change needed took 2
+  hours 19 minutes on the 8 GB Air while it was heavily loaded. An ordinary
+  index on the session column of the FTS5 content table now finds a session's
+  rows directly: timed side by side on a copy of that index, one session's
+  delete fell from 1.6–4.6 seconds to under 3 milliseconds, and a full reindex
+  afterward took 55 seconds. Saving gone sessions reads each one's rows through
+  it too.
+- The dotfiles Tests workflow runs this suite, Ruff and Pyrefly on every push
+  that touches the skill.
+
 ## 0.11.0 — 2026-12-04
 
 - Every tool call is indexed as a row of its own, so a search can find which

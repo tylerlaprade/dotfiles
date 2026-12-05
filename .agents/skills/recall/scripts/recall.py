@@ -199,6 +199,24 @@ def create_schema(conn: sqlite3.Connection) -> None:
             tokenize='porter unicode61'
         );
     """)
+    conn.execute(SESSION_INDEX_SQL)
+
+
+# FTS5 can only scan the whole table for an UNINDEXED column, which on a large
+# index costs seconds for every session read again. The table keeps each row's
+# columns in its content table, `messages_content`, as c0 (session_id), c1 and
+# c2, so an ordinary index there finds a session's rows by rowid instead.
+SESSION_INDEX_SQL = "CREATE INDEX IF NOT EXISTS messages_by_session ON messages_content(c0)"
+DELETE_SESSION_SQL = "DELETE FROM messages WHERE rowid IN (SELECT id FROM messages_content WHERE c0 = ?)"
+SESSION_MESSAGES_SQL = """
+    SELECT role, text FROM messages
+    WHERE rowid IN (SELECT id FROM messages_content WHERE c0 = ?)
+    ORDER BY rowid
+"""
+
+
+def delete_messages(conn: sqlite3.Connection, session_id: str) -> None:
+    conn.execute(DELETE_SESSION_SQL, (session_id,))
 
 
 ADDED_COLUMNS = (
@@ -262,6 +280,7 @@ def migrate_message_columns(conn: sqlite3.Connection) -> None:
                      "SELECT session_id, role, text FROM messages")
         conn.execute("DROP TABLE messages")
         conn.execute("ALTER TABLE messages_rebuilt RENAME TO messages")
+        conn.execute(SESSION_INDEX_SQL)
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -1241,7 +1260,7 @@ def claim_session_id(conn: sqlite3.Connection, session_id: str, fpath: str,
             digest = hashlib.sha256(fpath.encode("utf-8")).hexdigest()[:8]
             session_id = f"{session_id}@{digest}"
         else:
-            conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            delete_messages(conn, session_id)
     claimed_by[session_id] = fpath
     return session_id
 
@@ -1327,7 +1346,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     # Whatever is not being resumed gets replaced outright.
     if prior is not None and start == 0:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (prior.session_id,))
-        conn.execute("DELETE FROM messages WHERE session_id = ?", (prior.session_id,))
+        delete_messages(conn, prior.session_id)
 
     # Only record a resume point for a source we would resume from.
     end_offset = result.end_offset if scanned.source in APPEND_ONLY_SOURCES else 0
@@ -1344,7 +1363,7 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
             # database upgraded from before file_path was stored has no
             # path to match on. Clearing them stops a re-read stacking a
             # second copy on top of the first.
-            conn.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            delete_messages(conn, session_id)
         record_full_read(conn, session_id, result.metadata, resume_point)
 
     conn.executemany(
@@ -1374,7 +1393,7 @@ def gone_session_text(conn: sqlite3.Connection, row: Sequence[SqlValue]) -> str:
         "",
         "Only what recall indexed survives here: the user and assistant messages and, for a session indexed by recall 0.11.0 or later, each tool call in short form. Tool output was never indexed.",
     ]
-    messages = fetch_all(conn, "SELECT role, text FROM messages WHERE session_id = ? ORDER BY rowid", (sql_text(session_id),))
+    messages = fetch_all(conn, SESSION_MESSAGES_SQL, (sql_text(session_id),))
     for role, text in messages:
         lines += ["", f"## {sql_text(role)}", "", sql_text(text)]
     return "\n".join(lines) + "\n"

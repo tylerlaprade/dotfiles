@@ -7,9 +7,11 @@ losing the only surviving copy of those conversations.
 """
 from __future__ import annotations
 
+import io
 import sqlite3
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import NamedTuple, override
 
@@ -157,6 +159,53 @@ class Migration(unittest.TestCase):
             conn.close()
         self.assertEqual(sorted(texts), ["first", "second"])
         self.assertEqual(offset, path.stat().st_size)
+
+
+def plan(conn: sqlite3.Connection, sql: str) -> str:
+    return "\n".join(sql_text(row[3]) for row in fetch_all(conn, f"EXPLAIN QUERY PLAN {sql}", ("s1",)))
+
+
+class SessionIndex(unittest.TestCase):
+    """Reading a session again deletes its old rows first. Found by a scan of
+    the whole table, that cost seconds a session, and over two hours for a
+    full reindex of an 8 GB Mac's history."""
+
+    conn: sqlite3.Connection
+
+    @override
+    def setUp(self) -> None:
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+
+    def has_index(self) -> bool:
+        return fetch_one(self.conn, "SELECT 1 FROM sqlite_master WHERE name = 'messages_by_session'") is not None
+
+    def test_a_new_index_finds_a_sessions_rows_without_a_scan(self) -> None:
+        recall.create_schema(self.conn)
+        for sql in (recall.DELETE_SESSION_SQL, recall.SESSION_MESSAGES_SQL):
+            with self.subTest(sql=sql):
+                self.assertIn("USING COVERING INDEX messages_by_session", plan(self.conn, sql))
+
+    def test_an_index_built_before_it_gains_it(self) -> None:
+        self.conn.executescript(SCHEMA_0_2_2.create)
+        self.conn.execute("INSERT INTO messages VALUES ('s1', 'user', 'kept text')")
+        recall.create_schema(self.conn)
+        self.assertTrue(self.has_index())
+
+    def test_rebuilding_the_message_table_keeps_it(self) -> None:
+        self.conn.executescript(SCHEMA_0_2_2.create)
+        recall.create_schema(self.conn)
+        with redirect_stderr(io.StringIO()):
+            recall.migrate_message_columns(self.conn)
+        self.assertTrue(self.has_index())
+
+    def test_deleting_a_session_leaves_the_others(self) -> None:
+        recall.create_schema(self.conn)
+        self.conn.executemany("INSERT INTO messages VALUES (?, 'user', ?)",
+                              [("s1", "gone soon"), ("s2", "stays"), ("s1", "also gone")])
+        recall.delete_messages(self.conn, "s1")
+        self.assertEqual([sql_text(row[0]) for row in fetch_all(self.conn, "SELECT text FROM messages")], ["stays"])
+        self.assertEqual(fetch_all(self.conn, "SELECT text FROM messages WHERE messages MATCH 'gone'"), [])
 
 
 if __name__ == "__main__":
