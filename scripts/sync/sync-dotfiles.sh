@@ -17,6 +17,10 @@ export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:
 source "$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
 ROLE=$("$DOTFILES/scripts/bin/machine-role.sh") || exit 1
+# The com.tylerlaprade.settings-watch launch agent runs this with --settings-only when a carried settings file changes:
+# the pull, the settings syncs and the carry, which commits and pushes only what they changed.
+settings_only=0
+[[ ${1:-} == --settings-only ]] && settings_only=1
 
 # Nobody reads this job's log, so a step that fails here goes to the agent ledger as feedback, once for each new
 # failure: the record of what it said is cleared when the step next succeeds.
@@ -144,7 +148,7 @@ keep_uncommitted_written() {
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   pulled_from=$(git -C "$DOTFILES" rev-parse HEAD)
   reported_step "dotfiles pull" pull_repo "$DOTFILES"
-  DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
+  DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh" "$@"
 fi
 
 # The snapshots come right after dotfiles' own pull, since the hooks, scripts and launch agents it just pulled run from
@@ -152,7 +156,7 @@ fi
 # exists, as a new Mac needs, and the agents repo's. The agents pull reports any uncommitted edit it waits on, as the
 # other pulls do.
 reported_step "dotfiles snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" dotfiles
-if [[ -d "$HOME/Code/agents/.git" ]]; then
+if [[ $settings_only -eq 0 && -d "$HOME/Code/agents/.git" ]]; then
   reported_step "agents pull" pull_repo "$HOME/Code/agents"
   reported_step "agents snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" agents
 fi
@@ -173,6 +177,64 @@ else
     "Uncommitted edits in $DOTFILES:"$'\n'"$settings_wait"$'\n\n'"Until they are committed, the settings syncs and the push of what they write wait, so only committed code writes the settings both Macs take. The session that owns these edits commits them with commit-own; the next run then syncs."
 fi
 
+# The syncs that carry settings both ways between this Mac and the repo. They wait while their code has uncommitted
+# edits. install.sh runs the macOS settings sync itself.
+sync_settings() {
+  if [[ -d "$PRIVATE" ]]; then
+    reported_step "dotfiles-private pull" pull_repo "$PRIVATE"
+  else
+    echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
+  fi
+  settings_ready || return 0
+  # Normalize settings.json to match Claude Code's native JSON serializer so TUI setting toggles don't create
+  # formatting-only diffs.
+  "$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
+  reported_step "app settings" "$DOTFILES/scripts/sync/sync-app-settings.py"
+  # Helix languages.toml keeps the Sourcery token out of the repo, so the live file is a copy, which replaces an old
+  # link the sync would otherwise write through.
+  local helix="$HOME/.config/helix/languages.toml"
+  [[ -L $helix ]] && rm "$helix"
+  "$DOTFILES/scripts/sync/sync-helix-languages.py" "$DOTFILES/.config/helix/languages.toml" "$helix"
+  # Graphite's preferences, with its authToken kept local. A missing base adopts the repo file inside the script.
+  local graphite="$DOTFILES/.config/graphite/preferences.json"
+  if [[ -f $graphite ]] && command -v gt >/dev/null 2>&1; then
+    "$DOTFILES/scripts/sync/sync-graphite.py" "$graphite" "$HOME/.config/graphite/user_config"
+  fi
+  # Hex's settings, through its own command, and its vocabulary, which lives in dotfiles-private because it names
+  # people.
+  reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
+  if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+    reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
+    # Browser-wide Chromium settings (Memory Saver etc.) live in Local State, which neither Brave Sync nor the defaults
+    # snapshot covers.
+    reported_step "browser settings" "$DOTFILES/scripts/sync/sync-browser-local-state.py"
+  fi
+}
+# install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
+carry_repos() {
+  settings_ready || return 0
+  [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
+  if [[ -d "$PRIVATE" ]]; then
+    reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+  fi
+}
+on_low_battery() {
+  local battery
+  battery=$(pmset -g batt) || return 1
+  [[ $battery == *"'Battery Power'"* && $battery =~ ([0-9]+)% ]] && ((BASH_REMATCH[1] < 20))
+}
+if [[ $settings_only -eq 1 ]]; then
+  if on_low_battery; then
+    echo "On battery below 20%, so the daily sync carries these settings instead."
+    exit 0
+  fi
+  settings_read_at=$(date +%s)
+  sync_settings
+  carry_repos
+  keep_uncommitted_written
+  exit
+fi
+
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
@@ -180,21 +242,9 @@ if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
 fi
 settings_read_at=$(date +%s)
 
-# Paths handled by dedicated sync scripts below. link_tree skips these so
-# it doesn't symlink-then-clobber (which accumulated `.pre-dotfiles-*`
-# backups on every invocation). Populated by dedicated_sync().
+# Live files that sync_settings keeps as copies merged with the repo's: link_tree skips them, so it never links over
+# a copy, which once backed one up as `.pre-dotfiles-*` on every run.
 DEDICATED_SYNC_PATHS=()
-
-dedicated_sync() {
-  local dst="$1"
-  shift
-  DEDICATED_SYNC_PATHS+=("$dst")
-  settings_ready || return 0
-  if [[ -L "$dst" ]]; then
-    rm "$dst"
-  fi
-  "$@" "$dst"
-}
 
 link() {
   local src="$1" dst="$2"
@@ -239,15 +289,11 @@ link_tree() {
   done
 }
 
-# Helix languages.toml — secret-aware bidirectional sync (has Sourcery token).
-# Must run before link_tree so the path gets registered in DEDICATED_SYNC_PATHS.
-dedicated_sync "$HOME/.config/helix/languages.toml" \
-  "$DOTFILES/scripts/sync/sync-helix-languages.py" \
-  "$DOTFILES/.config/helix/languages.toml"
-
-# The settings files apps write for themselves are each app's own copy, which sync-app-settings.py merges with the
-# repo's below and the com.tylerlaprade.app-settings launch agent updates when a session edits the repo's.
+# Helix's languages.toml, and the settings files apps write for themselves, are each a copy that sync_settings merges
+# with the repo's; the com.tylerlaprade.app-settings launch agent also updates the apps' copies when a session edits
+# the repo's.
 DEDICATED_SYNC_PATHS+=(
+  "$HOME/.config/helix/languages.toml"
   "$HOME/.config/zed/settings.json"
   "$HOME/.gemini/antigravity-cli/settings.json"
   "$HOME/.grok/config.toml"
@@ -272,10 +318,6 @@ for item in "$DOTFILES"/.claude/*; do
     link "$item" "$HOME/.claude/$local_name"
   fi
 done
-# Normalize settings.json to match Claude Code's native JSON serializer so
-# TUI setting toggles don't create formatting-only diffs.
-"$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
-settings_ready && reported_step "app settings" "$DOTFILES/scripts/sync/sync-app-settings.py"
 # The Claude, Codex and Grok hooks keep supervision state here, which a restart keeps.
 mkdir -p "$HOME/.local/state/agents"
 
@@ -471,31 +513,7 @@ find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 
   -o -path "$HOME/Desktop" -o -path "$HOME/Documents" -o -path "$HOME/Downloads" -o -path "$HOME/Movies" -o -path "$HOME/Music" -o -path "$HOME/Pictures" -o -path "$HOME/Public" \) -prune \
   -o -type l \( -lname "$DOTFILES/*" -o -lname "$SNAPSHOT/*" \) ! -exec test -e {} \; -exec rm -v {} +
 
-# Graphite — bidirectional preferences sync (authToken stays local).
-# A missing base adopts the repo file inside the script.
-gt_prefs="$DOTFILES/.config/graphite/preferences.json"
-gt_config="$HOME/.config/graphite/user_config"
-
-if settings_ready && [[ -f "$gt_prefs" ]] && command -v gt >/dev/null 2>&1; then
-  "$DOTFILES/scripts/sync/sync-graphite.py" "$gt_prefs" "$gt_config"
-fi
-
-# Hex — bidirectional settings sync through its own command, and its vocabulary, which lives in the private
-# dotfiles-private repo because it names people.
-if [[ -d "$PRIVATE" ]]; then
-  reported_step "dotfiles-private pull" pull_repo "$PRIVATE"
-else
-  echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
-fi
-settings_ready && reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
-
-# install.sh runs the defaults sync and the upgrades itself.
-if [[ -z "${RUN_BY_INSTALL:-}" ]] && settings_ready; then
-  reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
-  # Browser-wide Chromium settings (Memory Saver etc.) live in Local State,
-  # which neither Brave Sync nor the defaults snapshot covers.
-  reported_step "browser settings" "$DOTFILES/scripts/sync/sync-browser-local-state.py"
-fi
+sync_settings
 
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"
@@ -508,13 +526,7 @@ if [[ -z "${RUN_BY_INSTALL:-}" && $ROLE == personal ]]; then
   reported_step "agent Mac's history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$agent_mac:" "$HOME/Backups/pro/"
 fi
 
-# install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
-if settings_ready; then
-  [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
-  if [[ -d "$PRIVATE" ]]; then
-    reported_step "dotfiles-private push" carry_repo "$PRIVATE"
-  fi
-fi
+carry_repos
 keep_uncommitted_written
 exit
 }

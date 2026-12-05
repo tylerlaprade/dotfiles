@@ -142,7 +142,13 @@
   already in the base, such as a setting only one Mac has, stays until one
   side changes it. With no base, a Mac takes every value the repo has and
   carries the settings only it has. A change carried either way files
-  nothing to the agent ledger.
+  nothing to the agent ledger. Besides the daily run, the
+  `com.tylerlaprade.settings-watch` launch agent runs the daily sync's
+  settings part alone (`sync-dotfiles.sh --settings-only`: the pull, the
+  settings syncs and the carry) at most once a minute when a carried settings
+  file changes, so a change made on a Mac reaches the repo within minutes.
+  It watches every carried domain's preferences except two that change often
+  for nothing (`tests/settings_watch.py` names them and keeps the list whole).
 - When both Macs' sync commits change one settings file before either has
   the other's, the daily sync's pull settles it per setting with
   `scripts/sync/merge-settings.py`: a setting one side changed takes that

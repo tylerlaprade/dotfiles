@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  When a settings file the sync carries changes, runs the daily sync's settings-only run: the pull, the settings
+  syncs and the carry, which commits and pushes only what they changed, so a change reaches the other Mac within
+  minutes instead of a day. At most one run a minute: on Dec 5 a run took 1.6 s and 0.8 s of CPU. The watched files
+  are each carried domain's preferences (tests/settings_watch.py keeps the list whole), default apps, Hex, Graphite,
+  Helix and the apps' own settings copies. Left out: the ByHost screensaver file, which the Mac's hardware UUID
+  names, and Rex's preferences, which change about twice a minute while over two measured hours their carried keys
+  never changed; the daily sync and any other change's run carry both. WatchPaths takes no $HOME, so the paths are
+  spelled out.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.settings-watch</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-lc</string>
+		<string>exec "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/sync-dotfiles.sh" --settings-only</string>
+	</array>
+	<key>WatchPaths</key>
+	<array>
+		<string>/Users/tyler/Library/Preferences/com.apple.Accessibility.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.AdLib.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.AppleMultitouchMouse.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.AppleMultitouchTrackpad.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.AppStore.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.assistant.support.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.controlcenter.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.dock.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.driver.AppleBluetoothMultitouch.mouse.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.driver.AppleBluetoothMultitouch.trackpad.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.driver.AppleHIDMouse.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.finder.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.GEO.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.HIToolbox.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.iCal.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.imagent.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.Maps.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.menuextra.clock.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.ncprefs.plist</string>
+		<string>/Users/tyler/Library/Containers/com.apple.notificationcenterui/Data/Library/Preferences/com.apple.notificationcenterui.plist</string>
+		<string>/Users/tyler/Library/Containers/com.apple.Photos/Data/Library/Preferences/com.apple.Photos.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.Preview.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.screencapture.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.screencaptureui.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.Siri.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.Spotlight.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.symbolichotkeys.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.systemuiserver.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.Terminal.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.universalaccess.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.visualintelligence.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.WindowManager.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.brave.Browser.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.everyapp.Sparkle.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.google.Chrome.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.lwouis.alt-tab-macos.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.superultra.Homerow.plist</string>
+		<string>/Users/tyler/Library/Preferences/group.is.workflow.my.app.plist</string>
+		<string>/Users/tyler/Library/Preferences/io.github.keycastr.plist</string>
+		<string>/Users/tyler/Library/Preferences/io.tailscale.ipn.macsys.plist</string>
+		<string>/Users/tyler/Library/Preferences/.GlobalPreferences.plist</string>
+		<string>/Users/tyler/Library/Preferences/org.mozilla.firefox.plist</string>
+		<string>/Users/tyler/Library/Preferences/us.zoom.xos.plist</string>
+		<string>/Users/tyler/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist</string>
+		<string>/Users/tyler/Library/Application Support/hex/settings.json</string>
+		<string>/Users/tyler/.config/graphite/user_config</string>
+		<string>/Users/tyler/.config/helix/languages.toml</string>
+		<string>/Users/tyler/.claude/settings.json</string>
+		<string>/Users/tyler/.config/zed/settings.json</string>
+		<string>/Users/tyler/.gemini/antigravity-cli/settings.json</string>
+		<string>/Users/tyler/.grok/config.toml</string>
+	</array>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/tyler/Library/Logs/settings-watch.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/tyler/Library/Logs/settings-watch.log</string>
+</dict>
+</plist>
