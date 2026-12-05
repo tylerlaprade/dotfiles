@@ -15,8 +15,15 @@
 # Tyler's commit. Those checks live here rather than in hooks of their own so no
 # extra process starts before every shell command, and they cut text with regex
 # captures, since bash's pattern cuts take seconds on a long command.
+# Before any check it lets through the exact command that points a repo's
+# snapshot back at its working tree, ln -sfh ~/Code/dotfiles
+# ~/.local/share/dotfiles/current or its agents twin, so if a committed guard
+# ever denies every command, an agent can still undo it and fix the guard in
+# the working tree.
 
 IFS= read -r -d '' input
+reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/share/dotfiles|agents ~/\.local/share/agents)/current"'
+[[ "$input" =~ $reversal ]] && exit 0
 
 command_field='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 [[ "$input" =~ $command_field ]] || exit 0

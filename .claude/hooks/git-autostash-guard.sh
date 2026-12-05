@@ -4,8 +4,15 @@
 # The settings deny git stash by prefix; these flags sit mid-command, where a
 # prefix rule cannot see them. It reads the raw event with builtins only, since
 # it runs before every shell command.
+# Before any check it lets through the exact command that points a repo's
+# snapshot back at its working tree, ln -sfh ~/Code/dotfiles
+# ~/.local/share/dotfiles/current or its agents twin, so if a committed guard
+# ever denies every command, an agent can still undo it and fix the guard in
+# the working tree.
 
 IFS= read -r -d '' input
+reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/share/dotfiles|agents ~/\.local/share/agents)/current"'
+[[ "$input" =~ $reversal ]] && exit 0
 
 shopt -s nocasematch
 

@@ -5,8 +5,15 @@
 # only a command that mentions GIT_CONFIG_GLOBAL= is parsed, with shfmt, to
 # tell setting it from mentioning it. See the commit messages for what it
 # matches and what it cannot see.
+# Before any check it lets through the exact command that points a repo's
+# snapshot back at its working tree, ln -sfh ~/Code/dotfiles
+# ~/.local/share/dotfiles/current or its agents twin, so if a committed guard
+# ever denies every command, an agent can still undo it and fix the guard in
+# the working tree.
 
 IFS= read -r -d '' input
+reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/share/dotfiles|agents ~/\.local/share/agents)/current"'
+[[ "$input" =~ $reversal ]] && exit 0
 
 shopt -s nocasematch
 
