@@ -140,8 +140,9 @@ quoted="^($plain)('[^']*'|"'\\"([^\\]|\\[^"])*\\")'
 wrap_code() {
   local original=";$1 " rest=";$1 " masked='' filler out='' copied=0 offset=0 tail match before core tool start
   while [[ "$rest" =~ $quoted ]]; do
-    printf -v filler '%*s' "${#BASH_REMATCH[3]}" ''
-    masked+=${BASH_REMATCH[1]}${filler// /_}
+    filler=_
+    while ((${#filler} < ${#BASH_REMATCH[3]})); do filler+=$filler; done
+    masked+=${BASH_REMATCH[1]}${filler:0:${#BASH_REMATCH[3]}}
     rest=${rest:${#BASH_REMATCH[0]}}
   done
   masked+=$rest
