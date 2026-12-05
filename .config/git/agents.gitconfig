@@ -1,0 +1,8 @@
+# Hooks for ~/Code/agents only, which .gitconfig includes for that repo: each commit, merge, rewrite or checkout
+# there extracts its last commit into the snapshot that hooks, the leads' watchers and launch agents run.
+[hook "agents-snapshot"]
+	event = post-commit
+	event = post-merge
+	event = post-rewrite
+	event = post-checkout
+	command = ~/Code/dotfiles/scripts/bin/agents-snapshot.sh

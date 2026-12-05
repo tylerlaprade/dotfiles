@@ -473,6 +473,14 @@ if [[ -d "$PRIVATE" ]]; then
 else
   echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
 fi
+
+# The agents repo, whose last commit the hooks, the leads' watchers and launch agents run from a snapshot. Its pull
+# reports any uncommitted edit it waits on, as the other pulls do, and refreshes the snapshot through the repo's git
+# hooks; agents-snapshot then makes sure one exists, as a new Mac needs.
+if [[ -d "$HOME/Code/agents/.git" ]]; then
+  reported_step "agents pull" pull_repo "$HOME/Code/agents"
+  reported_step "agents snapshot" "$DOTFILES/scripts/bin/agents-snapshot.sh"
+fi
 settings_ready && reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
 
 # install.sh runs the defaults sync and the upgrades itself.

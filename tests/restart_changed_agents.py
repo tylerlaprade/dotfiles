@@ -109,6 +109,35 @@ class RestartChangedAgentsTest(unittest.TestCase):
         self.assertEqual(self.calls(), [f"kickstart -k {DOMAIN}/test.stale"])
         self.assertIn("test.stale restarted", result.stderr)
 
+    def test_an_agent_run_from_the_agents_snapshot_restarts_once_its_committed_file_is_newer(self) -> None:
+        agents = self.home / "Code" / "agents"
+        agents.mkdir(parents=True)
+        for arguments in (("init", "--quiet"), ("config", "user.name", "Test"), ("config", "user.email", "test@example.com")):
+            subprocess.run(["git", "-C", str(agents), *arguments], check=True)
+        program = agents / "watch.sh"
+        program.write_text("#!/bin/bash\nsleep 1000\n")
+        subprocess.run(["git", "-C", str(agents), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(agents), "commit", "--quiet", "-m", "watch"], check=True)
+        snapshots = self.home / ".local" / "share" / "agents"
+        (snapshots / "abc123").mkdir(parents=True)
+        (snapshots / "abc123" / "watch.sh").write_text(program.read_text())
+        (snapshots / "current").symlink_to("abc123")
+        plist = self.repo / "test.snapshot.plist"
+        arguments = ["/bin/bash", "-c", 'exec "$HOME/.local/share/agents/current/watch.sh"']
+        plist.write_bytes(plistlib.dumps({"Label": "test.snapshot", "ProgramArguments": arguments}))
+        (self.agents / plist.name).symlink_to(plist)
+        self.processes += 1
+        (self.state / "loaded" / "test.snapshot").write_text(
+            f"{DOMAIN}/test.snapshot = {{\n\tstate = running\n\tpid = {self.processes}\n}}\n"
+        )
+        start = datetime.fromtimestamp(self.now - HOUR, tz=UTC).astimezone()
+        (self.state / "started" / str(self.processes)).write_text(start.strftime("%a %b %d %H:%M:%S %Y\n"))
+        self.commit("agent")
+        self.written(plist, self.now - 2 * HOUR)
+        self.written(program, self.now)
+        result = self.restart()
+        self.assertEqual(self.calls(), [f"kickstart -k {DOMAIN}/test.snapshot"], result.stderr)
+
     def test_an_uncommitted_edit_waits_for_its_commit(self) -> None:
         program = self.agent("test.editing", started=self.now - HOUR)
         self.commit("agent")

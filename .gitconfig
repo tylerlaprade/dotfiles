@@ -23,3 +23,5 @@
 [hook "agent-trailers"]
 	event = prepare-commit-msg
 	command = ~/Code/dotfiles/scripts/agent-trailers.sh
+[includeIf "gitdir:~/Code/agents/"]
+	path = ~/Code/dotfiles/.config/git/agents.gitconfig

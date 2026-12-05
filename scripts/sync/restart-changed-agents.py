@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import cast
 
 AGENTS = Path.home() / "Library" / "LaunchAgents"
+AGENTS_REPOSITORY = Path.home() / "Code" / "agents"
+AGENTS_SNAPSHOTS = Path.home() / ".local" / "share" / "agents"
 DOMAIN = f"gui/{os.getuid()}"
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 NAMED = re.compile(r"\$\{(\w+)\}|\$(\w+)")
@@ -79,6 +81,14 @@ def expanded(text: str) -> str:
     return TILDE.sub(f"{Path.home()}/", NAMED.sub(named, DEFAULTED.sub(defaulted, text)))
 
 
+def source_of(path: Path) -> Path:
+    """A program agents-snapshot extracted is its file in the agents repo, as committed."""
+    if not path.is_relative_to(AGENTS_SNAPSHOTS):
+        return path
+    _commit, *rest = path.relative_to(AGENTS_SNAPSHOTS).parts
+    return AGENTS_REPOSITORY.joinpath(*rest)
+
+
 def program_files(job: dict[str, object]) -> set[Path]:
     arguments = job.get("ProgramArguments")
     words = [str(argument) for argument in cast("list[object]", arguments)] if isinstance(arguments, list) else []
@@ -89,7 +99,7 @@ def program_files(job: dict[str, object]) -> set[Path]:
     for argument in words:
         for word in WORD_BREAK.split(expanded(argument)):
             if word.startswith("/") and Path(word).is_file():
-                named.add(Path(word).resolve())
+                named.add(source_of(Path(word)).resolve())
     return named
 
 
