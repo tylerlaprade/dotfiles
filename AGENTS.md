@@ -50,6 +50,14 @@
   holds one on purpose, for `kid_trackpad.py`; if it disappears, ask again with
   that reason. Never ask for `/bin/bash`, and never run a probe that makes macOS
   prompt for a shell or interpreter: a grant to one covers every script it runs.
+- On macOS 27, reading another app's data needs that app's switch under the
+  reading app in Privacy & Security › Files & Folders, and macOS never asks:
+  it lists the app there, switched off, the first time it is refused. The
+  browser settings sync reads Brave's and Chrome's Local State, so it runs
+  inside `Dotfiles Settings Sync.app` (`scripts/DotfilesSettingsSync.swift`,
+  built and signed by `scripts/setup/install-settings-sync.sh`, opened by
+  `scripts/sync/browser-settings.sh`), which holds those two switches on
+  purpose; install.sh asks Tyler for them through needs-you when they are off.
 - `sfltool dumpbtm` opens a macOS password dialog on Tyler's screen every time
   it runs, even with its output redirected. On 2026-11-06 he saw them repeat
   during a login item investigation and asked who was spamming them. Read login

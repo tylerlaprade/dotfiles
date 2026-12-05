@@ -207,7 +207,7 @@ sync_settings() {
     reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
     # Browser-wide Chromium settings (Memory Saver etc.) live in Local State, which neither Brave Sync nor the defaults
     # snapshot covers.
-    reported_step "browser settings" "$DOTFILES/scripts/sync/sync-browser-local-state.py"
+    reported_step "browser settings" "$DOTFILES/scripts/sync/browser-settings.sh"
   fi
 }
 # install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.

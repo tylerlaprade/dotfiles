@@ -412,6 +412,17 @@ if [[ $can_sign -eq 1 ]]; then
     "$DOTFILES/scripts/setup/check-permissions.sh" --for "$HOME/.local/bin/kanata" "Kanata, the keyboard remapper" input-monitoring accessibility
   fi
   step "Resume Scheduler" /opt/homebrew/bin/python3 "$DOTFILES/scripts/resume_schedule.py" install
+  step "Dotfiles Settings Sync" "$DOTFILES/scripts/setup/install-settings-sync.sh"
+  browser_access=0
+  "$DOTFILES/scripts/sync/browser-settings.sh" --check >/dev/null 2>&1 || browser_access=$?
+  if [[ $browser_access -eq 77 ]]; then
+    browser_switches="In System Settings › Privacy & Security › Files & Folders, under Dotfiles Settings Sync, turn on Brave Browser and Google Chrome"
+    if [[ $asks_tyler == nowhere ]]; then
+      next_steps+=("Browser settings:   $browser_switches, so the settings sync can read their settings")
+    else
+      step "Browser settings access" "$needs_you" "$browser_switches" "$DOTFILES/scripts/sync/browser-settings.sh" --authorize
+    fi
+  fi
 else
   next_steps+=("Signing:            The Developer ID identity is not in the keychain, so Kanata and the Resume Scheduler were not set up. Run scripts/setup/restore.sh, then install.sh again")
 fi
