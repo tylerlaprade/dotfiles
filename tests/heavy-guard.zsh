@@ -223,4 +223,154 @@ check_amend 'Durable machinery' s-mine "$amend_root/other" 'git commit -m "Leave
 check_amend allow s-mine "$amend_root/other" 'git commit -m "Normal commit"'
 check_amend allow s-mine "$amend_root/plain" 'git commit --amend --no-edit'
 
+# Session stores: removing, moving or trashing one, a path inside one or a folder holding one is denied.
+store_scripts=$(mktemp -d)
+trap 'rm -rf "$amend_root" "$store_scripts"' EXIT
+print -r -- 'rm -rf ~/.codex/sessions' > "$store_scripts/clean.sh"
+print -r -- $'#!/bin/zsh\nrm -rf "$HOME/.grok/sessions"' > "$store_scripts/direct.sh"
+chmod +x "$store_scripts/direct.sh"
+print -r -- $'import shutil, pathlib\nshutil.rmtree(pathlib.Path.home() / ".claude" / "projects")' > "$store_scripts/clean.py"
+print -r -- $'rm -rf /tmp/scratch-output\nls ~/.claude/projects | head' > "$store_scripts/harmless.sh"
+
+check_store() {
+  local expected="$1" cwd="$2" command="$3" got event
+  for event in \
+    "$(jq -nc --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:"s-mine",cwd:$d}')" \
+    "$(jq -n --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:"s-mine",workspaceRoot:$d}')"; do
+    got="$(print -r -- "$event" | "$hook")"
+    case $expected in
+      allow) [[ -z "$got" ]] && continue ;;
+      deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'agent session history or its backup'*'ask Tyler'* ]] && continue ;;
+      bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'several sessions at once'* ]] && continue ;;
+      *) print -u2 -- "unknown expectation $expected"; exit 2 ;;
+    esac
+    print -u2 -- "not ok - expected [$expected], got [$got]: in $cwd: $command"
+    (( failures++ ))
+    return
+  done
+  print -- "ok - store $expected: $command"
+}
+
+code=$HOME/Code/dotfiles
+check_store deny "$code" 'rm -rf ~/.claude/projects'
+check_store deny "$code" 'rm -f ~/.claude/projects/-Users-tyler-Code/abc.jsonl'
+check_store deny "$code" 'rm -rf ~/.claude'
+check_store deny "$code" 'rm -rf ~'
+check_store deny "$code" 'rm -rf /'
+check_store deny "$code" 'rm -rf $HOME/.codex/sessions'
+check_store deny "$code" 'rm -rf "${HOME}/.codex/archived_sessions"'
+check_store deny "$code" "rm -rf $HOME/.grok/sessions/abc"
+check_store deny "$code" 'rm -rf ~/.gemini/antigravity-cli/brain/x'
+check_store deny "$code" 'rm -f ~/.local/share/opencode/opencode.db'
+check_store deny "$code" 'trash ~/.local/share/recall/gone'
+check_store deny "$code" 'rm ~/.recall.db'
+check_store deny "$code" 'rm -f ~/.recall.db-wal'
+check_store deny "$code" 'rm -rf ~/Backups/air'
+check_store deny "$code" 'cd ~/.codex && rm -rf sessions'
+check_store deny "$code" 'cd ~ && rm -rf .codex'
+check_store deny "$code" 'cd ~/.claude/projects && rm -rf -- *'
+check_store deny "$HOME/.codex" 'rm -rf sessions'
+check_store deny "$code" 'rm -rf ~/.grok/*'
+check_store deny "$code" 'rm -rf ~/.gro?/sessions'
+check_store deny "$code" 'rm -rf ~/.*'
+check_store deny "$code" 'rm -rf ../../.codex'
+check_store deny "$code" 'mv ~/.codex/sessions /tmp/old-sessions'
+check_store deny "$code" 'mv ~/.claude/projects/a/b.jsonl /tmp/'
+check_store deny "$code" 'find ~/.claude/projects -name "*.jsonl" -mtime +30 -delete'
+check_store deny "$code" 'find ~/.codex -type f -exec rm {} +'
+check_store deny "$code" 'cd ~/.grok/sessions && find . -delete'
+check_store deny "$code" 'fd -e jsonl . ~/.claude/projects -x rm'
+check_store deny "$HOME/.claude/projects" 'fd -e jsonl -X trash'
+check_store deny "$code" 'rsync -a --delete /tmp/empty/ ~/.claude/projects/'
+check_store deny "$code" 'ls -d ~/.codex/sessions/2026/0* | xargs rm -rf'
+check_store deny "$code" 'ls ~/.claude | xargs -I{} rm -rf ~/.claude/{}'
+check_store deny "$code" 'tar --remove-files -czf /tmp/x.tgz ~/.grok/sessions'
+check_store deny "$code" 'zip -rm /tmp/x.zip ~/.grok/sessions'
+check_store deny "$code" 'sudo rm -rf ~/.grok/sessions'
+check_store deny "$code" 'command rm -rf ~/.grok/sessions'
+check_store deny "$code" '/bin/rm -rf ~/.grok/sessions'
+check_store deny "$code" '\rm -rf ~/.grok/sessions'
+check_store deny "$code" 'env FOO=1 nice -n 5 rm -rf ~/.grok/sessions'
+check_store deny "$code" 'timeout 30 rm -rf ~/.grok/sessions'
+check_store deny "$code" 'X=1 rm -rf ~/.grok/sessions'
+check_store deny "$code" 'echo start; (rm -rf ~/.grok/sessions)'
+check_store deny "$code" "bash -c 'rm -rf ~/.claude/projects'"
+check_store deny "$code" 'sh -c "rm -rf ~/.claude/projects"'
+check_store deny "$code" "eval 'rm -rf ~/.claude/projects'"
+check_store deny "$code" 'ssh -o BatchMode=yes Tylers-MacBook-Pro.local rm -rf ~/.codex/sessions'
+check_store deny "$code" $'echo one\nrm -rf ~/.codex/sessions'
+check_store deny "$code" 'd=$(ls ~/.grok/sessions | rg hookprobe); [ -n "$d" ] && rm -r ~/.grok/sessions/"$d"'
+check_store deny "$code" 'dir=~/.codex/sessions; rm -rf "$dir"'
+check_store deny "$code" 'root=$HOME/.codex; target=$root/sessions; rm -rf "$target"'
+check_store deny "$code" 'for f in ~/.codex/sessions/*; do rm -rf "$f"; done'
+check_store deny "$code" 'ls ~/.codex/sessions | while read f; do rm -rf "$f"; done'
+check_store deny "$code" $'python3 -c \'import shutil, pathlib; shutil.rmtree(pathlib.Path.home() / ".codex" / "sessions")\''
+check_store deny "$code" $'python3 - <<\'EOF\'\nimport shutil, os\nshutil.rmtree(os.path.expanduser("~/.grok/sessions"))\nEOF'
+check_store deny "$code" $'node -e \'require("fs").rmSync(require("os").homedir() + "/.claude/projects", {recursive: true})\''
+check_store deny "$code" "python3 -c 'import subprocess; subprocess.run([\"rm\", \"-rf\", \"$HOME/.claude/projects\"])'"
+check_store deny "$code" "python3 -c 'import os; os.system(\"rm -rf ~/.claude/projects\")'"
+check_store deny "$code" "osascript -e 'tell application \"Finder\" to delete POSIX file \"$HOME/.codex/sessions\"'"
+check_store deny "$code" "rex api call -s s1 session.new_block '{\"options\":{\"command\":[\"/bin/rm\",\"-rf\",\"$HOME/.claude/projects\"]}}'"
+check_store deny "$code" "bash $store_scripts/clean.sh"
+check_store deny "$code" "zsh -x $store_scripts/clean.sh"
+check_store deny "$code" "$store_scripts/direct.sh"
+check_store deny "$store_scripts" './direct.sh'
+check_store deny "$code" "python3 $store_scripts/clean.py"
+
+check_store bulk "$code" 'for id in 01a1 01a2 01a3; do codex delete --force $id; done'
+check_store bulk "$code" 'for id in $(ls ~/.grok/sessions/x); do grok sessions delete $id; done'
+check_store bulk "$code" 'codex delete --force 01a1 01a2'
+check_store bulk "$code" 'rg -o "id: (\S+)" -r "$1" out.txt | xargs -n1 codex delete --force'
+check_store bulk "$code" 'codex delete $(codex list)'
+check_store bulk "$code" "grok sessions delete '*'"
+check_store bulk "$code" 'agy conversations clean --older-than 30d --yes'
+check_store bulk "$code" 'agy conversations clean --yes'
+check_store bulk "$code" 'opencode session list | while read s; do opencode session delete $s; done'
+
+check_store allow "$code" 'codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66262 2>&1 | tail -1'
+check_store allow "$code" $'thread=$(git log -1 --format=\'%(trailers:key=Agent-Session-Id,valueonly)\'); codex delete --force "$thread"'
+check_store allow "$code" 'grok sessions delete 0e1c2d3a-0000-4000-8000-000000000000'
+check_store allow "$code" 'opencode session delete ses_dbd4cc9ebffe39Rc0w2X5kHz'
+check_store allow "$code" 'agy conversations clean --yes 9377721c-de15-45f3-83df-95dd22c5d19a'
+check_store allow "$code" 'agy conversations clean --dry-run --older-than 30d'
+check_store allow "$code" 'codex delete --force 01a1 2>&1 | tail -1; grok sessions delete 01a2 2>&1 | tail -1'
+check_store allow "$code" 'probe-purge /private/tmp/claude-502/s/1/scratchpad/probe'
+check_store allow "$code" 'rm -rf /tmp/scratch'
+check_store allow "$code" 'rm -f ~/Downloads/x.zip'
+check_store allow "$code" 'rm -f ~/*.log'
+check_store allow "$HOME" 'rm -f notes.txt'
+check_store allow "$code" 'rm -rf ~/.claude/plugins/cache/x'
+check_store allow "$code" 'rm -f ~/.codex/config.toml.bak'
+check_store allow "$code" 'rm -rf ~/.cache/air-trace'
+check_store allow "$code" 'mv /tmp/new.jsonl /tmp/old.jsonl'
+check_store allow "$code" 'mv ~/Downloads/a.txt ~/Backups/'
+check_store allow "$code" "rg -n 'rm -rf' ~/.claude/projects"
+check_store allow "$code" 'git commit -m "Deny rm -rf ~/.claude/projects"'
+check_store allow "$code" 'echo rm -rf ~/.claude/projects'
+check_store allow "$code" 'rsync -a ~/.claude/projects/ /Volumes/x/'
+check_store allow "$code" 'find ~/.claude/projects -name "*.jsonl" | head'
+check_store allow "$code" 'fd -e jsonl . ~/.codex/sessions'
+check_store allow "$code" 'tmp=$(mktemp -d); rg -l x ~/.claude/projects > "$tmp/list"; rm -rf "$tmp"'
+check_store allow "$code" 'for f in /tmp/a /tmp/b; do rm -f "$f"; done'
+check_store allow "$code" $'python3 -c \'import os; os.remove("/tmp/x")\''
+check_store allow "$code" 'xargs rm < /tmp/list'
+check_store allow "$code" "bash $store_scripts/harmless.sh"
+check_store allow "$code" 'zsh tests/heavy-guard.zsh'
+check_store allow "$code" 'scripts/sync/back-up-agent-history.sh "$HOME" Tylers-MacBook-Pro.local:Backups/air/'
+check_store allow "$code" 'cd "$tmp" && rm -rf build'
+check_store allow "$code" 'idx=$TMPDIR/bossman-idx-$$; GIT_INDEX_FILE=$idx git commit -m "Cut ~/.claude/projects noise"; rm -f "$idx"'
+check_store allow "$code" 'm="$HOME/Library/Application Support/hex/models"; rm -v "$m/old.gguf"'
+check_store deny "$code" 'm="$HOME/.codex"; rm -rf "$m/sessions"'
+check_store allow "$code" $'cat > /tmp/clean.sh <<\'EOF\'\nrm -rf ~/.claude/projects\nEOF'
+check_store deny "$code" $'cat <<\'EOF\' | bash\nrm -rf ~/.claude/projects\nEOF'
+check_store deny "$code" $'bash <<\'EOF\'\ncd ~/.codex\nrm -rf sessions\nEOF'
+check_store deny "$code" $'python3 -c \'\nimport shutil\nshutil.rmtree("/Users/tyler/.grok/sessions")\n\''
+check_store allow "$code" $'python3 -c \'\nimport json\nfor line in open("x"):\n    print(line.find("rm"))\n\'; ls ~/.claude/projects | head'
+check_store allow "$code" "rg -n -e 'rmtree\\([^)]*sessions' -e 'grok sessions delete' ~/.local/share/recall/gone"
+check_store allow "$code" $'S=/tmp/rms.py; cat > "$S" <<\'EOF\'\nimport json\nfor b in blocks:\n    if b.get("name") in ["rm", "mv"]:\n        print(b)\nEOF\npython3 "$S" ~/.claude/projects/x.jsonl'
+check_store allow "$code" 'agy conversations clean --help 2>&1 | head -15'
+check_store deny "$code" "bash -c 'rm -rf ~/.claude/projects; echo done'"
+check_store deny "$code" $'python3 - <<\'EOF\'\nimport shutil\nfrom pathlib import Path\nsessions = Path.home() / ".codex" / "sessions"\nshutil.rmtree(sessions)\nEOF'
+check_store allow "$code" $'python3 - <<\'EOF\'\nimport shutil, tempfile\nfrom pathlib import Path\ntemplate = Path.home() / ".claude" / "projects" / "x.jsonl"\nwork = Path(tempfile.mkdtemp())\nshutil.copy(template, work)\nshutil.rmtree(work)\nEOF'
+
 (( failures == 0 )) || exit 1

@@ -12,9 +12,12 @@
 # entry of the git repo around it; probe-purge is the checked route. It denies
 # git commit --amend when HEAD's Agent-Session-Id trailers name any session but
 # the one amending, or none, since the amend would replace another session's or
-# Tyler's commit. Those checks live here rather than in hooks of their own so no
-# extra process starts before every shell command, and they cut text with regex
-# captures, since bash's pattern cuts take seconds on a long command.
+# Tyler's commit. A command that may delete something goes on to
+# session-store-guard.sh, sourced only then, which denies removing, moving or
+# trashing a session store and deleting several sessions at once. Those checks
+# live here rather than in hooks of their own so no extra process starts before
+# every shell command, and they cut text with regex captures, since bash's
+# pattern cuts take seconds on a long command.
 # Before any check it lets through the exact command that points a repo's
 # snapshot back at its working tree, ln -sfh ~/Code/dotfiles
 # ~/.local/share/dotfiles/current or its agents twin, so if a committed guard
@@ -82,6 +85,20 @@ if [[ "$command" == *--amend* ]]; then
       fi
     fi
   fi
+fi
+
+removal_word='(^|[^[:alnum:]_.-]|\\n)(rm|rmdir|unlink|trash|srm|mv|rsync|find|fd|xargs|tar|zip|delete|clean)([^[:alnum:]_.-]|$)'
+code_removal='rmtree|remove_tree|removedirs|\.unlink|unlink\(|\.rmdir|rmdir\(|os\.remove|os\.rename|os\.replace|shutil\.move|\.rename\(|rimraf|rmSync|unlinkSync|rmdirSync|renameSync|fs\.rm|fs\.rename|send2trash|trashItem|delete POSIX file'
+script_file='\.(sh|zsh|bash|py|js|mjs|cjs|ts|rb|pl)([^[:alnum:]_]|$)'
+session_gate="$removal_word|$code_removal|$script_file"
+if [[ "$command" =~ $session_gate ]]; then
+  hooks_folder=${BASH_SOURCE[0]%/*}
+  for session_store_guard in "$hooks_folder/session-store-guard.sh" "$hooks_folder/../../.claude/hooks/session-store-guard.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/session-store-guard.sh"; do
+    [[ -f $session_store_guard ]] && break
+  done
+  # shellcheck source-path=SCRIPTDIR source=session-store-guard.sh
+  source "$session_store_guard"
+  check_session_stores "$command" "$input" "$removal_word" "$code_removal" "$script_file"
 fi
 
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-'
