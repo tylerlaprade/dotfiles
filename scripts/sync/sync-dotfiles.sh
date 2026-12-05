@@ -136,10 +136,12 @@ keep_uncommitted_written() {
   done <<<"$listed"
   printf '%s' "$kept" >"$DOTFILES_SYNC_WRITTEN"
 }
-# The run starts again from the pulled script, so a change to this file applies the same day.
+# The run starts again from the pulled script, so a change to this file applies the same day. DOTFILES_PULLED names
+# the commit the pull started from.
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
+  pulled_from=$(git -C "$DOTFILES" rev-parse HEAD)
   reported_step "dotfiles pull" pull_repo "$DOTFILES"
-  DOTFILES_PULLED=1 exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
+  DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh"
 fi
 
 # Only committed code may write the settings both Macs take: the personal Mac pushes what its syncs write and the
@@ -230,6 +232,10 @@ dedicated_sync "$HOME/.config/helix/languages.toml" \
   "$DOTFILES/scripts/sync/sync-helix-languages.py" \
   "$DOTFILES/.config/helix/languages.toml"
 
+# The settings files apps write for themselves are each app's own copy, which sync-app-settings.py merges with the
+# repo's below and the com.tylerlaprade.app-settings launch agent updates when a session edits the repo's.
+DEDICATED_SYNC_PATHS+=("$HOME/.config/zed/settings.json")
+
 # ~/.config/*
 for dir in "$DOTFILES"/.config/*/; do
   link_tree "$dir" "$HOME/.config/$(basename "$dir")"
@@ -239,7 +245,7 @@ done
 mkdir -p "$HOME/.claude"
 for item in "$DOTFILES"/.claude/*; do
   local_name="$(basename "$item")"
-  [[ "$local_name" == "settings.local.json" ]] && continue
+  [[ "$local_name" == "settings.local.json" || "$local_name" == "settings.json" ]] && continue
   if [[ "$local_name" == "plugins" ]]; then
     continue  # managed by extraKnownMarketplaces in settings.json
   elif [[ -d "$item" && ! -L "$item" ]]; then
@@ -251,6 +257,7 @@ done
 # Normalize settings.json to match Claude Code's native JSON serializer so
 # TUI setting toggles don't create formatting-only diffs.
 "$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
+settings_ready && reported_step "app settings" "$DOTFILES/scripts/sync/sync-app-settings.py"
 # The Claude, Codex and Grok hooks keep supervision state here, which a restart keeps.
 mkdir -p "$HOME/.local/state/agents"
 
@@ -273,21 +280,22 @@ for item in "$DOTFILES"/.codex/skills/*; do
   link "$item" "$HOME/.codex/skills/$(basename "$item")"
 done
 link "$DOTFILES/.codex/hooks/global.json" "$HOME/.codex/hooks.json"
+# On a new Mac install.sh links before it installs Codex, and the daily sync it loads at the end trusts the hooks.
+if command -v codex >/dev/null 2>&1; then
+  reported_step "Codex hook trust" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
+fi
 
 # Antigravity CLI (agy) global context. It took over the old
 # Gemini CLI home at ~/.gemini and still reads GEMINI.md there.
 mkdir -p "$HOME/.gemini"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 link "$DOTFILES/.gemini/settings.json" "$HOME/.gemini/settings.json"
-mkdir -p "$HOME/.gemini/antigravity-cli"
-link "$DOTFILES/.gemini/antigravity-cli/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"
 
 # Grok global rules. Pair with [compat.claude] agents = false in
 # ~/.grok/config.toml so Grok does not load the same file twice through
 # ~/.claude/CLAUDE.md.
 mkdir -p "$HOME/.grok/rules"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.grok/rules/agents.md"
-link "$DOTFILES/.grok/config.toml" "$HOME/.grok/config.toml"
 mkdir -p "$HOME/.grok/hooks"
 link "$DOTFILES/.grok/hooks/git-signing-guard.json" "$HOME/.grok/hooks/git-signing-guard.json"
 link "$DOTFILES/.grok/hooks/heavy-guard.json" "$HOME/.grok/hooks/heavy-guard.json"
@@ -397,6 +405,25 @@ for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$ROLE"/*.p
   [[ -f "$plist" ]] || continue
   link "$plist" "$HOME/Library/LaunchAgents/$(basename "$plist")"
 done
+# A running launch agent keeps the code it started with, so one whose committed plist or program is newer is started
+# again, and an idle one whose plist the pull changed is loaded again. This run's own job is left to finish, and one
+# Tyler would notice restarting waits for his yes: the ledger hears once which, so Bossman can ask him.
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  pulled=()
+  if git -C "$DOTFILES" rev-parse --quiet --verify "${DOTFILES_PULLED:-}^{commit}" >/dev/null; then
+    pulled=(--pulled "$DOTFILES" "$DOTFILES_PULLED")
+  fi
+  waiting_agents=$(reported_step "launch agent restarts" "$DOTFILES/scripts/sync/restart-changed-agents.py" \
+    ${pulled[@]+"${pulled[@]}"} --leave com.tylerlaprade.sync-dotfiles)
+  if [[ -n $waiting_agents ]]; then
+    echo "$waiting_agents"
+    host=$(scutil --get LocalHostName)
+    report_once "launch agents waiting on Tyler" "The daily sync on $host left launch agents on old code until Tyler agrees to restart them" \
+      "$waiting_agents"$'\n\n'"Tyler would notice each of these restarting, so the sync leaves them running. Tell him what each restart does, and run its command once he agrees."
+  else
+    rm -f "$reported/launch agents waiting on Tyler"
+  fi
+fi
 
 # scripts/bin -> ~/.local/bin
 mkdir -p "$HOME/.local/bin"

@@ -22,6 +22,14 @@
   settings no sync carries. Carry it, or record in
   `scripts/setup/app-settings.conf` how it travels or why it stays.
 - Most config files in `~/.config/` are symlinked from this repo, but some (like `helix/languages.toml`) are separate copies with a split/merge workflow (e.g. to keep secrets out of the repo). Before editing a config, check with `readlink` whether the live file is a symlink or a copy. If it's a copy, edit the live file at `~/.config/` directly, then sync the change back here.
+- The settings files apps write for themselves are copies too: Claude Code's `.claude/settings.json`, Zed's
+  `.config/zed/settings.json`, Antigravity's `.gemini/antigravity-cli/settings.json` and Grok's
+  `.grok/config.toml`. Each app writes its own copy, and a session edits the repo's, which the
+  `com.tylerlaprade.app-settings` launch agent merges into the app's copy within seconds.
+  `scripts/sync/sync-app-settings.py` merges the two key by key against the text they last agreed on: a key
+  changed on one side takes that side's value, and a key changed on both takes the repo's, and the run prints
+  the app's value it gave up. The daily sync carries the apps' changes into the repo and commits them, so an
+  app's write never blocks a pull.
 - For Claude Code flags, model settings, or hook behavior, check current official
   docs and the installed bundle under `~/.local/share/claude/versions/` before
   editing. Version-specific memory and old presets are not current evidence.
@@ -65,11 +73,13 @@
   three-way sync, and runs sudo only for a change that needs it, which asks for
   Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
   that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
-  the power settings, goes through `scripts/bin/needs-you.sh`. Run from Rex, or
-  from no terminal while a Rex app is connected, the step gets its own tab in
-  the Rex session "Needs you", which closes the moment the step ends, so an
-  agent can run `install.sh` in Workers and only the steps reach Tyler. With
-  neither, it asks nothing and lists what needs Tyler at the end. A second run
+  the power settings, goes through `scripts/bin/needs-you.sh`. Run from a tab
+  in Workers or Named, or from no terminal, such as an agent's shell, while a
+  Rex app is connected, the step gets its own tab in the Rex session "Needs
+  you", which closes the moment the step ends, so only the steps reach Tyler.
+  Run from a tab he has open anywhere else, or from a terminal outside Rex, it
+  asks right there. With neither a terminal nor a Rex app, it asks nothing and
+  lists what needs Tyler at the end. A second run
   changes nothing: the Clean Mac workflow sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
@@ -143,7 +153,15 @@
   When a session's uncommitted edit is in a file the pull changes, the pull
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once
-  which files it waits on. Only committed code writes the settings both Macs
+  which files it waits on. A running launch agent keeps the code it started
+  with, so after its pull the sync starts again each loaded agent whose
+  committed plist, or a repo file its program arguments name, was written
+  after the agent started, and loads again an idle agent whose plist the pull
+  changed (`scripts/sync/restart-changed-agents.py`). The sync's own job is
+  left to finish, and an agent Tyler would notice restarting, such as the Rex
+  server, Kanata or Hex (the script's NEVER_RESTARTED list), stays on its old
+  code: the ledger hears once which, so Bossman can ask him first. Only
+  committed code writes the settings both Macs
   take: while a file `scripts/sync/settings-code-edits.sh` names has an
   uncommitted edit, the settings syncs and the push skip that run, and the
   ledger hears once which files. At the end, each Mac commits the files the
@@ -224,11 +242,13 @@
   Tyler had it removed (2026-11-05).
 - Rex plays its done, blocked and error sounds only for tabs in its Bosses
   session: "I don't really want to know if anyone that's not a boss finishes"
-  (2026-12-02). Rex mutes only single tabs, and keeps each mute under the tab's
-  session, so `scripts/rex-mute-workers.lua`, kept running by the
+  (2026-12-02). The one exception is the "Needs you" session, whose tabs are
+  steps waiting on Tyler, so each one chimes as it waits. Rex mutes only single
+  tabs, and keeps each mute under the tab's session, so
+  `scripts/rex-mute-workers.lua`, kept running by the
   `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
   each connected Rex app as it opens or moves, and unmutes a tab moved into
-  Bosses. Its log is `/tmp/rex-mute-workers.log`.
+  Bosses or "Needs you". Its log is `~/Library/Logs/rex-mute-workers.log`.
 - A Bosses tab chimes for the done that answers Tyler, the first after his own
   input, and for a question or plan approval shown to him, not for turns
   that peers or background jobs start: "if it's like mostly just talking to

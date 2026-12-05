@@ -62,7 +62,7 @@
 - Treat code that runs on every shell, tab, prompt, hook, or command as a hot path. Before calling its cost small, measure it where it runs, interleaved with the old version under the same load, and report the numbers. Never promise "near free" unmeasured.
 - In a hot path, use a shell builtin, a direct kernel call, or saved output instead of starting a process, making a scripting call, or listing every process. When moving or removing an early exit, recheck the cost of everything it used to skip.
 - Prefer an exact signal to a time window or other timing heuristic.
-- Save a command's output against the file it depends on. Keep machine-specific results on that machine, in storage that survives a restart: never in a temporary folder, which macOS wipes, and never in a home directory that can be copied to another machine.
+- Save a command's output against the file it depends on. Keep anything a later run needs in `~/.local/state/<tool>`, which survives a restart and which no sync or new-Mac setup carries to another Mac; a temporary folder, which macOS wipes, holds only what can be rebuilt.
 - Before writing a local install, deploy, or device helper, check
   `~/Code/dotfiles/scripts/bin` for an existing personal command. Before
   running one of my scripts for a purpose it wasn't written for, read what it
@@ -107,7 +107,7 @@
   Memory and speed trade-offs like these are yours to make, never a question
   for me: "It's not really my job to manage the memory. It's your job to make
   sure stuff gets completed quickly and doesn't crash" (Nov 7).
-- Run each heavy command (a build, a test suite, a browser test run, a model) as `heavy <command>`, which starts it once enough memory is free and holds it back while a Homebrew upgrade runs, and lists it as running for the stuck scan; a hook denies the unwrapped form. A long-running server or stack is not a heavy job, only its build is, so wrap the build and never the server.
+- Run each heavy command (a build, a test suite, a browser test run, a model) as `heavy <command>`, which starts jobs one at a time, none at critical memory pressure, holds them back while a Homebrew upgrade runs, and lists it as running for the stuck scan; a hook denies the unwrapped form. When Tyler is waiting on the result, run `heavy --for-tyler <command>`, which puts it ahead of every other waiting job. A long-running server or stack is not a heavy job, only its build is, so wrap the build and never the server.
 - Open apps with `open -g -a <App>` so they start in the background, and name a server in `rex -S HOST server stop` or `restart`, which cut off every session running in Rex's local server; a hook denies both without them.
 - Never stash or revert another session's work. Preserve foreign edits and stage only your intended hunks. Another session may already have staged its own work, so commit only when the staged list is exactly yours.
 - To commit only your files while another session has staged its own, run `commit-own [-m msg | -F file] <path>...`. It commits just those paths through a temporary index, then stages them in the real index so it stops holding their old versions. Every commit an agent makes gets trailers from a git hook: Agent-Session names the session that made it, and Agent-Lead names the lead it works for.

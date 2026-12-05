@@ -27,7 +27,7 @@ The tap is an agent, not part of the root Kanata daemon, because macOS 15 does
 not let a launch daemon create it. It runs on Apple's `/usr/bin/python3`, which
 needs Accessibility once: allow `python3` in System Settings → Privacy &
 Security → Accessibility. Until then the agent logs the missing permission to
-`/tmp/kid-trackpad.log` and retries every ten seconds.
+`~/Library/Logs/kid-trackpad.log` and retries every ten seconds.
 
 Kanata's built-in Left Control + Space + Escape emergency exit still works.
 Kanata reads that chord before remapping, so a layer cannot disable it.

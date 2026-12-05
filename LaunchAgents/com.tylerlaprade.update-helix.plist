@@ -20,8 +20,8 @@
 		<integer>15</integer>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>/tmp/update-helix.log</string>
+	<string>/Users/tyler/Library/Logs/update-helix.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/update-helix.log</string>
+	<string>/Users/tyler/Library/Logs/update-helix.log</string>
 </dict>
 </plist>

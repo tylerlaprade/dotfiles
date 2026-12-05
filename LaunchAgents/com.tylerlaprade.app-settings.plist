@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  When a session edits the repo's copy of a settings file an app writes for itself, such as Claude Code's
+  settings.json, runs sync-app-settings.py live-only, which merges the edit into the app's own copy within seconds.
+  The daily sync carries the apps' changes the other way. WatchPaths takes no $HOME, so the paths are spelled out.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.app-settings</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/python3</string>
+		<string>/Users/tyler/Code/dotfiles/scripts/sync/sync-app-settings.py</string>
+		<string>--live-only</string>
+	</array>
+	<key>WatchPaths</key>
+	<array>
+		<string>/Users/tyler/Code/dotfiles/.claude/settings.json</string>
+		<string>/Users/tyler/Code/dotfiles/.config/zed/settings.json</string>
+		<string>/Users/tyler/Code/dotfiles/.gemini/antigravity-cli/settings.json</string>
+		<string>/Users/tyler/Code/dotfiles/.grok/config.toml</string>
+	</array>
+	<key>ThrottleInterval</key>
+	<integer>2</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/tyler/Library/Logs/app-settings.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/tyler/Library/Logs/app-settings.log</string>
+</dict>
+</plist>

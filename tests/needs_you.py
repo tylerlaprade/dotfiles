@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -18,12 +19,16 @@ APP: dict[str, object] = {"client_id": "client:app", "info": {"kind": "app"}, "c
 TITLE_REPORTER: dict[str, object] = {"client_id": "client:title", "info": {"kind": "other"}, "connection_state": "connected"}
 NEEDS_YOU_SESSION = {"session_id": "session:needs", "label": "Needs you"}
 WORKERS = {"session_id": "session:workers", "label": "Workers"}
+PLACE = re.compile(r"\b(?:here|tab|nowhere)\b")
+BOSSES = {"session_id": "session:bosses", "label": "Bosses"}
+NAMED = {"session_id": "session:named", "label": "Named"}
 FAKE_REX = """#!/bin/bash
 printf '%s\\n' "$*" >> "$STATE/calls"
 [[ $1 == --autostart=false ]] && shift
 case "$1 ${2:-}" in
   "client ls") [[ -f $STATE/clients ]] || exit 1; cat "$STATE/clients" ;;
   "ls --json") cat "$STATE/sessions" ;;
+  "whoami --json") cat "$STATE/whoami" ;;
   "new "*|"window new")
     verb=$1
     while [[ $1 != -- ]]; do shift; done
@@ -39,6 +44,8 @@ case "$1 ${2:-}" in
   "wait block:step") exit "$(cat "$STATE/status")" ;;
   "capture -b") cat "$STATE/screen" ;;
   "window close") ;;
+  "session inspect") cat "$STATE/windows" ;;
+  "kill "*) ;;
   *) echo "fake rex: no answer for $*" >&2; exit 9 ;;
 esac
 """
@@ -62,6 +69,11 @@ class NeedsYouTest(unittest.TestCase):
         rex.chmod(0o755)
         self.connect(APP)
         self.list_sessions(NEEDS_YOU_SESSION)
+        self.tabs_left()
+
+    def tabs_left(self, *windows: str) -> None:
+        listed = [{"window_id": window} for window in windows]
+        (self.state / "windows").write_text(json.dumps({"windows": listed}))
 
     def connect(self, *clients: dict[str, object]) -> None:
         (self.state / "clients").write_text(json.dumps({"clients": list(clients)}))
@@ -103,15 +115,42 @@ class NeedsYouTest(unittest.TestCase):
     def test_inside_a_needs_you_tab_a_step_runs_right_there(self) -> None:
         self.assertEqual(self.where(NEEDS_YOU_STEP="1"), "here")
 
-    def test_a_terminal_outside_rex_answers_right_there(self) -> None:
+    def where_in_a_terminal(self, **environment: str) -> str:
         typed = subprocess.run(
             ["/usr/bin/script", "-q", "/dev/null", "/bin/bash", str(NEEDS_YOU), "--where"],
             capture_output=True,
             text=True,
             check=False,
-            env={"HOME": os.environ["HOME"], "PATH": f"{self.bin}:/usr/bin:/bin", "STATE": str(self.state)},
+            stdin=subprocess.DEVNULL,
+            env={
+                "HOME": os.environ["HOME"],
+                "PATH": f"{self.bin}:/usr/bin:/bin",
+                "STATE": str(self.state),
+                **environment,
+            },
         )
-        self.assertTrue(typed.stdout.strip().endswith("here"), typed.stdout)
+        places = [match[0] for match in PLACE.finditer(typed.stdout)]
+        return places[-1]
+
+    def rex_tab_in(self, session: dict[str, str], window: str | None) -> None:
+        self.list_sessions(BOSSES, WORKERS, NAMED, NEEDS_YOU_SESSION)
+        whoami = {"session_id": session["session_id"], "window_id": window, "block_id": "block:caller"}
+        (self.state / "whoami").write_text(json.dumps(whoami))
+
+    def test_a_terminal_outside_rex_answers_right_there(self) -> None:
+        self.assertEqual(self.where_in_a_terminal(), "here")
+
+    def test_a_rex_tab_tyler_has_open_outside_workers_answers_right_there(self) -> None:
+        self.rex_tab_in(BOSSES, "window:his")
+        self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "here")
+
+    def test_a_rex_tab_in_workers_named_or_no_tab_sends_the_step_to_needs_you(self) -> None:
+        self.rex_tab_in(WORKERS, "window:worker")
+        self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")
+        self.rex_tab_in(NAMED, "window:named")
+        self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")
+        self.rex_tab_in(BOSSES, None)
+        self.assertEqual(self.where_in_a_terminal(REX_BLOCK="block:caller"), "tab")
 
     def test_a_step_runs_in_its_own_tab_marked_blocked_and_returns_its_status(self) -> None:
         result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", 'echo "in $PWD"; exit 5')
@@ -127,6 +166,14 @@ class NeedsYouTest(unittest.TestCase):
             opened,
         )
         self.assertIn("window close window:step", self.calls())
+        self.assertIn("kill session:needs", self.calls())
+
+    def test_a_tab_tyler_opened_in_needs_you_keeps_the_session(self) -> None:
+        self.tabs_left("window:his")
+        result = self.needs_you("Approve sudo: Xcode license", "/bin/sh", "-c", "exit 0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("window close window:step", self.calls())
+        self.assertNotIn("kill session:needs", self.calls())
 
     def test_a_missing_needs_you_session_is_made_with_the_step_as_its_tab(self) -> None:
         self.list_sessions(WORKERS)
@@ -136,6 +183,7 @@ class NeedsYouTest(unittest.TestCase):
             any(call.startswith("new Needs you --window Sign in to GitHub in the browser") for call in self.calls())
         )
         self.assertIn("window close window:step", self.calls())
+        self.assertIn("kill session:made", self.calls())
 
     def test_with_nowhere_to_show_it_the_step_does_not_run(self) -> None:
         self.connect()

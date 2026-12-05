@@ -8,7 +8,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-c</string>
-		<string>PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin" exec terminal-tab "$HOME" "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/prune-messages-attachments.sh &gt;&gt; /tmp/prune-messages-attachments.log 2&gt;&amp;1; exit"</string>
+		<string>PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin" exec terminal-tab "$HOME" "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/prune-messages-attachments.sh &gt;&gt; $HOME/Library/Logs/prune-messages-attachments.log 2&gt;&amp;1; exit"</string>
 	</array>
 	<key>StartCalendarInterval</key>
 	<dict>
@@ -20,8 +20,8 @@
 		<integer>5</integer>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>/tmp/prune-messages-attachments.log</string>
+	<string>/Users/tyler/Library/Logs/prune-messages-attachments.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/prune-messages-attachments.log</string>
+	<string>/Users/tyler/Library/Logs/prune-messages-attachments.log</string>
 </dict>
 </plist>

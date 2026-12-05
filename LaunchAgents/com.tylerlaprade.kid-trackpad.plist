@@ -24,8 +24,8 @@
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>StandardOutPath</key>
-	<string>/tmp/kid-trackpad.log</string>
+	<string>/Users/tyler/Library/Logs/kid-trackpad.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/kid-trackpad.log</string>
+	<string>/Users/tyler/Library/Logs/kid-trackpad.log</string>
 </dict>
 </plist>

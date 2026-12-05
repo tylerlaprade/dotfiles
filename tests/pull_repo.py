@@ -83,6 +83,17 @@ class PullRepoTest(unittest.TestCase):
         result = self.pull()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 
+    def test_a_merge_of_one_file_changed_on_both_sides_prints_nothing(self) -> None:
+        (self.author / "a.txt").write_text("upstream\n" + "\n" * 8 + "base\n")
+        self.git(self.author, "commit", "--quiet", "-am", "upstream")
+        self.git(self.author, "push", "--quiet")
+        (self.checkout / "a.txt").write_text("base\n" + "\n" * 8 + "local\n")
+        self.git(self.checkout, "commit", "--quiet", "-am", "local")
+        result = self.pull()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertIn("Auto-merging a.txt", result.stderr)
+        self.git(self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD")
+
     def test_a_checkout_with_its_own_commits_merges_the_upstream(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
         (self.checkout / "b.txt").write_text("local\n")
@@ -164,7 +175,7 @@ class SettingsConflictTest(unittest.TestCase):
         self.git(self.other_mac, "push", "--quiet")
         self.commit(self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 5, "c": 1}, "@1700002000")
         result = self.pull()
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 4, "b": 5, "c": 3})
         self.git(self.checkout, "merge-base", "--is-ancestor", "@{upstream}", "HEAD")
         self.assertEqual(self.git(self.checkout, "status", "--porcelain"), "")

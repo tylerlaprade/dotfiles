@@ -22,8 +22,8 @@
 	<key>KeepAlive</key>
 	<true/>
 	<key>StandardOutPath</key>
-	<string>/tmp/lspmux.log</string>
+	<string>/Users/tyler/Library/Logs/lspmux.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/lspmux.log</string>
+	<string>/Users/tyler/Library/Logs/lspmux.log</string>
 </dict>
 </plist>

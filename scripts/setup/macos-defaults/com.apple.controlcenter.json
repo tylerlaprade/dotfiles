@@ -1,4 +1,8 @@
 {
+  "DarkModeControlLastReloadedTheme": {
+    "type": "int",
+    "value": 1
+  },
   "RemoteLiveActivitiesEnabled": {
     "type": "bool",
     "value": true

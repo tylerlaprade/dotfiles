@@ -27,8 +27,8 @@
 		<integer>30</integer>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>/tmp/refresh-alttab.log</string>
+	<string>/Users/tyler/Library/Logs/refresh-alttab.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/refresh-alttab.log</string>
+	<string>/Users/tyler/Library/Logs/refresh-alttab.log</string>
 </dict>
 </plist>

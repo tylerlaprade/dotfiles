@@ -1,11 +1,13 @@
 -- Usage: rex do --all rex-mute-workers.lua
--- Keeps every Rex tab outside the Rex session labeled Bosses muted in each connected Rex app, and unmutes a tab that
--- joins Bosses, so only the bosses play Rex's done, blocked and error sounds. Rex has no mute per session, only per
--- tab. The com.tylerlaprade.rex-mute-workers LaunchAgent keeps this running.
+-- Keeps every Rex tab outside the Rex sessions labeled Bosses and Needs you muted in each connected Rex app, and
+-- unmutes a tab that joins either, so only the bosses and the steps waiting on Tyler play Rex's done, blocked and error
+-- sounds. Rex has no mute per session, only per tab. The com.tylerlaprade.rex-mute-workers LaunchAgent keeps this
+-- running.
 -- Within Bosses, .claude/hooks/rex-bosses-chime.sh mutes a tab for the dones that don't answer Tyler. This script
 -- lists the Bosses panes for it in ~/.local/state/agents/rex-bosses-chime/bosses, drops a pane's .muted mark there when it unmutes
 -- the pane's tab itself, and drops its .pending mark once the pane reports done, error or idle.
 local bosses = "Bosses"
+local needs_you = "Needs you"
 local state_dir = os.getenv("HOME") .. "/.local/state/agents/rex-bosses-chime/"
 
 -- Rex stores a mute per session and window, so a tab moved to another session loses it.
@@ -73,7 +75,8 @@ local function sync_session(session_id, client_ids, panes)
 		end
 		local changed = false
 		for _, client_id in ipairs(client_ids) do
-			changed = set_muted(client_id, session_id, window.window_id, view.label ~= bosses) or changed
+			local muted = view.label ~= bosses and view.label ~= needs_you
+			changed = set_muted(client_id, session_id, window.window_id, muted) or changed
 		end
 		if view.label == bosses then
 			for _, block_id in ipairs(window_panes) do

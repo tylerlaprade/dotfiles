@@ -124,9 +124,11 @@ if [[ -n $tools_update ]]; then
   as_root "Command Line Tools" softwareupdate --install "$tools_update"
 fi
 
+# Upgrades come after the Brewfile, which installs Homebrew's Python, so heavy, which runs on it, can run the upgrade
+# on a new Mac.
+step "Homebrew packages" "$take_turns" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 echo "Upgrading what is installed..."
 step "Upgrades" "$take_turns" "$DOTFILES/scripts/sync/upgrade-tools.sh"
-step "Homebrew packages" "$take_turns" "$DOTFILES/scripts/sync/apply-brewfile.sh"
 
 # admin:public_key lets setup add this Mac's own SSH key to GitHub below, without the sign-in asking about keys.
 github_sign_in=(gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --scopes admin:public_key --web)
@@ -223,6 +225,10 @@ if command -v cargo >/dev/null 2>&1; then
     if command -v session-guard >/dev/null 2>&1; then
       step "session-guard for Rex" session-guard install --terminal rex
     fi
+  fi
+  if ! grep -qxF cw <<<"$installed_crates"; then
+    echo "Installing cw..."
+    step "cw" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/cw
   fi
 fi
 

@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
+from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import IO, NoReturn, Protocol, cast, override
@@ -46,7 +47,7 @@ spec = spec_from_file_location("heavy", sys.argv[1])
 gate = module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate.SLOTS = Path(sys.argv[2])
-gate.free_memory_percent = lambda: 50
+gate.memory_pressure = lambda: 1
 gate.POLL_SECONDS = float(sys.argv[4])
 gate.wait_for_turn([sys.argv[3]])
 print("turn", flush=True)
@@ -71,15 +72,25 @@ def lock_held_by_another_process(path: Path, *, against_shared: bool = False) ->
 
 
 class Heavy(Protocol):
-    def wait_for_turn(self, command: list[str], /, *, alone: bool = False) -> int: ...
+    SETTLE_SECONDS: int
+
+    def wait_for_turn(self, command: list[str], /, *, for_tyler: bool = False) -> int: ...
+
+    def jobs_ahead(self, ticket: int, /, *, for_tyler: bool = False) -> int: ...
+
+    def wait_for_quiet(self, within: float | None, /) -> int | None: ...
 
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
-    def run(self, command: list[str], /, *, alone: bool = False) -> int: ...
+    def run(self, command: list[str], /, *, alone: bool = False, for_tyler: bool = False) -> int: ...
 
     def running_jobs(self, *, alone_only: bool = False) -> str: ...
 
     def main(self) -> None: ...
+
+    def start_pending_alone(self) -> None: ...
+
+    def record_alone(self, command: list[str], status: int, /) -> None: ...
 
 
 def load_gate() -> Heavy:
@@ -107,7 +118,7 @@ class Gate(unittest.TestCase):
         self.slots = Path(folder.name)
         for name, value in (
             ("SLOTS", self.slots),
-            ("free_memory_percent", lambda: 50),
+            ("memory_pressure", lambda: 1),
         ):
             patcher = mock.patch.object(gate, name, value)
             patcher.start()
@@ -234,21 +245,122 @@ class Gate(unittest.TestCase):
             os.close(wait_for_turn(["cargo", "build"]))
         self.assertRegex(said.getvalue(), r"waiting for `brew upgrade` in ~ since \d\d:\d\d, \d+ min ago, which runs alone, to finish")
 
-    def test_a_job_that_runs_alone_waits_for_running_jobs_then_holds_back_new_ones(self) -> None:
+    def test_a_job_that_runs_alone_waits_for_a_quiet_moment_and_holds_back_no_one_meanwhile(self) -> None:
         running = self.hold_lock(self.slots / "gate", shared=True)
+        arrivals: list[subprocess.Popen[str]] = []
 
-        def job_ends(_seconds: float) -> None:
-            if running.poll() is None:
+        def an_arrival_starts_then_all_end(_seconds: float) -> None:
+            if len(arrivals) == 0:
+                arrivals.append(subprocess.Popen(["true"]))
+                arrivals[0].wait()
+                arrivals[0] = self.join_as_waiter("arrival", 0.02)
+                self.assertEqual(reply(arrivals[0]), "turn\n")
+                cast("IO[str]", arrivals[0].stdin).close()
+                arrivals[0].wait()
                 running.kill()
                 running.wait()
 
         said = io.StringIO()
-        with mock.patch("time.sleep", side_effect=job_ends), redirect_stderr(said):
-            held = wait_for_turn(["brew", "upgrade"], alone=True)
-        self.addCleanup(os.close, held)
-        self.assertIn("waiting for the heavy jobs running now to finish", said.getvalue())
+        with mock.patch("time.sleep", side_effect=an_arrival_starts_then_all_end), redirect_stderr(said):
+            held = gate.wait_for_quiet(None)
+        self.assertIsNotNone(held)
+        self.addCleanup(os.close, cast("int", held))
+        self.assertIn("waiting for a moment with no heavy job running, while jobs that arrive start as usual", said.getvalue())
         self.assertTrue(lock_held_by_another_process(self.slots / "gate", against_shared=True))
         self.assertEqual(run(["true"], alone=True), 0)
+
+    def run_main(self, *arguments: str) -> tuple[int | str | None, str]:
+        outside_a_job = {name: value for name, value in os.environ.items() if name != "HEAVY_JOB"}
+        said = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, outside_a_job, clear=True),
+            mock.patch.object(sys, "argv", ["heavy", *arguments]),
+            redirect_stderr(said),
+            self.assertRaises(SystemExit) as exit_raised,
+        ):
+            gate.main()
+        return exit_raised.exception.code, said.getvalue()
+
+    def pending(self) -> dict[str, object]:
+        return cast("dict[str, object]", json.loads((self.slots / "alone-pending.json").read_text()))
+
+    def test_a_pending_job_that_runs_alone_is_marked_while_a_job_runs_and_keeps_when_it_first_waited(self) -> None:
+        self.hold_lock(self.slots / "gate", shared=True)
+        gate.record_alone(["brew", "upgrade"], 0)
+        status, said = self.run_main("--alone", "--pending", "true", "first")
+        self.assertEqual(status, 75)
+        self.assertIn("heavy: true first waits for a moment with no heavy job running, pending since", said)
+        self.assertIn("`brew upgrade` last ran alone at", said)
+        first = self.pending()
+        self.assertEqual((first["command"], first["folder"]), (["true", "first"], str(Path.cwd())))
+        self.assertEqual(self.run_main("--alone", "--pending", "true", "second")[0], 75)
+        self.assertEqual((self.pending()["command"], self.pending()["since"]), (["true", "second"], first["since"]))
+
+    def test_a_pending_job_that_runs_alone_runs_at_once_when_no_job_runs(self) -> None:
+        status, _ = self.run_main("--alone", "--pending", "true")
+        self.assertEqual(status, 0)
+        self.assertFalse((self.slots / "alone-pending.json").exists())
+        ran = cast("dict[str, object]", json.loads((self.slots / "alone-last.json").read_text()))
+        self.assertEqual((ran["command"], ran["status"]), ("true", 0))
+
+    def mark_pending(self, command: list[str]) -> None:
+        (self.slots / "alone-pending.json").write_text(
+            json.dumps({"command": command, "folder": str(self.slots), "environment": {"PATH": "/usr/bin:/bin"}, "since": "2026-12-04T09:00:00+00:00"})
+        )
+
+    def test_the_last_job_to_end_starts_the_pending_job_that_runs_alone(self) -> None:
+        self.mark_pending(["brew", "upgrade", "--yes"])
+        with mock.patch("subprocess.Popen") as started, mock.patch.object(gate, "LOG", self.slots / "heavy.log"):
+            gate.start_pending_alone()
+        started.assert_called_once()
+        arguments = cast("list[str]", started.call_args.args[0])
+        options = cast("dict[str, object]", started.call_args.kwargs)
+        self.assertEqual(arguments[-5:], ["--alone", "--pending", "brew", "upgrade", "--yes"])
+        self.assertEqual(options["cwd"], str(self.slots))
+        self.assertEqual(options["env"], {"PATH": "/usr/bin:/bin", "HEAVY_PENDING_SINCE": "2026-12-04T09:00:00+00:00"})
+        self.assertFalse((self.slots / "alone-pending.json").exists())
+
+    def test_a_job_that_ends_beside_another_or_with_one_waiting_leaves_the_pending_job(self) -> None:
+        self.mark_pending(["brew", "upgrade", "--yes"])
+        record = self.record_job(os.getpid(), datetime.now(UTC))
+        waiter = self.hold_place(5, for_tyler=False)
+        with mock.patch.object(gate, "LOG", self.slots / "heavy.log"), mock.patch("subprocess.Popen") as started:
+            gate.start_pending_alone()
+            record.unlink()
+            gate.start_pending_alone()
+            started.assert_not_called()
+        waiter.kill()
+        waiter.wait()
+        with mock.patch.object(gate, "LOG", self.slots / "heavy.log"), mock.patch("subprocess.Popen") as started:
+            gate.start_pending_alone()
+        started.assert_called_once()
+
+    def hold_place(self, ticket: int, *, for_tyler: bool) -> subprocess.Popen[str]:
+        place = self.slots / f"waiting-{ticket}"
+        place.write_text(json.dumps({"command": "cargo build", "folder": "~", "started": "2026-12-04T09:00:00+00:00"} | ({"forTyler": True} if for_tyler else {})))
+        return self.hold_lock(place)
+
+    def test_a_job_tyler_waits_on_goes_ahead_of_every_other_waiter(self) -> None:
+        self.hold_place(1, for_tyler=False)
+        self.hold_place(3, for_tyler=True)
+        self.assertEqual(gate.jobs_ahead(2, for_tyler=False), 2)
+        self.assertEqual(gate.jobs_ahead(4, for_tyler=True), 1)
+        self.assertEqual(gate.jobs_ahead(2, for_tyler=True), 0)
+
+    def test_a_job_tyler_waits_on_skips_the_line_and_the_settling_wait_but_not_critical_pressure(self) -> None:
+        self.hold_place(1, for_tyler=False)
+        self.record_job(os.getpid(), datetime.now(UTC))
+        said = io.StringIO()
+        with mock.patch.object(gate, "memory_pressure", side_effect=[4, 1]), mock.patch("time.sleep", return_value=None), redirect_stderr(said):
+            os.close(wait_for_turn(["cargo", "build"], for_tyler=True))
+        self.assertEqual(said.getvalue(), "heavy: waiting while the kernel reports critical memory pressure\n")
+
+    def test_a_job_tyler_waits_on_says_so_in_its_record(self) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        seen = self.slots / "seen.json"
+        run(["sh", "-c", 'cat "$0" > "$1"', str(record), str(seen)], for_tyler=True)
+        kept = cast("dict[str, object]", json.loads(seen.read_text()))
+        self.assertEqual(kept["waitedOnByTyler"], second=True)
 
     def test_a_record_left_by_a_killed_gate_is_cleared(self) -> None:
         dead = subprocess.Popen(["true"])
@@ -258,21 +370,53 @@ class Gate(unittest.TestCase):
         self.assertEqual(gate.running_jobs(), "")
         self.assertFalse(left.exists())
 
-    def test_waits_for_memory_and_says_so_once(self) -> None:
+    def test_waits_out_critical_memory_pressure_and_says_so_once(self) -> None:
         said = io.StringIO()
         with (
-            mock.patch.object(
-                gate, "free_memory_percent", side_effect=[10, 12, 14, 30]
-            ),
+            mock.patch.object(gate, "memory_pressure", side_effect=[4, 4, 2]),
             mock.patch("time.sleep", return_value=None),
             redirect_stderr(said),
         ):
-            slot = wait_for_turn(["cargo", "build"])
-        os.close(slot)
-        self.assertEqual(
-            said.getvalue(),
-            "heavy: waiting for memory: 10% is free, and a heavy job starts at 15%\n",
-        )
+            os.close(wait_for_turn(["cargo", "build"]))
+        self.assertEqual(said.getvalue(), "heavy: waiting while the kernel reports critical memory pressure\n")
+
+    def test_warn_pressure_holds_no_job_back(self) -> None:
+        said = io.StringIO()
+        with mock.patch.object(gate, "memory_pressure", return_value=2), redirect_stderr(said):
+            os.close(wait_for_turn(["cargo", "build"]))
+        self.assertEqual(said.getvalue(), "")
+
+    def record_job(self, group: int, started: datetime) -> Path:
+        record = self.slots / f"slot-{group}"
+        record.write_text(json.dumps({"gate": os.getpid(), "group": group, "started": started.isoformat(), "command": "cargo build", "folder": "~"}))
+        return record
+
+    def test_the_next_job_waits_for_the_newest_to_settle(self) -> None:
+        record = self.record_job(os.getpid(), datetime.now(UTC))
+
+        def settled(_seconds: float) -> None:
+            self.record_job(os.getpid(), datetime.now(UTC) - timedelta(seconds=gate.SETTLE_SECONDS))
+
+        said = io.StringIO()
+        with mock.patch("time.sleep", side_effect=settled), redirect_stderr(said):
+            os.close(wait_for_turn(["cargo", "test"]))
+        self.assertIn(f"waiting {gate.SETTLE_SECONDS}s from the start of `cargo build`", said.getvalue())
+        record.unlink()
+
+    def test_no_job_starts_while_the_brake_holds_one_stopped(self) -> None:
+        braked = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
+        self.addCleanup(braked.wait)
+        self.addCleanup(braked.kill)
+        os.killpg(braked.pid, signal.SIGSTOP)
+        self.record_job(braked.pid, datetime.now(UTC) - timedelta(hours=1))
+
+        def resumed(_seconds: float) -> None:
+            os.killpg(braked.pid, signal.SIGCONT)
+
+        said = io.StringIO()
+        with mock.patch("time.sleep", side_effect=resumed), redirect_stderr(said):
+            os.close(wait_for_turn(["cargo", "test"]))
+        self.assertIn("waiting while the memory brake holds `cargo build`", said.getvalue())
 
     def test_unknown_command_fails_before_waiting_for_a_slot(self) -> None:
         def no_turn(_command: list[str]) -> int:
@@ -312,7 +456,7 @@ class Gate(unittest.TestCase):
         def free_memory() -> int:
             calls.append(len(calls))
             if len(calls) == 1:
-                return 10
+                return 4
             # Reading closes a descriptor, which drops this process's own POSIX lock, so probe first.
             held_elsewhere.extend(
                 lock_held_by_another_process(waiting)
@@ -322,10 +466,10 @@ class Gate(unittest.TestCase):
                 cast("dict[str, object]", json.loads(waiting.read_text()))
                 for waiting in self.slots.glob("waiting-*")
             )
-            return 50
+            return 1
 
         with (
-            mock.patch.object(gate, "free_memory_percent", side_effect=free_memory),
+            mock.patch.object(gate, "memory_pressure", side_effect=free_memory),
             mock.patch("time.sleep", return_value=None),
             redirect_stderr(io.StringIO()),
         ):
