@@ -25,12 +25,12 @@ brewfiles=("$DOTFILES/Brewfile")
 brewfile=$(cat "${brewfiles[@]}")
 
 echo "Applying ${brewfiles[*]##*/}..."
-# Bare `tap "user/repo"` lines are remote taps. Formulae from them are
-# refused until trusted, and that trust is per machine.
+# Bare `tap "user/repo"` lines are remote taps. What Homebrew loads from them is refused until trusted, and that
+# trust is per machine.
 while IFS= read -r tap; do
   [[ -z "$tap" ]] && continue
   brew tap "$tap"
-  brew trust --tap "$tap"
 done < <(grep -E '^tap "[^"]+"$' <<<"$brewfile" | sed -E 's/^tap "([^"]+)"$/\1/' || true)
+"$DOTFILES/scripts/sync/trust-brew-taps.sh" "${brewfiles[@]}"
 
 brew bundle --no-upgrade --file=- <<<"$brewfile"
