@@ -13,13 +13,15 @@ set -euo pipefail
 
 repo=$1
 git -C "$repo" fetch --quiet
+git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD && exit 0
+# Upstream commits can change no file at all, as a merge that settled both Macs' change to one setting back to the
+# value the two sides last shared does; the checkout still takes them, or its own commits could never be pushed.
 incoming=$(git -C "$repo" diff --name-only 'HEAD...@{upstream}')
-[[ -z $incoming ]] && exit 0
 changed=$(git -C "$repo" diff --name-only HEAD)
 untracked=$(git -C "$repo" ls-files --others --exclude-standard)
 waiting=''
 while IFS= read -r path; do
-  if grep -qFx -- "$path" <<<"$changed"$'\n'"$untracked"; then
+  if [[ -n $path ]] && grep -qFx -- "$path" <<<"$changed"$'\n'"$untracked"; then
     waiting+="$path"$'\n'
   fi
 done <<<"$incoming"

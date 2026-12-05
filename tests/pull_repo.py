@@ -105,6 +105,16 @@ class PullRepoTest(unittest.TestCase):
             self.git(self.checkout, "merge-base", "--is-ancestor", commit, "HEAD")
         self.assertEqual(((self.checkout / "a.txt").read_text(), (self.checkout / "b.txt").read_text()), ("upstream\n", "local\n"))
 
+    def test_upstream_commits_that_change_no_file_are_still_taken(self) -> None:
+        original = (self.author / "a.txt").read_text()
+        self.commit_upstream("a.txt", "changed\n")
+        self.commit_upstream("a.txt", original)
+        (self.checkout / "b.txt").write_text("local\n")
+        self.git(self.checkout, "commit", "--quiet", "-am", "local")
+        result = self.pull()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.git(self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD")
+
     def test_a_conflicting_merge_is_undone_and_fails(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
         (self.checkout / "a.txt").write_text("local\n")
