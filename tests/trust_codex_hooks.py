@@ -80,6 +80,20 @@ class AwaitingReviewTest(unittest.TestCase):
             review.others, ["plugin (run plugin)", "project (run project)"]
         )
 
+    def test_a_second_run_finds_every_hook_it_trusted_already_done(self) -> None:
+        settled: dict[str, object] = {
+            "data": [
+                {
+                    "hooks": [
+                        hook("own-new", OWN, "trusted"),
+                        hook("own-edited", OWN, "trusted"),
+                    ]
+                }
+            ]
+        }
+        review = loaded().awaiting_review(settled, OWN)
+        self.assertEqual((review.own, review.others), ({}, []))
+
     def test_a_hooks_file_that_is_no_longer_the_dotfiles_link_is_trusted_by_no_one(
         self,
     ) -> None:

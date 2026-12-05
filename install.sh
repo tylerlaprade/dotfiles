@@ -275,6 +275,9 @@ if ! command -v codex >/dev/null 2>&1; then
   echo "Installing Codex CLI..."
   install_script "Codex CLI" https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh
 fi
+if command -v codex >/dev/null 2>&1; then
+  step "Codex hook trust" "$take_turns" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
+fi
 
 if ! command -v agy >/dev/null 2>&1; then
   echo "Installing the Antigravity CLI..."

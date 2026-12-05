@@ -40,6 +40,7 @@ class AppServer:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
+            cwd=Path.home(),
         )
         stdin, stdout = process.stdin, process.stdout
         if stdin is None or stdout is None:
