@@ -246,8 +246,20 @@ settings_read_at=$(date +%s)
 # a copy, which once backed one up as `.pre-dotfiles-*` on every run.
 DEDICATED_SYNC_PATHS=()
 
+# Only what the repo tracks is linked: tools leave caches in the checkout, such as .ruff_cache, that hold no settings.
+# A path outside the checkout, such as the snapshot of the last commit, is linked as named.
+if ! tracked_paths=$(git -C "$DOTFILES" ls-files); then
+  echo "git could not list what dotfiles tracks, so nothing is linked." >&2
+  exit 1
+fi
+tracked() {
+  local relative=${1#"$DOTFILES"/}
+  [[ $relative == "$1" || $'\n'"$tracked_paths"$'\n' == *$'\n'"$relative"$'\n'* || $'\n'"$tracked_paths" == *$'\n'"$relative/"* ]]
+}
+
 link() {
   local src="$1" dst="$2"
+  tracked "$src" || return 0
   if [[ -L "$dst" ]]; then
     ln -snf "$src" "$dst"
   elif [[ -e "$dst" ]]; then
@@ -266,6 +278,7 @@ link() {
 # so programs can create their own local files alongside tracked ones.
 link_tree() {
   local src_dir="${1%/}" dst_dir="$2"
+  tracked "$src_dir" || return 0
   # Replace directory-level symlinks with real directories
   if [[ -L "$dst_dir" ]]; then
     rm "$dst_dir"
@@ -506,12 +519,20 @@ link "$SNAPSHOT/scripts/ra-agent-shim.py" "$HOME/.local/bin/ra-agent-shim"
 hex_command=/Applications/Hex.app/Contents/MacOS/hex
 [[ -x "$hex_command" ]] && link "$hex_command" "$HOME/.local/bin/hex"
 
-# Links whose repo file was removed or renamed. macOS asks before any app reads Desktop, Documents or
-# Downloads, and no link lives in the folders macOS keeps for a person's own files, so the search skips them.
-find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 5 \
+# Links whose repo file was removed or renamed, or that the repo never tracked, and the folders they leave empty.
+# macOS asks before any app reads Desktop, Documents or Downloads, and no link lives in the folders macOS keeps for a
+# person's own files, so the search skips them.
+links_into_repo=$(find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 5 \
   \( -path "$HOME/Library" -o -path "$HOME/Code" -o -path "$HOME/.Trash" -o -path "$HOME/.cache" -o -path "$HOME/.rustup" -o -path "$HOME/.cargo/registry" \
   -o -path "$HOME/Desktop" -o -path "$HOME/Documents" -o -path "$HOME/Downloads" -o -path "$HOME/Movies" -o -path "$HOME/Music" -o -path "$HOME/Pictures" -o -path "$HOME/Public" \) -prune \
-  -o -type l \( -lname "$DOTFILES/*" -o -lname "$SNAPSHOT/*" \) ! -exec test -e {} \; -exec rm -v {} +
+  -o -type l \( -lname "$DOTFILES/*" -o -lname "$SNAPSHOT/*" \) -print) || true
+while IFS= read -r stale; do
+  [[ -n $stale ]] || continue
+  target=$(readlink "$stale") || target=""
+  [[ -e $stale ]] && tracked "$target" && continue
+  rm -v "$stale"
+  rmdir -p "${stale%/*}" 2>/dev/null || true
+done <<<"$links_into_repo"
 
 sync_settings
 
