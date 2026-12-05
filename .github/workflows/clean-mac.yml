@@ -11,6 +11,16 @@ on:
       - 'LaunchAgents/**'
       - 'scripts/bin/**'
       - 'scripts/setup/**'
+      # The settings both Macs' syncs carry are data, not setup: they change with each carried setting, and the weekly
+      # run covers them. merge-settings.py's SETTINGS_FILES names the same files.
+      - '!scripts/setup/macos-defaults/**'
+      - '!scripts/setup/macos-plists/**'
+      - '!scripts/setup/browser-local-state/**'
+      - '!scripts/setup/default-apps.json'
+      - '!scripts/setup/dock.json'
+      - '!scripts/setup/hex-settings.json'
+      - '!scripts/setup/login-items.json'
+      - '!scripts/setup/night-shift.json'
       - 'scripts/sync/**'
       - '.github/workflows/clean-mac.yml'
   schedule:
