@@ -37,6 +37,10 @@ waiter, behind only earlier jobs Tyler waits on, and does not wait for the
 newest job to settle. Its record says Tyler waits on it, so the memory brake
 never stops it.
 
+Every other job runs at a lower CPU priority (nice 10), so a pile of builds
+yields the CPU to the apps Tyler is using, such as Hex, instead of holding a
+limit on how many run.
+
 A `cargo run` or `swift run` goes through the gate only while it builds, then
 becomes the program outside it, so a server started that way never holds up a
 job that runs alone.
@@ -84,6 +88,7 @@ CRITICAL_PRESSURE = 4
 # one of those over 0.6 GiB within about 20 s. Builds that peak at link time, 50 to 120 s in, are left to the pressure
 # check, since waiting that long between starts would stall every queue.
 SETTLE_SECONDS = 20
+BACKGROUND_NICENESS = 10
 POLL_SECONDS = 2
 INSIDE_JOB = "HEAVY_JOB"
 WAITING_PREFIX = "waiting-"
@@ -539,6 +544,8 @@ def main() -> None:
         sys.exit(COMMAND_NOT_FOUND)
     if INSIDE_JOB in os.environ:
         replace_with(command)
+    if not for_tyler:
+        _ = os.nice(BACKGROUND_NICENESS)
     if alone:
         gate = wait_for_quiet(0 if pending else None)
         if gate is None:

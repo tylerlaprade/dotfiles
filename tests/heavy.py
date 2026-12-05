@@ -73,6 +73,7 @@ def lock_held_by_another_process(path: Path, *, against_shared: bool = False) ->
 
 class Heavy(Protocol):
     SETTLE_SECONDS: int
+    BACKGROUND_NICENESS: int
 
     def wait_for_turn(self, command: list[str], /, *, for_tyler: bool = False) -> int: ...
 
@@ -219,6 +220,27 @@ class Gate(unittest.TestCase):
         ):
             gate.main()
         self.assertEqual(started, [["true"]])
+
+    def test_a_job_yields_the_cpu_unless_tyler_waits_on_it(self) -> None:
+        def stop_before_waiting(_command: list[str], **_options: bool) -> int:
+            raise SystemExit(0)
+
+        cases: list[tuple[list[str], list[int]]] = [
+            (["true"], [gate.BACKGROUND_NICENESS]),
+            (["--for-tyler", "true"], []),
+        ]
+        for arguments, niceness in cases:
+            raised: list[int] = []
+            with (
+                mock.patch.object(gate, "wait_for_turn", stop_before_waiting),
+                mock.patch.object(os, "nice", raised.append),
+                mock.patch.dict(os.environ),
+                mock.patch.object(sys, "argv", ["heavy", *arguments]),
+                self.assertRaises(SystemExit),
+            ):
+                _ = os.environ.pop("HEAVY_JOB", None)
+                gate.main()
+            self.assertEqual(raised, niceness)
 
     def test_jobs_start_together_with_no_limit_on_their_number(self) -> None:
         running = [self.hold_lock(self.slots / "gate", shared=True) for _ in range(3)]
