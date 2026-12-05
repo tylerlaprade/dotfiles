@@ -22,7 +22,7 @@
 	external = difft
 [hook "agent-trailers"]
 	event = prepare-commit-msg
-	command = ~/Code/dotfiles/scripts/agent-trailers.sh
+	command = ~/.local/share/dotfiles/current/scripts/agent-trailers.sh
 [includeIf "gitdir:~/Code/agents/"]
 	path = ~/Code/dotfiles/.config/git/agents.gitconfig
 [includeIf "gitdir:~/Code/dotfiles/"]

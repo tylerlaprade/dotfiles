@@ -17,7 +17,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-lc</string>
-		<string>exec "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/refresh-alttab.sh"</string>
+		<string>exec "$HOME/.local/share/dotfiles/current/scripts/sync/refresh-alttab.sh"</string>
 	</array>
 	<key>StartCalendarInterval</key>
 	<dict>

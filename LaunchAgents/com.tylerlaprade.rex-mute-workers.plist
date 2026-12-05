@@ -13,7 +13,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-c</string>
-		<string>PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" do --all --autostart=false "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/rex-mute-workers.lua"</string>
+		<string>PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" do --all --autostart=false "$HOME/.local/share/dotfiles/current/scripts/rex-mute-workers.lua"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

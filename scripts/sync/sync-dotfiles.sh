@@ -10,6 +10,9 @@ while [[ -L "$_source" ]]; do
   _source="$(readlink "$_source")"
 done
 DOTFILES="$(cd "$(dirname "$_source")/../.." && pwd)"
+# The executables it links run from a snapshot of dotfiles' last commit (scripts/bin/repo-snapshot.sh), so a
+# session's half-finished edit never runs in a hook or a command on PATH.
+SNAPSHOT="$HOME/.local/share/dotfiles/current"
 export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 source "$DOTFILES/scripts/sync/one-run-at-a-time.sh"
 
@@ -260,6 +263,7 @@ mkdir -p "$HOME/.claude"
 for item in "$DOTFILES"/.claude/*; do
   local_name="$(basename "$item")"
   [[ "$local_name" == "settings.local.json" || "$local_name" == "settings.json" ]] && continue
+  [[ "$local_name" == "hooks" || "$local_name" == "statusline.sh" ]] && item="$SNAPSHOT/.claude/$local_name"
   if [[ "$local_name" == "plugins" ]]; then
     continue  # managed by extraKnownMarketplaces in settings.json
   elif [[ -d "$item" && ! -L "$item" ]]; then
@@ -441,7 +445,7 @@ fi
 
 # scripts/bin -> ~/.local/bin
 mkdir -p "$HOME/.local/bin"
-for script in "$DOTFILES"/scripts/bin/*.sh; do
+for script in "$SNAPSHOT"/scripts/bin/*.sh; do
   link "$script" "$HOME/.local/bin/$(basename "$script" .sh)"
 done
 
@@ -451,10 +455,10 @@ link "$DOTFILES/scripts/sync/sync-dotfiles.sh" "$HOME/.local/bin/sync-dotfiles"
 # Make the personal lint policy transparent to cargo, editors, hooks, and agents.
 # The wrapper resolves the real toolchain binary through rustup, so this link
 # replaces only rustup's cargo-clippy proxy, not Clippy itself.
-link "$DOTFILES/scripts/cargo-clippy.py" "$HOME/.cargo/bin/cargo-clippy"
+link "$SNAPSHOT/scripts/cargo-clippy.py" "$HOME/.cargo/bin/cargo-clippy"
 
 # The rust-analyzer-shared Claude plugin starts this by name.
-link "$DOTFILES/scripts/ra-agent-shim.py" "$HOME/.local/bin/ra-agent-shim"
+link "$SNAPSHOT/scripts/ra-agent-shim.py" "$HOME/.local/bin/ra-agent-shim"
 
 # Hex's command, as its Homebrew cask would link it; install-hex.sh installs Hex from its dev channel instead.
 hex_command=/Applications/Hex.app/Contents/MacOS/hex
@@ -465,7 +469,7 @@ hex_command=/Applications/Hex.app/Contents/MacOS/hex
 find "$HOME" "$HOME/Library/LaunchAgents" "$HOME/Library/KeyBindings" -maxdepth 5 \
   \( -path "$HOME/Library" -o -path "$HOME/Code" -o -path "$HOME/.Trash" -o -path "$HOME/.cache" -o -path "$HOME/.rustup" -o -path "$HOME/.cargo/registry" \
   -o -path "$HOME/Desktop" -o -path "$HOME/Documents" -o -path "$HOME/Downloads" -o -path "$HOME/Movies" -o -path "$HOME/Music" -o -path "$HOME/Pictures" -o -path "$HOME/Public" \) -prune \
-  -o -type l -lname "$DOTFILES/*" ! -exec test -e {} \; -exec rm -v {} +
+  -o -type l \( -lname "$DOTFILES/*" -o -lname "$SNAPSHOT/*" \) ! -exec test -e {} \; -exec rm -v {} +
 
 # Graphite — bidirectional preferences sync (authToken stays local).
 # A missing base adopts the repo file inside the script.

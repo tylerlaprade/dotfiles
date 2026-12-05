@@ -185,7 +185,7 @@ _cached_output zoxide-init $commands[zoxide] zoxide init zsh && eval "$REPLY"
 _cached_output direnv-hook $commands[direnv] direnv hook zsh && eval "$REPLY"
 
 # resume — delay-resume claude/codex/grok sessions
-source ~/Code/dotfiles/scripts/bin/resume.sh
+source ~/.local/share/dotfiles/current/scripts/bin/resume.sh
 
 # Source local secrets (not in repo)
 [[ -f ~/.zshrc.local ]] && source ~/.zshrc.local

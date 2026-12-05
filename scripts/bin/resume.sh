@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # resume — delay-launch a claude, codex, or grok session
-# Source from .zshrc:  source ~/Code/dotfiles/scripts/bin/resume.sh
+# Source from .zshrc:  source ~/.local/share/dotfiles/current/scripts/bin/resume.sh
 # macOS-only: uses BSD `date -j -f`. --wake uses `sudo pmset schedule wake`.
 #
 # No prompt arg → resumes this terminal tab's last session with prompt "continue".
@@ -322,7 +322,7 @@ resume() {
 }
 
 _resume_scheduler() {
-  /opt/homebrew/bin/python3 "$HOME/Code/dotfiles/scripts/resume_schedule.py" "$@"
+  /opt/homebrew/bin/python3 "$HOME/.local/share/dotfiles/current/scripts/resume_schedule.py" "$@"
 }
 
 _resume_help() {

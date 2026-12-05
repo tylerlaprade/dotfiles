@@ -15,7 +15,7 @@
 	<array>
 		<string>/usr/bin/python3</string>
 		<string>-c</string>
-		<string>import os, runpy; runpy.run_path(os.path.expanduser("~/Code/dotfiles/scripts/kid_trackpad.py"), run_name="__main__")</string>
+		<string>import os, runpy; runpy.run_path(os.path.expanduser("~/.local/share/dotfiles/current/scripts/kid_trackpad.py"), run_name="__main__")</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

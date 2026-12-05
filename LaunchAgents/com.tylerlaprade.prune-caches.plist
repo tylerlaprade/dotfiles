@@ -8,7 +8,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-lc</string>
-		<string>exec "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/prune-caches.sh"</string>
+		<string>exec "$HOME/.local/share/dotfiles/current/scripts/sync/prune-caches.sh"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

@@ -2,7 +2,7 @@ typeset -U path PATH
 
 . "$HOME/.cargo/env"
 [[ -d "$HOME/.local/bin" ]] && export PATH="$HOME/.local/bin:$PATH"
-[[ -d "$HOME/Code/dotfiles/scripts/bin" ]] && export PATH="$HOME/Code/dotfiles/scripts/bin:$PATH"
+[[ -d "$HOME/.local/share/dotfiles/current/scripts/bin" ]] && export PATH="$HOME/.local/share/dotfiles/current/scripts/bin:$PATH"
 
 # Cargo has no config key for message-format (rust-lang/cargo#16371). Agent
 # shells get short compiler output; editors exec cargo directly and skip this.
