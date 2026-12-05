@@ -8,7 +8,9 @@
 # the working tree itself, since something has to build the first snapshot.
 #
 # It precompiles the snapshot's Python, so the first run after a commit pays no compile time. A commit whose Python
-# fails to compile never goes live: the snapshot stays on the last commit that did, and the commit's output says why.
+# fails to compile never goes live: the snapshot stays on the last commit that did, the commit's output says why, and
+# ~/.local/state/repo-snapshot/NAME.failed holds that commit and the compile error, for the stuck scan to report on
+# each Mac until a later commit builds.
 # It keeps the commit current before this one as previous, for a hook that started just before the switch, and removes
 # any older snapshot once no process holds a lock on its .in-use file, as each long-running process from a snapshot
 # does. To run the working tree again at once, as when a committed hook breaks every session, point current at it:
@@ -19,6 +21,7 @@ zmodload zsh/stat
 name=$1
 repository=$HOME/Code/$name
 snapshots=$HOME/.local/share/$name
+failure=$HOME/.local/state/repo-snapshot/$name.failed
 mkdir -p $snapshots
 : >> $snapshots/.lock
 zsystem flock $snapshots/.lock
@@ -28,8 +31,13 @@ if [[ ! -d $snapshots/$commit ]]; then
   staging=$(mktemp -d $snapshots/.staging-XXXXXX)
   git -C $repository archive --format=tar $commit | tar -x -C $staging
   : > $staging/.in-use
-  if ! /opt/homebrew/bin/python3 -I -m compileall -q -s $staging -p $snapshots/$commit $staging; then
+  if ! compiled=$(/opt/homebrew/bin/python3 -I -m compileall -q -s $staging -p $snapshots/$commit $staging 2>&1); then
     rm -rf $staging
+    compiled=${${compiled//$staging\//}//$snapshots\/$commit\//}
+    mkdir -p ${failure:h}
+    print -r -- $commit$'\n'$compiled > $failure.new
+    mv $failure.new $failure
+    print -u2 -r -- $compiled
     print -u2 "repo-snapshot: $name's commit ${commit:0:8} has Python that doesn't compile, so the snapshot stays on the last one that did"
     exit 1
   fi
@@ -45,6 +53,7 @@ if [[ ${before[1]:-} != $commit ]]; then
     mv -fh $snapshots/.previous-next $snapshots/previous
   fi
 fi
+rm -f $failure
 previous=()
 zstat -L -A previous +link $snapshots/previous 2>/dev/null || previous=()
 for snapshot in $snapshots/*(N/); do

@@ -66,12 +66,22 @@ class RepoSnapshotTest(unittest.TestCase):
     def test_a_commit_whose_python_does_not_compile_never_goes_live(self) -> None:
         good = self.committed("ONE = 1\n")
         self.refreshed()
-        self.committed("def broken(:\n")
+        broken = self.committed("def broken(:\n")
         ran = self.snapshot()
         self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("SyntaxError", ran.stdout + ran.stderr)
+        self.assertIn("SyntaxError", ran.stderr)
         self.assertEqual((self.snapshots / "current").readlink().name, good)
         self.assertEqual(self.kept(), {good})
+        failure = self.home / ".local" / "state" / "repo-snapshot" / "agents.failed"
+        commit, *error = failure.read_text().splitlines()
+        self.assertEqual(commit, broken)
+        self.assertEqual(error[0], "*** Error compiling 'lib/memory.py'...")
+        self.assertEqual(error[1], '  File "lib/memory.py", line 1')
+        self.assertEqual(error[-1], "SyntaxError: invalid syntax")
+        fixed = self.committed("ONE = 1\n")
+        self.refreshed()
+        self.assertEqual((self.snapshots / "current").readlink().name, fixed)
+        self.assertFalse(failure.exists())
 
     def test_it_keeps_the_commit_before_and_removes_older_ones_nothing_holds(self) -> None:
         first = self.committed("ONE = 1\n")
