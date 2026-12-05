@@ -240,8 +240,8 @@ check_store() {
     got="$(print -r -- "$event" | "$hook")"
     case $expected in
       allow) [[ -z "$got" ]] && continue ;;
-      deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'agent session history or its backup'*'ask Tyler'* ]] && continue ;;
-      bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'several sessions at once'* ]] && continue ;;
+      deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'agent session history or its backup'*'the exact command to run himself: after ! in a Claude Code session'* ]] && continue ;;
+      bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'deletes several agent sessions at once'*'or in his own terminal'* ]] && continue ;;
       *) print -u2 -- "unknown expectation $expected"; exit 2 ;;
     esac
     print -u2 -- "not ok - expected [$expected], got [$got]: in $cwd: $command"

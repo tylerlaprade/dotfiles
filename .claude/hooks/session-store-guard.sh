@@ -79,11 +79,16 @@ check_session_stores() {
     ((last >= 0)) && fields[last]=${fields[last]%$'\n'}
   }
 
-  deny_removal() {
-    local reason="This command could remove, move or trash $1, which holds agent session history or its backup. Agents never delete a working session or its transcript, whether Claude, Codex, Grok, Gemini, Antigravity or a browser's, so ask Tyler before touching it. A probe deletes only its own session, one id per command with its harness's delete command (codex delete, grok sessions delete, opencode session delete, agy conversations clean), and probe-purge <folder> purges a probe's Claude folder."
+  # Denies the command, saying WHAT it would delete, and gives the route for a deletion Tyler wants.
+  deny_deletion() {
+    local reason="$1 Agents never delete a working session or its transcript, whether Claude, Codex, Grok, Gemini, Antigravity or a browser's, and this check stops an agent even when Tyler approves. If Tyler wants it deleted, tell him what it deletes and how much (how many sessions or files, and their size), and give him the exact command to run himself: after ! in a Claude Code session, which skips this check, or in his own terminal. A probe deletes only its own session, one id per command with its harness's delete command (codex delete, grok sessions delete, opencode session delete, agy conversations clean), and probe-purge <folder> purges a probe's Claude folder."
     reason=${reason//[\"\\]/}
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "${reason//[[:cntrl:]]/}"
     exit 0
+  }
+
+  deny_removal() {
+    deny_deletion "This command could remove, move or trash $1, which holds agent session history or its backup."
   }
 
   # Denies when TEXT names a session store, a path inside one or a folder holding one.
@@ -127,14 +132,10 @@ check_session_stores() {
     local store under=$folder/
     [[ $folder == / ]] && under=/
     for store in "${session_stores[@]}"; do
-      if [[ $folder == "$store" || $folder == "$store"/* || $folder == "$store"-* ]]; then
-        reached=$store
-        return 0
-      fi
+      [[ $folder == "$store" || $folder == "$store"/* || $folder == "$store"-* ]] && return 0
       [[ $store == "$under"* ]] || continue
       local next=${store#"$under"}
       next=${next%%/*}
-      reached=$store
       [[ -z $pattern ]] && return 0
       local before_wildcard=${pattern%%[*?[]*} after_wildcard=${pattern##*[]*?[]}
       [[ $next == "$before_wildcard"* && $next == *"$after_wildcard" ]] && return 0
@@ -189,7 +190,7 @@ check_session_stores() {
       return
     fi
     locate "$target" "$base"
-    reaches_store && deny_removal "$reached"
+    reaches_store && deny_removal "$folder${pattern:+/$pattern}"
   }
 
   # Denies when the deletion command at WORDS[FIRST] removes several sessions at once: more than one id, a filter,
@@ -213,7 +214,7 @@ check_session_stores() {
     done
     [[ $name == agy && $ids == 0 ]] && filtered=1
     if [[ -n $fed || -n $filtered || $ids -gt 1 || ($whole_text =~ $loop_start && $whole_text =~ $loop_end) ]]; then
-      deny_removal "several sessions at once ($name ${deletion_arguments[*]})"
+      deny_deletion "This command deletes several agent sessions at once ($name ${deletion_arguments[*]})."
     fi
   }
 
