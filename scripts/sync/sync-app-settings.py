@@ -37,7 +37,9 @@ from settings_text import MISSING, KeyPath, parse_jsonc, patch_json, patch_toml
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-DOTFILES = Path(__file__).resolve().parents[2]
+# The launch agent runs this from the snapshot of dotfiles' last commit, while the settings it carries are the working
+# tree's, which a session edits.
+DOTFILES = Path.home() / "Code" / "dotfiles"
 HOME = Path.home()
 LOCK = threeway.BASE_DIR / "app-settings.lock"
 GIVEN_UP = threeway.BASE_DIR / "app-settings-given-up.json"
