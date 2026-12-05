@@ -80,7 +80,8 @@ PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v
 Stdlib `unittest`, no dependencies. Every fixture is synthetic and built in a
 temporary directory — the suite never reads your real sessions or your real
 index. The test that matters most builds an index a piece at a time and asserts
-it holds exactly what a full rebuild holds.
+it holds exactly what a full rebuild holds. The dotfiles Tests workflow runs the
+suite, Ruff and Pyrefly on every push that touches the skill.
 
 ## Contributing
 

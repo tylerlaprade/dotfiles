@@ -12,6 +12,7 @@ on:
       - 'Brewfile*'
       - 'LaunchAgents/**'
       - 'LaunchDaemons/**'
+      - '.agents/skills/recall/**'
       - '.github/workflows/tests.yml'
   workflow_dispatch:
 
@@ -68,3 +69,35 @@ jobs:
             echo "::error::Failed: ${failed[*]}"
             exit 1
           fi
+
+  recall:
+    # The recall skill is plain Python and SQLite, so a Linux runner, which starts at once, runs its suite.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .agents/skills/recall
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+          check-latest: true
+      # The tests' stand-in for rex runs Homebrew's python3 through its shebang, as the scripts do.
+      - name: Put python3 where the scripts run it from
+        run: |
+          sudo mkdir -p /opt/homebrew/bin
+          sudo ln -s "$(command -v python3)" /opt/homebrew/bin/python3
+      - name: Install linters
+        run: python3 -m pip install ruff pyrefly
+      - name: Link the shared lint policy where the repo's Ruff config extends it
+        working-directory: .
+        run: |
+          mkdir -p ../../.config
+          ln -s "$PWD/.config/ruff" ../../.config/ruff
+      - name: Test the recall skill
+        timeout-minutes: 10
+        run: PYTHONPATH=scripts python3 -m unittest discover tests -v
+      - name: Lint the recall skill
+        run: |
+          python3 -m ruff check .
+          pyrefly check

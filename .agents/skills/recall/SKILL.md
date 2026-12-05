@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.11.0"
+  version: "0.11.1"
   license: MIT
 ---
 
@@ -178,7 +178,7 @@ If results are missing `File:` paths, run `--reindex` to backfill.
   `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
   (Antigravity), and `~/.local/share/opencode/opencode.db` (OpenCode)
 - First run indexes all sessions; after that only the bytes a session has added are read, except for Grok, which rewrites its whole history file on every save, and OpenCode, whose sessions are database rows re-read whenever one changes
-- The first run after a parser change, such as the one that added tool calls, reads every session still on disk once more, which takes minutes; a session whose transcript is gone keeps what was indexed before
+- The first run after a parser change, such as the one that added tool calls, reads every session still on disk once more, about a minute for the Air's history; a session whose transcript is gone keeps what was indexed before
 - Omit the query to list recent sessions instead of searching
 - The scripts run under Homebrew's `/opt/homebrew/bin/python3` (3.13 or newer) through their shebang; if it is missing, the shell reports a bad interpreter and `brew install python` fixes it
 - Run tests with `PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v` from the skill root
