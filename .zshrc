@@ -154,11 +154,6 @@ if (( $+functions[cw] )); then
   unset -f cw
 fi
 
-# Rust cw wrapper — parses CW records (CD/TITLE/EXEC) from binary
-if (( $+commands[cw] )); then
-  eval "$(cw shell-init zsh)"
-fi
-
 # Drop-in names. ls/cat flags mostly work; top is the TUI (btm, not `bottom`).
 alias ls="lsd"
 alias cat="bat"
