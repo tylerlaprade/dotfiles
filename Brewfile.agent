@@ -1,0 +1,3 @@
+tap "cameroncooke/axe"
+# Taps and swipes inside the iOS Simulator without the Mac's mouse, for playing a web game on a simulated iPhone.
+brew "cameroncooke/axe/axe"
