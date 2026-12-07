@@ -46,10 +46,10 @@ lead_named() {
   return 0
 }
 
-# Sets found_name to the name of the live Claude session ID, or empty.
+# Sets found_name and found_cwd to the name and folder of the live Claude session ID, or empty.
 session_name() {
-  local record line name_field='"name":"(([^"\\]|\\.)*)"'
-  found_name=''
+  local record line name_field='"name":"(([^"\\]|\\.)*)"' cwd_field='"cwd":"(([^"\\]|\\.)*)"'
+  found_name='' found_cwd=''
   for record in "$HOME"/.claude/sessions/*.json; do
     [[ -f $record ]] || continue
     IFS= read -r line <"$record" || [[ -n $line ]] || continue
@@ -57,19 +57,24 @@ session_name() {
     if [[ $line =~ $name_field ]]; then
       found_name=${BASH_REMATCH[1]}
     fi
+    if [[ $line =~ $cwd_field ]]; then
+      found_cwd=${BASH_REMATCH[1]}
+    fi
     return 0
   done
 }
 
-# Sets found_spawner to the name of the session that started ID with spawn-session, or empty.
+# Sets found_spawner and found_spawner_cwd to the name and folder of the session that started ID with spawn-session,
+# or empty.
 spawner_of() {
-  local spawns line spawner_field='"spawner":[{]"name":"(([^"\\]|\\.)*)"'
-  found_spawner=''
+  local spawns line spawner_field='"spawner":[{]"name":"(([^"\\]|\\.)*)"(,"cwd":"(([^"\\]|\\.)*)")?'
+  found_spawner='' found_spawner_cwd=''
   for spawns in "$command_rules_state/spawned-sessions.jsonl" "$command_rules_state"/bossman-deputies/*.spawns.jsonl; do
     [[ -f $spawns ]] || continue
     while IFS= read -r line || [[ -n $line ]]; do
       if [[ $line == *"\"session\":\"$1\""* && $line =~ $spawner_field ]]; then
         found_spawner=${BASH_REMATCH[1]}
+        found_spawner_cwd=${BASH_REMATCH[4]}
       fi
     done <"$spawns"
   done
@@ -87,6 +92,30 @@ parent_of() {
     found_parent=${note##*/}
     return
   done
+}
+
+# Sets worker_lead to the lead whose spawned worker is named NAME and works in CWD, started by SPAWNER from
+# SPAWNER_CWD, as lib/leads.py's owner resolves it in the agents repo: the lead that claims the worker's name, else
+# the spawner's lead by its own name or claim, else the lead that owns the nearest folder above the spawner's folder
+# or the worker's, else the lead with no parent. Without leads.json it is the spawner.
+lead_of_worker() {
+  local leads=$HOME/.local/share/agents/current/leads.json
+  worker_lead=$3
+  [[ -f $leads ]] || return 0
+  worker_lead=$(jq -r --arg name "$1" --arg cwd "$2" --arg spawner "$3" --arg spawner_cwd "$4" --arg home "$HOME" '
+    . as $leads
+    | def named($session):
+        ($session | sub(" [0-9]+$"; "")) as $base
+        | if $leads | has($base) then $base
+          elif ($base | test(" (Air|Pro)$")) and ($leads | has($base | sub(" (Air|Pro)$"; ""))) then $base | sub(" (Air|Pro)$"; "")
+          else null end;
+      def claimed($session): first($leads | to_entries[] | select((.value.sessions // []) | index($session) != null) | .key) // null;
+      def owner($folder):
+        [$leads | to_entries[] | .key as $lead | (.value.owns // [])[] | sub("^~"; $home) as $owned
+          | select($folder != "" and ($folder == $owned or ($folder | startswith($owned + "/")))) | {lead: $lead, size: ($owned | length)}]
+        | if length == 0 then null else max_by(.size).lead end;
+      claimed($name) // named($spawner) // claimed($spawner) // owner($spawner_cwd) // owner($cwd)
+        // first($leads | to_entries[] | select(.value.parent == null) | .key) // $spawner' "$leads")
 }
 
 # Sets worker_lead to the lead the session ID works for, or empty when it is no worker; worker_target and
@@ -111,7 +140,7 @@ find_worker() {
     worker_target_name=$found_name
     spawner_of "$id"
     if [[ -n $found_spawner ]]; then
-      worker_lead=$found_spawner
+      lead_of_worker "$found_name" "$found_cwd" "$found_spawner" "$found_spawner_cwd"
       return
     fi
     ((depth == 0)) && [[ $starter != "$id" ]] || starter=''

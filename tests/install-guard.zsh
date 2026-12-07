@@ -16,15 +16,19 @@ project=$fake/project
 mkdir -p $fake/.local/share/agents/current $fake/.local/state/agents/bossman-deputies $fake/.claude/sessions \
   $fake/notes/project/s-boss/started $fake/notes/project/s-other/started $fake/.npm/_npx/abc/node_modules/playwright \
   $project/node_modules/.bin
-print -r -- '{"Bossman": {"parent": null, "owns": []}, "Bossman Pro": {"parent": "Bossman", "owns": []}, "Queen": {"parent": "Bossman", "owns": []}}' \
+print -r -- '{"Bossman": {"parent": null, "sessions": ["Social"], "owns": []}, "Bossman Pro": {"parent": "Bossman", "owns": ["~/Code/dotfiles"]}, "Queen": {"parent": "Bossman", "owns": ["~/Code/QueenspawnGames"]}}' \
   >$fake/.local/share/agents/current/leads.json
 print -rl -- '{"session":"s-worker","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
   '{"session":"s-queen","spawner":{"name":"Bossman","cwd":"/x"}}' \
-  '{"session":"s-queens-worker","spawner":{"name":"Queen 2","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
+  '{"session":"s-queens-worker","spawner":{"name":"Queen 2","cwd":"/x"}}' \
+  '{"session":"s-review-worker","spawner":{"name":"cw review","cwd":"'$fake'/Code/QueenspawnGames/queen"}}' \
+  '{"session":"s-card-worker","spawner":{"name":"Dialog to card","cwd":"'$fake'/Code/agents"}}' \
+  '{"session":"s-social","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
 print -r -- '{"session":"s-deputys-worker","spawner":{"name":"Bossman","cwd":"/x"}}' >$fake/.local/state/agents/bossman-deputies/9.spawns.jsonl
 pid=1
 for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro' s-tyler "Tyler's own" s-child 'Child job' \
-  s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help'; do
+  s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help' s-review-worker Reviewer s-card-worker 'Card job' \
+  s-social Social; do
   jq -nc --argjson pid $pid --arg session $session --arg name $name '{pid: $pid, sessionId: $session, name: $name}' >$fake/.claude/sessions/$pid.json
   ((pid++))
 done
@@ -154,8 +158,11 @@ check "approve-install 'Worker one' jq" c-codex 'brew install jq' '' s-worker
 check "Ask Worker one" c-codex 'brew install jq' '' s-worker
 check "approve-install 'Child job' jq" s-child 'brew install jq'
 check "works for Bossman Pro" s-child 'brew install jq'
-check "works for Queen 2" s-queens-worker 'brew install jq'
-check "works for Bossman" s-deputys-worker 'brew install jq'
+check "works for Queen, and" s-queens-worker 'brew install jq'
+check "works for Queen, and" s-review-worker 'brew install jq'
+check "works for Bossman, and" s-card-worker 'brew install jq'
+check "works for Bossman, and" s-social 'brew install jq'
+check "works for Bossman, and" s-deputys-worker 'brew install jq'
 check allow c-tylers-codex 'brew install jq' '' s-tyler
 
 # Plain commands, and installs of what is already listed or installed, stay allowed for a worker.
@@ -193,6 +200,7 @@ check "approve-install 'Worker one' https://downloads.example.com/v3/tool" s-wor
 check allow s-worker 'brew tap homebrew/cask-fonts'
 approvals=$fake/.local/state/agents/install-approvals.jsonl
 report allow "$(jq -e 'select(.what == "jq") | .lead == "Bossman Pro" and .by == "Tyler" and .name == "Worker one" and .session == "s-worker"' $approvals >/dev/null && print allow || print deny)" "a grant names the worker, its lead and who approved"
+report allow "$(approve_as 2 'Reviewer' jq | rg -q 'works for Queen, to' && print allow || print deny)" "Queen 2 approves a worker her folder's spawner started"
 
 jq -c '.until = 1' $approvals >$approvals.expired && mv $approvals.expired $approvals
 for command item in $installs; do
