@@ -20,6 +20,9 @@
 	rebase = true
 [diff]
 	external = difft
+[hook "commit-turn"]
+	event = pre-commit
+	command = ~/.local/share/dotfiles/current/scripts/commit-turn.sh
 [hook "agent-trailers"]
 	event = prepare-commit-msg
 	command = ~/.local/share/dotfiles/current/scripts/agent-trailers.sh
