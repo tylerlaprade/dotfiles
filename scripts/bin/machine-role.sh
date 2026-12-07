@@ -1,5 +1,8 @@
 #!/bin/bash
 # Print this Mac's role, agent or personal, from scripts/setup/machines.conf.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 export PATH="$PATH:/usr/sbin"
@@ -30,3 +33,5 @@ case "$role" in
     exit 1
     ;;
 esac
+exit
+}

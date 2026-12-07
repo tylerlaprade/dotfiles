@@ -2,6 +2,9 @@
 # Install the latest gj1118/helix GitHub release (binary plus runtime) into
 # ~/.local/share/helix and link hx into ~/.local/bin. Triggered weekly by
 # ~/Library/LaunchAgents/com.tylerlaprade.update-helix.plist.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -45,3 +48,5 @@ for old in "$SHARE"/helix-*-macos; do
 done
 hx_version=$("$BIN/hx" --version)
 echo "Installed: $hx_version"
+exit
+}

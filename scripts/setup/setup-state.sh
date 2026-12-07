@@ -3,6 +3,9 @@
 # install.sh must leave every line as it was. Tools and apps are listed without versions, because install.sh upgrades
 # each to its latest release and one can land between two runs. The last section is what the settings sync would still
 # write, which is nothing once a run has converged.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -uo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -85,3 +88,5 @@ pmset -g | grep SleepDisabled
 section "Settings the sync would still write"
 /usr/bin/python3 "$DOTFILES/scripts/sync/sync-macos-defaults.py" --dry-run 2>&1
 "$DOTFILES/scripts/sync/sync-power.py" --dry-run 2>&1
+exit
+}

@@ -5,6 +5,9 @@
 # a pre-commit fixer added. Message comes from -m, -F, or stdin.
 # It waits for the checkout's commit turn (commit-turn.sh) before it reads HEAD and holds it until it exits, so it
 # builds on any commit that lands first.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 usage() {
@@ -66,3 +69,5 @@ git diff-tree -r -z "$head_before" HEAD |
     printf '%s %s\t%s\0' "$mode" "$object" "$path"
   done |
   git update-index -z --index-info
+exit
+}

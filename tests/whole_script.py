@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import time
@@ -11,14 +12,37 @@ from pathlib import Path
 from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-LONG_RUNS = (
+ENTRY_POINTS = (
     "bootstrap.sh",
     "install.sh",
     "scripts/sync/sync-dotfiles.sh",
-    "scripts/sync/upgrade-tools.sh",
-    "scripts/sync/pull-repo.sh",
-    "scripts/setup/keep-shell-files.sh",
+    "scripts/setup/setup-state.sh",
 )
+CHECKOUT_REFERENCE = re.compile(
+    r'(?P<source>source\s+)?"\$\{?DOTFILES(?:_DIR)?\}?/(?P<path>[^"$]+)"'
+)
+BASH_SHEBANGS = (b"#!/bin/bash", b"#!/usr/bin/env bash")
+
+
+def is_bash_script(path: Path) -> bool:
+    return path.is_file() and path.read_bytes().split(b"\n", 1)[0] in BASH_SHEBANGS
+
+
+def bash_scripts_started_by(entry_points: tuple[str, ...]) -> tuple[str, ...]:
+    started: set[str] = set()
+    sourced: set[str] = set()
+    for entry in entry_points:
+        references = list(CHECKOUT_REFERENCE.finditer((REPOSITORY / entry).read_text()))
+        if len(references) == 0:
+            raise ValueError(f"{entry} names no file of the checkout")
+        for reference in references:
+            is_sourced = reference.group("source") is not None
+            (sourced if is_sourced else started).add(reference.group("path"))
+    scripts = {*entry_points, *(started - sourced)}
+    return tuple(sorted(name for name in scripts if is_bash_script(REPOSITORY / name)))
+
+
+RUN_SCRIPTS = bash_scripts_started_by(ENTRY_POINTS)
 PLAIN = 'echo first\nuntil [[ -e "$GATE" ]]; do touch "$WAITING"; sleep 0.05; done\necho second\n'
 WHOLE = "{\n" + PLAIN + "exit\n}\n"
 EDIT = "echo injected\n" * 40
@@ -64,11 +88,15 @@ class WholeScriptTest(unittest.TestCase):
     def test_a_script_read_whole_runs_only_its_own_lines(self) -> None:
         self.assertEqual(self.run_edited_mid_run(WHOLE), "second\n")
 
-    def test_each_long_run_of_the_daily_sync_is_read_whole(self) -> None:
-        for name in LONG_RUNS:
+    def test_each_entry_point_and_each_bash_script_it_starts_as_its_own_process_is_read_whole(
+        self,
+    ) -> None:
+        for name in RUN_SCRIPTS:
             with self.subTest(name):
                 lines = (REPOSITORY / name).read_text().splitlines()
-                body = [line for line in lines if line != "" and not line.startswith("#")]
+                body = [
+                    line for line in lines if line != "" and not line.startswith("#")
+                ]
                 self.assertEqual(body[0], "{")
                 self.assertEqual(body[-1], "}")
                 self.assertTrue(body[-2].startswith("exit"), body[-2])

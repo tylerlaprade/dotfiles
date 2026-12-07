@@ -2,6 +2,9 @@
 # Run Homebrew's Kanata as a root daemon on the Karabiner driver release it
 # supports, without Karabiner-Elements. Safe to run again; --dry-run checks and
 # downloads everything but changes nothing.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 DOTFILES="${DOTFILES_DIR:-$HOME/Code/dotfiles}"
@@ -185,3 +188,4 @@ done
 echo "Kanata is not remapping the keyboard. Its log since the restart:" >&2
 tail -c +"$((log_start + 1))" "$kanata_log" | grep -v '^connect_failed' | tail -20 >&2
 exit 1
+}

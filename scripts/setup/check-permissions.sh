@@ -10,6 +10,9 @@
 # this whole check again in that tab once it finds something to ask. With nowhere to ask, it lists each missing
 # permission, and adds it to the file DOTFILES_NEXT_STEPS names, which install.sh prints at the end. Runs on macOS's
 # Bash 3.2, before Homebrew.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 arguments=("$@")
@@ -197,3 +200,5 @@ elif [[ $system_events -eq 0 ]]; then
       "Automation: under $name, turn on System Events, so the settings sync can set login items."
   fi
 fi
+exit
+}

@@ -16,6 +16,9 @@
 # A step that doesn't run, because nothing can show it or because Tyler closed its tab to mean "not now", waits for
 # later: needs-you exits 75, and the caller lists it as a next step it skipped rather than as a failure.
 # Runs on macOS's Bash 3.2, before Homebrew.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 session_label="Needs you"
@@ -118,3 +121,4 @@ elif jq -e 'has("block_id")' <<<"$ended" >/dev/null 2>&1; then
 fi
 echo "needs-you: Rex stopped reporting on the tab for \"$what\": ${ended:-it said nothing}" >&2
 exit 1
+}

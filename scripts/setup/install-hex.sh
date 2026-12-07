@@ -1,6 +1,9 @@
 #!/bin/bash
 # Installs Hex from its dev channel, the build the Air runs, which then keeps itself current. The Homebrew
 # cask tracks only the stable channel. Safe to run again.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 app=/Applications/Hex.app
@@ -29,3 +32,5 @@ if [[ ! -d $app ]]; then
   fi
   ditto "$workdir/Hex.app" "$app"
 fi
+exit
+}

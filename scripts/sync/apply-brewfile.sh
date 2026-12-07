@@ -1,6 +1,9 @@
 #!/bin/bash
 # Installs what the Brewfile and this Mac's role Brewfile list and this Mac lacks. Upgrades are upgrade-tools.sh's,
 # which install.sh runs first.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 
 set -euo pipefail
 
@@ -34,3 +37,5 @@ done < <(grep -E '^tap "[^"]+"$' <<<"$brewfile" | sed -E 's/^tap "([^"]+)"$/\1/'
 DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
 
 brew bundle --no-upgrade --file=- <<<"$brewfile"
+exit
+}

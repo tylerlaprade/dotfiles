@@ -1,6 +1,9 @@
 #!/bin/bash
 # Installs Rex's newest preview build from its public update feed, the channel the Air runs, which Rex then keeps
 # current itself. Safe to run again. Runs on macOS's Bash 3.2, before Homebrew.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
+{
 set -euo pipefail
 
 app=/Applications/Rex.app
@@ -41,3 +44,5 @@ if [[ $signature != *"TeamIdentifier=$team"* ]] || ! codesign --verify --deep --
   exit 1
 fi
 ditto "$mounted/Rex.app" "$app"
+exit
+}
