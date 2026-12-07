@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ from typing import cast, final, override
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCKED_OUT = 1
 LEAD_MARK = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"
+UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 WORKER_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}
 WORKER_SETTINGS = '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}'
 TYPED_WORKER_SETTINGS = (
@@ -123,33 +126,58 @@ class SpawnSessionTest(unittest.TestCase):
     def recorded(self, kind: str) -> str:
         return Path(f"{self.calls}.{kind}").read_text()
 
+    def briefs(self) -> Path:
+        return self.home / ".local/state/agents/briefs"
+
     def assert_brief_hook(self, arguments: list[str]) -> None:
-        self.assertEqual(arguments[:3], ["--name", "Kid tabs", "--settings"])
-        self.assertEqual(len(arguments), 4)
-        settings = cast("dict[str, object]", json.loads(arguments[3]))
+        self.assertEqual(arguments[:3], ["--name", "Kid tabs", "--session-id"])
+        self.assertRegex(arguments[3], UUID)
+        self.assertEqual(arguments[4], "--settings")
+        self.assertEqual(len(arguments), 6)
+        settings = cast("dict[str, object]", json.loads(arguments[5]))
         self.assertEqual(settings.pop("env"), WORKER_ENV)
-        hooks = cast(
-            "dict[str, list[dict[str, list[dict[str, object]]]]]",
-            settings.pop("hooks"),
+        self.assertEqual(list(settings), ["hooks"])
+        self.assert_brief_kept_until_the_session_ends(
+            settings["hooks"], arguments[3], "startup"
         )
-        self.assertEqual(settings, {})
-        [hook] = hooks["SessionStart"][0]["hooks"]
-        command = str(hook.pop("command"))
-        self.assertEqual(hook, {"type": "command", "asyncRewake": True})
+
+    def run_hook(self, command: str, event: dict[str, str]) -> tuple[int, str]:
+        hook = subprocess.run(
+            ["/bin/bash", "-c", command],
+            input=json.dumps(event),
+            env={**os.environ, "HOME": str(self.home)},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return hook.returncode, hook.stderr
+
+    def assert_brief_kept_until_the_session_ends(
+        self, hooks: object, name: str, first_start: str
+    ) -> None:
+        events = cast("dict[str, list[dict[str, object]]]", hooks)
+        self.assertEqual(list(events), ["SessionStart", "SessionEnd"])
+        [start] = events["SessionStart"]
+        self.assertEqual(start["matcher"], f"{first_start}|compact|clear")
+        [deliver] = cast("list[dict[str, object]]", start["hooks"])
+        delivered = str(deliver.pop("command"))
+        self.assertEqual(deliver, {"type": "command", "asyncRewake": True})
+        [end] = events["SessionEnd"]
+        self.assertEqual(list(end), ["hooks"])
+        [forget] = cast("list[dict[str, object]]", end["hooks"])
+        forgotten = str(forget.pop("command"))
+        self.assertEqual(forget, {"type": "command"})
+        kept = self.briefs() / f"{name}.md"
+        self.assertEqual(kept.read_text(), "Do the thing.\n")
         self.brief.write_text("A later edit.\n")
-        runs = [
-            subprocess.run(
-                ["/bin/bash", "-c", command],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            for _ in range(2)
-        ]
-        self.assertEqual(
-            [(run.returncode, run.stderr) for run in runs],
-            [(2, "Do the thing.\n"), (0, "")],
-        )
+        brief = (2, "Do the thing.\n")
+        self.assertEqual(self.run_hook(delivered, {"source": first_start}), brief)
+        self.assertEqual(self.run_hook(delivered, {"source": "compact"}), brief)
+        self.assertEqual(self.run_hook(forgotten, {"reason": "clear"}), (0, ""))
+        self.assertEqual(self.run_hook(delivered, {"source": "clear"}), brief)
+        self.assertEqual(self.run_hook(forgotten, {"reason": "logout"}), (0, ""))
+        self.assertFalse(kept.exists())
+        self.assertEqual(self.run_hook(delivered, {"source": "compact"}), (0, ""))
 
     def test_tab_types_the_command_and_keeps_the_previous_tab_selected(self) -> None:
         result = self.run_command("ghostty-tab", str(self.folder), "make test")
@@ -394,7 +422,7 @@ class SpawnSessionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("--rex-session takes a name", result.stderr)
                 self.assertFalse(Path(f"{self.calls}.rex").exists())
-        self.assertEqual(list(self.root.glob("spawn-brief.*")), [])
+        self.assertFalse(self.briefs().exists())
 
     def caller(self, pid: str, name: str) -> None:
         sessions = self.home / ".claude/sessions"
@@ -653,34 +681,51 @@ class SpawnSessionTest(unittest.TestCase):
             "spawn-session", "/remote/work", str(self.brief), "--host=studio"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        copied = self.rex_calls()[0].split(" ")
-        self.assertEqual(copied[:3], ["|-S", "studio", "cp"])
-        name = Path(copied[3]).name
-        self.assertEqual(copied[4], f":{name}")
-        self.assertEqual(list(self.root.glob("spawn-brief.*")), [])
+        self.assertFalse(self.briefs().exists())
         sent = self.rex_calls()[3].removeprefix("|-S studio send -b block:1 ")
-        settings = cast(
-            "dict[str, dict[str, list[dict[str, list[dict[str, str]]]]]]",
-            json.loads(shlex.split(sent)[-1]),
-        )
-        command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        self.assertTrue(
-            command.startswith(
-                f'[ -f "$HOME"/{name} ] || exit 0; cat "$HOME"/{name} >&2'
-            )
-        )
-        _ = (self.root / name).write_text("Do the thing there.\n")
-        delivered = subprocess.run(
-            ["/bin/bash", "-c", command],
-            env={"HOME": str(self.root)},
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        typed = shlex.split(sent)
+        session = typed[typed.index("--session-id") + 1]
+        self.assertRegex(session, UUID)
         self.assertEqual(
-            (delivered.returncode, delivered.stderr), (2, "Do the thing there.\n")
+            self.rex_calls()[0], f"|-S studio cp {self.brief} :{session}.md"
         )
-        self.assertFalse((self.root / name).exists())
+        self.assertTrue(
+            sent.startswith(
+                "cd -- /remote/work && mkdir -p ~/.local/state/agents/briefs"
+                f" && mv ~/{session}.md ~/.local/state/agents/briefs/ && claude "
+            ),
+            sent,
+        )
+        self.briefs().mkdir(parents=True)
+        _ = shutil.copy(self.brief, self.briefs() / f"{session}.md")
+        settings = cast("dict[str, object]", json.loads(typed[-1]))
+        self.assert_brief_kept_until_the_session_ends(
+            settings["hooks"], session, "startup"
+        )
+
+    def test_a_resumed_sessions_brief_is_named_by_its_id_when_known(self) -> None:
+        for resume, named in (
+            (("--resume", "5e55-1d"), "5e55-1d"),
+            (("--resume", "5e55-1d", "--fork-session"), None),
+            (("--continue",), None),
+        ):
+            with self.subTest(resume=resume):
+                _ = self.brief.write_text("Do the thing.\n")
+                result = self.run_command(
+                    "spawn-session", str(self.folder), str(self.brief), *resume
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                typed = self.typed_command()
+                self.assertNotIn("--session-id", typed)
+                [kept] = list(self.briefs().iterdir())
+                if named is None:
+                    self.assertRegex(kept.stem.removeprefix("spawn-"), UUID)
+                else:
+                    self.assertEqual(kept.stem, named)
+                settings = cast("dict[str, object]", json.loads(typed[-1]))
+                self.assert_brief_kept_until_the_session_ends(
+                    settings["hooks"], kept.stem, "resume|fork"
+                )
 
     def test_another_host_needs_rex(self) -> None:
         result = self.run_command(
@@ -839,9 +884,12 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         typed = self.typed_command()
-        self.assertEqual(typed[:4], ["claude", "--name", "Queen", "--settings"])
-        self.assertEqual(
-            list(cast("dict[str, object]", json.loads(typed[4]))), ["hooks"]
+        self.assertEqual(typed[:4], ["claude", "--name", "Queen", "--session-id"])
+        self.assertEqual(typed[5], "--settings")
+        settings = cast("dict[str, object]", json.loads(typed[6]))
+        self.assertEqual(list(settings), ["hooks"])
+        self.assert_brief_kept_until_the_session_ends(
+            settings["hooks"], typed[4], "startup"
         )
 
     def test_a_callers_own_settings_without_a_brief_are_left_alone(self) -> None:

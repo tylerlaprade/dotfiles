@@ -3,18 +3,24 @@
 # Starts a peer Claude session in <folder>, typed into a shell, and prints the id
 # of the terminal it runs in. Without a brief file (no second argument, or one
 # starting with "-"), the session starts idle, ready for a cross-session message.
-# A brief file wakes it through a SessionStart hook that delivers the brief
-# once, passed as spawn-session's own --settings, so a caller with a brief
-# cannot pass another. Either way the transcript never records a brief as
-# Tyler's own words. A worker compacts at a 300,000-token window instead of the
-# shared autoCompactWindow in .claude/settings.json, since every request
-# re-reads the whole context; a lead keeps the shared one. A lead is a session
-# whose --name is Big Boss, starts with Bossman, or names a lead in
-# ~/Code/agents/leads.json as `leads is-lead` reads it. The window rides in
-# spawn-session's --settings as CLAUDE_CODE_AUTO_COMPACT_WINDOW in its env,
-# because the status line reads that variable and never sees --settings itself.
-# A caller's own --settings without a brief replaces it, leaving the shared one. Claude is the shell's own command there: run from a
-# wrapper, it would keep no transcript. Before a session starts on this Mac,
+# A brief file wakes it through a SessionStart hook passed as spawn-session's
+# own --settings, so a caller with a brief cannot pass another. The brief is
+# kept in ~/.local/state/agents/briefs/<session id>.md on the host the session
+# runs on, and the hook delivers it again after each compaction and /clear,
+# since a summary keeps only its own version of the brief; a SessionEnd hook
+# deletes it, except at /clear. A session with a brief always gets a
+# --session-id to name its brief by, unless it resumes one this cannot name
+# (--continue, --fork-session, --resume alone), whose brief is spawn-<uuid>.md.
+# Either way the transcript never records a brief as Tyler's own words. A
+# worker compacts at a 300,000-token window instead of the shared
+# autoCompactWindow in .claude/settings.json, since every request re-reads the
+# whole context; a lead keeps the shared one. A lead is a session whose --name
+# is Big Boss, starts with Bossman, or names a lead in ~/Code/agents/leads.json
+# as `leads is-lead` reads it. The window rides in spawn-session's --settings
+# as CLAUDE_CODE_AUTO_COMPACT_WINDOW in its env, because the status line reads
+# that variable and never sees --settings itself. A caller's own --settings
+# without a brief replaces it, leaving the shared one. Claude is the shell's
+# own command there: run from a wrapper, it would keep no transcript. Before a session starts on this Mac,
 # claude-offers-seen marks Claude Code's unasked setting offers as answered, so
 # no Enter typed into the session can accept one.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
@@ -141,7 +147,7 @@ if [[ -z "$caller_settings" ]]; then
     *) echo "spawn-session: leads is-lead exited $lead_check, so whether this session is a lead or a worker is unknown" >&2; exit 1 ;;
   esac
 fi
-if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" ) ]]; then
+if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" || -n "$brief" ) ]]; then
   session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
   set -- "$@" --session-id "$session_id"
 fi
@@ -165,21 +171,31 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
     '{session: $session, spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
 fi
 
+host_brief=
 if [[ -n "$brief" ]]; then
-  # SessionStart fires again on /clear and on compaction, so the hook delivers a copy and deletes it.
-  delivery=$(mktemp "${TMPDIR:-/tmp}/spawn-brief.XXXXXX")
-  cp "$brief" "$delivery"
-  printf -v quoted %q "$delivery"
+  brief_name=$session_id
+  [[ -n "$fresh" ]] || brief_name=$resumed
+  [[ -z "$unnamed_resume" && -n "$brief_name" ]] || brief_name=spawn-$(uuidgen | tr '[:upper:]' '[:lower:]')
   if [[ -n "$host" ]]; then
-    rex=$(rex-path) || { rm "$delivery"; echo "spawn-session: --host needs Rex" >&2; exit 1; }
+    rex=$(rex-path) || { echo "spawn-session: --host needs Rex" >&2; exit 1; }
     # Inside a Rex terminal, REX_SESSION or REX_BLOCK names its own session, and Rex finds no block in any other.
-    (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$delivery" ":${delivery##*/}")
-    rm "$delivery"
-    quoted="\"\$HOME\"/${delivery##*/}"
+    (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":$brief_name.md")
+    # rex cp makes no folders, so the command typed there moves the brief into place.
+    host_brief="mkdir -p ~/.local/state/agents/briefs && mv ~/$brief_name.md ~/.local/state/agents/briefs/ && "
+  else
+    mkdir -p "$HOME/.local/state/agents/briefs"
+    cp "$brief" "$HOME/.local/state/agents/briefs/$brief_name.md"
   fi
-  hook="[ -f $quoted ] || exit 0; cat $quoted >&2; rm $quoted; exit 2"
-  settings=$(jq -c --arg command "$hook" \
-    '. + {hooks: {SessionStart: [{hooks: [{type: "command", command: $command, asyncRewake: true}]}]}}' <<<"$settings")
+  kept="\"\$HOME\"/.local/state/agents/briefs/$brief_name.md"
+  first_start="resume|fork"
+  [[ -z "$fresh" ]] || first_start=startup
+  settings=$(jq -c --arg matcher "$first_start|compact|clear" \
+    --arg deliver "[ -f $kept ] || exit 0; cat $kept >&2; exit 2" \
+    --arg forget "jq -e '.reason == \"clear\"' >/dev/null || rm -f $kept" \
+    '. + {hooks: {
+      SessionStart: [{matcher: $matcher, hooks: [{type: "command", command: $deliver, asyncRewake: true}]}],
+      SessionEnd: [{hooks: [{type: "command", command: $forget}]}]
+    }}' <<<"$settings")
 fi
 [[ "$settings" == '{}' ]] || set -- "$@" --settings "$settings"
 
@@ -192,6 +208,7 @@ done
 if [[ -n "$workspace" && -n "$host" ]]; then
   printf -v command_line "workspace=\$(cw -C %q new %q --session %q) && cd -- \"\$workspace\" && %s" "$folder" "$session_name" "$owner" "$command_line"
 fi
+command_line=$host_brief$command_line
 
 if rex-path >/dev/null 2>&1; then
   label=$session_name
