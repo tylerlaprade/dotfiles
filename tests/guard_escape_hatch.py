@@ -5,10 +5,39 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import final
+from typing import NotRequired, TypedDict, cast, final
 
 HOOKS = Path(__file__).resolve().parents[1] / ".claude" / "hooks"
-GUARDS = ("heavy-guard.sh", "git-signing-guard.sh", "git-autostash-guard.sh")
+
+
+class Hook(TypedDict):
+    command: str
+
+
+class HookEntry(TypedDict):
+    matcher: NotRequired[str]
+    hooks: list[Hook]
+
+
+class Settings(TypedDict):
+    hooks: dict[str, list[HookEntry]]
+
+
+def bash_guards(settings: Settings) -> tuple[str, ...]:
+    guards = tuple(
+        Path(hook["command"]).name
+        for entry in settings["hooks"]["PreToolUse"]
+        if entry.get("matcher") == "Bash"
+        for hook in entry["hooks"]
+    )
+    if len(guards) == 0:
+        raise ValueError("settings.json lists no PreToolUse hook for Bash")
+    return guards
+
+
+GUARDS = bash_guards(
+    cast("Settings", json.loads((HOOKS.parent / "settings.json").read_text()))
+)
 READ = "IFS= read -r -d '' input\n"
 HATCH = '[[ "$input" =~ $reversal ]] && exit 0\n'
 DENY_EVERYTHING = (
