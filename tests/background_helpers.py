@@ -83,19 +83,12 @@ class BackgroundHelpersTest(unittest.TestCase):
         usage_source = (REPOSITORY / "scripts/bin/claude-usage.sh").read_text()
         live_cache = shell_assignment(usage_source, "cache")
         live_lock = shell_assignment(usage_source, "lock")
-        for name in [
-            "gh-background",
-            "gh-pr-lookup",
-            "gh-pr-status",
-            "git-meta",
-            "git-status-line",
-            "claude-usage",
-        ]:
-            source = (REPOSITORY / f"scripts/bin/{name}.sh").read_text()
+        for helper in sorted((REPOSITORY / "scripts/bin").iterdir()):
+            source = helper.read_text()
             source = source.replace(live_cache, str(self.cache)).replace(
                 live_lock, str(self.root / "usage.fetch")
             )
-            self.install(name, source)
+            self.install(helper.name.removesuffix(".sh"), source)
         self.calls = self.root / "calls"
         self.install(
             "osascript", f'#!/bin/bash\nprintf "osascript\\n" >> {str(self.calls)!r}\n'
