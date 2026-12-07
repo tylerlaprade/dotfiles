@@ -445,6 +445,7 @@ case "$role" in
     ;;
 esac
 
+step "Settings watch" "$DOTFILES/scripts/sync/sync-settings-watch.py"
 # Every job the sync links, shared and this role's, whatever its label. One already loaded keeps running, and one
 # turned off with launchctl disable stays off.
 launch_domain="gui/$(id -u)"

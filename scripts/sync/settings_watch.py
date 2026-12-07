@@ -1,25 +1,28 @@
-"""Keeps the settings-watch launch agent's WatchPaths whole as the macOS settings sync starts and stops carrying domains.
+"""Builds the settings-watch launch agent's WatchPaths on each Mac from the macOS defaults domains the repo carries.
 
-The agent watches each carried domain's preferences file, then the files the other settings syncs carry. The macOS
-settings sync rebuilds that list from the domain files in the repo on every run, so a domain it starts carrying is
-watched from that run on, and one whose file leaves the repo stops being watched. A ByHost domain's file is named by
-each Mac's hardware UUID, so no one path watches it. launchd reads WatchPaths only when it loads the plist, so an agent
-loaded with another list is loaded again, but only while its job is idle: the settings-only run is that job, and
-unloading it would end the run before it commits.
+The agent watches each carried domain's preferences file, then the files the other settings syncs carry. The repo's
+plist keeps no WatchPaths: a committed list fell behind each time the sync started carrying a domain. Instead
+install.sh and the sync write this Mac's copy in ~/Library/LaunchAgents from the repo's plist and its domain files, so
+a domain the sync starts carrying is watched from that run on, and one whose file leaves the repo stops being watched.
+A ByHost domain's file is named by each Mac's hardware UUID, so no one path watches it. launchd reads a plist only when
+it loads it, so the agent is loaded again when its copy changes, but only while its job is idle: the settings-only run
+is that job, and unloading it would end the run before it commits.
 """
 
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import subprocess
 import time
 from pathlib import Path
 from typing import cast
-from xml.sax.saxutils import escape, unescape
 
+REPOSITORY = Path(__file__).resolve().parents[2]
 LABEL = "com.tylerlaprade.settings-watch"
-AGENT = Path(__file__).resolve().parents[2] / "LaunchAgents" / f"{LABEL}.plist"
+TEMPLATE = REPOSITORY / "LaunchAgents" / f"{LABEL}.plist"
+DOMAINS = REPOSITORY / "scripts" / "setup" / "macos-defaults"
 CONTAINED = {"com.apple.Photos", "com.apple.notificationcenterui"}
 LEFT_OUT = {
     "com.superlogical.rex": "Rex rewrites it about twice a minute, and its carried keys never changed in two hours",
@@ -34,8 +37,6 @@ OTHER_FILES = (
     ".gemini/antigravity-cli/settings.json",
     ".grok/config.toml",
 )
-WATCH_PATHS = re.compile(r"<key>WatchPaths</key>\s*<array>\n(.*?)[ \t]*</array>", re.DOTALL)
-LISTED = re.compile(r"<string>(.*?)</string>")
 LOADED = re.compile(r'^\s+\d+ = "(.*)"$', re.MULTILINE)
 RUNNING = re.compile(r"^\tpid = \d+$", re.MULTILINE)
 UNLOAD_TRIES = 50
@@ -57,24 +58,19 @@ def watch_paths(domain_dir: Path, home: str) -> list[str]:
     return domains + [f"{home}/{file}" for file in OTHER_FILES]
 
 
-def listed(agent_text: str) -> list[str]:
-    found = WATCH_PATHS.search(agent_text)
-    if found is None:
-        raise ValueError(f"{LABEL}: its plist has no WatchPaths array")
-    return [unescape(path) for path in cast("list[str]", LISTED.findall(found.group(1)))]
+def agent(template: Path, domain_dir: Path, home: str) -> bytes:
+    job = cast("dict[str, object]", plistlib.loads(template.read_bytes()))
+    return plistlib.dumps({**job, "WatchPaths": watch_paths(domain_dir, home)})
 
 
-def update(domain_dir: Path, home: str, agent: Path = AGENT) -> bool:
-    """Writes the agent's WatchPaths when they differ from what the carried domains need, and says whether it wrote."""
-    text = agent.read_text()
-    wanted = watch_paths(domain_dir, home)
-    if listed(text) == wanted:
+def install(installed: Path, home: str, template: Path = TEMPLATE, domain_dir: Path = DOMAINS) -> bool:
+    """Writes this Mac's copy of the agent when it differs from what the repo's plist and domains make, and says
+    whether it wrote. An older sync linked the copy to the repo's plist, so a link is replaced, never written through."""
+    wanted = agent(template, domain_dir, home)
+    if not installed.is_symlink() and installed.is_file() and installed.read_bytes() == wanted:
         return False
-    found = WATCH_PATHS.search(text)
-    if found is None:
-        raise ValueError(f"{LABEL}: its plist has no WatchPaths array")
-    lines = "".join(f"\t\t<string>{escape(path)}</string>\n" for path in wanted)
-    _ = agent.write_text(text[: found.start(1)] + lines + text[found.end(1) :])
+    installed.unlink(missing_ok=True)
+    _ = installed.write_bytes(wanted)
     return True
 
 
@@ -82,16 +78,16 @@ def run(*command: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
-def reload_if_stale(agent: Path = AGENT) -> str | None:
-    """Loads the agent again when launchd holds other WatchPaths than its plist and its job is idle.
-
-    Returns why loading it again failed, or None. An agent not loaded on this Mac is left to the setup that loads it.
-    """
+def reload_if_stale(installed: Path, *, written: bool) -> str | None:
+    """Loads the agent again from its copy, when this run wrote the copy or launchd holds other WatchPaths than it, and
+    the agent's job is idle. Returns why loading it again failed, or None. An agent not loaded on this Mac is left to the
+    setup that loads it."""
     domain = f"gui/{os.getuid()}"
     printed = run("launchctl", "print", f"{domain}/{LABEL}")
     if printed.returncode != 0 or RUNNING.search(printed.stdout) is not None:
         return None
-    if cast("list[str]", LOADED.findall(printed.stdout)) == listed(agent.read_text()):
+    copy = cast("dict[str, object]", plistlib.loads(installed.read_bytes()))
+    if not written and cast("list[str]", LOADED.findall(printed.stdout)) == copy.get("WatchPaths"):
         return None
     unloaded = run("launchctl", "bootout", f"{domain}/{LABEL}")
     if unloaded.returncode != 0:
@@ -100,6 +96,5 @@ def reload_if_stale(agent: Path = AGENT) -> str | None:
         if run("launchctl", "print", f"{domain}/{LABEL}").returncode != 0:
             break
         time.sleep(UNLOAD_POLL_SECONDS)
-    installed = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
     loaded = run("launchctl", "bootstrap", domain, str(installed))
     return None if loaded.returncode == 0 else f"launchctl bootstrap {domain} {installed}: {loaded.stderr.strip()}"

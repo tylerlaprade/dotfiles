@@ -205,6 +205,7 @@ sync_settings() {
   reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
   if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
     reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
+    reported_step "settings watch" "$DOTFILES/scripts/sync/sync-settings-watch.py"
     # Browser-wide Chromium settings (Memory Saver etc.) live in Local State, which neither Brave Sync nor the defaults
     # snapshot covers.
     reported_step "browser settings" "$DOTFILES/scripts/sync/browser-settings.sh"
@@ -477,6 +478,8 @@ done
 mkdir -p "$HOME/Library/LaunchAgents"
 for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$ROLE"/*.plist; do
   [[ -f "$plist" ]] || continue
+  # sync-settings-watch.py writes this agent's own copy, with the WatchPaths the repo's plist leaves out.
+  [[ ${plist##*/} != com.tylerlaprade.settings-watch.plist ]] || continue
   link "$plist" "$HOME/Library/LaunchAgents/$(basename "$plist")"
 done
 # A running launch agent keeps the code it started with, so one whose committed plist or program is newer is started

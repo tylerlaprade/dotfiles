@@ -1,10 +1,9 @@
-"""Checks that the settings-watch launch agent watches every settings file the sync carries, as domains come and go."""
+"""Checks the settings-watch agent's rules and how each Mac's copy of it is written and loaded again, on fixtures."""
 
 from __future__ import annotations
 
 import os
 import plistlib
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,9 +12,9 @@ from unittest import mock
 
 from scripts.sync import settings_watch
 
-REPOSITORY = Path(__file__).resolve().parents[1]
-DOMAINS = REPOSITORY / "scripts" / "setup" / "macos-defaults"
-HOME = "/Users/tyler"
+HOME = "/Users/someone"
+OTHER_FILES = [f"{HOME}/{file}" for file in settings_watch.OTHER_FILES]
+TEMPLATE = {"Label": settings_watch.LABEL, "ProgramArguments": ["/bin/bash", "-lc", "true"], "ThrottleInterval": 60}
 LAUNCHCTL = """#!/bin/bash
 printf '%s\\n' "$*" >> "$CALLS"
 case $1 in
@@ -40,41 +39,62 @@ class SettingsWatchTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.domains = self.root / "macos-defaults"
-        _ = shutil.copytree(DOMAINS, self.domains)
-        self.agent = self.root / f"{settings_watch.LABEL}.plist"
-        _ = shutil.copy(settings_watch.AGENT, self.agent)
+        self.domains.mkdir()
+        for name in ("com.apple.dock", "NSGlobalDomain", "com.apple.Photos", "org.example.Notes"):
+            _ = (self.domains / f"{name}.json").write_text("{}\n")
+        self.template = self.root / "template.plist"
+        _ = self.template.write_bytes(plistlib.dumps(TEMPLATE))
+        self.installed = self.root / "LaunchAgents" / f"{settings_watch.LABEL}.plist"
+        self.installed.parent.mkdir()
 
-    def agent_settings(self, agent: Path) -> dict[str, object]:
-        with agent.open("rb") as file:
-            return cast("dict[str, object]", plistlib.load(file))
+    def install(self) -> bool:
+        return settings_watch.install(self.installed, HOME, self.template, self.domains)
 
-    def test_it_watches_each_carried_domain_and_settings_file(self) -> None:
-        self.assertEqual(settings_watch.listed(settings_watch.AGENT.read_text()), settings_watch.watch_paths(DOMAINS, HOME))
-        self.assertEqual(self.agent_settings(settings_watch.AGENT)["WatchPaths"], settings_watch.watch_paths(DOMAINS, HOME))
+    def installed_job(self) -> dict[str, object]:
+        return cast("dict[str, object]", plistlib.loads(self.installed.read_bytes()))
 
-    def test_a_newly_carried_domain_is_watched_and_a_dropped_one_is_not(self) -> None:
-        _ = (self.domains / "org.example.Notes.json").write_text("{}\n")
-        (self.domains / "us.zoom.xos.json").unlink()
-        original = self.agent.read_text()
-        original_settings = self.agent_settings(self.agent)
-        self.assertTrue(settings_watch.update(self.domains, HOME, self.agent))
-        watched = settings_watch.listed(self.agent.read_text())
-        self.assertEqual(watched, settings_watch.watch_paths(self.domains, HOME))
-        self.assertIn(f"{HOME}/Library/Preferences/org.example.Notes.plist", watched)
-        self.assertNotIn(f"{HOME}/Library/Preferences/us.zoom.xos.plist", watched)
-        self.assertEqual(self.agent_settings(self.agent)["WatchPaths"], watched)
-        unchanged = {key: value for key, value in self.agent_settings(self.agent).items() if key != "WatchPaths"}
-        self.assertEqual(unchanged, {key: value for key, value in original_settings.items() if key != "WatchPaths"})
-        self.assertEqual(original.split("<array>")[0], self.agent.read_text().split("<array>")[0])
-        self.assertFalse(settings_watch.update(self.domains, HOME, self.agent))
+    def test_each_domain_gets_its_preferences_file_then_the_other_settings_files(self) -> None:
+        self.assertEqual(
+            settings_watch.watch_paths(self.domains, HOME),
+            [
+                f"{HOME}/Library/Preferences/com.apple.dock.plist",
+                f"{HOME}/Library/Containers/com.apple.Photos/Data/Library/Preferences/com.apple.Photos.plist",
+                f"{HOME}/Library/Preferences/.GlobalPreferences.plist",
+                f"{HOME}/Library/Preferences/org.example.Notes.plist",
+                *OTHER_FILES,
+            ],
+        )
 
     def test_byhost_and_left_out_domains_are_never_watched(self) -> None:
-        for name in ("ByHost.com.apple.dock.json", "com.superlogical.rex.json"):
-            _ = (self.domains / name).write_text("{}\n")
+        for name in ("ByHost.com.apple.screensaver", "com.superlogical.rex"):
+            _ = (self.domains / f"{name}.json").write_text("{}\n")
         watched = settings_watch.watch_paths(self.domains, HOME)
-        self.assertFalse(any("ByHost" in path or "com.superlogical.rex" in path for path in watched))
+        self.assertFalse(any("screensaver" in path or "com.superlogical.rex" in path for path in watched))
 
-    def run_reload(self, printed: str) -> list[str]:
+    def test_this_macs_copy_gets_the_watch_paths_and_replaces_a_link(self) -> None:
+        self.installed.symlink_to(self.template)
+        self.assertTrue(self.install())
+        self.assertFalse(self.installed.is_symlink())
+        self.assertEqual(self.installed_job(), {**TEMPLATE, "WatchPaths": settings_watch.watch_paths(self.domains, HOME)})
+        self.assertEqual(cast("dict[str, object]", plistlib.loads(self.template.read_bytes())), TEMPLATE)
+        self.assertFalse(self.install())
+
+    def test_a_newly_carried_domain_is_watched_and_a_dropped_one_is_not(self) -> None:
+        self.assertTrue(self.install())
+        _ = (self.domains / "org.example.New.json").write_text("{}\n")
+        (self.domains / "com.apple.dock.json").unlink()
+        self.assertTrue(self.install())
+        watched = cast("list[str]", self.installed_job()["WatchPaths"])
+        self.assertIn(f"{HOME}/Library/Preferences/org.example.New.plist", watched)
+        self.assertNotIn(f"{HOME}/Library/Preferences/com.apple.dock.plist", watched)
+
+    def test_the_repos_plist_keeps_no_watch_paths(self) -> None:
+        job = cast("dict[str, object]", plistlib.loads(settings_watch.TEMPLATE.read_bytes()))
+        self.assertNotIn("WatchPaths", job)
+        self.assertTrue(cast("list[str]", job["ProgramArguments"])[-1].endswith('sync-dotfiles.sh" --settings-only'))
+        self.assertEqual(job["ThrottleInterval"], 60)
+
+    def run_reload(self, printed: str, *, written: bool) -> list[str]:
         bin_folder = self.root / "bin"
         bin_folder.mkdir(exist_ok=True)
         launchctl = bin_folder / "launchctl"
@@ -85,35 +105,30 @@ class SettingsWatchTest(unittest.TestCase):
         _ = (self.root / "printed").write_text(printed)
         environment = {
             "PATH": f"{bin_folder}:/usr/bin:/bin",
-            "HOME": str(self.root),
             "CALLS": str(calls),
             "PRINTED": str(self.root / "printed"),
             "UNLOADED": str(self.root / "unloaded"),
         }
         with mock.patch.dict(os.environ, environment):
-            self.assertIsNone(settings_watch.reload_if_stale(self.agent))
+            self.assertIsNone(settings_watch.reload_if_stale(self.installed, written=written))
         return calls.read_text().splitlines()
 
-    def test_an_idle_agent_loaded_with_other_paths_is_loaded_again(self) -> None:
-        stale = settings_watch.listed(self.agent.read_text())[1:]
+    def test_an_idle_agent_is_loaded_again_when_its_copy_changed(self) -> None:
+        _ = self.install()
+        current = cast("list[str]", self.installed_job()["WatchPaths"])
         target = f"gui/{os.getuid()}/{settings_watch.LABEL}"
-        installed = self.root / "Library" / "LaunchAgents" / f"{settings_watch.LABEL}.plist"
-        self.assertEqual(
-            self.run_reload(loaded(stale, running=False)),
-            [f"print {target}", f"bootout {target}", f"print {target}", f"bootstrap gui/{os.getuid()} {installed}"],
-        )
+        reloaded = [f"print {target}", f"bootout {target}", f"print {target}", f"bootstrap gui/{os.getuid()} {self.installed}"]
+        for printed, written in ((loaded(current[1:], running=False), False), (loaded(current, running=False), True)):
+            with self.subTest(written=written):
+                self.assertEqual(self.run_reload(printed, written=written), reloaded)
 
     def test_a_running_or_current_agent_is_left_alone(self) -> None:
-        current = settings_watch.listed(self.agent.read_text())
+        _ = self.install()
+        current = cast("list[str]", self.installed_job()["WatchPaths"])
         target = f"gui/{os.getuid()}/{settings_watch.LABEL}"
-        for printed in (loaded(current[1:], running=True), loaded(current, running=False)):
-            with self.subTest(printed=printed[:80]):
-                self.assertEqual(self.run_reload(printed), [f"print {target}"])
-
-    def test_it_runs_only_the_settings_part_of_the_daily_sync_at_most_once_a_minute(self) -> None:
-        agent = self.agent_settings(settings_watch.AGENT)
-        self.assertTrue(cast("list[str]", agent["ProgramArguments"])[-1].endswith('sync-dotfiles.sh" --settings-only'))
-        self.assertEqual(agent["ThrottleInterval"], 60)
+        for printed, written in ((loaded(current[1:], running=True), True), (loaded(current, running=False), False)):
+            with self.subTest(written=written):
+                self.assertEqual(self.run_reload(printed, written=written), [f"print {target}"])
 
 
 if __name__ == "__main__":
