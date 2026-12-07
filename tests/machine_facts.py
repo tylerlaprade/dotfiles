@@ -133,6 +133,7 @@ XCODE_RELEASES = [
 
 class Facts(Protocol):
     APPLICATIONS: Path
+    XCODE_RELEASES: str
     CommandFailedError: type[Exception]
 
     def main(self) -> None: ...
@@ -148,6 +149,16 @@ def load_facts() -> Facts:
 
 
 facts = load_facts()
+XCODE_RELEASES_REQUEST = ("curl", facts.XCODE_RELEASES)
+
+
+def answer_key(command: tuple[str, ...]) -> tuple[str, ...]:
+    program = command[0]
+    if program.endswith("tailscale"):
+        return ("tailscale", *command[1:])
+    if program == "curl":
+        return (program, next(word for word in command if word.startswith("https://")))
+    return command
 
 
 class MachineFacts(unittest.TestCase):
@@ -211,13 +222,7 @@ class MachineFacts(unittest.TestCase):
             ("tailscale", "status", "--json"): facts_error(
                 "failed to connect to local Tailscale service; is Tailscale running?"
             ),
-            (
-                "curl",
-                "-fsS",
-                "--max-time",
-                "5",
-                "https://xcodereleases.com/data.json",
-            ): json.dumps(XCODE_RELEASES),
+            XCODE_RELEASES_REQUEST: json.dumps(XCODE_RELEASES),
         }
         tailscale = root / "tailscale"
         tailscale.touch()
@@ -233,10 +238,7 @@ class MachineFacts(unittest.TestCase):
         self.enterContext(mock.patch("shutil.which", side_effect=installed.get))
 
     def output(self, *command: str) -> str:
-        key = (
-            ("tailscale", *command[1:]) if command[0].endswith("tailscale") else command
-        )
-        answer = self.answers[key]
+        answer = self.answers[answer_key(command)]
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -310,9 +312,9 @@ class MachineFacts(unittest.TestCase):
         self.assertIn("Wi-Fi: en0 has joined no network", self.printed())
 
     def test_an_unanswered_source_prints_unknown_with_its_reason(self) -> None:
-        self.answers[
-            "curl", "-fsS", "--max-time", "5", "https://xcodereleases.com/data.json"
-        ] = facts_error("curl: (6) Could not resolve host: xcodereleases.com")
+        self.answers[XCODE_RELEASES_REQUEST] = facts_error(
+            "curl: (6) Could not resolve host: xcodereleases.com"
+        )
         self.answers["rex", "server", "status", "--json"] = facts_error(
             "Error: no Rex server is running"
         )
@@ -332,9 +334,7 @@ class MachineFacts(unittest.TestCase):
         self.assertIn("Chip: Apple M1 Pro", printed)
 
     def test_newest_xcode_is_none_when_every_release_needs_a_newer_macos(self) -> None:
-        self.answers[
-            "curl", "-fsS", "--max-time", "5", "https://xcodereleases.com/data.json"
-        ] = json.dumps([release("27.2", "26.6")])
+        self.answers[XCODE_RELEASES_REQUEST] = json.dumps([release("27.2", "26.6")])
         self.assertIn(
             "Newest Xcode this macOS runs: none, by xcodereleases.com", self.printed()
         )
