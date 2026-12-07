@@ -1,0 +1,15 @@
+{
+  "models": [
+    {"model": "gpt-6-astra", "label": "GPT-6 Astra"},
+    {"model": "gpt-5.6-sol", "label": "GPT-5.6 Sol"},
+    {"model": "gpt-5.6-terra", "label": "GPT-5.6 Terra"},
+    {"model": "gpt-5.6-luna", "label": "GPT-5.6 Luna"}
+  ],
+  "routes": {
+    "ANTHROPIC_MODEL": "gpt-6-astra",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": "gpt-6-astra",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-5.6-sol",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-5.6-terra",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-5.6-luna"
+  }
+}

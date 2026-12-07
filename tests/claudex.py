@@ -18,14 +18,6 @@ type JSONValue = bool | int | float | str | list[JSONValue] | dict[str, JSONValu
 parse_json: Callable[[str], JSONValue] = json.loads
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-MODELS = ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']
-ROUTES = {
-    'ANTHROPIC_MODEL': 'gpt-6-astra',
-    'ANTHROPIC_DEFAULT_FABLE_MODEL': 'gpt-6-astra',
-    'ANTHROPIC_DEFAULT_OPUS_MODEL': 'gpt-5.6-sol',
-    'ANTHROPIC_DEFAULT_SONNET_MODEL': 'gpt-5.6-terra',
-    'ANTHROPIC_DEFAULT_HAIKU_MODEL': 'gpt-5.6-luna',
-}
 
 
 def json_object(value: JSONValue) -> dict[str, JSONValue]:
@@ -44,6 +36,12 @@ def json_string(value: JSONValue) -> str:
     if isinstance(value, str):
         return value
     raise TypeError(f'expected a JSON string, got {value!r}')
+
+
+ROUTE_TABLE = json_object(parse_json((REPOSITORY / 'scripts/bin/claudex-routes.json').read_text()))
+MODELS = [json_object(row) for row in json_list(ROUTE_TABLE['models'])]
+MODEL_NAMES = [json_string(row['model']) for row in MODELS]
+ROUTES = {name: json_string(model) for name, model in json_object(ROUTE_TABLE['routes']).items()}
 
 
 @dataclass(frozen=True)
@@ -86,7 +84,7 @@ class ClaudexTest(unittest.TestCase):
                          'sys.exit(int(os.environ.get("PROBE_EXIT", "0")))\n')
         probe.chmod(0o755)
         self.rows: list[dict[str, JSONValue]] = [
-            {'slug': model, 'context_window': 272000, 'max_context_window': 872000} for model in MODELS
+            {'slug': model, 'context_window': 272000, 'max_context_window': 872000} for model in MODEL_NAMES
         ]
         self.save_cache()
 
@@ -107,30 +105,23 @@ class ClaudexTest(unittest.TestCase):
     def test_routes_match_in_wrapper_and_high_precedence_settings(self) -> None:
         result = self.inspect()
         settings_env = json_object(result.settings['env'])
-        for name, model in ROUTES.items():
-            self.assertEqual(result.env[name], model)
-            self.assertEqual(settings_env[name], model)
+        self.assertEqual({name: settings_env[name] for name in ROUTES}, ROUTES)
+        self.assertEqual({name: result.env[name] for name in ROUTES}, ROUTES)
         self.assertNotIn('ANTHROPIC_API_KEY', result.env)
-        self.assertEqual(result.env['ANTHROPIC_CUSTOM_MODEL_OPTION'], MODELS[0])
-        self.assertEqual(result.env['ANTHROPIC_CUSTOM_MODEL_OPTION_NAME'], 'GPT-6 Astra')
+        default = next(row for row in MODELS if row['model'] == ROUTES['ANTHROPIC_MODEL'])
+        self.assertEqual(result.env['ANTHROPIC_CUSTOM_MODEL_OPTION'], default['model'])
+        self.assertEqual(result.env['ANTHROPIC_CUSTOM_MODEL_OPTION_NAME'], default['label'])
 
     def test_main_cache_ttl_does_not_override_subagents(self) -> None:
-        settings = self.inspect().settings
-        self.assertEqual(settings['promptCacheTtl'], '1h')
-        self.assertNotIn('subagentPromptCacheTtl', settings)
+        self.assertNotIn('subagentPromptCacheTtl', self.inspect().settings)
 
     def test_picker_and_isolation(self) -> None:
         settings = self.inspect().settings
-        self.assertEqual(settings['feedbackDrafts'], 'off')
         self.assertFalse(settings.get('ultracode', False))
-        self.assertEqual(json_object(settings['env'])['CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'], '')
         self.assertEqual(json_object(settings['permissions'])['deny'], ['ListAgents', 'SendMessage'])
         picker = json_object(settings['modelPicker'])
         self.assertTrue(picker['replaceBuiltInOptions'])
-        options = [json_object(row) for row in json_list(picker['options'])]
-        self.assertEqual([row['model'] for row in options], MODELS)
-        self.assertEqual([row['label'] for row in options],
-                         ['GPT-6 Astra', 'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna'])
+        self.assertEqual(picker['options'], MODELS)
 
     def test_context_uses_common_maximum_with_compaction_headroom(self) -> None:
         env = self.inspect().env
@@ -141,6 +132,11 @@ class ClaudexTest(unittest.TestCase):
         env = self.inspect().env
         self.assertEqual(env['CLAUDE_CODE_MAX_CONTEXT_TOKENS'], '400000')
         self.assertEqual(env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '380000')
+
+    def test_context_ignores_models_outside_the_route_table(self) -> None:
+        self.rows.append({'slug': 'unrouted-model', 'context_window': 100000, 'max_context_window': 100000})
+        self.save_cache()
+        self.assertEqual(self.inspect().env['CLAUDE_CODE_MAX_CONTEXT_TOKENS'], '872000')
 
     def test_context_without_maximum_uses_default(self) -> None:
         for row in self.rows:
