@@ -31,7 +31,9 @@ if [[ $mode == authorize ]]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-/usr/bin/open -W -n -g --stdout "$work/out" --stderr "$work/err" "$app" --args "$mode" "$work/status"
+# open -W prints this when the app quits before open starts waiting on it; the status file still says how it ended.
+/usr/bin/open -W -n -g --stdout "$work/out" --stderr "$work/err" "$app" --args "$mode" "$work/status" 2>"$work/open-err"
+grep -vxF "Unable to block on applications (initial call to kevent() failed: No such process)" "$work/open-err" >&2
 cat "$work/out"
 cat "$work/err" >&2
 status=$(cat "$work/status" 2>/dev/null) || status=""
