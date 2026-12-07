@@ -752,6 +752,15 @@ class DesktopTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme http": "com.brave.browser"})
 
+    def test_macos_falling_back_from_an_app_this_mac_lacks_reaches_no_repo(self) -> None:
+        self.laptop.install("Mail", "com.apple.mail")
+        self.laptop.set_default_apps(mailto="com.example.mailer")
+        self.laptop.set_repo_file("default-apps.json", {"scheme mailto": "com.example.mailer"})
+        self.laptop.sync()
+        self.laptop.set_default_apps(mailto="com.apple.mail")
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo_file("default-apps.json"), {"scheme mailto": "com.example.mailer"})
+
     def test_a_change_the_person_dismissed_stays_in_the_repo_and_waits(self) -> None:
         self.laptop.install("Safari", "com.apple.Safari")
         self.laptop.install("Brave Browser", "com.brave.Browser")

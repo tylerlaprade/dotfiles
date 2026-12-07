@@ -1118,6 +1118,9 @@ def sync_default_apps() -> None:
         threeway.save_base(DEFAULT_APPS_BASE, threeway.Sides(comparable, repo_map))
         return
     targets = threeway.merge(base, comparable, repo_map)
+    # Where macOS falls back from an app this Mac lacks, as it does to Mail for mailto, the fallback is no choice of
+    # Tyler's, so the repo keeps the app for the Macs that have it.
+    targets.repo.update({key: app for key, app in repo_map.items() if app.lower() not in installed})
     merged = targets.live
     pending: list[str] = sorted(key for key, app in merged.items() if comparable.get(key, "").lower() != app.lower())
     ready: list[str] = [key for key in pending if merged[key].lower() in installed]
