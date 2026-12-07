@@ -246,6 +246,15 @@
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
+- Each push of this repo first runs, through `heavy`, the tests that cover what
+  it changes (`scripts/push-tests.py`, the pre-push hook in
+  `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
+  refuses the push when one fails, printing the test's output. A test covers a
+  script it names by path, basename or command name, and a data file only where
+  it joins the file's path to its repository root (`REPOSITORY /` or
+  `parents[1] /` in Python, `$repo_root/` or `${0:A:h:h}/` in zsh), so a test
+  that reads a real data file names it that way, and the daily sync's pushes of
+  settings data run nothing.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex capture
   --format=html` from a real pane, in light and dark, at the size Tyler sees.

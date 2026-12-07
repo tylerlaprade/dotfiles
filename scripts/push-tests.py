@@ -1,0 +1,335 @@
+#!/opt/homebrew/bin/python3
+"""Usage: push-tests REMOTE URL < git's pre-push ref lines
+       push-tests --run FOLDER TEST...
+
+Git's pre-push hook for ~/Code/dotfiles (hook.push-tests in .config/git/dotfiles.gitconfig). Before a push goes out,
+it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
+instead of as a red CI run.
+
+A test covers a changed file when the test, as the pushed commit has it, names the file. Code (an executable, a file
+with a code suffix or a shell startup file) is named by its path or by a short name no other tracked file answers to:
+its basename, for a command in scripts/bin or a Python module also its basename without the extension, and the name
+of each link to it, such as scripts/bin/commit-own. A data file is named only where a test reads it from the
+repository itself, its path joined to the test's repository root (REPOSITORY or parents[1] in Python, repo_root or
+${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real layout, so a data path or basename
+written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
+covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data.
+
+The tests run in the pushed commit's snapshot, which repo-snapshot.sh extracts as each commit lands, under a shared
+lock on its .in-use file so that a newer commit's snapshot never prunes it mid-run. So they test exactly what is
+pushed, and other sessions' uncommitted edits play no part. When that snapshot is missing, they run in the working
+tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given in
+FOLDER; the hook runs that inside one heavy job, so the tests wait their turn instead of crowding the Mac.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
+HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
+PYTHON = "/opt/homebrew/bin/python3"
+COMMANDS = PurePosixPath("scripts/bin")
+ROOT = PurePosixPath(".")
+CODE_SUFFIXES = {".py", ".sh", ".zsh", ".swift", ".lua", ".ts", ".tsx", ".jq"}
+SHELL_STARTUP = {".zshrc", ".zshenv", ".zprofile"}
+FROM_THE_REPOSITORY = (
+    r"""(?:REPOSITORY\s*/\s*["']|parents\[1\]\s*/\s*["']|repo_root\}?/|\{0:A:h:h\}/)"""
+)
+NO_COMMIT = "0" * 40
+EXECUTABLE_MODE = "100755"
+LINK_MODE = "120000"
+
+
+@dataclass(frozen=True)
+class Suite:
+    folder: PurePosixPath
+    pattern: str
+
+    def holds(self, path: PurePosixPath) -> bool:
+        return path.parent == self.folder / "tests" and path.match(self.pattern)
+
+    def command(self, test: PurePosixPath) -> list[str]:
+        if self.folder != ROOT:
+            return [
+                PYTHON,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-p",
+                test.name,
+            ]
+        if test.suffix == ".zsh":
+            return ["zsh", str(test)]
+        return [PYTHON, "-m", "unittest", str(test)]
+
+    def environment(self) -> dict[str, str]:
+        outside_git = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith("GIT_")
+        }
+        imports = {} if self.folder == ROOT else {"PYTHONPATH": "scripts"}
+        return {**outside_git, "PYTHONDONTWRITEBYTECODE": "1", **imports}
+
+
+SUITES = (
+    Suite(ROOT, "*.py"),
+    Suite(ROOT, "*.zsh"),
+    Suite(PurePosixPath(".agents/skills/recall"), "test_*.py"),
+)
+
+
+@dataclass(frozen=True)
+class TrackedFile:
+    path: PurePosixPath
+    mode: str
+    blob: str
+
+
+def git(*arguments: str) -> str:
+    return subprocess.run(
+        ["git", *arguments], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def suite_of(test: PurePosixPath) -> Suite:
+    for suite in SUITES:
+        if suite.holds(test):
+            return suite
+    raise ValueError(f"{test} is in no test suite")
+
+
+def is_test(path: PurePosixPath) -> bool:
+    return any(suite.holds(path) for suite in SUITES)
+
+
+def tracked_files(commit: str) -> list[TrackedFile]:
+    files: list[TrackedFile] = []
+    for line in git("ls-tree", "-r", "--full-tree", commit).splitlines():
+        details, path = line.split("\t", 1)
+        mode, _, blob = details.split()
+        files.append(TrackedFile(PurePosixPath(path), mode, blob))
+    return files
+
+
+def blob_texts(blobs: list[str]) -> dict[str, str]:
+    output = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input="".join(f"{blob}\n" for blob in blobs).encode(),
+        check=True,
+        capture_output=True,
+    ).stdout
+    texts: dict[str, str] = {}
+    position = 0
+    while position < len(output):
+        header_end = output.index(b"\n", position)
+        blob, _, size = output[position:header_end].decode().split()
+        start = header_end + 1
+        texts[blob] = output[start : start + int(size)].decode(errors="replace")
+        position = start + int(size) + 1
+    return texts
+
+
+def changed_files(commit: str) -> set[PurePosixPath]:
+    named = git(
+        "log", "--no-renames", "--name-only", "--format=", commit, "--not", "--remotes"
+    )
+    return {PurePosixPath(line) for line in named.splitlines() if line != ""}
+
+
+def is_code(path: PurePosixPath, mode: str) -> bool:
+    return (
+        mode == EXECUTABLE_MODE
+        or path.suffix in CODE_SUFFIXES
+        or path.name in SHELL_STARTUP
+    )
+
+
+def short_names(path: PurePosixPath, mode: str) -> set[str]:
+    if not is_code(path, mode):
+        return set()
+    if path.parent == COMMANDS or path.suffix == ".py":
+        return {path.name, path.stem}
+    return {path.name}
+
+
+def names_by_file(
+    files: list[TrackedFile], texts: dict[str, str], changed: set[PurePosixPath]
+) -> dict[PurePosixPath, set[str]]:
+    modes = {file.path: file.mode for file in files}
+    names: dict[PurePosixPath, set[str]] = {}
+    for file in files:
+        if is_test(file.path):
+            continue
+        if file.mode == LINK_MODE:
+            target = PurePosixPath(
+                os.path.normpath(file.path.parent / texts[file.blob])
+            )
+            if is_code(target, modes.get(target, "")):
+                names.setdefault(target, set()).add(file.path.name)
+        else:
+            names.setdefault(file.path, set()).update(short_names(file.path, file.mode))
+    for gone in changed - modes.keys():
+        names[gone] = short_names(gone, "")
+    owners: dict[str, int] = {}
+    for file_names in names.values():
+        for name in file_names:
+            owners[name] = owners.get(name, 0) + 1
+    return {
+        path: {name for name in file_names if owners[name] == 1}
+        for path, file_names in names.items()
+    }
+
+
+def names_it(
+    text: str, test: PurePosixPath, path: PurePosixPath, names: set[str], *, code: bool
+) -> bool:
+    folder = suite_of(test).folder
+    paths = {path, path.relative_to(folder)} if path.is_relative_to(folder) else {path}
+    before_path = r"(?<![\w.-])(?<![\w.-]/)" if code else FROM_THE_REPOSITORY
+    patterns = [
+        rf"{before_path}{re.escape(str(written))}(?![\w-])" for written in paths
+    ]
+    patterns += [rf"(?<![\w-]){re.escape(name)}(?![\w-])" for name in names]
+    return any(re.search(pattern, text) is not None for pattern in patterns)
+
+
+def covering_tests(commit: str, changed: set[PurePosixPath]) -> list[PurePosixPath]:
+    files = tracked_files(commit)
+    modes = {file.path: file.mode for file in files}
+    tests = {
+        file.path: file.blob
+        for file in files
+        if is_test(file.path) and file.mode != LINK_MODE
+    }
+    links = [file.blob for file in files if file.mode == LINK_MODE]
+    texts = blob_texts([*tests.values(), *links])
+    names = names_by_file(files, texts, changed)
+    covered = {path for path in changed if path in tests}
+    for path in changed - covered:
+        short = names.get(path, set())
+        code = is_code(path, modes.get(path, ""))
+        covered |= {
+            test
+            for test, blob in tests.items()
+            if names_it(texts[blob], test, path, short, code=code)
+        }
+    return sorted(covered)
+
+
+def snapshot_lock(commit: str) -> int | None:
+    snapshot = SNAPSHOTS / commit
+    try:
+        descriptor = os.open(snapshot / ".in-use", os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    fcntl.lockf(descriptor, fcntl.LOCK_SH)
+    if snapshot.is_dir():
+        return descriptor
+    os.close(descriptor)
+    return None
+
+
+def uncommitted_files(folder: Path) -> list[str]:
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [line[3:] for line in status.splitlines()]
+
+
+def say(*lines: str) -> None:
+    print(*lines, sep="\n", file=sys.stderr)
+
+
+def run_tests(folder: Path, tests: list[PurePosixPath]) -> int:
+    failed: list[str] = []
+    for test in tests:
+        suite = suite_of(test)
+        started = time.monotonic()
+        result = subprocess.run(
+            suite.command(test.relative_to(suite.folder)),
+            cwd=folder / suite.folder,
+            env=suite.environment(),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        took = time.monotonic() - started
+        if result.returncode == 0:
+            say(f"push-tests: {test} passed in {took:.1f}s")
+        else:
+            failed.append(str(test))
+            say(
+                result.stdout.rstrip("\n"),
+                f"push-tests: {test} FAILED in {took:.1f}s (exit {result.returncode})",
+            )
+    if len(failed) == 0:
+        return 0
+    say(
+        f"push-tests: the push is refused because {', '.join(failed)} failed. Fix the failure and push again."
+    )
+    if not folder.is_relative_to(SNAPSHOTS):
+        uncommitted = uncommitted_files(folder)
+        if len(uncommitted) > 0:
+            say(
+                "push-tests: these ran in the working tree, whose uncommitted changes the push does not carry:"
+            )
+            say(*(f"  {path}" for path in uncommitted))
+    return 1
+
+
+def check_push(commit: str, repository: Path) -> int:
+    lock = snapshot_lock(commit)
+    try:
+        tests = covering_tests(commit, changed_files(commit))
+        if len(tests) == 0:
+            say(f"push-tests: no test covers what {commit[:8]} changes")
+            return 0
+        folder = repository if lock is None else SNAPSHOTS / commit
+        where = (
+            "the working tree, since it has no snapshot"
+            if lock is None
+            else "its snapshot"
+        )
+        say(
+            f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in {where}"
+        )
+        return subprocess.run(
+            [HEAVY, __file__, "--run", folder, *map(str, tests)], check=False
+        ).returncode
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def main() -> int:
+    if sys.argv[1:2] == ["--run"]:
+        return run_tests(
+            Path(sys.argv[2]), [PurePosixPath(test) for test in sys.argv[3:]]
+        )
+    repository = Path(git("rev-parse", "--show-toplevel").strip())
+    pushed = dict.fromkeys(
+        line.split()[1] for line in sys.stdin if line.split()[1] != NO_COMMIT
+    )
+    return max((check_push(commit, repository) for commit in pushed), default=0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
