@@ -1,0 +1,3 @@
+# Apps only Tyler uses, on the Mac he uses: his mail client, and Discord, which agents reach through the browser.
+cask "avec"
+cask "discord"
