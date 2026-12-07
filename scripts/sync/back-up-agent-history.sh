@@ -7,6 +7,8 @@
 # other Mac can't be reached, as when the personal Mac is away from home, it waits for a later run, and fails only once
 # its last copy is more than a week old. A copy into this Mac that would leave its disk with less than 10 GB free is
 # refused before it starts.
+# The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
+# make the run read the wrong lines.
 {
 set -euo pipefail
 
@@ -54,4 +56,5 @@ fi
 
 "${copy[@]}"
 date +%s >"$last_copied"
+exit
 }
