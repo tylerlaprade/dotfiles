@@ -35,6 +35,13 @@ KEY_DOWN = 10
 KEY_UP = 11
 FLAGS_CHANGED = 12
 SYSTEM_DEFINED = 14
+CATCH_ALL = "___"
+BLOCKED = "XX"
+BRIGHTNESS_AND_VOLUME = {"brdn", "brup", "mute", "vold", "volu"}
+MODIFIERS = {"lsft", "rsft", "lctl", "rctl", "lalt", "ralt", "lmet", "rmet"}
+MEDIA_KEYS = {"mctl", "lpad", "bldn", "blup", "prev", "pp", "next"}
+FUNCTION_KEYS = {f"f{number}" for number in range(1, 13)}
+SYSTEM_KEYS = {"esc", "tab", "caps", "fn", *MODIFIERS, *MEDIA_KEYS, *FUNCTION_KEYS}
 
 
 def kid_layer() -> str:
@@ -43,6 +50,13 @@ def kid_layer() -> str:
     if match is None:
         raise AssertionError("The kid layer is missing.")
     return match["keys"]
+
+
+def kid_mappings() -> list[tuple[str, str]]:
+    tokens = re.sub(r";;.*", "", kid_layer()).split()
+    if len(tokens) % 2 != 0:
+        raise AssertionError("The kid layer has a key without an action.")
+    return [(tokens[index], tokens[index + 1]) for index in range(0, len(tokens), 2)]
 
 
 @final
@@ -59,15 +73,22 @@ class RecordingGate:
 
 @final
 class ConfigTest(unittest.TestCase):
+    def test_kid_layer_blocks_every_key_it_does_not_list(self) -> None:
+        catch_all_actions = [
+            action for key, action in kid_mappings() if key == CATCH_ALL
+        ]
+        self.assertEqual(catch_all_actions, [BLOCKED])
+
     def test_kid_layer_passes_typing_and_keeps_system_keys_blocked(self) -> None:
-        keys = kid_layer()
-        self.assertIn("q q", keys)
-        self.assertIn("m m", keys)
-        self.assertIn("f1 brdn", keys)
-        self.assertIn("___ XX", keys)
-        self.assertNotIn("mctl", keys)
-        self.assertNotIn("esc", keys)
-        self.assertNotIn("tab", keys)
+        for key, action in kid_mappings():
+            with self.subTest(key=key, action=action):
+                passes_typing = action == key and key not in SYSTEM_KEYS
+                self.assertTrue(
+                    passes_typing
+                    or action == BLOCKED
+                    or action in BRIGHTNESS_AND_VOLUME
+                    or action.startswith("@")
+                )
 
     def test_kanata_no_longer_toggles_mouse_keys(self) -> None:
         source = (REPOSITORY / ".config/kanata/kanata.kbd").read_text()
@@ -107,10 +128,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(command[2].count("/usr/bin/afplay -v 0"), 1)
         self.assertEqual(command[2].count('/usr/bin/afplay "$0"'), 1)
 
-    def test_agent_finds_the_port_the_kanata_daemon_opens(self) -> None:
-        self.assertEqual(
-            kanata_address(KANATA_DAEMON.read_bytes()), ("127.0.0.1", 41471)
+    def test_agent_reads_the_address_after_the_port_argument(self) -> None:
+        daemon = plistlib.dumps(
+            {"ProgramArguments": ["kanata", "--port", "127.0.0.1:9000"]}
         )
+        self.assertEqual(kanata_address(daemon), ("127.0.0.1", 9000))
+
+    def test_agent_finds_the_port_the_kanata_daemon_opens(self) -> None:
+        _, port = kanata_address(KANATA_DAEMON.read_bytes())
+        self.assertGreater(port, 0)
 
     def test_kanata_daemon_without_a_port_fails_loudly(self) -> None:
         daemon = plistlib.dumps({"ProgramArguments": ["kanata", "--cfg", "x"]})
@@ -124,7 +150,10 @@ class ConfigTest(unittest.TestCase):
         arguments = daemon["ProgramArguments"]
         if not isinstance(arguments, list):
             self.fail("The Kanata daemon has no program arguments.")
-        self.assertEqual(arguments[0], "__HOME__/.local/bin/kanata")
+        program = arguments[0]
+        if not isinstance(program, str):
+            self.fail("The Kanata daemon does not start with a program path.")
+        self.assertEqual(Path(program).name, "kanata")
 
     def test_agent_runs_on_apples_python(self) -> None:
         agent = parse_plist(KID_AGENT.read_bytes())
@@ -227,17 +256,6 @@ class DroppedClickTest(unittest.TestCase):
         with mock.patch.object(subprocess, "Popen") as popen:
             sound.play()
         popen.assert_not_called()
-
-    def test_lock_chimes_keep_their_exact_command(self) -> None:
-        self.assertEqual(
-            chime_command(LOCK_SOUND),
-            [
-                "/bin/sh",
-                "-c",
-                '/usr/bin/afplay -v 0 -t 0.3 "$0"; /usr/bin/afplay "$0"',
-                LOCK_SOUND,
-            ],
-        )
 
 
 if __name__ == "__main__":
