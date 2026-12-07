@@ -598,6 +598,11 @@ class TwoMacsTest(SettingsTest):
         self.laptop.sync()
         self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.fresh.json").exists())
 
+    def test_a_timestamp_on_apples_own_clock_starts_no_repo_file(self) -> None:
+        self.laptop.set_live("com.example.store", SKPurchaseIntentUpdatesLastChecked=818302975.985501)
+        self.laptop.sync()
+        self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.store.json").exists())
+
     def test_a_dry_run_lists_what_would_reach_the_repo_and_writes_nothing(self) -> None:
         self.host.set_live(DOMAIN, size="14")
         self.host.set_live("com.example.other", theme="light")

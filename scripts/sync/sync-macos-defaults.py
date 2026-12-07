@@ -58,8 +58,10 @@ SUFFIXED_UUID_RE = re.compile(r"^[A-Z]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F
 ISO_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 HEX32PLUS_RE = re.compile(r"^[0-9a-fA-F]{32,}$")
-EPOCH_SECONDS_MIN = 1_000_000_000
 EPOCH_SECONDS_MAX = 4_000_000_000
+# Apple's own clock (CFAbsoluteTime, NSDate's reference date) counts from 2001, so its times since 2015 start here,
+# below where Unix times since 2001 start.
+APPLE_CLOCK_2015 = 441_763_200
 EPOCH_STRING_RE = re.compile(r"^[1-3]\d{9}(\.\d+)?$")  # epoch range 2001-2096, like the numeric check
 SIZE_STRING_RE = re.compile(r"^\{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}$")
 RECT_STRING_RE = re.compile(r"^\{\{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}, \{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}\}$")
@@ -260,11 +262,11 @@ def has_bytes(obj: PlistValue) -> bool:
 
 
 def is_churn_scalar(val: PlistValue) -> bool:
-    """Top-level scalar that's clearly state: timestamps (numeric or string), UUIDs,
+    """Top-level scalar that's clearly state: timestamps (numeric on Unix's or Apple's clock, or string), UUIDs,
     ISO datetimes, prefixed UUIDs, window-geometry strings (NSRect/NSSize forms)."""
     if isinstance(val, bool):
         return False
-    if isinstance(val, (int, float)) and EPOCH_SECONDS_MIN < val < EPOCH_SECONDS_MAX:
+    if isinstance(val, (int, float)) and APPLE_CLOCK_2015 < val < EPOCH_SECONDS_MAX:
         return True
     if isinstance(val, str):
         return any(
