@@ -3,8 +3,8 @@
 # through a temporary index built from HEAD, so files another session staged stay staged and uncommitted.
 # Then point the real index at what was committed for every path the commit changed, including files
 # a pre-commit fixer added. Message comes from -m, -F, or stdin.
-# Every commit in a checkout writes its message to the same COMMIT_EDITMSG, which the agent trailer hook stamps,
-# so commit-owns in one checkout take turns under a lock beside that file, each from reading HEAD to landing.
+# It waits for the checkout's commit turn (commit-turn.sh) before it reads HEAD and holds it until it exits, so it
+# builds on any commit that lands first.
 set -euo pipefail
 
 usage() {
@@ -12,7 +12,6 @@ usage() {
   exit 2
 }
 
-arguments=("$@")
 message_args=()
 paths=()
 while [[ $# -gt 0 ]]; do
@@ -27,14 +26,9 @@ done
 [[ ${#paths[@]} -gt 0 ]] || usage
 [[ ${#message_args[@]} -gt 0 ]] || message_args=(-F -)
 
-commit_message_file=$(git rev-parse --path-format=absolute --git-path COMMIT_EDITMSG)
-commit_lock="${commit_message_file%/*}/commit-own.lock"
-if [[ ${COMMIT_OWN_LOCK:-} != "$commit_lock" ]]; then
-  /usr/bin/lockf -k -t 0 "$commit_lock" true 2>/dev/null ||
-    echo "commit-own: waiting for another commit-own in this checkout to land its commit..." >&2
-  COMMIT_OWN_LOCK=$commit_lock exec /usr/bin/lockf -k "$commit_lock" "$0" "${arguments[@]}"
-fi
-unset COMMIT_OWN_LOCK
+commit_own=$(realpath "$0")
+"${commit_own%/*}/commit-turn.sh" "$$" commit-own
+export COMMIT_TURN_HOLDER=$$
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

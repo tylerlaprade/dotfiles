@@ -4,6 +4,7 @@
 
 commit_own="${0:A:h:h}/scripts/bin/commit-own"
 agent_trailers="${0:A:h:h}/scripts/agent-trailers.sh"
+commit_turn="${0:A:h:h}/scripts/commit-turn.sh"
 failures=0
 
 expect() {
@@ -70,53 +71,100 @@ wait_until() {
 
 flags="$scratch/race-flags"
 home="$scratch/race-home"
-mkdir -p "$flags" "$home/.claude/sessions"
+mkdir -p "$home/.claude/sessions"
 print '{"sessionId": "session-a", "name": "Session A"}' > "$home/.claude/sessions/4101.json"
 print '{"sessionId": "session-b", "name": "Session B"}' > "$home/.claude/sessions/4102.json"
 git init -q "$scratch/race" && cd "$scratch/race" || exit 1
 git config user.name Test && git config user.email test@example.com
+git config hook.commit-turn.event pre-commit && git config hook.commit-turn.command "$commit_turn"
 print base > a.txt; print base > b.txt
 git add . && git commit -qm base
 base=$(git rev-parse HEAD)
-cat > .git/hooks/prepare-commit-msg <<'EOF'
+cat > .git/hooks/prepare-commit-msg <<'HOOK'
 #!/bin/sh
 touch "$RACE_FLAGS/$CLAUDE_PID"
 while [ ! -e "$RACE_FLAGS/release" ]; do sleep 0.05; done
 exec "$AGENT_TRAILERS" "$@"
-EOF
+HOOK
 chmod +x .git/hooks/prepare-commit-msg
-print edited > a.txt; print edited > b.txt
 
-commit_as() {
-  local session_pid="$1"; shift
-  (
-    unset CODEX_THREAD_ID GROK_SESSION_ID OPENCODE_PID ANTIGRAVITY_CONVERSATION_ID
-    export HOME="$home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 CLAUDE_PID="$session_pid"
-    export RACE_FLAGS="$flags" AGENT_TRAILERS="$agent_trailers"
-    "$commit_own" "$@" 2> "$flags/$session_pid.err"
-  )
+new_race() {
+  rm -rf "$flags" && mkdir -p "$flags"
+  print "$1" > a.txt; print "$1" > b.txt
 }
-second_waits_or_races() { grep -q "waiting for another commit-own" "$flags/4102.err" || test -e "$flags/4102" }
+as_session() {
+  unset CODEX_THREAD_ID GROK_SESSION_ID OPENCODE_PID ANTIGRAVITY_CONVERSATION_ID
+  export HOME="$home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 CLAUDE_PID="$1"
+  export RACE_FLAGS="$flags" AGENT_TRAILERS="$agent_trailers"
+}
+session_of() { git log -1 --format="%(trailers:key=$2,valueonly,separator=%x2C)" --grep="^$1\$" }
+expect_own_trailers() {
+  local subject="$1" id="$2" name="$3"
+  expect "'$subject' carries only its own session id" test "$(session_of "$subject" Agent-Session-Id)" = "$id"
+  expect "'$subject' carries only its own session name" test "$(session_of "$subject" Agent-Session)" = "$name"
+}
 
-commit_as 4101 -m "work of session A" a.txt &
+new_race "two commit-owns"
+( as_session 4101; exec "$commit_own" -m "work of session A" a.txt 2> "$flags/first.err" ) &
 first=$!
-expect "first commit reaches its message hook" wait_until test -e "$flags/4101"
-commit_as 4102 -m "work of session B" b.txt &
+expect "first commit-own reaches its message hook" wait_until test -e "$flags/4101"
+( as_session 4102; exec "$commit_own" -m "work of session B" b.txt 2> "$flags/second.err" ) &
 second=$!
-expect "second commit either waits or reaches its hook" wait_until second_waits_or_races
-expect "second commit has not reached its hook while the first is in it" test ! -e "$flags/4102"
+second_waits_or_races() { grep -q "waiting for" "$flags/second.err" || test -e "$flags/4102" }
+expect "second commit-own either waits or reaches its hook" wait_until second_waits_or_races
+expect "second commit-own has not reached its hook while the first is in it" test ! -e "$flags/4102"
 touch "$flags/release"
 wait $first; first_status=$?
 wait $second; second_status=$?
-
-session_of() { git log -1 --format="%(trailers:key=$2,valueonly,separator=%x2C)" --grep="^$1\$" }
 expect "first commit-own exits 0" test $first_status -eq 0
 expect "second commit-own exits 0" test $second_status -eq 0
 expect "both commits land, one on the other" test "$(git rev-list --count "$base"..HEAD)" -eq 2
-expect "first commit carries only its own session id" test "$(session_of 'work of session A' Agent-Session-Id)" = session-a
-expect "first commit carries only its own session name" test "$(session_of 'work of session A' Agent-Session)" = "Session A"
-expect "second commit carries only its own session id" test "$(session_of 'work of session B' Agent-Session-Id)" = session-b
-expect "second commit carries only its own session name" test "$(session_of 'work of session B' Agent-Session)" = "Session B"
-expect "second commit-own says once what it waits on" test "$(grep -c "waiting for another commit-own in this checkout" "$flags/4102.err")" -eq 1
+expect_own_trailers "work of session A" session-a "Session A"
+expect_own_trailers "work of session B" session-b "Session B"
+expect "second commit-own says once that it waits for the first" \
+  test "$(grep -c "^commit-own: waiting for commit-own (process $first), which is committing in this checkout" "$flags/second.err")" -eq 1
+
+new_race "a plain commit during a commit-own"
+git add b.txt
+( as_session 4101; exec "$commit_own" -m "commit-own while a plain commit tries" a.txt 2> "$flags/own.err" ) &
+own=$!
+expect "commit-own reaches its message hook" wait_until test -e "$flags/4101"
+( as_session 4102; exec git commit -qm "plain commit refused" 2> "$flags/plain.err" ) &
+plain=$!
+plain_ends_or_races() { ! kill -0 $plain 2>/dev/null || test -e "$flags/4102" }
+expect "plain commit either ends or reaches its hook" wait_until plain_ends_or_races
+expect "refused commit never reaches its message hook" test ! -e "$flags/4102"
+expect "refusal names the commit-own holding the turn" \
+  grep -q "^commit-turn: commit-own (process $own) is committing in this checkout" "$flags/plain.err"
+touch "$flags/release"
+wait $plain; plain_status=$?
+wait $own; own_status=$?
+expect "plain commit is refused while commit-own holds the turn" test $plain_status -ne 0
+expect "commit-own lands after the refusal" test $own_status -eq 0
+expect_own_trailers "commit-own while a plain commit tries" session-a "Session A"
+expect "plain commit's staged file stays staged" test "$(git diff --cached --name-only)" = b.txt
+( as_session 4102; exec git commit -qm "plain commit after its turn" 2> "$flags/plain.err" )
+expect "plain commit lands once the turn is free" test $? -eq 0
+expect_own_trailers "plain commit after its turn" session-b "Session B"
+
+new_race "a commit-own during a plain commit"
+git add b.txt
+( as_session 4102; exec git commit -qm "plain commit holding the turn" 2> "$flags/plain.err" ) &
+plain=$!
+expect "plain commit reaches its message hook" wait_until test -e "$flags/4102"
+( as_session 4101; exec "$commit_own" -m "commit-own after a plain commit" a.txt 2> "$flags/own.err" ) &
+own=$!
+expect "commit-own says it waits for the plain commit's git process" \
+  wait_until grep -q "^commit-own: waiting for git commit (process $plain), which is committing in this checkout" "$flags/own.err"
+expect "commit-own has not reached its hook while the plain commit holds the turn" test ! -e "$flags/4101"
+touch "$flags/release"
+wait $plain; plain_status=$?
+wait $own; own_status=$?
+expect "plain commit lands" test $plain_status -eq 0
+expect "waiting commit-own lands on it" test $own_status -eq 0
+expect "commit-own builds on the plain commit" test "$(git log -2 --format=%s | tr '\n' '|')" = "commit-own after a plain commit|plain commit holding the turn|"
+expect_own_trailers "plain commit holding the turn" session-b "Session B"
+expect_own_trailers "commit-own after a plain commit" session-a "Session A"
+expect "commit-own says once what it waits on" test "$(grep -c "waiting for" "$flags/own.err")" -eq 1
 
 (( failures == 0 ))
