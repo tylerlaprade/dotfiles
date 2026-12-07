@@ -257,7 +257,9 @@
   settings data run nothing. A test that copies a folder whole, or derives what
   it checks from another file, joins a glob to its root instead, such as
   `REPOSITORY.glob("scripts/sync/*.py")` or `RUN_BEFORE_PUSHING = REPOSITORY /
-  "scripts/**/*.sh"`, and covers every script the glob matches.
+  "scripts/**/*.sh"`, and covers every script the glob matches. A push of code
+  can take minutes while its tests wait their turn in heavy, so give the push
+  command a timeout of 10 minutes.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex capture
   --format=html` from a real pane, in light and dark, at the size Tyler sees.
