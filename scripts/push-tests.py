@@ -9,7 +9,9 @@ instead of as a red CI run.
 A test covers a changed file when the test, as the pushed commit has it, names the file. Code (an executable, a file
 with a code suffix or a shell startup file) is named by its path or by a short name no other tracked file answers to:
 its basename, for a command in scripts/bin or a Python module also its basename without the extension, and the name
-of each link to it, such as scripts/bin/commit-own. A data file is named only where a test reads it from the
+of each link to it, such as scripts/bin/commit-own, or by a glob joined to the test's repository root, as in
+REPOSITORY.glob("scripts/sync/*.py") or REPOSITORY / "scripts/**/*.sh", for a test that copies a folder whole or derives
+what it checks from another file. A data file is named only where a test reads it from the
 repository itself, its path joined to the test's repository root (REPOSITORY or parents[1] in Python, repo_root or
 ${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real layout, so a data path or basename
 written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
@@ -42,6 +44,9 @@ CODE_SUFFIXES = {".py", ".sh", ".zsh", ".swift", ".lua", ".ts", ".tsx", ".jq"}
 SHELL_STARTUP = {".zshrc", ".zshenv", ".zprofile"}
 FROM_THE_REPOSITORY = (
     r"""(?:REPOSITORY\s*/\s*["']|parents\[1\]\s*/\s*["']|repo_root\}?/|\{0:A:h:h\}/)"""
+)
+REPOSITORY_GLOB = re.compile(
+    rf"""(?:{FROM_THE_REPOSITORY}|(?:REPOSITORY|parents\[1\])\.glob\(["'])([^"'\s]*\*[^"'\s]*)"""
 )
 NO_COMMIT = "0" * 40
 EXECUTABLE_MODE = "100755"
@@ -94,6 +99,13 @@ class TrackedFile:
     path: PurePosixPath
     mode: str
     blob: str
+
+
+@dataclass(frozen=True)
+class TestSource:
+    path: PurePosixPath
+    text: str
+    globs: tuple[str, ...]
 
 
 def git(*arguments: str) -> str:
@@ -192,16 +204,20 @@ def names_by_file(
 
 
 def names_it(
-    text: str, test: PurePosixPath, path: PurePosixPath, names: set[str], *, code: bool
+    test: TestSource, path: PurePosixPath, names: set[str], *, code: bool
 ) -> bool:
-    folder = suite_of(test).folder
+    folder = suite_of(test.path).folder
     paths = {path, path.relative_to(folder)} if path.is_relative_to(folder) else {path}
+    if code and any(
+        written.full_match(glob) for written in paths for glob in test.globs
+    ):
+        return True
     before_path = r"(?<![\w.-])(?<![\w.-]/)" if code else FROM_THE_REPOSITORY
     patterns = [
         rf"{before_path}{re.escape(str(written))}(?![\w-])" for written in paths
     ]
     patterns += [rf"(?<![\w-]){re.escape(name)}(?![\w-])" for name in names]
-    return any(re.search(pattern, text) is not None for pattern in patterns)
+    return any(re.search(pattern, test.text) is not None for pattern in patterns)
 
 
 def covering_tests(commit: str, changed: set[PurePosixPath]) -> list[PurePosixPath]:
@@ -215,14 +231,18 @@ def covering_tests(commit: str, changed: set[PurePosixPath]) -> list[PurePosixPa
     links = [file.blob for file in files if file.mode == LINK_MODE]
     texts = blob_texts([*tests.values(), *links])
     names = names_by_file(files, texts, changed)
+    sources = [
+        TestSource(test, texts[blob], tuple(REPOSITORY_GLOB.findall(texts[blob])))
+        for test, blob in tests.items()
+    ]
     covered = {path for path in changed if path in tests}
     for path in changed - covered:
         short = names.get(path, set())
         code = is_code(path, modes.get(path, ""))
         covered |= {
-            test
-            for test, blob in tests.items()
-            if names_it(texts[blob], test, path, short, code=code)
+            source.path
+            for source in sources
+            if names_it(source, path, short, code=code)
         }
     return sorted(covered)
 

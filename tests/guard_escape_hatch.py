@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast, final
 
 HOOKS = Path(__file__).resolve().parents[1] / ".claude" / "hooks"
+RUN_BEFORE_PUSHING = Path(__file__).resolve().parents[1] / ".claude/hooks/*.sh"
 
 
 class Hook(TypedDict):

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+RUN_BEFORE_PUSHING = REPOSITORY / "scripts/**/*.sh"
 ENTRY_POINTS = (
     "bootstrap.sh",
     "install.sh",

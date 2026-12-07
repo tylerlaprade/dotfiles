@@ -279,6 +279,25 @@ class PushTestsTest(unittest.TestCase):
         self.assertIn("push-tests: tests/reads.py passed in", pushed.stderr)
         self.assertNotIn("tests/fixture.py", pushed.stderr)
 
+    def test_a_glob_a_test_joins_to_the_repository_covers_the_code_it_matches(
+        self,
+    ) -> None:
+        self.start(
+            {
+                "scripts/deep/one.sh": WIDGET,
+                "scripts/deep/notes.json": "{}\n",
+                "tests/every_script.py": PASSING_TEST.format(
+                    names='REPOSITORY / "scripts/**/*.sh", REPOSITORY.glob("scripts/**/*.json")'
+                ),
+            }
+        )
+        data = self.commit({"scripts/deep/notes.json": '{"more": true}\n'})
+        self.assertIn(
+            f"push-tests: no test covers what {data[:8]} changes", self.push().stderr
+        )
+        _ = self.commit({"scripts/deep/one.sh": WIDGET + "\n"})
+        self.assertIn("push-tests: tests/every_script.py passed in", self.push().stderr)
+
     def test_a_settings_sync_push_of_the_carried_data_runs_no_test(self) -> None:
         tests = [
             *REPOSITORY.glob("tests/*.py"),

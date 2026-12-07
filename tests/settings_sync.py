@@ -181,14 +181,14 @@ class Mac:
         for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin"):
             folder.mkdir(parents=True)
         setup = self.repo / "scripts/setup"
-        for script in (REPOSITORY / "scripts/sync").glob("*.py"):
+        for script in REPOSITORY.glob("scripts/sync/*.py"):
             shutil.copy(script, self.repo / "scripts/sync" / script.name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         ledger = self.repo / "scripts/bin/agent-ledger"
         ledger.write_text(FAKE_AGENT_LEDGER)
         ledger.chmod(0o755)
         (setup / "macos-defaults").mkdir(parents=True)
-        for tool in (REPOSITORY / "scripts/setup").glob("*.swift"):
+        for tool in REPOSITORY.glob("scripts/setup/*.swift"):
             shutil.copy(tool, setup / tool.name)
         temporary = root / host_name / "tmp"
         temporary.mkdir()
