@@ -28,6 +28,18 @@ of the reply each one answered, showed no rise with size: 15.2% under 400k,
 16.7% at 400k to 600k, and 16.4% above 600k (9 of 55). The statusline
 mirrors the same formula.
 
+Workers compact sooner. `spawn-session` starts each worker, a session whose
+name is not Big Boss, a Bossman or a lead in `~/Code/agents/leads.json`, with
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` set to `300000` in the `env` of its
+`--settings`, which overrides `autoCompactWindow`, so a worker compacts at
+267,000 tokens. Leads keep the shared window. Measured on the MacBook Pro from
+15:00 UTC on Dec 7, at API list-price ratios, cache reads were 80% of the cost,
+cache writes 12% and output 8%; the median context per request was 300k to
+680k tokens, and workers made most of the cost. Every request re-reads the
+whole context, so a smaller one makes each request cheaper. The window rides
+in the variable rather than the setting because the statusline reads the
+variable and the settings files, and never sees `--settings`.
+
 `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is `600000`. Idle compaction summarizes a
 session while it waits, before its one-hour cache expires. It fires at 90% of
 the cache lifetime, about 54 minutes after the last request, and only when the

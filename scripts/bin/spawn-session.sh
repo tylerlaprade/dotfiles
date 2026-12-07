@@ -6,7 +6,14 @@
 # A brief file wakes it through a SessionStart hook that delivers the brief
 # once, passed as spawn-session's own --settings, so a caller with a brief
 # cannot pass another. Either way the transcript never records a brief as
-# Tyler's own words. Claude is the shell's own command there: run from a
+# Tyler's own words. A worker compacts at a 300,000-token window instead of the
+# shared autoCompactWindow in .claude/settings.json, since every request
+# re-reads the whole context; a lead keeps the shared one. A lead is a session
+# whose --name is Big Boss, starts with Bossman, or names a lead in
+# ~/Code/agents/leads.json as `leads is-lead` reads it. The window rides in
+# spawn-session's --settings as CLAUDE_CODE_AUTO_COMPACT_WINDOW in its env,
+# because the status line reads that variable and never sees --settings itself.
+# A caller's own --settings without a brief replaces it, leaving the shared one. Claude is the shell's own command there: run from a
 # wrapper, it would keep no transcript. Before a session starts on this Mac,
 # claude-offers-seen marks Claude Code's unasked setting offers as answered, so
 # no Enter typed into the session can accept one.
@@ -96,6 +103,7 @@ session_id=
 session_name=
 resumed=
 unnamed_resume=
+caller_settings=
 previous=
 for option in "$@"; do
   case $option in
@@ -104,6 +112,7 @@ for option in "$@"; do
     --continue | -c | --fork-session) fresh=; unnamed_resume=$option ;;
     --session-id=*) session_id=${option#--session-id=} ;;
     --name=*) session_name=${option#--name=} ;;
+    --settings | --settings=*) caller_settings=1 ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
@@ -115,6 +124,23 @@ for option in "$@"; do
   esac
   previous=$option
 done
+if [[ -n "$brief" && -n "$caller_settings" ]]; then
+  echo "spawn-session: a brief is delivered through spawn-session's own --settings, and Claude honors only one; pass the brief or --settings, not both" >&2
+  exit 1
+fi
+settings='{}'
+if [[ -z "$caller_settings" ]]; then
+  lead_check=0
+  case $session_name in
+    "Big Boss" | Bossman*) ;;
+    *) "$HOME/.local/share/agents/current/bossman/bin/leads" is-lead "$session_name" || lead_check=$? ;;
+  esac
+  case $lead_check in
+    0) ;;
+    1) settings='{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}' ;;
+    *) echo "spawn-session: leads is-lead exited $lead_check, so whether this session is a lead or a worker is unknown" >&2; exit 1 ;;
+  esac
+fi
 if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" ) ]]; then
   session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
   set -- "$@" --session-id "$session_id"
@@ -140,12 +166,6 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
 fi
 
 if [[ -n "$brief" ]]; then
-  for option in "$@"; do
-    if [[ "$option" == --settings || "$option" == --settings=* ]]; then
-      echo "spawn-session: a brief is delivered through spawn-session's own --settings, and Claude honors only one; pass the brief or --settings, not both" >&2
-      exit 1
-    fi
-  done
   # SessionStart fires again on /clear and on compaction, so the hook delivers a copy and deletes it.
   delivery=$(mktemp "${TMPDIR:-/tmp}/spawn-brief.XXXXXX")
   cp "$brief" "$delivery"
@@ -158,10 +178,10 @@ if [[ -n "$brief" ]]; then
     quoted="\"\$HOME\"/${delivery##*/}"
   fi
   hook="[ -f $quoted ] || exit 0; cat $quoted >&2; rm $quoted; exit 2"
-  settings=$(jq -cn --arg command "$hook" \
-    '{hooks: {SessionStart: [{hooks: [{type: "command", command: $command, asyncRewake: true}]}]}}')
-  set -- "$@" --settings "$settings"
+  settings=$(jq -c --arg command "$hook" \
+    '. + {hooks: {SessionStart: [{hooks: [{type: "command", command: $command, asyncRewake: true}]}]}}' <<<"$settings")
 fi
+[[ "$settings" == '{}' ]] || set -- "$@" --settings "$settings"
 
 [[ -n "$host" ]] || claude-offers-seen || true
 

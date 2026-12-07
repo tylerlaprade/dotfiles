@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 import tempfile
@@ -12,6 +13,11 @@ from typing import cast, final, override
 REPOSITORY = Path(__file__).resolve().parents[1]
 LOCKED_OUT = 1
 LEAD_MARK = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"
+WORKER_ENV = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}
+WORKER_SETTINGS = '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}'
+TYPED_WORKER_SETTINGS = (
+    r" --settings \{\"env\":\{\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\":\"300000\"\}\}"
+)
 
 
 @final
@@ -52,6 +58,9 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.state = self.home / ".local" / "state" / "agents"
         self.state.mkdir(parents=True)
+        self.leads = self.home / ".local/share/agents/current/bossman/bin/leads"
+        self.leads.parent.mkdir(parents=True)
+        self.install(self.leads, '[ "$1" = is-lead ] || exit 2\n[ "$2" = Queen ]\n')
         self.lockout(0)
 
     def install(self, path: Path, body: str) -> None:
@@ -117,11 +126,14 @@ class SpawnSessionTest(unittest.TestCase):
     def assert_brief_hook(self, arguments: list[str]) -> None:
         self.assertEqual(arguments[:3], ["--name", "Kid tabs", "--settings"])
         self.assertEqual(len(arguments), 4)
-        settings = cast(
-            "dict[str, dict[str, list[dict[str, list[dict[str, object]]]]]]",
-            json.loads(arguments[3]),
+        settings = cast("dict[str, object]", json.loads(arguments[3]))
+        self.assertEqual(settings.pop("env"), WORKER_ENV)
+        hooks = cast(
+            "dict[str, list[dict[str, list[dict[str, object]]]]]",
+            settings.pop("hooks"),
         )
-        [hook] = settings["hooks"]["SessionStart"][0]["hooks"]
+        self.assertEqual(settings, {})
+        [hook] = hooks["SessionStart"][0]["hooks"]
         command = str(hook.pop("command"))
         self.assertEqual(hook, {"type": "command", "asyncRewake": True})
         self.brief.write_text("A later edit.\n")
@@ -224,7 +236,7 @@ class SpawnSessionTest(unittest.TestCase):
                 expected = (
                     "claude --name Kid\\ tabs" if len(arguments) > 0 else "claude"
                 )
-                self.assertEqual(typed, expected)
+                self.assertEqual(typed, expected + TYPED_WORKER_SETTINGS)
 
     def test_without_a_brief_a_lockout_starts_an_idle_background_session(
         self,
@@ -236,7 +248,8 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "background 4f2a\n")
         self.assertEqual(
-            self.recorded("claude").splitlines(), ["--bg", "--name", "Kid tabs"]
+            self.recorded("claude").splitlines(),
+            ["--bg", "--name", "Kid tabs", "--settings", WORKER_SETTINGS],
         )
         self.assertIn("attach-after-lockout 4f2a", self.recorded("guard"))
 
@@ -250,7 +263,10 @@ class SpawnSessionTest(unittest.TestCase):
         listed, new, *typed = self.recorded("rex").split("\n", 2)
         self.assertEqual(listed, "|ls --json")
         self.assertEqual(new, f"|new Workers --window Kid tabs -c {self.folder} --json")
-        self.assertEqual(typed[0], "|send -b block:1 claude --name Kid\\ tabs\n\n")
+        self.assertEqual(
+            typed[0],
+            f"|send -b block:1 claude --name Kid\\ tabs{TYPED_WORKER_SETTINGS}\n\n",
+        )
         self.assert_no_ghostty()
 
     def rex_calls(self) -> list[str]:
@@ -339,7 +355,8 @@ class SpawnSessionTest(unittest.TestCase):
             self.rex_calls()[1:3],
             [
                 f"|window new -s session:bosses Kid tabs -c {self.folder} --focus=false --json",
-                "|send -b block:2 claude --name Kid\\ tabs --resume 4f2a",
+                "|send -b block:2 claude --name Kid\\ tabs --resume 4f2a"
+                + TYPED_WORKER_SETTINGS,
             ],
         )
 
@@ -349,14 +366,16 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "tab-7\n")
         self.assertEqual(
-            self.recorded("osascript").splitlines()[2], "claude --name Kid\\ tabs"
+            self.recorded("osascript").splitlines()[2],
+            "claude --name Kid\\ tabs" + TYPED_WORKER_SETTINGS,
         )
         self.lockout(LOCKED_OUT)
         result = self.run_command("spawn-session", str(self.folder), *options)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "background 4f2a\n")
         self.assertEqual(
-            self.recorded("claude").splitlines(), ["--bg", "--name", "Kid tabs"]
+            self.recorded("claude").splitlines(),
+            ["--bg", "--name", "Kid tabs", "--settings", WORKER_SETTINGS],
         )
 
     def test_a_rex_session_option_without_a_label_fails_before_anything_starts(
@@ -452,7 +471,7 @@ class SpawnSessionTest(unittest.TestCase):
                 )
                 self.assertEqual(typed[:3], ["claude", "--name", "Conway trailer"])
                 if spawner is None:
-                    self.assertEqual(len(typed), 3)
+                    self.assertEqual(typed[3:], ["--settings", WORKER_SETTINGS])
                     self.assertEqual(len(self.spawns()), spawned)
                     continue
                 self.assertEqual(typed[3], "--session-id")
@@ -508,7 +527,8 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(
             typed[0],
-            "|-S studio send -b block:1 cd -- /remote/work && claude --name Kid\\ tabs\n\n",
+            "|-S studio send -b block:1 cd -- /remote/work && claude --name Kid\\ tabs"
+            f"{TYPED_WORKER_SETTINGS}\n\n",
         )
         self.assert_no_ghostty()
 
@@ -544,7 +564,8 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(
             typed[0],
-            f"|send -b block:1 claude --name Lobby\\ design --session-id {owner}\n\n",
+            f"|send -b block:1 claude --name Lobby\\ design --session-id {owner}"
+            f"{TYPED_WORKER_SETTINGS}\n\n",
         )
         self.assertRegex(owner, r"^[0-9a-f-]{36}$")
 
@@ -570,7 +591,8 @@ class SpawnSessionTest(unittest.TestCase):
         typed = self.recorded("rex").split("\n", 2)[2]
         self.assertTrue(
             typed.startswith(
-                "|send -b block:1 claude --name Lobby\\ design --resume 5e55-1d\n"
+                "|send -b block:1 claude --name Lobby\\ design --resume 5e55-1d"
+                f"{TYPED_WORKER_SETTINGS}\n"
             ),
             typed,
         )
@@ -611,7 +633,9 @@ class SpawnSessionTest(unittest.TestCase):
         typed = self.recorded("rex").split("\n", 2)[2]
         self.assertRegex(
             typed,
-            r'^\|-S studio send -b block:1 cd -- /remote/work && workspace=\$\(cw -C /remote/work new Kid\\ tabs --session (?P<owner>[0-9a-f-]{36})\) && cd -- "\$workspace" && claude --name Kid\\ tabs --session-id (?P=owner)\n',
+            r'^\|-S studio send -b block:1 cd -- /remote/work && workspace=\$\(cw -C /remote/work new Kid\\ tabs --session (?P<owner>[0-9a-f-]{36})\) && cd -- "\$workspace" && claude --name Kid\\ tabs --session-id (?P=owner)'
+            + re.escape(TYPED_WORKER_SETTINGS)
+            + r"\n",
         )
 
     def test_a_workspace_without_a_name_fails_before_anything_starts(self) -> None:
@@ -784,6 +808,65 @@ class SpawnSessionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("Claude honors only one", result.stderr)
                 self.assertFalse(Path(f"{self.calls}.rex").exists())
+
+    def typed_command(self) -> list[str]:
+        return shlex.split(self.recorded("osascript").splitlines()[2])
+
+    def test_a_worker_compacts_sooner_and_a_lead_keeps_the_shared_window(
+        self,
+    ) -> None:
+        worker_settings = ["--settings", WORKER_SETTINGS]
+        shared_window: list[str] = []
+        for name, settings in (
+            ("Kid tabs", worker_settings),
+            ("Queen", shared_window),
+            ("Big Boss", shared_window),
+            ("Bossman", shared_window),
+            ("Bossman Pro", shared_window),
+        ):
+            with self.subTest(name=name):
+                result = self.run_command(
+                    "spawn-session", str(self.folder), "--name", name
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    self.typed_command(), ["claude", "--name", name, *settings]
+                )
+
+    def test_a_lead_with_a_brief_gets_the_brief_hook_alone(self) -> None:
+        result = self.run_command(
+            "spawn-session", str(self.folder), str(self.brief), "--name", "Queen"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        typed = self.typed_command()
+        self.assertEqual(typed[:4], ["claude", "--name", "Queen", "--settings"])
+        self.assertEqual(
+            list(cast("dict[str, object]", json.loads(typed[4]))), ["hooks"]
+        )
+
+    def test_a_callers_own_settings_without_a_brief_are_left_alone(self) -> None:
+        for settings in (
+            ("--settings", '{"model":"sonnet"}'),
+            ('--settings={"model":"sonnet"}',),
+        ):
+            with self.subTest(settings=settings):
+                result = self.run_command(
+                    "spawn-session", str(self.folder), "--name", "Kid tabs", *settings
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    self.typed_command(), ["claude", "--name", "Kid tabs", *settings]
+                )
+
+    def test_a_failed_lead_check_fails_before_anything_starts(self) -> None:
+        self.install(self.leads, "exit 3\n")
+        result = self.run_command(
+            "spawn-session", str(self.folder), "--name", "Kid tabs", "--lead", "Queen"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("leads is-lead exited 3", result.stderr)
+        self.assertEqual(self.spawns(), [])
+        self.assertFalse(Path(f"{self.calls}.osascript").exists())
 
     def test_unreadable_brief_fails_before_anything_starts(self) -> None:
         result = self.run_command(
