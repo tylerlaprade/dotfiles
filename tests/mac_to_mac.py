@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,33 +13,66 @@ from pathlib import Path
 from typing import cast, final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-PROFILES = "Library/Developer/Xcode/UserData/Provisioning Profiles"
-CARRIED = {
+SETUP_SCRIPTS = REPOSITORY / "scripts/setup"
+FILES_WHOSE_NAME_MATTERS = {
     "Keys/AuthKey_TEST.p8": "app store key",
-    ".appstoreconnect/private_keys/AuthKey_TEST.p8": "app store key for altool",
-    f"{PROFILES}/app.mobileprovision": "profile",
-    "Pictures/Fondly/photos/one photo.heic": "photo",
-    "Pictures/Fondly/preview-take.mov": "take",
     ".ssh/config": "ssh settings",
     ".gnupg/pubring.kbx": "public keys",
     ".gnupg/private-keys-v1.d/one.key": "private key",
-    ".config/gh/hosts.yml": "github",
-    ".config/sourcery/auth.yaml": "sourcery",
-    ".netrc": "netrc",
     ".config/screenbuddy/AuthKey_TEST.p8": "screenbuddy key",
-    ".config/qg/identity.json": "queenspawn identity",
-    ".zshenv.local": "shell",
-    ".zsh_history": "history",
     ".codex/config.toml": "codex settings",
-    ".codex/keybindings.json": "codex keys",
-    ".codex/rules/default.rules": "codex rules",
-    ".grok/pager.toml": "grok pager",
-    "Library/Application Support/hex/settings.json": "hex vocabulary",
-    "Library/Application Support/hex/personal-commands.json": "hex commands",
-    ".config/opencode/opencode.jsonc": "opencode settings",
-    ".config/opencode/service.json": "opencode service",
     "Library/Fonts/Font.ttf": "font",
 }
+
+
+def carried_sources(carry_script: str) -> list[str]:
+    loops = {
+        loop.group(1): loop.group(2).split()
+        for loop in re.finditer(
+            r"^for (\w+) in ([^;]+); do$", carry_script, re.MULTILINE
+        )
+    }
+    sources: list[str] = []
+    for call in re.finditer(r'^\s*carry "([^"]+)"', carry_script, re.MULTILINE):
+        argument = call.group(1)
+        source = argument.removeprefix("$HOME/")
+        if source == argument:
+            raise ValueError(f"the script no longer carries {argument} from $HOME")
+        if source.startswith("$"):
+            sources += loops[source.removeprefix("$")]
+        else:
+            sources.append(source)
+    return sources
+
+
+def folders_put_back(restore_script: str) -> set[str]:
+    return {
+        folder.group(1)
+        for folder in re.finditer(
+            r'^put_back (?:"[^"]+"|\S+) "\$HOME/([^"]+)"$',
+            restore_script,
+            re.MULTILINE,
+        )
+    }
+
+
+def carried_files() -> dict[str, str]:
+    folders = folders_put_back((SETUP_SCRIPTS / "restore.sh").read_text())
+    files = dict(FILES_WHOSE_NAME_MATTERS)
+    for source in carried_sources(
+        (SETUP_SCRIPTS / "carry-keys-and-settings.sh").read_text()
+    ):
+        if any(
+            name == source or name.startswith(f"{source}/")
+            for name in FILES_WHOSE_NAME_MATTERS
+        ):
+            continue
+        path = f"{source}/probe" if source in folders else source
+        files[path] = f"carried {source}"
+    return files
+
+
+CARRIED = carried_files()
 CLAUDE_CONFIG_CHOICES: dict[str, object] = {
     "respectGitignore": False,
     "claudeInChromeDefaultEnabled": True,
@@ -141,19 +175,11 @@ class MacToMacTest(unittest.TestCase):
         self.new = self.root / "new"
         self.fakes = self.root / "fakes"
         self.setup = self.root / "dotfiles/scripts/setup"
-        for folder in (
-            self.old,
-            self.new,
-            self.fakes,
-            self.setup,
-            self.root / "dotfiles/scripts/bin",
-        ):
+        for folder in (self.old, self.new, self.fakes):
             folder.mkdir(parents=True)
-        for name in ("carry-keys-and-settings.sh", "restore.sh"):
-            shutil.copy(REPOSITORY / "scripts/setup" / name, self.setup / name)
-        shutil.copy(
-            REPOSITORY / "scripts/bin/machine-role.sh",
-            self.root / "dotfiles/scripts/bin/machine-role.sh",
+        _ = shutil.copytree(SETUP_SCRIPTS, self.setup)
+        _ = shutil.copytree(
+            REPOSITORY / "scripts/bin", self.root / "dotfiles/scripts/bin"
         )
         (self.setup / "machines.conf").write_text("Host agent\n")
         subprocess.run(["git", "init", "-q", str(self.root / "dotfiles")], check=True)
@@ -308,14 +334,22 @@ class MacToMacTest(unittest.TestCase):
             self.assertIn(f"✓ {proof}", result.stdout)
         proofs = (self.new / "proofs").read_text()
         self.assertIn(f"--sign {IDENTITY}", proofs)
-        self.assertIn("git ls-remote git@github.com:tylerlaprade/dotfiles.git HEAD", proofs)
+        self.assertIn(
+            "git ls-remote git@github.com:tylerlaprade/dotfiles.git HEAD", proofs
+        )
         self.assertIn("verify-commit HEAD", proofs)
 
-    def test_a_carried_thing_that_does_not_work_is_named_after_everything_is_placed(self) -> None:
+    def test_a_carried_thing_that_does_not_work_is_named_after_everything_is_placed(
+        self,
+    ) -> None:
         for marker, proof, said in (
             ("github-refuses", "GitHub over SSH", "Permission denied (publickey)"),
             ("gpg-cannot-sign", "A GPG-signed commit", "gpg failed to sign the data"),
-            ("Library/Keychains/no-partition-list", f"codesign signs with {IDENTITY}", "errSecInternalComponent"),
+            (
+                "Library/Keychains/no-partition-list",
+                f"codesign signs with {IDENTITY}",
+                "errSecInternalComponent",
+            ),
         ):
             with self.subTest(proof):
                 self.write(self.old / "Library/Keychains/identity", "")
@@ -325,8 +359,13 @@ class MacToMacTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(f"✗ {proof}", result.stdout)
                 self.assertIn(said, result.stdout)
-                self.assertIn(f"do not work yet; each one's output is above:\n  - {proof}", result.stdout)
-                self.assertEqual((self.new / ".ssh/config").read_text(), CARRIED[".ssh/config"])
+                self.assertIn(
+                    f"do not work yet; each one's output is above:\n  - {proof}",
+                    result.stdout,
+                )
+                self.assertEqual(
+                    (self.new / ".ssh/config").read_text(), CARRIED[".ssh/config"]
+                )
                 self.assertFalse((self.new / "machine-backup").exists())
                 (self.new / marker).unlink()
 
