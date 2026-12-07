@@ -6,9 +6,10 @@ Memory Saver, its savings level, Energy Saver, and hardware acceleration are
 browser-wide, so Brave and Chrome keep them in `Local State` instead of the
 profile. Brave Sync only moves profile data and sync-macos-defaults.py only
 moves `defaults` domains, so a change made in the settings UI stayed on one
-machine. This script tracks a whitelist of `Local State` paths in one JSON file
-per browser under scripts/setup/browser-local-state/, merged per key both ways
-the same way as sync-macos-defaults.py (see threeway.py).
+machine. This script tracks the whitelist of `Local State` paths in
+scripts/setup/browser-local-state.conf in one JSON file per browser under
+scripts/setup/browser-local-state/, merged per key both ways the same way as
+sync-macos-defaults.py (see threeway.py).
 
 A running browser holds `Local State` in memory and rewrites the whole file
 from memory, so an edit made while it runs is lost. Repo values are applied
@@ -36,7 +37,9 @@ import threeway
 SCRIPT_DIR = Path(__file__).absolute().parent
 
 REPO_ROOT = SCRIPT_DIR.parent.parent
-STATE_DIR = REPO_ROOT / "scripts" / "setup" / "browser-local-state"
+SETUP_DIR = REPO_ROOT / "scripts" / "setup"
+STATE_DIR = SETUP_DIR / "browser-local-state"
+TRACKED_PATHS_FILE = SETUP_DIR / "browser-local-state.conf"
 
 APP_SUPPORT = Path("~/Library/Application Support").expanduser()
 
@@ -58,11 +61,10 @@ BROWSERS = {
     ),
 }
 
-TRACKED_PATHS = [
-    "performance_tuning.high_efficiency_mode",
-    "performance_tuning.battery_saver_mode",
-    "hardware_acceleration_mode.enabled",
-]
+
+def read_tracked_paths() -> list[str]:
+    stripped = (line.strip() for line in TRACKED_PATHS_FILE.read_text().splitlines())
+    return [line for line in stripped if line != "" and not line.startswith("#")]
 
 
 def get_path(tree: threeway.JSONObject, dotted: str) -> threeway.JSONValue:
@@ -106,7 +108,7 @@ def write_local_state(path: Path, tree: threeway.JSONObject) -> None:
 
 def export_entries(tree: threeway.JSONObject) -> threeway.JSONObject:
     entries: threeway.JSONObject = {}
-    for dotted in TRACKED_PATHS:
+    for dotted in read_tracked_paths():
         value = get_path(tree, dotted)
         if value is not None:
             entries[dotted] = value

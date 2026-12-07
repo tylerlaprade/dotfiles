@@ -104,7 +104,8 @@
   does (upgrades, Homebrew packages, Rust, links, the settings sync), so a
   wait on Tyler, such as a sudo prompt, a sign-in or a permission switch,
   holds up no sync. Power settings need sudo, so `sync-power.py` runs after
-  the settings sync's turn, and only from `install.sh`. Monologue is the
+  the settings sync's turn, and only from `install.sh`; it reads each role's
+  settings from `scripts/setup/power-settings.conf`. Monologue is the
   Homebrew cask.
 - Homebrew loads a formula, cask or command from a tap outside its own only
   once it is trusted on that Mac, and trust follows a review: a commit.

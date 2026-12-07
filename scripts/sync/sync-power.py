@@ -1,8 +1,8 @@
 #!/opt/homebrew/bin/python3
-"""Applies this Mac's role's power settings with pmset, merged three ways like the settings syncs (see threeway.py), so
-a setting changed here stays. They need sudo, which can ask the person at the Mac, so install.sh runs this apart from
-the steps that take turns with the daily sync, and the daily sync never runs it. Every change runs under one sudo,
-which, while sudo needs Tyler, waits on him through needs-you.
+"""Applies this Mac's role's power settings, from scripts/setup/power-settings.conf, with pmset, merged three ways like
+the settings syncs (see threeway.py), so a setting changed here stays. They need sudo, which can ask the person at the
+Mac, so install.sh runs this apart from the steps that take turns with the daily sync, and the daily sync never runs
+it. Every change runs under one sudo, which, while sudo needs Tyler, waits on him through needs-you.
 
   --adopt    put back every power setting for this Mac's role
   --dry-run  print what would be run and change nothing
@@ -18,13 +18,8 @@ from pathlib import Path
 
 import threeway
 
-# Keyed "<pmset scope> <setting>": -c on the power adapter, -b on battery, -a both.
-POWER_SETTINGS: dict[str, dict[str, str]] = {
-    "every Mac": {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"},
-    # The agent Mac keeps working with its lid closed, on battery too.
-    "agent": {"-a disablesleep": "1"},
-    "personal": {},
-}
+POWER_SETTINGS_FILE = Path(__file__).absolute().parent.parent / "setup" / "power-settings.conf"
+EVERY_MAC = "*"
 POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
 POWER_BASE = "power-settings"
 NEEDS_YOU = Path(__file__).absolute().parent.parent / "bin" / "needs-you.sh"
@@ -58,6 +53,16 @@ def read_power() -> dict[str, str] | None:
     return live
 
 
+def read_role_settings(role: str) -> dict[str, str]:
+    """The settings of the role and of every Mac, keyed "<pmset scope> <setting>", the role's own taking precedence."""
+    table: dict[str, dict[str, str]] = {}
+    for line in POWER_SETTINGS_FILE.read_text().splitlines():
+        if line.strip() != "" and not line.startswith("#"):
+            line_role, scope, setting, value = line.split()
+            table.setdefault(line_role, {})[f"{scope} {setting}"] = value
+    return {**table.get(EVERY_MAC, {}), **table.get(role, {})}
+
+
 def as_root(command: list[str]) -> list[str]:
     with_sudo = ["sudo", *command]
     if subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode == 0:
@@ -76,7 +81,7 @@ def main() -> None:
         sys.exit("power settings: pmset could not read them")
     # A setting for a power source this Mac lacks, such as a battery, does not apply here.
     scopes = {"-a"} | {key.split(" ")[0] for key in before}
-    role_settings = {**POWER_SETTINGS["every Mac"], **POWER_SETTINGS[threeway.machine_role()]}
+    role_settings = read_role_settings(threeway.machine_role())
     wanted = {key: value for key, value in role_settings.items() if key.split(" ")[0] in scopes}
     local = {key: before[key] for key in wanted if key in before}
     recorded = None if options.adopt else threeway.load_base(POWER_BASE)

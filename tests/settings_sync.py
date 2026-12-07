@@ -17,6 +17,8 @@ from urllib.parse import quote, unquote
 REPOSITORY = Path(__file__).resolve().parents[1]
 APPLE_PYTHON = "/usr/bin/python3"
 DOMAIN = "com.example.app"
+POWER_TABLE = {"*": {"-c sleep": "4", "-c displaysleep": "6", "-b displaysleep": "8"}, "agent": {"-a disablesleep": "1"}}
+BROWSER_SETTING = "example_mode.enabled"
 
 FAKE_DEFAULTS = f"""#!{sys.executable}
 import os, plistlib, sys
@@ -179,19 +181,22 @@ class Mac:
         for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin"):
             folder.mkdir(parents=True)
         setup = self.repo / "scripts/setup"
-        for name in ("sync-macos-defaults.py", "sync-browser-local-state.py", "sync-power.py", "threeway.py"):
-            shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
+        for script in (REPOSITORY / "scripts/sync").glob("*.py"):
+            shutil.copy(script, self.repo / "scripts/sync" / script.name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         ledger = self.repo / "scripts/bin/agent-ledger"
         ledger.write_text(FAKE_AGENT_LEDGER)
         ledger.chmod(0o755)
         (setup / "macos-defaults").mkdir(parents=True)
-        for tool in ("night-shift.swift", "default-apps.swift"):
-            shutil.copy(REPOSITORY / "scripts/setup" / tool, setup / tool)
+        for tool in (REPOSITORY / "scripts/setup").glob("*.swift"):
+            shutil.copy(tool, setup / tool.name)
         temporary = root / host_name / "tmp"
         temporary.mkdir()
         (setup / "browser-local-state").mkdir()
         (setup / "macos-defaults.conf").write_text("# rules\n")
+        power_lines = [f"{role} {key} {value}" for role, settings in POWER_TABLE.items() for key, value in settings.items()]
+        (setup / "power-settings.conf").write_text("\n".join(power_lines) + "\n")
+        (setup / "browser-local-state.conf").write_text(BROWSER_SETTING + "\n")
         (setup / "machines.conf").write_text(f"{host_name} {role}\n")
         for name, body in (
             ("defaults", FAKE_DEFAULTS),
@@ -834,9 +839,9 @@ class DesktopTest(SettingsTest):
 @final
 class PowerTest(SettingsTest):
     def test_each_mac_takes_its_roles_power_settings_and_keeps_its_own_changes(self) -> None:
-        shared = {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"}
+        shared = POWER_TABLE["*"]
         no_settings: dict[str, str] = {}
-        for mac, role_settings in ((self.host, {"-a disablesleep": "1"}), (self.laptop, no_settings)):
+        for mac, role_settings in ((self.host, POWER_TABLE["agent"]), (self.laptop, no_settings)):
             with self.subTest(mac.home.parent.name):
                 mac.set_power({"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"})
                 mac.sync("sync-power.py")
@@ -848,7 +853,8 @@ class PowerTest(SettingsTest):
     def test_a_mac_without_a_battery_skips_its_settings(self) -> None:
         self.host.set_power({"-c sleep": "1", "-c displaysleep": "2"})
         self.host.sync("sync-power.py")
-        self.assertEqual(self.host.power(), {"-c sleep": "0", "-c displaysleep": "10", "-a disablesleep": "1"})
+        role_settings = {**POWER_TABLE["*"], **POWER_TABLE["agent"]}
+        self.assertEqual(self.host.power(), {key: value for key, value in role_settings.items() if not key.startswith("-b")})
 
     def test_the_daily_sync_leaves_power_alone(self) -> None:
         self.host.set_power({"-c sleep": "1"})
@@ -866,10 +872,10 @@ class PowerTest(SettingsTest):
         self.assertIn("you closed the tab that asked for sudo; the next run asks again", result.stderr)
         self.assertEqual(self.host.power(), before)
         self.host.sync("sync-power.py")
-        self.assertEqual(self.host.power(), {"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5", "-a disablesleep": "1"})
+        self.assertEqual(self.host.power(), {**POWER_TABLE["*"], **POWER_TABLE["agent"]})
 
     def test_a_power_setting_that_does_not_stick_is_named_and_retried(self) -> None:
-        self.host.set_power({"-c sleep": "0", "-c displaysleep": "10", "-b displaysleep": "5"})
+        self.host.set_power(POWER_TABLE["*"])
         result = self.host.run_sync("sync-power.py", DROP_WRITES="disablesleep")
         self.assertEqual(result.returncode, 1)
         self.assertIn("power setting -a disablesleep: wrote 1, reads back 0", result.stderr)
@@ -882,18 +888,18 @@ class BrowserTest(SettingsTest):
     def write_chrome(self, mac: Mac, *, saver: bool) -> Path:
         path = mac.home / "Library/Application Support/Google/Chrome/Local State"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"hardware_acceleration_mode": {"enabled": saver}}))
+        path.write_text(json.dumps({"example_mode": {"enabled": saver}}))
         return path
 
     def read_chrome(self, path: Path) -> object:
         state = cast("dict[str, dict[str, object]]", json.loads(path.read_text()))
-        return state["hardware_acceleration_mode"]["enabled"]
+        return state["example_mode"]["enabled"]
 
     def test_a_browser_setting_changed_on_either_mac_reaches_the_other(self) -> None:
         self.write_chrome(self.laptop, saver=False)
         self.laptop.sync("sync-browser-local-state.py")
         exported = self.laptop.repo / "scripts/setup/browser-local-state/chrome.json"
-        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {"hardware_acceleration_mode.enabled": False})
+        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {BROWSER_SETTING: False})
 
         self.host.pull_from(self.laptop)
         path = self.write_chrome(self.host, saver=True)
@@ -911,11 +917,11 @@ class BrowserTest(SettingsTest):
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
         exported = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
-        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {"hardware_acceleration_mode.enabled": True})
+        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {BROWSER_SETTING: True})
 
     def test_a_seeded_mac_keeps_a_setting_it_lacks_until_it_sets_one(self) -> None:
         repo_file = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
-        repo_file.write_text(json.dumps({"hardware_acceleration_mode.enabled": False}))
+        repo_file.write_text(json.dumps({BROWSER_SETTING: False}))
         path = self.host.home / "Library/Application Support/Google/Chrome/Local State"
         path.parent.mkdir(parents=True)
         path.write_text("{}")
@@ -924,7 +930,7 @@ class BrowserTest(SettingsTest):
         self.assertEqual(cast("object", json.loads(path.read_text())), {})
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
-        self.assertEqual(cast("dict[str, object]", json.loads(repo_file.read_text())), {"hardware_acceleration_mode.enabled": True})
+        self.assertEqual(cast("dict[str, object]", json.loads(repo_file.read_text())), {BROWSER_SETTING: True})
 
 
 if __name__ == "__main__":
