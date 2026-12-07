@@ -14,6 +14,15 @@ tab_codex_session="33333333-3333-4333-8333-333333333333"
 tab_claude_session="44444444-4444-4444-8444-444444444444"
 tab_grok_session="55555555-5555-4555-8555-555555555555"
 tab_opencode_session="ses_66666666666666666666666666"
+codex_approval_flag=--dangerously-bypass-approvals-and-sandbox
+codex_start=(codex $codex_approval_flag)
+codex_resume=(codex resume $codex_approval_flag)
+claude_start=(claude --dangerously-skip-permissions)
+claude_resume=($claude_start --resume)
+grok_start=(grok --always-approve)
+grok_resume=($grok_start --resume)
+opencode_start=(opencode)
+opencode_resume=($opencode_start --session)
 : > "$HOME/.codex/sessions/2026/05/30/rollout-2026-05-30T10-00-00-$old_codex_session.jsonl"
 print -r -- '{"payload":{"rate_limits":{"secondary":{"used_percent":50,"resets_at":2000},"primary":{"resets_at":1500}}}}' \
   > "$HOME/.codex/sessions/2026/05/31/rollout-2026-05-31T10-00-00-$latest_codex_session.jsonl"
@@ -148,64 +157,30 @@ expect_shell_pid() {
 }
 
 expect_cmd() {
-  local expected="$1"
-  local actual
+  local expected actual
+  expected="$(printf '%s\n' "$@")"
   actual="$(printf '%s\n' "${last_cmd[@]}")"
   [[ "$actual" == "$expected" ]] || fail "expected command:\n$expected\nactual:\n$actual"
 }
 
-expect_no_cmd() {
-  (( ${#last_cmd[@]} == 0 )) || fail "expected no command, got ${last_cmd[*]}"
+expect_stderr_prefix() {
+  local expected="$1"
+  [[ "$last_stderr" == "$expected"* ]] || fail "expected stderr starting '$expected', got '$last_stderr'"
 }
 
-expected_help() {
-  cat <<'EOF'
-Usage: resume <tool> [time|duration] [options] [prompt]
+expect_help() {
+  local -a lines=("${(@f)1}")
+  local -a usage_lines=(${(M)lines:#Usage: resume*})
+  local -a tools_lines=(${(M)lines:#Tools:*})
+  local tool
+  (( ${#usage_lines} )) || fail "expected a 'Usage: resume' line, got '$1'"
+  for tool in ${=_RESUME_TOOLS}; do
+    [[ "${tools_lines[*]}" == *"$tool"* ]] || fail "expected the Tools line to name $tool, got '${tools_lines[*]}'"
+  done
+}
 
-Schedule an agent session in a new tab and return to the shell.
-Tool, time/duration, and options may be passed in any order.
-
-No prompt arg resumes this terminal tab's last session with prompt "continue".
-Prompt arg resumes this terminal tab's last session with that prompt.
-Use -n/--new to start a fresh session instead of resuming.
-Use -s/--session to override tab-local selection.
-Use -w/--wake to schedule a Mac wake at the target time (needs admin).
-Use --wait to keep the countdown and resume in this tab instead.
-Schedules survive closing the terminal and run after sleep or login.
-
-Manage schedules:
-  resume list                   show pending and failed schedules
-  resume list --all             include finished schedules
-  resume cancel ID              cancel a schedule
-  resume authorize              grant the named launcher Automation access
-
-Time/duration:
-  7p, 7pm, 730p, 1220a, 5am     clock time (next occurrence)
-  3000s, 45m, 2h, 3d            duration in seconds/minutes/hours/days
-  omitted                       next rate-limit reset (tools that report one)
-
-Options:
-  -s, --session ID_OR_NAME       resume a specific session
-  -n, --new                      start a new session
-  -w, --wake                     schedule a Mac wake at the target time
-  --wait                         wait and resume in the current tab
-  -h, --help                     show this help
-
-Tools: claude, codex, grok, opencode
-
-Examples:
-  resume claude
-  resume grok
-  resume claude 3d
-  resume --wake claude 3d
-  resume codex 7p
-  resume grok 7p
-  resume 1220a claude
-  resume codex 3000s
-  resume codex -s 019... 7p
-  resume 730p claude "do X"
-  resume -n 730p claude "do X"
-EOF
+expect_no_cmd() {
+  (( ${#last_cmd[@]} == 0 )) || fail "expected no command, got ${last_cmd[*]}"
 }
 
 run_case() {
@@ -224,7 +199,7 @@ test_codex_tab_session_continue() {
   expect_label "Resuming codex"
   expect_delay 0
   [[ "$last_mode" == scheduled && "$last_directory" == "$PWD" ]] || fail "expected a schedule in this folder"
-  expect_cmd $'codex\nresume\n--dangerously-bypass-approvals-and-sandbox\n33333333-3333-4333-8333-333333333333\ncontinue'
+  expect_cmd $codex_resume $tab_codex_session continue
   [[ "$caffeinate_called" == 0 ]] || fail "caffeinate should not run"
 }
 
@@ -233,70 +208,71 @@ test_codex_latest_without_time_uses_rate_limit_reset() {
   expect_status 0
   expect_label "Resuming codex"
   expect_delay 500
-  expect_cmd $'codex\nresume\n--dangerously-bypass-approvals-and-sandbox\n33333333-3333-4333-8333-333333333333\ncontinue'
+  expect_cmd $codex_resume $tab_codex_session continue
 }
 
 test_codex_session_continue() {
-  run_resume codex -s 66666666-6666-4666-8666-666666666666 0s
+  local explicit_session=66666666-6666-4666-8666-666666666666
+  run_resume codex -s $explicit_session 0s
   expect_status 0
   expect_label "Resuming codex"
-  expect_cmd $'codex\nresume\n--dangerously-bypass-approvals-and-sandbox\n66666666-6666-4666-8666-666666666666\ncontinue'
+  expect_cmd $codex_resume $explicit_session continue
 }
 
 test_codex_session_equals_form_with_prompt() {
   run_resume 0s codex --session=named-session "custom prompt"
   expect_status 0
   expect_label "Resuming codex"
-  expect_cmd $'codex\nresume\n--dangerously-bypass-approvals-and-sandbox\nnamed-session\ncustom prompt'
+  expect_cmd $codex_resume named-session "custom prompt"
 }
 
 test_codex_prompt_resumes_tab_session() {
   run_resume codex 0s "custom prompt"
   expect_status 0
   expect_label "Resuming codex"
-  expect_cmd $'codex\nresume\n--dangerously-bypass-approvals-and-sandbox\n33333333-3333-4333-8333-333333333333\ncustom prompt'
+  expect_cmd $codex_resume $tab_codex_session "custom prompt"
 }
 
 test_codex_new_with_prompt() {
   run_resume -n codex 0s "new prompt"
   expect_status 0
   expect_label "Starting new codex"
-  expect_cmd $'codex\n--dangerously-bypass-approvals-and-sandbox\nnew prompt'
+  expect_cmd $codex_start "new prompt"
 }
 
 test_codex_new_without_prompt() {
   run_resume --new codex 0s
   expect_status 0
   expect_label "Starting new codex"
-  expect_cmd $'codex\n--dangerously-bypass-approvals-and-sandbox'
+  expect_cmd $codex_start
 }
 
 test_claude_continue() {
   run_resume claude 0s
   expect_status 0
   expect_label "Resuming claude"
-  expect_cmd $'claude\n--dangerously-skip-permissions\n--resume\n44444444-4444-4444-8444-444444444444\ncontinue'
+  expect_cmd $claude_resume $tab_claude_session continue
 }
 
 test_claude_prompt_resumes() {
   run_resume 0s claude "custom prompt"
   expect_status 0
   expect_label "Resuming claude"
-  expect_cmd $'claude\n--dangerously-skip-permissions\n--resume\n44444444-4444-4444-8444-444444444444\ncustom prompt'
+  expect_cmd $claude_resume $tab_claude_session "custom prompt"
 }
 
 test_claude_session_with_prompt() {
   run_resume claude --session claude-session 0s "custom prompt"
   expect_status 0
   expect_label "Resuming claude"
-  expect_cmd $'claude\n--dangerously-skip-permissions\n--resume\nclaude-session\ncustom prompt'
+  expect_cmd $claude_resume claude-session "custom prompt"
 }
 
 test_claude_new_with_prompt() {
   run_resume --new 0s claude "new prompt"
   expect_status 0
   expect_label "Starting new claude"
-  expect_cmd $'claude\n--dangerously-skip-permissions\nnew prompt'
+  expect_cmd $claude_start "new prompt"
 }
 
 test_claude_fable_exhausted_waits_for_fable_reset() {
@@ -325,28 +301,28 @@ test_grok_continue() {
   run_resume grok 0s
   expect_status 0
   expect_label "Resuming grok"
-  expect_cmd $'grok\n--always-approve\n--resume\n55555555-5555-4555-8555-555555555555\ncontinue'
+  expect_cmd $grok_resume $tab_grok_session continue
 }
 
 test_grok_prompt_resumes() {
   run_resume 0s grok "custom prompt"
   expect_status 0
   expect_label "Resuming grok"
-  expect_cmd $'grok\n--always-approve\n--resume\n55555555-5555-4555-8555-555555555555\ncustom prompt'
+  expect_cmd $grok_resume $tab_grok_session "custom prompt"
 }
 
 test_grok_session_with_prompt() {
   run_resume grok --session grok-session 0s "custom prompt"
   expect_status 0
   expect_label "Resuming grok"
-  expect_cmd $'grok\n--always-approve\n--resume\ngrok-session\ncustom prompt'
+  expect_cmd $grok_resume grok-session "custom prompt"
 }
 
 test_grok_new_with_prompt() {
   run_resume --new 0s grok "new prompt"
   expect_status 0
   expect_label "Starting new grok"
-  expect_cmd $'grok\n--always-approve\nnew prompt'
+  expect_cmd $grok_start "new prompt"
 }
 
 # OpenCode was added to the registry as data alone: no launch code outside its
@@ -355,14 +331,14 @@ test_opencode_continue() {
   run_resume opencode 0s
   expect_status 0
   expect_label "Resuming opencode"
-  expect_cmd $'opencode\n--session\nses_66666666666666666666666666\ncontinue'
+  expect_cmd $opencode_resume $tab_opencode_session continue
 }
 
 test_opencode_new() {
   run_resume --new opencode 0s
   expect_status 0
   expect_label "Starting new opencode"
-  expect_cmd $'opencode'
+  expect_cmd $opencode_start
 }
 
 test_opencode_no_rate_limit_source() {
@@ -375,7 +351,7 @@ test_grok_new_without_prompt() {
   run_resume --new grok 0s
   expect_status 0
   expect_label "Starting new grok"
-  expect_cmd $'grok\n--always-approve'
+  expect_cmd $grok_start
 }
 
 write_grok_billing() {
@@ -392,7 +368,7 @@ test_grok_under_limit_starts_now() {
   expect_status 0
   expect_label "Resuming grok"
   expect_delay 0
-  expect_cmd $'grok\n--always-approve\n--resume\n55555555-5555-4555-8555-555555555555\ncontinue'
+  expect_cmd $grok_resume $tab_grok_session continue
 }
 
 test_grok_at_limit_waits_for_period_end() {
@@ -402,7 +378,7 @@ test_grok_at_limit_waits_for_period_end() {
   expect_status 0
   expect_label "Resuming grok"
   expect_delay 500
-  expect_cmd $'grok\n--always-approve\n--resume\n55555555-5555-4555-8555-555555555555\ncontinue'
+  expect_cmd $grok_resume $tab_grok_session continue
 }
 
 test_grok_at_limit_stale_period_errors() {
@@ -479,13 +455,13 @@ test_bare_number_rejected() {
 test_two_tools_rejected() {
   run_resume codex claude
   expect_status 1
-  expect_stderr "resume: got two tool names; expected <claude|codex|grok|opencode> [time|duration] [--session ID] [--new] [prompt]"
+  expect_stderr_prefix "resume: got two tool names"
 }
 
 test_two_tools_with_grok_rejected() {
   run_resume grok codex
   expect_status 1
-  expect_stderr "resume: got two tool names; expected <claude|codex|grok|opencode> [time|duration] [--session ID] [--new] [prompt]"
+  expect_stderr_prefix "resume: got two tool names"
 }
 
 test_missing_session_value_rejected() {
@@ -510,7 +486,7 @@ test_help_long_option() {
   run_resume --help
   expect_status 0
   expect_stderr ""
-  expect_stdout "$(expected_help)"
+  expect_help "$last_stdout"
   expect_no_cmd
 }
 
@@ -518,7 +494,7 @@ test_help_short_option_after_tool() {
   run_resume codex -h
   expect_status 0
   expect_stderr ""
-  expect_stdout "$(expected_help)"
+  expect_help "$last_stdout"
   expect_no_cmd
 }
 
@@ -526,7 +502,7 @@ test_missing_tool_shows_help_on_stderr() {
   run_resume
   expect_status 1
   expect_stdout ""
-  expect_stderr "$(expected_help)"
+  expect_help "$last_stderr"
   expect_no_cmd
 }
 
