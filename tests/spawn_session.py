@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import cast, final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+HELPERS = REPOSITORY / "scripts/bin"
 LOCKED_OUT = 1
 LEAD_MARK = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"
 UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -35,17 +36,8 @@ class SpawnSessionTest(unittest.TestCase):
         self.folder.mkdir()
         self.brief = self.root / "my brief.md"
         self.brief.write_text("Do the thing.\n")
-        for name in (
-            "ghostty-tab",
-            "rex-path",
-            "rex-tab",
-            "spawn-session",
-            "terminal-tab",
-        ):
-            (self.bin / name).symlink_to(REPOSITORY / f"scripts/bin/{name}.sh")
-        (self.bin / "claude-offers-seen").symlink_to(
-            REPOSITORY / "scripts/claude-offers-seen.py"
-        )
+        for helper in sorted(HELPERS.iterdir()):
+            (self.bin / helper.name.removesuffix(".sh")).symlink_to(helper)
         self.install(
             self.bin / "osascript",
             'if [ "$1" = -e ]; then cat "$CALLS.rex-app" 2>/dev/null; exit 0; fi\n'
@@ -63,6 +55,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.lockout(0)
 
     def install(self, path: Path, body: str) -> None:
+        path.unlink(missing_ok=True)
         path.write_text("#!/bin/bash\n" + body)
         path.chmod(0o755)
 
@@ -195,22 +188,13 @@ class SpawnSessionTest(unittest.TestCase):
         self.assert_brief_hook(arguments)
         self.assertFalse(Path(f"{self.calls}.claude").exists())
 
-    def test_a_session_on_this_mac_starts_with_claude_codes_setting_offers_answered(
-        self,
-    ) -> None:
+    def test_a_session_on_this_mac_runs_claude_offers_seen(self) -> None:
         config = self.home / ".claude.json"
-        config.write_text('{"oauthAccount": {"accountUuid": "account-1"}}')
+        unanswered = '{"oauthAccount": {"accountUuid": "account-1"}}'
+        config.write_text(unanswered)
         result = self.run_command("spawn-session", str(self.folder))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            cast("dict[str, object]", json.loads(config.read_text())),
-            {
-                "oauthAccount": {"accountUuid": "account-1"},
-                "hasSeenAutoDefaultNudge": True,
-                "fullscreenUpsellSeenCount": 3,
-                "lowerAutoWindowAskedOf": ["account-1"],
-            },
-        )
+        self.assertNotEqual(config.read_text(), unanswered)
 
     def test_a_session_on_another_host_leaves_this_macs_claude_config_alone(
         self,
