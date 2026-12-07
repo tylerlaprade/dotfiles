@@ -94,6 +94,7 @@ class AppSettingsTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.enterContext(mock.patch.dict(os.environ, {"DOTFILES_SYNC_WRITTEN": str(self.root / "written")}))
+        self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
 
     def use(self, name: str, parse: Callable[[str], object], patch: Patch) -> None:
         self.repo = self.root / "repo" / name
@@ -125,6 +126,14 @@ class AppSettingsTest(unittest.TestCase):
         self.sync()
         self.assertFalse(self.live.is_symlink())
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED, ZED))
+
+    def test_a_ci_runner_takes_the_repo_file_and_carries_none_of_its_apps_changes(self) -> None:
+        self.agreed(ZED)
+        self.live.write_text(ZED.replace('"light"', '"dark"'))
+        with mock.patch.object(threeway, "takes_only", return_value=True):
+            self.assertEqual(self.sync(), "")
+        self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED, ZED))
+        self.assertEqual(self.written(), [])
 
     def test_an_apps_change_reaches_the_repo_with_its_comments(self) -> None:
         self.agreed(ZED)

@@ -46,7 +46,10 @@ class RoleLookupTest(unittest.TestCase):
         self.fakes.mkdir()
 
     def run_on(
-        self, host_name: str | None, command: Path | None = None
+        self,
+        host_name: str | None,
+        command: Path | None = None,
+        arguments: tuple[str, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         answer = "exit 1" if host_name is None else f"echo '{host_name}'"
         scutil = self.fakes / "scutil"
@@ -59,7 +62,7 @@ class RoleLookupTest(unittest.TestCase):
             "HOME": os.environ["HOME"],
         }
         return subprocess.run(
-            [str(self.command if command is None else command)],
+            [str(self.command if command is None else command), *arguments],
             capture_output=True,
             text=True,
             check=False,
@@ -105,6 +108,22 @@ class RoleLookupTest(unittest.TestCase):
         result = self.run_on("Host")
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("server", result.stderr)
+
+    def test_ci_after_the_role_marks_a_runner(self) -> None:
+        self.table.write_text("Runner   agent   ci\nHost   personal\n")
+        self.assertEqual(self.run_on("Runner").stdout, "agent\n")
+        for host_name, status in (("Runner", 0), ("Host", 1)):
+            with self.subTest(host_name):
+                result = self.run_on(host_name, arguments=("--ci",))
+                self.assertEqual((result.returncode, result.stdout), (status, ""))
+
+    def test_anything_but_ci_after_the_role_fails(self) -> None:
+        self.table.write_text("Host   agent   CI\n")
+        for arguments in ((), ("--ci",)):
+            with self.subTest(arguments=arguments):
+                result = self.run_on("Host", arguments=arguments)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("only ci may follow", result.stderr)
 
     def test_a_mac_listed_twice_fails(self) -> None:
         self.table.write_text("Host   agent\nHost   personal\n")

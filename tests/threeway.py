@@ -16,6 +16,15 @@ def agreed(values: dict[str, int]) -> threeway.Sides[int]:
 
 
 class MergeTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
+
+    def test_a_ci_runner_takes_the_repos_values_and_carries_none_of_its_own(self) -> None:
+        with mock.patch.object(threeway, "takes_only", return_value=True):
+            merged = threeway.merge(agreed({'a': 1, 'b': 2}), {'a': 5, 'b': 2, 'c': 7}, {'a': 1, 'b': 3})
+        self.assertEqual(merged, threeway.Sides({'a': 1, 'b': 3, 'c': 7}, {'a': 1, 'b': 3}))
+
     def test_no_base_takes_the_repos_values_and_keeps_what_only_this_mac_has(self) -> None:
         merged = threeway.merge(None, {'a': 1, 'b': 9}, {'a': 2, 'c': 3})
         self.assertEqual(merged, threeway.Sides({'a': 2, 'b': 9, 'c': 3}, {'a': 2, 'b': 9, 'c': 3}))

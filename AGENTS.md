@@ -16,7 +16,10 @@
   only what differs between the Macs, and something specific to one Mac's
   hardware or situation may not belong in the setup at all. On a Mac the table
   does not list, `install.sh` and the daily sync stop and print the line to
-  add. Removing a line from a Brewfile uninstalls nothing.
+  add. Removing a line from a Brewfile uninstalls nothing. The Clean Mac
+  workflow gives its runner a line ending in `ci`, which marks it as no Mac of
+  Tyler's: every settings sync gives it the repo's settings and carries none
+  of its own into the repo (`threeway.takes_only`).
 - The daily sync runs `scripts/sync/check-app-settings.py`, which files agent
   ledger feedback once for each installed app or `~/.config` folder whose
   settings no sync carries. Carry it, or record in

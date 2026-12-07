@@ -359,6 +359,33 @@ class SettingsTest(unittest.TestCase):
 
 
 @final
+class CiRunnerTest(SettingsTest):
+    """A CI runner, which machines.conf marks with ci after its role: it is no Mac of Tyler's."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        machines = self.host.repo / "scripts/setup/machines.conf"
+        _ = machines.write_text(machines.read_text().rstrip("\n") + "   ci\n")
+        self.host.set_repo(DOMAIN, theme="dark", size="18")
+        self.host.set_live(DOMAIN, theme="light", size="12", extra="runner")
+        self.host.set_live("com.example.other", theme="light")
+        self.host.set_repo_login_items("Rex")
+        self.host.set_login_items("Tailscale")
+
+    def test_it_takes_the_repos_settings_and_carries_none_of_its_own(self) -> None:
+        before = self.host.working_copy()
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "runner"})
+        self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
+        self.assertEqual(self.host.working_copy(), before)
+        self.host.set_live(DOMAIN, extra="drifted", size="12")
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "drifted"})
+        self.assertEqual(self.host.working_copy(), before)
+
+
+@final
 class NewMacTest(SettingsTest):
     """A Mac's first run, with no recorded base."""
 

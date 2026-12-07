@@ -13,6 +13,9 @@ recorded, such as a setting only one Mac has, stays as it is until one side chan
 base does not take the repo's value: the other Mac's sync saw that value, while this Mac's was never seen changing,
 as when the repo starts carrying a key both Macs already had. With no base at all, a Mac takes every value the repo
 has and keeps the settings only it has.
+
+A CI runner, which machines.conf marks with ci after its role, is not one of Tyler's Macs: it takes every value the
+repo has and carries none of its own, so the repo never holds a runner's settings.
 """
 
 # Python 3.9 syntax on purpose: the syncs that need macOS Automation and App Data grants
@@ -122,8 +125,15 @@ def same(first: Mapping[str, Value], second: Mapping[str, Value], key: str) -> b
     return first[key] == second[key]
 
 
+@cache
+def takes_only() -> bool:
+    return subprocess.run([str(MACHINE_ROLE), "--ci"], capture_output=True, check=False).returncode == 0
+
+
 def merge(base: Sides[Value] | None, local: Mapping[str, Value], repo: Mapping[str, Value]) -> Sides[Value]:
     """What each side holds after the run, as the module docstring describes."""
+    if takes_only():
+        return Sides({**local, **repo}, dict(repo))
     agreed: Sides[Value] = Sides({}, {}) if base is None else base
     live: dict[str, Value] = {}
     shared: dict[str, Value] = {}

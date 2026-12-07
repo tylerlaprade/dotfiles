@@ -191,6 +191,8 @@ class Settled:
 def settled(copy: Copy, agreed: Agreed, texts: tuple[str, str], sides: tuple[dict[KeyPath, object], dict[KeyPath, object]]) -> Settled:
     """The text both files take, each value of the app's it gives up, and each app change it keeps."""
     live_text, repo_text = texts
+    if threeway.takes_only():
+        return Settled(repo_text, [], set())
     live, repo = sides
     merged = merge(agreed, live, repo)
     app_changes = {path: live.get(path, MISSING) for path in merged.app_kept}
