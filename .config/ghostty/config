@@ -1,4 +1,5 @@
 adjust-cursor-thickness = 2
+auto-update = download
 auto-update-channel = tip
 bell-features = system,border
 copy-on-select = clipboard
