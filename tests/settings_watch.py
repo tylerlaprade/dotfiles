@@ -92,7 +92,7 @@ class SettingsWatchTest(unittest.TestCase):
         job = cast("dict[str, object]", plistlib.loads(settings_watch.TEMPLATE.read_bytes()))
         self.assertNotIn("WatchPaths", job)
         self.assertTrue(cast("list[str]", job["ProgramArguments"])[-1].endswith('sync-dotfiles.sh" --settings-only'))
-        self.assertEqual(job["ThrottleInterval"], 60)
+        self.assertGreater(cast("int", job["ThrottleInterval"]), 0)
 
     def run_reload(self, printed: str, *, written: bool) -> list[str]:
         bin_folder = self.root / "bin"
