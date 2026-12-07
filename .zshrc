@@ -53,6 +53,19 @@ claude() {
 
   local _args=("$@") _resuming=false
 
+  # A worker spawn-session recorded compacts sooner than a lead, however its session is started or resumed.
+  local _session= _previous= _spawns
+  for _arg in "${_args[@]}"; do
+    case $_previous in --session-id|--resume|-r) _session=$_arg ;; esac
+    case $_arg in --session-id=*|--resume=*) _session=${_arg#*=} ;; esac
+    _previous=$_arg
+  done
+  if [[ -n $_session ]]; then
+    for _spawns in ~/.local/state/agents/spawned-sessions.jsonl(N) ~/.local/state/agents/bossman-deputies/*.spawns.jsonl(N); do
+      [[ $(<$_spawns) == *"{\"session\":\"$_session\",\"worker\":true,"* ]] && local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
+    done
+  fi
+
   while true; do
     # Gate check (skip on resume — we already waited for reset)
     if [ "$_resuming" = false ] && [ -f ~/.claude/overage-gate ] && [ ! -f "$_override" ]; then

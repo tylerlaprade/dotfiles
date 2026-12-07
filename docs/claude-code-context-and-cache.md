@@ -28,17 +28,21 @@ of the reply each one answered, showed no rise with size: 15.2% under 400k,
 16.7% at 400k to 600k, and 16.4% above 600k (9 of 55). The statusline
 mirrors the same formula.
 
-Workers compact sooner. `spawn-session` starts each worker, a session whose
-name is not Big Boss, a Bossman or a lead in `~/Code/agents/leads.json`, with
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` set to `300000` in the `env` of its
-`--settings`, which overrides `autoCompactWindow`, so a worker compacts at
-267,000 tokens. Leads keep the shared window. Measured on the MacBook Pro from
+Workers compact sooner. When a lead starts a worker, a session whose name is
+not Big Boss, a Bossman or a lead in `~/Code/agents/leads.json`,
+`spawn-session` marks its spawn record `"worker": true`, and the `claude`
+function in `.zshrc` exports `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000`, which
+overrides `autoCompactWindow`, whenever it starts or resumes a session id so
+marked, here or in a deputy's copy of the other Mac's records. So a worker
+compacts at 267,000 tokens, even after session-guard reopens it with a plain
+`claude --resume`. Leads keep the shared window. Measured on the MacBook Pro from
 15:00 UTC on Dec 7, at API list-price ratios, cache reads were 80% of the cost,
 cache writes 12% and output 8%; the median context per request was 300k to
 680k tokens, and workers made most of the cost. Every request re-reads the
 whole context, so a smaller one makes each request cheaper. The window rides
-in the variable rather than the setting because the statusline reads the
-variable and the settings files, and never sees `--settings`.
+in the variable rather than an `autoCompactWindow` passed with `--settings`
+because the statusline reads the variable and the settings files, and never
+sees `--settings`.
 
 `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is `600000`. Idle compaction summarizes a
 session while it waits, before its one-hour cache expires. It fires at 90% of

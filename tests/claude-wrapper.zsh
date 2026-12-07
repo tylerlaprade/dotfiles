@@ -20,6 +20,7 @@ for signing_command in git gpg gpg-connect-agent gpgconf; do
 done
 print -rl -- '#!/bin/sh' \
     'printf "arg:%s\n" "$@" >> "$WRAPPER_CALLS"' \
+    '[ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" ] || printf "window:%s\n" "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" >> "$WRAPPER_CALLS"' \
     'IFS= read -r input || input=' \
     'printf "%s\n" "$input"' \
     'exit 7' > "$fixture/bin/claude"
@@ -28,7 +29,7 @@ chmod +x "$fixture/bin/"*
 run_wrapper() {
     : > "$fixture/calls"
     WRAPPER_CALLS="$fixture/calls" \
-        PATH="$fixture/bin:$PATH" /bin/zsh -f -c 'source "$1"; shift; claude "$@"' \
+        PATH="$fixture/bin:$PATH" /bin/zsh -f -c 'unset CLAUDE_CODE_AUTO_COMPACT_WINDOW; source "$1"; shift; claude "$@"' \
         wrapper-test "$fixture/wrapper.zsh" "$@" <<< 'sample input' > "$fixture/stdout" 2> "$fixture/stderr"
     local result=$?
     [[ $result == 7 ]] || { print -u2 -- "Expected Claude's exit 7, got $result"; exit 1; }
@@ -46,4 +47,24 @@ run_wrapper --resume sample-session 'sample prompt'
 run_wrapper -p 'sample prompt'
 [[ $(<"$fixture/calls") == $'arg:--allow-dangerously-skip-permissions\narg:-p\narg:sample prompt' ]] || exit 1
 
-print 'Passed bare, resumed, and print launches without signing setup.'
+mkdir -p "$fixture/.local/state/agents/bossman-deputies"
+print -rl -- '{"session":"lead-session","spawner":{"name":"Bossman Pro"}}' \
+    '{"session":"worker-session","worker":true,"spawner":{"name":"Bossman Pro"}}' \
+    > "$fixture/.local/state/agents/spawned-sessions.jsonl"
+print -r -- '{"session":"remote-worker","worker":true,"spawner":{"name":"Queen"}}' \
+    > "$fixture/.local/state/agents/bossman-deputies/queen.spawns.jsonl"
+
+run_wrapper --resume worker-session
+[[ $(<"$fixture/calls") == $'arg:--allow-dangerously-skip-permissions\narg:--resume\narg:worker-session\nwindow:300000' ]] || exit 1
+
+for launch in '--session-id worker-session' '--resume=worker-session' '-r worker-session' '--resume remote-worker'; do
+    run_wrapper ${=launch}
+    [[ $(<"$fixture/calls") == *$'\nwindow:300000' ]] || { print -u2 -- "No worker window for $launch"; exit 1; }
+done
+
+for launch in '--resume lead-session' '--resume unrecorded-session' '-c'; do
+    run_wrapper ${=launch}
+    [[ $(<"$fixture/calls") != *window:* ]] || { print -u2 -- "A worker window for $launch"; exit 1; }
+done
+
+print 'Passed bare, resumed, and print launches without signing setup, and a worker window only for a recorded worker.'
