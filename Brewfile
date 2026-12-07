@@ -1,4 +1,7 @@
 tap "tylerlaprade/tap"
+tap "cameroncooke/axe"
+# Taps and swipes inside the iOS Simulator without the Mac's mouse, for playing a web game on a simulated iPhone.
+brew "cameroncooke/axe/axe"
 # Bash 5: Queenspawn Games scripts set inherit_errexit, which macOS's /bin/bash 3.2 lacks.
 brew "bash"
 brew "bat"
