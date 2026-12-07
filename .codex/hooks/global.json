@@ -15,6 +15,15 @@
 				]
 			},
 			{
+				"matcher": "apply_patch",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "manifest-guard"
+					}
+				]
+			},
+			{
 				"hooks": [
 					{
 						"type": "command",

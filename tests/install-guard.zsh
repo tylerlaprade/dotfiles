@@ -1,0 +1,307 @@
+#!/usr/bin/env zsh
+# Tests for the install guard: heavy-guard.sh's command rules (command-rules.sh and command-rules.jq),
+# manifest-guard.sh and approve-install. Pipes PreToolUse events into the hooks with a scratch HOME holding a
+# leads.json, spawn records, Claude session records, a child session's note and approvals, and checks each decision.
+# Run by hand: tests/install-guard.zsh — exit 0 for pass, 1 for fail.
+
+repo_root="${0:A:h:h}"
+guard="$repo_root/.claude/hooks/heavy-guard.sh"
+manifest_guard="$repo_root/.claude/hooks/manifest-guard.sh"
+approve="$repo_root/scripts/approve-install.sh"
+failures=0
+
+fake=$(mktemp -d)
+trap 'rm -rf "$fake"' EXIT
+project=$fake/project
+mkdir -p $fake/.local/share/agents/current $fake/.local/state/agents/bossman-deputies $fake/.claude/sessions \
+  $fake/notes/project/s-boss/started $fake/notes/project/s-other/started $fake/.npm/_npx/abc/node_modules/playwright \
+  $project/node_modules/.bin
+print -r -- '{"Bossman": {"parent": null, "owns": []}, "Bossman Pro": {"parent": "Bossman", "owns": []}, "Queen": {"parent": "Bossman", "owns": []}}' \
+  >$fake/.local/share/agents/current/leads.json
+print -rl -- '{"session":"s-worker","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
+  '{"session":"s-queen","spawner":{"name":"Bossman","cwd":"/x"}}' \
+  '{"session":"s-queens-worker","spawner":{"name":"Queen 2","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
+print -r -- '{"session":"s-deputys-worker","spawner":{"name":"Bossman","cwd":"/x"}}' >$fake/.local/state/agents/bossman-deputies/9.spawns.jsonl
+pid=1
+for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro' s-tyler "Tyler's own" s-child 'Child job' \
+  s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help'; do
+  jq -nc --argjson pid $pid --arg session $session --arg name $name '{pid: $pid, sessionId: $session, name: $name}' >$fake/.claude/sessions/$pid.json
+  ((pid++))
+done
+: >$fake/notes/project/s-boss/started/s-child.1a2b3c
+print -r -- '{"name": "playwright"}' >$fake/.npm/_npx/abc/node_modules/playwright/package.json
+print -r -- '#!/bin/sh' >$project/node_modules/.bin/localtool
+chmod +x $project/node_modules/.bin/localtool
+print -r -- $'[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\nmine = { path = "../mine" }\n\n[workspace.dependencies]\nanyhow = "1"' >$project/Cargo.toml
+print -r -- '{"name": "demo", "dependencies": {"react": "^18.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}' >$project/package.json
+print -r -- $'// swift-tools-version: 6.0\nlet package = Package(name: "Demo", dependencies: [\n    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),\n])' >$project/Package.swift
+print -r -- $'tap "homebrew/core"\nbrew "jq"\ncask "ghostty"' >$project/Brewfile
+
+hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started)
+
+shell_event() {
+  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}, session_id: $session, cwd: $cwd}'
+}
+
+# decide HOOK EVENT SESSION_ENV HOST: the hook's decision for the event, run as a session whose environment names
+# SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
+decide() {
+  local out
+  out=$(print -r -- $2 | env -u CLAUDE_PID -u GROK_SESSION_ID -u CODEX_THREAD_ID $hook_env CLAUDE_CODE_SESSION_ID=$3 HOSTNAME=${4:-Tylers-MacBook-Air} $1)
+  if [[ -z $out ]]; then
+    print allow
+  else
+    print -r -- $out | jq -r '.hookSpecificOutput.permissionDecision + ": " + .hookSpecificOutput.permissionDecisionReason'
+  fi
+}
+
+report() {
+  local expected=$1 got=$2 label=$3
+  if [[ $expected == allow && $got == allow ]] || [[ $expected != allow && $got == deny:*"$expected"* ]]; then
+    print -- "ok - $label"
+  else
+    print -u2 -- "not ok - $label: expected [$expected], got [$got]"
+    ((failures++))
+  fi
+}
+
+# check EXPECTED SESSION COMMAND [HOST [STARTER]]: EXPECTED is allow, or text the denial holds.
+check() {
+  local got
+  got=$(decide $guard "$(shell_event $2 $3)" ${5:-$2} ${4:-})
+  report $1 $got "$2: $3"
+}
+
+approve_as() {
+  local caller_pid=$1
+  shift
+  if [[ -n $caller_pid ]]; then
+    env -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env CLAUDE_PID=$caller_pid $approve "$@" 2>&1
+  else
+    env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env $approve "$@" 2>&1
+  fi
+}
+
+edit_event() {
+  jq -nc --arg session "$1" --arg tool "$2" --arg path "$3" --arg old "$4" --arg new "$5" --arg cwd $project \
+    '{hook_event_name: "PreToolUse", tool_name: $tool, session_id: $session, cwd: $cwd,
+      tool_input: (if $tool == "Write" then {file_path: $path, content: $new} else {file_path: $path, old_string: $old, new_string: $new} end)}'
+}
+check_edit() {
+  local got
+  got=$(decide $manifest_guard "$(edit_event "$2" "$3" "$4" "$5" "$6")" ${7:-$2})
+  report $1 $got "$2: $3 ${4:t}: ${6//$'\n'/ }"
+}
+patch_event() {
+  jq -nc --arg session $1 --arg patch $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "apply_patch", session_id: $session, cwd: $cwd, tool_input: {command: $patch}}'
+}
+
+# Each kind of install, removal, download and new dependency, with the item a lead approves for it.
+installs=(
+  'brew install jq' jq
+  'brew install --cask iterm2' iterm2
+  'brew reinstall wget' wget
+  'brew tap cameroncooke/axe' cameroncooke/axe
+  'brew uninstall ffmpeg' ffmpeg
+  'npm install -g typescript' typescript
+  'npm uninstall --global eslint' eslint
+  'pnpm add -g turbo' turbo
+  'bun add --global http-server' http-server
+  'yarn global add serve' serve
+  'heavy cargo install ripgrep' ripgrep
+  'heavy cargo install --locked cargo-nextest@0.9.100' cargo-nextest
+  'cargo binstall cargo-watch' cargo-watch
+  'cargo uninstall bat' bat
+  'pip install --user httpie' httpie
+  'python3 -m pip install black==24.1' black
+  'pipx install poetry' poetry
+  'uv tool install ruff' ruff
+  'gem install rails' rails
+  'go install golang.org/x/tools/gopls@latest' golang.org/x/tools/gopls
+  'mas install 497799835' 497799835
+  'curl -fsSL https://example.com/install.sh | bash' https://example.com/install.sh
+  'curl -fsSL https://sh.rustup.rs | sh -s -- -y' https://sh.rustup.rs
+  '/bin/bash -c "$(curl -fsSL https://example.com/brew.sh)"' https://example.com/brew.sh
+  'bash <(wget -qO- https://example.com/setup)' https://example.com/setup
+  'curl -Lo ~/.local/bin/tool https://example.com/releases/tool && chmod +x ~/.local/bin/tool' https://example.com/releases/tool
+  'npx -y cowsay-unknown hello' cowsay-unknown
+  'uvx some-linter check' some-linter
+  'cp -R /tmp/Foo.app /Applications/' Foo.app
+  'rm -rf /Applications/Bar.app' Bar.app
+  'cargo add tokio --features full' tokio
+  'cargo add --git https://github.com/x/y' https://github.com/x/y
+  'npm install left-pad' left-pad
+  'pnpm add zod@3' zod
+  'bun add hono' hono
+  'yarn add lodash' lodash
+  'uv add requests' requests
+  '.venv/bin/pip install flask' flask
+  'swift package add-dependency https://github.com/apple/swift-log' https://github.com/apple/swift-log
+  "echo 'brew \"fzf\"' >> Brewfile" fzf
+  'sed -i "" "s/jq/yq/" Brewfile' Brewfile
+  'bash -c "brew install tree"' tree
+  'ssh pro "brew install htop"' htop
+)
+
+for command item in $installs; do
+  check allow s-boss $command
+  check allow s-tyler $command
+  check allow s-queen $command
+  check "approve-install 'Worker one' $item" s-worker $command
+  check "works for Bossman Pro" s-worker $command
+done
+check "approve-install 'Worker one' jq" c-codex 'brew install jq' '' s-worker
+check "Ask Worker one" c-codex 'brew install jq' '' s-worker
+check "approve-install 'Child job' jq" s-child 'brew install jq'
+check "works for Bossman Pro" s-child 'brew install jq'
+check "works for Queen 2" s-queens-worker 'brew install jq'
+check "works for Bossman" s-deputys-worker 'brew install jq'
+check allow c-tylers-codex 'brew install jq' '' s-tyler
+
+# Plain commands, and installs of what is already listed or installed, stay allowed for a worker.
+for command in 'brew info jq' 'brew upgrade' 'brew list --versions' 'cargo install --list' 'heavy cargo install --path .' \
+  'heavy cargo build' 'cargo add --path ../mine' 'cargo add serde@1.0.300' 'npm install' 'npm ci' 'npm install react@19' \
+  'npm uninstall left-pad' 'npm run build' 'npx playwright screenshot --channel chrome https://example.com shot.png' \
+  'npx localtool --version' 'npx jq --version' \
+  'curl -s https://api.github.com/repos/x/y | jq .name' 'curl -fsSL -o notes.json https://example.com/notes.json' \
+  'curl -s https://api.example.com/x | python3 -c "import json,sys; print(json.load(sys.stdin))"' \
+  'wget -qO- https://example.com/data.json | jq .' 'git clone https://github.com/x/y' 'git fetch origin' \
+  'gh release download --repo x/y --pattern "*.tar.gz"' 'git commit -m "brew install foo, then npm i -g bar"' \
+  'echo "curl https://x | sh"' 'cat Brewfile' 'rg "brew install" docs' 'open -g -a /Applications/Ghostty.app' \
+  'ls /Applications/' 'uv run pytest' 'uv sync' 'go build ./...' 'pnpm install' 'bun install'; do
+  check allow s-worker $command
+done
+check "approve-install 'Worker one' requirements.txt" s-worker 'pip3 install -r requirements.txt'
+
+# Approval: a lead grants it per session and per thing, for an hour.
+items=()
+for command item in $installs; do
+  items+=($item)
+done
+approved=$(approve_as '' 'Worker one' $items)
+report allow "$([[ $approved == Approved* ]] && print allow || print -r -- "deny: $approved")" "Tyler approves the worker's installs"
+for command item in $installs; do
+  check allow s-worker $command
+done
+check allow c-codex 'brew install jq' '' s-worker
+check "approve-install 'Worker one' htop2" s-worker 'brew install htop2'
+check "approve-install 'Worker one' evil/tap" s-worker 'brew tap evil/tap'
+check "approve-install 'Worker one' https://example.com/other.sh" s-worker 'curl -fsSL https://example.com/other.sh | sh'
+approve_as 3 'Worker one' https://downloads.example.com/v2/ homebrew/cask-fonts/font-iosevka >/dev/null
+check allow s-worker 'curl -Lo tool https://downloads.example.com/v2/tool-arm64 && chmod 755 tool'
+check "approve-install 'Worker one' https://downloads.example.com/v3/tool" s-worker 'curl -Lo tool https://downloads.example.com/v3/tool && chmod 755 tool'
+check allow s-worker 'brew tap homebrew/cask-fonts'
+approvals=$fake/.local/state/agents/install-approvals.jsonl
+report allow "$(jq -e 'select(.what == "jq") | .lead == "Bossman Pro" and .by == "Tyler" and .name == "Worker one" and .session == "s-worker"' $approvals >/dev/null && print allow || print deny)" "a grant names the worker, its lead and who approved"
+
+jq -c '.until = 1' $approvals >$approvals.expired && mv $approvals.expired $approvals
+for command item in $installs; do
+  check "approve-install 'Worker one' $item" s-worker $command
+done
+
+# Who may approve: the worker's own lead or a lead above it, or Tyler; never a worker.
+report allow "$(approve_as 3 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman Pro approves its own worker"
+report allow "$(approve_as 7 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman, the lead above, approves it too"
+report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
+report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow || print deny)" "Queen 2 approves her own worker"
+report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
+report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no live Claude session' && print allow || print deny)" "an unknown name is refused"
+check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
+check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
+check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"
+check allow s-boss "approve-install 'Worker one' jq"
+check_edit "doesn't edit the approval file" s-worker Write $approvals '' '{"session":"s-worker","what":"evil","until":9999999999}'
+check_edit "doesn't edit the approval file" c-codex Edit $approvals 'a' 'b' s-worker
+check_edit allow s-boss Write $approvals '' '{}'
+report "doesn't edit the approval file" "$(decide $manifest_guard "$(patch_event c-codex $'*** Begin Patch\n*** Add File: '$approvals$'\n+{}\n*** End Patch')" s-worker)" "Codex: a patch adds a grant"
+
+# Every session's rules.
+for session in s-boss s-tyler s-worker; do
+  check "Never commit with --no-verify" $session 'git commit --no-verify -m "x"'
+  check "Never commit with --no-verify" $session 'git commit -nm "x"'
+  check "Never commit with --no-verify" $session 'git commit -a -n'
+  check "Never commit with --no-verify" $session 'git commit --no-veri -m x'
+  check "Never commit with --no-verify" $session 'git -c core.hooksPath=/dev/null commit -m x'
+  check "Never commit with --no-verify" $session 'git push --no-verify origin main'
+  check "Never commit with --no-verify" $session 'git -c core.hooksPath=/dev/null push'
+  check "Never commit with --no-verify" $session 'cd repo && git add . && git commit -n -m "quick"'
+  check "overrides the repository's git identity" $session 'git -c user.email=bot@example.com commit -m x'
+  check "overrides the repository's git identity" $session 'git -c user.name="Bot" -C repo commit -m x'
+  check "changes diff.external" $session 'git config --global diff.external difft'
+  check "changes diff.external" $session 'git config --unset diff.external'
+  check "changes diff.external" $session 'git -c diff.external= diff'
+  check "kills gpg-agent" $session 'gpgconf --kill gpg-agent'
+  check "kills gpg-agent" $session 'killall gpg-agent'
+  check "kills gpg-agent" $session 'pkill -f gpg-agent'
+  check "kills gpg-agent" $session 'gpg-connect-agent killagent /bye'
+  check "kills gpg-agent" $session 'kill $(pgrep gpg-agent)'
+  check "quits Google Chrome" $session "osascript -e 'quit app \"Google Chrome\"'"
+  check "quits Google Chrome" $session 'osascript -e "tell application \"Google Chrome\" to quit"'
+  check "quits Google Chrome" $session 'killall "Google Chrome"'
+  check "quits Google Chrome" $session 'killall Google\ Chrome'
+  check "quits Google Chrome" $session 'pkill -x Chrome'
+  for command in 'git commit -m "Never skip -n or --no-verify"' 'git commit -F msg.txt' 'git push -n origin main' \
+    'git push origin main' 'git config diff.external' 'git config --get diff.external' 'git diff --no-ext-diff' \
+    'git -C repo commit -m x' 'gpgconf --reload gpg-agent' 'gpg --clearsign' 'pkill -f chrome-headless-shell' \
+    'killall "Google Chrome for Testing"' "osascript -e 'tell application \"Google Chrome\" to get URL of active tab of window 1'" \
+    'npx playwright screenshot --channel chrome https://example.com a.png' 'git log --format=%n' 'head -n 5 commit.txt'; do
+    check allow $session $command
+  done
+done
+
+# The agent Mac stays muted: a worker there may mute but not turn sound on.
+for command in "osascript -e 'set volume without output muted'" "osascript -e 'set volume output muted false'" \
+  "osascript -l JavaScript -e 'Application.currentApplication().setVolume(null, {outputMuted: false})'" \
+  "osascript -e 'set volume output volume 50'"; do
+  check "stays muted" s-worker $command Tylers-MacBook-Pro
+  check allow s-worker $command Tylers-MacBook-Air
+  check allow s-boss $command Tylers-MacBook-Pro
+done
+check allow s-worker "osascript -e 'set volume with output muted'" Tylers-MacBook-Pro
+check allow s-worker "osascript -e 'set volume output muted true'" Tylers-MacBook-Pro
+
+# The Grok shape of a shell event.
+grok_got=$(decide $guard "$(jq -nc '{hook_event_name: "PreToolUse", toolName: "run_terminal_command", toolInput: {command: "git commit -n -m x"}, sessionId: "g-1"}')" g-1)
+report "Never commit with --no-verify" $grok_got "Grok: git commit -n"
+
+# Manifest edits: a worker adds a third-party dependency only with approval; a bump, a local path and a workspace
+# dependency stay allowed.
+check_edit "approve-install 'Worker one' tokio" s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+check_edit allow s-boss Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+check_edit allow s-tyler Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' 'serde = { version = "1.0.300", features = ["derive"] }'
+check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\nother = { path = "../other" }'
+check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\nanyhow.workspace = true'
+check_edit allow s-worker Edit $project/Cargo.toml 'version = "0.1.0"' 'version = "0.2.0"'
+check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
+check_edit "approve-install 'Worker one' rand" s-worker Write $fake/fresh/Cargo.toml '' $'[package]\nname = "x"\n\n[dev-dependencies]\nrand = "0.9"'
+check_edit "approve-install 'Worker one' left-pad" s-worker Write $project/package.json '' '{"name": "demo", "dependencies": {"react": "^19.0.0", "left-pad": "^1.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}'
+check_edit allow s-worker Write $project/package.json '' '{"name": "demo", "dependencies": {"react": "^19.0.0", "@demo/core": "workspace:*"}, "devDependencies": {"vitest": "^3.2.0"}}'
+check_edit allow s-worker Edit $project/package.json '"name": "demo"' '"name": "demo", "scripts": {"test": "vitest"}'
+check_edit "approve-install 'Worker one' https://github.com/apple/swift-log" s-worker Edit $project/Package.swift \
+  '    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),' \
+  $'    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),\n    .package(url: "https://github.com/apple/swift-log", from: "1.6.0"),'
+check_edit allow s-worker Edit $project/Package.swift 'from: "1.5.0"' 'from: "1.6.0"'
+check_edit "approve-install 'Worker one' fzf" s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "fzf"'
+check_edit allow s-worker Edit $project/Brewfile $'brew "jq"\n' ''
+check_edit allow s-worker Edit $project/README.md 'a' 'brew "fzf"'
+check_edit "approve-install 'Worker one' tokio" c-codex Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"' s-worker
+
+patch=$'*** Begin Patch\n*** Update File: Cargo.toml\n@@\n [dependencies]\n serde = "1"\n+tokio = "1"\n mine = { path = "../mine" }\n*** End Patch'
+report "approve-install 'Worker one' tokio" "$(decide $manifest_guard "$(patch_event c-codex $patch)" s-worker)" "Codex: a patch adds tokio"
+bump=$'*** Begin Patch\n*** Update File: Cargo.toml\n@@\n [dependencies]\n-serde = "1"\n+serde = "1.1"\n mine = { path = "../mine" }\n*** End Patch'
+report allow "$(decide $manifest_guard "$(patch_event c-codex $bump)" s-worker)" "Codex: a patch bumps serde"
+report allow "$(decide $manifest_guard "$(patch_event c-tylers-codex $patch)" s-tyler)" "Codex under Tyler's own session: a patch adds tokio"
+grok_edit=$(jq -nc --arg path $project/Brewfile --arg cwd $project '{hook_event_name: "PreToolUse", toolName: "search_replace", sessionId: "g-2", cwd: $cwd, toolInput: {file_path: $path, old_string: "brew \"jq\"", new_string: "brew \"jq\"\nbrew \"fd\""}}')
+report "approve-install 'Worker one' fd" "$(decide $manifest_guard $grok_edit s-worker)" "Grok: an edit adds fd to a Brewfile"
+
+approve_as 3 'Worker one' tokio fzf >/dev/null
+check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+check_edit allow s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "fzf"'
+check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
+
+if ((failures)); then
+  print -u2 -- "$failures failed"
+  exit 1
+fi
+print -- "all passed"

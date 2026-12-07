@@ -1,0 +1,414 @@
+# shellcheck shell=bash
+# Sourced by heavy-guard.sh for a command that may install, remove or add a tool or dependency, or break one of the
+# command rules below, and by manifest-guard.sh for an edit of a dependency manifest, so a hook parses this only then.
+# A worker, a session a lead started (spawn-session's record, or a Codex, Grok or claude -p session a lead or worker
+# started), installs, removes or downloads a tool on the Mac, adds a project dependency or edits a Brewfile only with
+# its lead's approval, which approve-install grants for an hour. Every session is denied git commit --no-verify,
+# overriding the git identity, changing diff.external, killing gpg-agent and quitting Google Chrome; a worker on the
+# agent Mac is also denied turning sound output on. shfmt parses the command and command-rules.jq reads its syntax tree.
+
+command_rules_folder=${BASH_SOURCE[0]%/*}
+command_rules_state=$HOME/.local/state/agents
+
+# Sets lead_names to the leads in leads.json, whose top-level keys are the only objects it holds at that depth.
+read_leads() {
+  local text='' key='"([^"]+)"[[:space:]]*:[[:space:]]*[{]'
+  lead_names=()
+  if [[ -r $HOME/.local/share/agents/current/leads.json ]]; then
+    IFS= read -r -d '' text <"$HOME/.local/share/agents/current/leads.json" || :
+  fi
+  while [[ $text =~ $key ]]; do
+    lead_names+=("${BASH_REMATCH[1]}")
+    text=${text#*"${BASH_REMATCH[0]}"}
+  done
+}
+
+is_lead() {
+  local lead
+  for lead in "${lead_names[@]}"; do
+    [[ $1 == "$lead" ]] && return 0
+  done
+  return 1
+}
+
+# Mirrors lib/leads.py's lead_named in the agents repo: a lead's own name, with a restart number or a Mac's name after
+# it, names that lead. Sets named_lead to that lead, or empty.
+lead_named() {
+  local name=$1 numbered='^(.+) [0-9]+$' on_mac='^(.+) (Air|Pro)$' base
+  named_lead=''
+  [[ $name =~ $numbered ]] && name=${BASH_REMATCH[1]}
+  if is_lead "$name"; then
+    named_lead=$name
+  elif [[ $name =~ $on_mac ]]; then
+    base=${BASH_REMATCH[1]}
+    is_lead "$base" && named_lead=$base
+  fi
+  return 0
+}
+
+# Sets found_name to the name of the live Claude session ID, or empty.
+session_name() {
+  local record line name_field='"name":"(([^"\\]|\\.)*)"'
+  found_name=''
+  for record in "$HOME"/.claude/sessions/*.json; do
+    [[ -f $record ]] || continue
+    IFS= read -r line <"$record" || [[ -n $line ]] || continue
+    [[ $line == *"\"sessionId\":\"$1\""* ]] || continue
+    if [[ $line =~ $name_field ]]; then
+      found_name=${BASH_REMATCH[1]}
+    fi
+    return 0
+  done
+}
+
+# Sets found_spawner to the name of the session that started ID with spawn-session, or empty.
+spawner_of() {
+  local spawns line spawner_field='"spawner":[{]"name":"(([^"\\]|\\.)*)"'
+  found_spawner=''
+  for spawns in "$command_rules_state/spawned-sessions.jsonl" "$command_rules_state"/bossman-deputies/*.spawns.jsonl; do
+    [[ -f $spawns ]] || continue
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $line == *"\"session\":\"$1\""* && $line =~ $spawner_field ]]; then
+        found_spawner=${BASH_REMATCH[1]}
+      fi
+    done <"$spawns"
+  done
+}
+
+# Sets found_parent to the Claude session that started the Claude session ID as a child, such as a claude -p job, from
+# the note Claude Code leaves in its parent's temporary folder, or empty.
+parent_of() {
+  local note
+  found_parent=''
+  [[ -n ${CLAUDE_CODE_CHILD_NOTES_DIR:-} ]] || return 0
+  for note in "${CLAUDE_CODE_CHILD_NOTES_DIR%/*/*/*}"/*/*/started/"$1".*; do
+    [[ -e $note ]] || continue
+    note=${note%/started/*}
+    found_parent=${note##*/}
+    return
+  done
+}
+
+# Sets worker_lead to the lead the session ID works for, or empty when it is no worker; worker_target and
+# worker_target_name to the worker that lead approves for (ID itself, or the worker that started ID); and
+# worker_sessions to the sessions whose approvals count. STARTER is the Claude session whose shell started ID, read
+# from the hook's environment.
+find_worker() {
+  local id=$1 starter=$2 depth
+  worker_lead='' worker_target='' worker_target_name=''
+  worker_sessions=()
+  [[ -n $id ]] || return 0
+  read_leads
+  for ((depth = 0; depth < 6; depth++)); do
+    session_name "$id"
+    lead_named "$found_name"
+    if [[ -n $named_lead ]]; then
+      ((depth == 0)) || worker_lead=$named_lead
+      return
+    fi
+    worker_sessions+=("$id")
+    worker_target=$id
+    worker_target_name=$found_name
+    spawner_of "$id"
+    if [[ -n $found_spawner ]]; then
+      worker_lead=$found_spawner
+      return
+    fi
+    ((depth == 0)) && [[ $starter != "$id" ]] || starter=''
+    if [[ -z $starter ]]; then
+      parent_of "$id"
+      starter=$found_parent
+    fi
+    if [[ -z $starter ]]; then
+      worker_sessions=()
+      worker_target='' worker_target_name=''
+      return
+    fi
+    id=$starter
+  done
+}
+
+session_of_event() {
+  local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  event_session=${GROK_SESSION_ID:-}
+  [[ $1 =~ $session_field ]] && event_session=${BASH_REMATCH[2]}
+}
+
+cwd_of_event() {
+  local cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  event_cwd=$PWD
+  [[ $1 =~ $cwd_field ]] && event_cwd=${BASH_REMATCH[2]}
+}
+
+# Sets normal to ITEM without quotes or a version: pkg@1.2, @scope/pkg@^1, crate@1, name==1.0 or name[extra]. A URL
+# stays whole.
+normalized() {
+  local item=${1//[\"\'\\]/} requirement='^([^]=<>!~;[:space:]]+)' versioned='^(@?[^@]+)@'
+  if [[ $item != *://* ]]; then
+    item=${item%%\[*}
+    [[ $item =~ $requirement ]] && item=${BASH_REMATCH[1]}
+    [[ $item =~ $versioned ]] && item=${BASH_REMATCH[1]}
+  fi
+  normal=$item
+}
+
+# Sets approvals to what the worker's sessions may still install, from approve-install's grants.
+read_approvals() {
+  local line now session counted until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"'
+  approvals=()
+  [[ -f $command_rules_state/install-approvals.jsonl ]] || return 0
+  now=$(date +%s)
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ $until_field ]] || continue
+    ((BASH_REMATCH[1] > now)) || continue
+    [[ $line =~ $session_field ]] || continue
+    session=${BASH_REMATCH[1]}
+    for counted in "${worker_sessions[@]}"; do
+      [[ $session == "$counted" && $line =~ $what_field ]] && approvals+=("${BASH_REMATCH[1]}")
+    done
+  done <"$command_rules_state/install-approvals.jsonl"
+}
+
+# Whether an approval covers ITEM: the same name, ignoring case and version; for a tap (user/repo), an approved
+# formula in it; for a URL, an approved URL that ends in / and starts it.
+is_covered() {
+  local item approved tap='^[^/:]+/[^/]+$' covered=1
+  normalized "$1"
+  item=$normal
+  shopt -s nocasematch
+  for approved in "${approvals[@]}"; do
+    normalized "$approved"
+    if [[ $item == "$normal" || ($item =~ $tap && $normal == "$item"/*) || ($normal == *://*/ && $item == "$normal"*) ]]; then
+      covered=0
+      break
+    fi
+  done
+  shopt -u nocasematch
+  return "$covered"
+}
+
+# Whether RUNNER would run ITEM without downloading it: it is on PATH, in a node_modules/.bin above the folder, or in the
+# runner's own store of installed packages.
+runs_installed() {
+  local runner=$1 package folder cached
+  normalized "$2"
+  package=$normal
+  type -P "${package##*/}" >/dev/null && return 0
+  folder=$event_cwd
+  while [[ -n $folder ]]; do
+    [[ -x $folder/node_modules/.bin/${package##*/} ]] && return 0
+    folder=${folder%/*}
+  done
+  case $runner in
+    npx | 'npm exec')
+      for cached in "$HOME"/.npm/_npx/*/node_modules/"$package"/package.json; do
+        [[ -f $cached ]] && return 0
+      done
+      ;;
+    uvx | 'uv tool run') [[ -d $HOME/.local/share/uv/tools/$package ]] && return 0 ;;
+    'pipx run') [[ -d $HOME/.local/pipx/venvs/$package ]] && return 0 ;;
+    bunx | 'bun x') [[ -d $HOME/.bun/install/global/node_modules/$package ]] && return 0 ;;
+    'pnpm dlx' | 'yarn dlx') ;;
+    *) printf 'command-rules.sh: no store of installed packages known for %s\n' "$runner" >&2 ;;
+  esac
+  return 1
+}
+
+# Whether the dependency ITEM that HOW adds is already listed in a manifest of that kind above the folder, so adding it
+# again only changes its version.
+already_listed() {
+  local how=$1 folder=$event_cwd manifest kind name listed
+  case $how in
+    'cargo add') manifest=Cargo.toml kind=cargo ;;
+    'npm install' | 'pnpm add' | 'bun add' | 'yarn add') manifest=package.json kind=npm ;;
+    'pip install' | 'uv add' | 'uv pip install' | 'swift package add-dependency') return 1 ;;
+    *)
+      printf 'command-rules.sh: no manifest known for %s\n' "$how" >&2
+      return 1
+      ;;
+  esac
+  normalized "$2"
+  while [[ -n $folder ]]; do
+    if [[ -f $folder/$manifest ]]; then
+      listed=$(jq -Rrs -L "$command_rules_folder" --arg kind "$kind" 'include "dependencies"; dependencies($kind) // [] | .[]' "$folder/$manifest" 2>/dev/null)
+      while IFS= read -r name; do
+        [[ $name == "$normal" ]] && return 0
+      done <<<"$listed"
+    fi
+    folder=${folder%/*}
+  done
+  return 1
+}
+
+deny_command() {
+  local reason=${1//[\"\\]/}
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "${reason//[[:cntrl:]]/ }"
+  exit 0
+}
+
+# Denies the worker the things it would do, DOING, unless its lead approved each of ITEMS (the rest of the arguments).
+deny_unapproved() {
+  local doing=$1 item uncovered=() quoted_items='' asker
+  shift
+  read_approvals
+  for item in "$@"; do
+    is_covered "$item" || uncovered+=("$item")
+  done
+  ((${#uncovered[@]})) || return 0
+  for item in "${uncovered[@]}"; do
+    normalized "$item"
+    quoted_items+=" $normal"
+  done
+  asker="Message $worker_lead"
+  [[ $worker_target == "$event_session" ]] || asker="Ask ${worker_target_name:-the session that started you, $worker_target}, which started this session, to message $worker_lead"
+  deny_command "Workers don't install, remove or download tools, or add project dependencies, on their own: a lead approves each one, since the Mac and its projects are shared. This session works for $worker_lead, and $doing. $asker with what you need, where it comes from and why. If $worker_lead agrees, it runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items. That lets this session do it for an hour; then try again. Don't route around this with another installer, a script, a download or a copy."
+}
+
+# Sets agent_mac when machines.conf gives this Mac the agent role.
+read_role() {
+  local conf host role
+  agent_mac=''
+  for conf in "$command_rules_folder/../../scripts/setup/machines.conf" "$HOME/.local/share/dotfiles/current/scripts/setup/machines.conf"; do
+    [[ -f $conf ]] || continue
+    while read -r host role _ || [[ -n $host ]]; do
+      if [[ $host == "$HOSTNAME" && $role == agent ]]; then
+        agent_mac=1
+      fi
+    done <"$conf"
+    return
+  done
+}
+
+# Parses CODE and the code it runs from strings, setting findings to command-rules.jq's lines, or parse_failed.
+parse_command() {
+  local -a queue=("$1")
+  local code out line rounds=0
+  findings=()
+  parse_failed=''
+  while ((${#queue[@]} && rounds < 8)); do
+    code=${queue[0]}
+    queue=("${queue[@]:1}")
+    if ! out=$(
+      set -o pipefail
+      printf '%s' "$code" | shfmt -ln zsh --to-json 2>/dev/null | jq -r -L "$command_rules_folder" --arg raw "$code" -f "$command_rules_folder/command-rules.jq"
+    ); then
+      ((rounds)) || parse_failed=1
+      ((rounds++))
+      continue
+    fi
+    while IFS= read -r line; do
+      [[ -n $line ]] || continue
+      if [[ $line == shell$'\t'* ]]; then
+        queue+=("$(base64 --decode <<<"${line##*$'\t'}")")
+      else
+        findings+=("$line")
+      fi
+    done <<<"$out"
+    ((rounds++))
+  done
+}
+
+# check_command_rules COMMAND INPUT: the hook's command, still JSON-escaped, and raw event. A command that may break a
+# rule every session keeps is parsed for any session; one that may only install, remove or download something, only
+# for a worker's.
+check_command_rules() {
+  local command=$1 input=$2 audience='' raw line kind how item worker_known='' doing='' everything=()
+  shopt -s nocasematch
+  if [[ $command =~ $rules_for_everyone ]]; then
+    audience=everyone
+  elif [[ $command =~ $rules_for_workers ]]; then
+    audience=workers
+  fi
+  shopt -u nocasematch
+  [[ -n $audience ]] || return 0
+  session_of_event "$input"
+  cwd_of_event "$input"
+  local starter=${CLAUDE_CODE_SESSION_ID:-}
+  if [[ $audience != everyone ]]; then
+    find_worker "$event_session" "$starter"
+    [[ -n $worker_lead ]] || return 0
+    worker_known=1
+  fi
+  raw=$(jq -j . <<<"\"$command\"")
+  parse_command "$raw"
+  for line in "${findings[@]}"; do
+    [[ $line == rule$'\t'* ]] || continue
+    case ${line#rule$'\t'} in
+      no-verify*) deny_command "Tyler's rule: Never commit with --no-verify unless I ask. If a hook fails, report the exact failure and leave the staged changes intact. git commit --no-verify or -n, git push --no-verify, and a core.hooksPath override on a commit or push all skip the hooks. Report the hook's exact output and leave the changes staged as they are. If Tyler asks to skip the hooks, he runs the command himself, after ! in a Claude Code session, which skips this check, or in his own terminal." ;;
+      identity*) deny_command "git -c user.name or -c user.email overrides the repository's git identity, which agents never do. Commit with the identity the repository has configured." ;;
+      diff-external*) deny_command "This changes diff.external, which stays as Tyler set it, with difft. For a raw unified diff, run git diff --no-ext-diff." ;;
+      gpg-agent*) deny_command "This kills gpg-agent, which signs every session's commits, so agents never kill it. To load changed agent settings, run gpgconf --reload gpg-agent. If signing needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry." ;;
+      chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
+      *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
+    esac
+  done
+  if [[ -z $worker_known ]]; then
+    find_worker "$event_session" "$starter"
+    [[ -n $worker_lead ]] || return 0
+  fi
+  if [[ $command == *install-approvals* ]]; then
+    deny_command "Approvals are a lead's to grant, so a worker doesn't read or write the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
+  fi
+  if ((parse_failed)) && [[ $command =~ $installer_words ]]; then
+    deny_command "This command may install or download a tool, and shfmt could not parse it to tell. Fix its syntax, or split it into simpler commands."
+  fi
+  for line in "${findings[@]}"; do
+    IFS=$'\t' read -r kind how item <<<"$line"
+    case $kind in
+      install) doing+="; $how $item" everything+=("$item") ;;
+      dependency)
+        already_listed "$how" "$item" && continue
+        doing+="; $how $item" everything+=("$item")
+        ;;
+      run)
+        runs_installed "$how" "$item" && continue
+        doing+="; $how $item, which downloads it first" everything+=("$item")
+        ;;
+      manifest) doing+="; add $item to $how" everything+=("$item") ;;
+      approval) deny_command "approve-install grants a lead's approval, so a worker can't run it, not even for itself. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees." ;;
+      sound)
+        read_role
+        [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
+        ;;
+      rule) ;;
+      *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
+    esac
+  done
+  ((${#everything[@]})) || return 0
+  deny_unapproved "this command would: ${doing#; }" "${everything[@]}"
+}
+
+# check_manifest_edit INPUT: an edit tool's raw event. Denies a worker an edit that adds a third-party dependency to a
+# Cargo.toml, package.json or Package.swift, or an entry to a Brewfile, unless its lead approved each one, and any edit
+# of approve-install's grants.
+check_manifest_edit() {
+  local input=$1 manifests path kind absolute before names name added=() places=''
+  session_of_event "$input"
+  cwd_of_event "$input"
+  find_worker "$event_session" "${CLAUDE_CODE_SESSION_ID:-}"
+  [[ -n $worker_lead ]] || return 0
+  manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input")
+  while IFS=$'\t' read -r path kind; do
+    [[ -n $path ]] || continue
+    [[ $kind == approvals ]] && deny_command "Approvals are a lead's to grant, so a worker doesn't edit the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
+    absolute=$path
+    [[ $absolute == /* ]] || absolute=$event_cwd/$absolute
+    before=''
+    [[ -f $absolute ]] && IFS= read -r -d '' before <"$absolute"
+    names=$(jq -r -L "$command_rules_folder" --arg path "$path" --arg before "$before" --arg kind "$kind" 'include "dependencies"; added_by_edit($path; $before; $kind)' <<<"$input")
+    while IFS= read -r name; do
+      [[ -n $name ]] || continue
+      added+=("$name")
+      places+=", $name to $path"
+    done <<<"$names"
+  done <<<"$manifests"
+  ((${#added[@]})) || return 0
+  deny_unapproved "this edit would add ${places#, }" "${added[@]}"
+}
+
+installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|Applications|Brewfile'
+rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
+rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
+rules_for_workers+='|(npm|pnpm|bun|yarn)[^;&|]*[[:space:]](i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|a|exec|x|dlx|un|uninstall|unlink|remove|rm|r|global)'
+rules_for_workers+='|npx|bunx|uvx|pipx|cargo[^;&|]*[[:space:]](install|binstall|uninstall|add)|pip[0-9.]*[^;&|]*[[:space:]](install|uninstall)|uv[^;&|]*[[:space:]](tool|add|pip)'
+rules_for_workers+='|gem[^;&|]*[[:space:]](install|i|uninstall)|go[[:space:]]+install|mas|add-dependency|installer|curl|wget|approve-install)([^[:alnum:]_.-]|$)|Applications/|Brewfile|install-approvals'

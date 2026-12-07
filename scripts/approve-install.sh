@@ -1,0 +1,98 @@
+#!/bin/bash
+# approve-install <session> <what>... — lets a worker session install, remove or download each named tool, or add each
+# named project dependency, for an hour, which heavy-guard and manifest-guard check before letting a worker do it.
+# <session> is the worker's name or session id. <what> is the name the worker's command or edit uses: a formula, cask
+# or tap, a crate or package, an App Store id, or a download's URL, where one ending in / covers every URL under it.
+# Only the worker's own lead, a lead above it in leads.json, or Tyler outside any agent session may approve. Each grant
+# is a line in ~/.local/state/agents/install-approvals.jsonl, which only grows.
+set -euo pipefail
+
+usage() {
+  echo "usage: approve-install <session name or id> <what>..." >&2
+  exit 2
+}
+
+(($# >= 2)) || usage
+target=$1
+shift
+
+script=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source-path=SCRIPTDIR source=../.claude/hooks/command-rules.sh
+source "${script%/scripts/*}/.claude/hooks/command-rules.sh"
+
+shopt -s nullglob
+matches=()
+claude_records=("$HOME"/.claude/sessions/*.json)
+if ((${#claude_records[@]})); then
+  claude_matches=$(jq -r --arg target "$target" 'select(.name == $target or .sessionId == $target) | [.sessionId, .name // ""] | @tsv' "${claude_records[@]}")
+  [[ -z $claude_matches ]] || matches+=("$claude_matches")
+fi
+if [[ -f $HOME/.codex/session_index.jsonl ]]; then
+  codex_matches=$(jq -r --arg target "$target" 'select(.thread_name == $target or .id == $target) | [.id, .thread_name // ""] | @tsv' "$HOME/.codex/session_index.jsonl" | sort -u)
+  [[ -z $codex_matches ]] || matches+=("$codex_matches")
+fi
+found=$(printf '%s\n' ${matches[@]+"${matches[@]}"} | sed '/^$/d' | sort -u)
+uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+if [[ -z $found ]]; then
+  if [[ ! $target =~ $uuid ]]; then
+    echo "approve-install: no live Claude session or Codex thread is named $target. Pass its session id instead." >&2
+    exit 1
+  fi
+  found=$target$'\t'
+fi
+if [[ $found == *$'\n'* ]]; then
+  echo "approve-install: several sessions are named $target; pass one's session id:" >&2
+  printf '%s\n' "$found" >&2
+  exit 1
+fi
+IFS=$'\t' read -r session name <<<"$found"
+
+find_worker "$session" ''
+if [[ -z $worker_lead ]]; then
+  echo "approve-install: ${name:-$session} is no worker, since no lead started it, so it needs no approval." >&2
+  exit 1
+fi
+
+read_leads
+lead_chain=()
+lead_named "$worker_lead"
+if [[ -n $named_lead ]]; then
+  lead_chain=("$named_lead")
+  leads_above=$(jq -r --arg lead "$named_lead" '. as $leads | def above($lead): ($leads[$lead].parent // empty) | ., above(.); above($lead)' "$HOME/.local/share/agents/current/leads.json")
+  while IFS= read -r above; do
+    [[ -n $above ]] && lead_chain+=("$above")
+  done <<<"$leads_above"
+else
+  lead_chain=("$worker_lead")
+  root=$(jq -r 'to_entries[] | select(.value.parent == null) | .key' "$HOME/.local/share/agents/current/leads.json" 2>/dev/null || true)
+  [[ -z $root ]] || lead_chain+=("$root")
+fi
+
+approver=Tyler
+if [[ -n ${CLAUDE_PID:-} ]]; then
+  approver=''
+  record="$HOME/.claude/sessions/$CLAUDE_PID.json"
+  [[ -f $record ]] && approver=$(jq -r '.name // ""' "$record")
+  allowed=''
+  for lead in "${lead_chain[@]}"; do
+    [[ $approver == "$lead" ]] && allowed=1
+    lead_named "$approver"
+    [[ -n $named_lead && $named_lead == "$lead" ]] && allowed=1
+  done
+  if [[ -z $allowed ]]; then
+    approvers=$(printf '%s, ' "${lead_chain[@]}")
+    echo "approve-install: ${name:-$session} works for $worker_lead, so only ${approvers%, } or Tyler can approve its installs, not ${approver:-this session}." >&2
+    exit 1
+  fi
+elif [[ -n ${CODEX_THREAD_ID:-}${GROK_SESSION_ID:-}${OPENCODE_PID:-}${ANTIGRAVITY_CONVERSATION_ID:-} ]]; then
+  echo "approve-install: only a Claude lead session or Tyler can approve installs, and this runs in another agent's session." >&2
+  exit 1
+fi
+
+until=$(($(date +%s) + 3600))
+for what in "$@"; do
+  jq -cn --arg session "$session" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" \
+    '{session: $session, name: $name, lead: $lead, what: $what, until: $until, by: $by}' >>"$command_rules_state/install-approvals.jsonl"
+done
+ends=$(date -r "$until" +%H:%M)
+echo "Approved ${name:-$session}, which works for $worker_lead, to install, remove or add $* until $ends. Tell it to try again."

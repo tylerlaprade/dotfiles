@@ -12,7 +12,11 @@
 # entry of the git repo around it; probe-purge is the checked route. It denies
 # git commit --amend when HEAD's Agent-Session-Id trailers name any session but
 # the one amending, or none, since the amend would replace another session's or
-# Tyler's commit. A command that may delete something goes on to
+# Tyler's commit. A command that names a package manager, a download tool or one
+# of Tyler's command rules goes on to command-rules.sh, sourced only then, which
+# denies a worker an install, removal, download or new dependency its lead hasn't
+# approved, and any session git commit --no-verify, a git identity override and
+# the like. A command that may delete something goes on to
 # session-store-guard.sh, sourced only then, which denies removing, moving or
 # trashing a session store and deleting several sessions at once. Those checks
 # live here rather than in hooks of their own so no extra process starts before
@@ -85,6 +89,19 @@ if [[ "$command" == *--amend* ]]; then
       fi
     fi
   fi
+fi
+
+command_rules_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go |mas |add-dependency|installer|curl|wget|approve-install|Applications/|Brewfile|install-approvals'
+command_rules_words+='|no-veri|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Uu][Ss][Ee][Rr]\.|[Dd][Ii][Ff][Ff]\.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|gpg|[Kk][Ii][Ll][Ll][Aa][Gg][Ee][Nn][Tt]'
+command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]'
+if [[ "$command" =~ $command_rules_words ]]; then
+  hooks_folder=${BASH_SOURCE[0]%/*}
+  for command_rules_file in "$hooks_folder/command-rules.sh" "$hooks_folder/../../.claude/hooks/command-rules.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/command-rules.sh"; do
+    [[ -f $command_rules_file ]] && break
+  done
+  # shellcheck source-path=SCRIPTDIR source=command-rules.sh
+  source "$command_rules_file"
+  check_command_rules "$command" "$input"
 fi
 
 removal_word='(^|[^[:alnum:]_.-]|\\n)(rm|rmdir|unlink|trash|srm|mv|rsync|find|fd|xargs|tar|zip|delete|clean)([^[:alnum:]_.-]|$)'

@@ -255,6 +255,23 @@
   source project"). A scheduled launch is fixed only after the real command ran
   and its session opened, as in `resume 1s grok -n "what model are you"`: the
   scheduler's tests passed while the first live Grok job failed.
+- A worker installs, removes or downloads a tool on the Mac, or adds a project
+  dependency, only with its lead's approval. A worker is a session that
+  `spawned-sessions.jsonl` (or a deputy's spawn file) records a lead or another
+  session starting, unless its own name is a lead's, or a Codex, Grok or
+  `claude -p` session that a lead or worker started. heavy-guard sources
+  `.claude/hooks/command-rules.sh` for any command that names a package manager
+  or download tool, and `manifest-guard.sh` checks edits of a Cargo.toml,
+  package.json, Package.swift, Brewfile or the approval file. Claude Code runs it
+  only for those paths, through each hook entry's `if`. The worker's own lead,
+  a lead above it, or Tyler grants one thing for an hour with `approve-install
+  <session> <what>...`, which appends to
+  `~/.local/state/agents/install-approvals.jsonl`. Queenspawn's pre-push hook
+  reads the same file. command-rules.sh also denies every session `git commit
+  --no-verify` or `-n`, `git push --no-verify`, a `core.hooksPath`,
+  `user.name` or `user.email` override, a `diff.external` change, killing
+  gpg-agent and quitting Google Chrome, and denies a worker turning sound on on
+  the agent Mac.
 - Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
   a trusted project as project hooks, and runs a command found in both twice
   (Codex hooks docs). The global source is therefore `.codex/hooks/global.json`,
