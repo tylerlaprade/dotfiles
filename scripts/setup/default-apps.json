@@ -1,7 +1,7 @@
 {
   "scheme http": "com.brave.browser",
   "scheme https": "com.brave.browser",
-  "scheme mailto": "inc.net.avec.desktop",
+  "scheme mailto": "com.apple.mail",
   "type net.daringfireball.markdown all": "com.apple.textedit",
   "type public.bash-script all": "com.apple.textedit",
   "type public.html all": "com.brave.browser",
