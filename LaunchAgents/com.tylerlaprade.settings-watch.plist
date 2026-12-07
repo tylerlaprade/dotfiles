@@ -4,8 +4,9 @@
   When a settings file the sync carries changes, runs the daily sync's settings-only run: the pull, the settings
   syncs and the carry, which commits and pushes only what they changed, so a change reaches the other Mac within
   minutes instead of a day. At most one run a minute: on Dec 5 a run took 1.6 s and 0.8 s of CPU. The watched files
-  are each carried domain's preferences (tests/settings_watch.py keeps the list whole), default apps, Hex, Graphite,
-  Helix and the apps' own settings copies. Left out: the ByHost screensaver file, which the Mac's hardware UUID
+  are each carried domain's preferences, which the macOS settings sync keeps whole through
+  scripts/sync/settings_watch.py as it starts and stops carrying domains, then default apps, Hex, Graphite, Helix and
+  the apps' own settings copies. Left out: the ByHost screensaver file, which the Mac's hardware UUID
   names, and Rex's preferences, which change about twice a minute while over two measured hours their carried keys
   never changed; the daily sync and any other change's run carry both. WatchPaths takes no $HOME, so the paths are
   spelled out.

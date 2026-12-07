@@ -155,8 +155,13 @@
   settings part alone (`sync-dotfiles.sh --settings-only`: the pull, the
   settings syncs and the carry) at most once a minute when a carried settings
   file changes, so a change made on a Mac reaches the repo within minutes.
-  It watches every carried domain's preferences except two that change often
-  for nothing (`tests/settings_watch.py` names them and keeps the list whole).
+  It watches every carried domain's preferences except Rex's, which changes
+  often for nothing, and the ByHost ones, whose file each Mac's hardware UUID
+  names. `scripts/sync/settings_watch.py` holds those rules, and the macOS
+  settings sync uses it on every run to rewrite the agent's WatchPaths from
+  the carried domain files, committing the change and loading the agent
+  again once its job is idle, so a newly carried domain is watched without a
+  hand edit.
 - When both Macs' sync commits change one settings file before either has
   the other's, the daily sync's pull settles it per setting with
   `scripts/sync/merge-settings.py`: a setting one side changed takes that
@@ -230,7 +235,8 @@
   shebang and shell caller, and the checkers target its version. The
   exceptions are `sync-macos-defaults.py`, `sync-browser-local-state.py`,
   `sync-graphite.py`, `apply-macos-defaults.py`, the `threeway.py` they
-  import, and `kid_trackpad.py`: they stay on Apple's `/usr/bin/python3` (3.9)
+  import, the `settings_watch.py` that `sync-macos-defaults.py` imports, and
+  `kid_trackpad.py`: they stay on Apple's `/usr/bin/python3` (3.9)
   so macOS Automation, App Data, and Accessibility grants survive Homebrew
   upgrades, and `ruff.toml` checks those files as 3.9. Pyrefly checks them as
   Homebrew's version, because its config cannot give one file its own version.

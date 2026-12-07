@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, Union
 from urllib.parse import quote, unquote, urlparse
 from xml.parsers.expat import ExpatError
 
+import settings_watch
 import threeway
 
 if TYPE_CHECKING:
@@ -1354,10 +1355,28 @@ def sync_night_shift() -> None:
     threeway.save_base(NIGHT_SHIFT_BASE, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
 
 
+def sync_settings_watch() -> None:
+    home = str(Path.home())
+    if options.dry_run:
+        wanted = settings_watch.watch_paths(DOMAIN_DIR, home)
+        watched = settings_watch.listed(settings_watch.AGENT.read_text())
+        for path in [path for path in wanted if path not in watched]:
+            print(f"would watch {path} in {settings_watch.LABEL}")
+        for path in [path for path in watched if path not in wanted]:
+            print(f"would stop watching {path} in {settings_watch.LABEL}")
+        return
+    if settings_watch.update(DOMAIN_DIR, home):
+        threeway.record_written(settings_watch.AGENT)
+    failed = settings_watch.reload_if_stale()
+    if failed is not None:
+        not_landed.append(f"{settings_watch.LABEL}'s new WatchPaths: {failed}")
+
+
 sync_login_items()
 sync_default_apps()
 sync_dock()
 sync_night_shift()
+sync_settings_watch()
 
 if len(not_landed) > 0:
     print(f"{len(not_landed)} settings did not land; the next run tries each again:", file=sys.stderr)
