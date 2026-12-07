@@ -54,8 +54,8 @@ class Mac:
         self.private = self.home / "Code/dotfiles-private"
         for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin", self.repo / "scripts/setup"):
             folder.mkdir(parents=True)
-        for name in ("sync-hex.py", "threeway.py"):
-            shutil.copy(REPOSITORY / "scripts/sync" / name, self.repo / "scripts/sync" / name)
+        for script in (REPOSITORY / "scripts/sync").glob("*.py"):
+            shutil.copy(script, self.repo / "scripts/sync" / script.name)
         shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
         (self.repo / "scripts/setup/machines.conf").write_text(f"{host_name} {role}\n")
         for name, body in (("hex", FAKE_HEX), ("scutil", f"#!/bin/bash\necho {host_name}\n")):
