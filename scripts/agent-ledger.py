@@ -11,26 +11,31 @@ New work, and a change to waiting or working, names with --check where its
 state can be checked (a URL, a command, a file, a queue card, an issue), so a
 later reader checks that source instead of trusting the note's claims.
 A CI run files no feedback: it prints what it would have filed and fails.
-When feedback fails to file, the reporter gets a note on this Mac, in
-~/.local/state/agent-ledger/unfiled, which list shows until it files again.
+Feedback is saved on this Mac before sending. List shows pending submissions
+in ~/.local/state/agent-ledger/unfiled. Use retry-feedback to send rejected
+submissions again or recover receipts for an uncertain create.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING, TypedDict, cast
+from uuid import uuid4
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
 type JSON = dict[str, object]
 
@@ -72,7 +77,17 @@ CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
 
 
 class LedgerError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class Submission(TypedDict):
+    reporter: str
+    created: str
+    payload: JSON
+    uncertain: bool
+    error: str
 
 
 @dataclass(frozen=True)
@@ -189,8 +204,10 @@ def gh(*args: str, payload: JSON | None = None) -> str:
     if result.returncode != 0:
         reply = result.stdout.strip()
         github_reply = "" if reply == "" else f"\n{reply}"
+        status = re.search(r"^gh: .* \(HTTP (\d{3})\)$", result.stderr, re.MULTILINE)
         raise LedgerError(
-            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}{github_reply}"
+            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}{github_reply}",
+            int(status[1]) if status is not None else None,
         )
     return result.stdout
 
@@ -410,8 +427,103 @@ def fitted(summary: str, evidence: str) -> tuple[str, str]:
     return line[: TITLE_LIMIT - 1] + "…", f"{line}\n\n{evidence}"
 
 
-def unfiled_note(session: Session) -> Path:
-    return UNFILED / session.name.replace("/", "-")
+@contextmanager
+def locked_submissions() -> Generator[Path]:
+    folder = UNFILED / "submissions"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (folder / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+
+
+def read_submission(path: Path) -> Submission:
+    return cast("Submission", parse_json(path.read_text()))
+
+
+def save_submission(path: Path, submission: Submission) -> None:
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            json.dump(submission, file)
+            file.flush()
+            os.fsync(file.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def submission_marker(path: Path) -> str:
+    return f"<!-- agent-ledger feedback {path.stem} -->"
+
+
+def recover_receipt(path: Path) -> str:
+    marker = submission_marker(path)
+    reply = gh(
+        "api",
+        "--paginate",
+        "--jq",
+        f'.[] | select((.body // "") | endswith("{marker}")) | .html_url',
+        f"repos/{LEDGER}/issues?state=all&per_page=100",
+    ).strip()
+    if reply == "":
+        # GitHub's issue create API has no idempotency key. Absence is not proof the POST failed.
+        raise LedgerError(
+            f"Create outcome is uncertain and no receipt is visible for {path.stem}."
+        )
+    return reply
+
+
+def create_feedback(path: Path, payload: JSON) -> str:
+    issue = api(
+        "POST",
+        "issues",
+        {**payload, "body": f"{payload['body']}\n\n{submission_marker(path)}"},
+    )
+    url = issue.get("html_url") if isinstance(issue, dict) else None
+    if not isinstance(url, str) or url == "":
+        raise LedgerError("GitHub returned no issue URL.")
+    return url
+
+
+def deliver_submission(path: Path, submission: Submission) -> None:
+    try:
+        if submission["uncertain"]:
+            url = recover_receipt(path)
+        else:
+            submission["uncertain"] = True
+            save_submission(path, submission)
+            try:
+                url = create_feedback(path, submission["payload"])
+            except FileNotFoundError:
+                submission["uncertain"] = False
+                raise
+            except LedgerError as error:
+                if error.status in (400, 401, 403, 404, 410, 422, 429):
+                    submission["uncertain"] = False
+                raise
+    except (LedgerError, OSError, ValueError) as error:
+        submission["error"] = str(error)
+        save_submission(path, submission)
+        raise LedgerError(
+            f"{error}\nFeedback saved in {path}. Run agent-ledger retry-feedback."
+        ) from error
+    path.unlink()
+    print(url)
+
+
+def retry_feedback(_args: Args) -> None:
+    if os.environ.get("CI") == "true":
+        sys.exit("agent-ledger: a CI run files nothing to the ledger.")
+    failed = False
+    with locked_submissions() as folder:
+        for path in sorted(folder.glob("*.json")):
+            try:
+                deliver_submission(path, read_submission(path))
+            except (LedgerError, OSError, ValueError) as error:
+                print(error, file=sys.stderr)
+                failed = True
+    if failed:
+        sys.exit(1)
 
 
 def feedback(args: Args) -> None:
@@ -427,33 +539,48 @@ def feedback(args: Args) -> None:
         sys.exit(
             f"agent-ledger: a CI run files nothing to the ledger. It would have filed: {title}\n{evidence}"
         )
-    note = unfiled_note(session)
-    try:
-        issue = api(
-            "POST",
-            "issues",
-            {
-                "title": title,
-                "body": f"{evidence}\n\n{provenance(session)}",
-                "labels": [FEEDBACK, project_label(args.project)],
-            },
-        )
-    except LedgerError as error:
-        note.parent.mkdir(parents=True, exist_ok=True)
-        when = datetime.now(UTC).astimezone().strftime("%Y-%m-%d %H:%M %Z")
-        note.write_text(f"{when}\n{title}\n{error}\n")
-        raise
-    note.unlink(missing_ok=True)
-    print(issue["html_url"])
+    payload: JSON = {
+        "title": title,
+        "body": f"{evidence}\n\n{provenance(session)}",
+        "labels": [FEEDBACK, project_label(args.project)],
+    }
+    with locked_submissions() as folder:
+        for path in folder.glob("*.json"):
+            submission = read_submission(path)
+            if submission["payload"] == payload:
+                deliver_submission(path, submission)
+                return
+        path = folder / f"{uuid4()}.json"
+        submission: Submission = {
+            "reporter": session.name,
+            "created": datetime.now(UTC).isoformat(),
+            "payload": payload,
+            "uncertain": False,
+            "error": "",
+        }
+        save_submission(path, submission)
+        deliver_submission(path, submission)
 
 
 def show_unfiled() -> None:
     notes = sorted(UNFILED.iterdir()) if UNFILED.is_dir() else []
-    for note in notes:
+    for note in (note for note in notes if note.is_file()):
         when, _, rest = note.read_text().strip().partition("\n")
         title, _, error = rest.partition("\n")
         print(
             f"Not filed from this Mac: {note.name}'s feedback at {when}: {title}\n    {error}",
+            file=sys.stderr,
+        )
+    for path in sorted((UNFILED / "submissions").glob("*.json")):
+        try:
+            submission = read_submission(path)
+        except FileNotFoundError:
+            continue
+        error = submission["error"]
+        print(
+            f"Not filed from this Mac: {submission['reporter']}'s feedback at "
+            f"{submission['created']}: {submission['payload']['title']}\n"
+            f"    {error if error != '' else 'Awaiting receipt'} ({path})",
             file=sys.stderr,
         )
 
@@ -596,6 +723,11 @@ def parser() -> argparse.ArgumentParser:
         help="for scripts: cut a summary over the limit to fit, and open the evidence with it whole",
     )
     command.set_defaults(run=feedback)
+
+    command = commands.add_parser(
+        "retry-feedback", help="retry pending feedback and recover missing receipts"
+    )
+    command.set_defaults(run=retry_feedback)
 
     command = commands.add_parser(
         "list", parents=[session], help="show open issues, newest first"

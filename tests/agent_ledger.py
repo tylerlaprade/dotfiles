@@ -255,8 +255,11 @@ class Filing(unittest.TestCase):
             "#!/bin/sh\n"
             f'echo "$@" >>{self.gh_calls}\n'
             f'case " $* " in *" --input - "*) cat >>{self.payloads}; echo >>{self.payloads} ;; esac\n'
-            f'if [ -e {self.offline} ]; then echo "error connecting to api.github.com" >&2; exit 1; fi\n'
+            f'if [ -e {self.offline} ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi\n'
             f'if [ -e {self.home / "rejected"} ]; then echo \'{{"message": "Validation Failed", "errors": [{{"resource": "Label", "code": "already_exists"}}]}}\'; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi\n'
+            f'if [ "$2" = "--paginate" ]; then if [ -f {self.home / "receipt"} ]; then cat {self.home / "receipt"}; fi; exit 0; fi\n'
+            f'if [ -e {self.home / "lost-response"} ]; then echo "unexpected EOF" >&2; exit 1; fi\n'
+            f'if [ -e {self.home / "bad-response"} ]; then echo "{{"; exit 0; fi\n'
             'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;;\n'
             f'issue) if [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
         )
@@ -279,7 +282,11 @@ class Filing(unittest.TestCase):
         )
 
     def report(
-        self, summary: str = "Default apps wait", *, ci: bool = False
+        self,
+        summary: str = "Default apps wait",
+        *,
+        evidence: str = "http opens with Safari",
+        ci: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         return self.ledger(
             "feedback",
@@ -289,7 +296,7 @@ class Filing(unittest.TestCase):
             "dotfiles",
             "--fit-summary",
             "--evidence",
-            "http opens with Safari",
+            evidence,
             summary,
             ci=ci,
         )
@@ -301,6 +308,7 @@ class Filing(unittest.TestCase):
             "It would have filed: Default apps wait\nhttp opens with Safari",
             result.stderr,
         )
+        self.assertNotEqual(self.ledger("retry-feedback", ci=True).returncode, 0)
         self.assertFalse(self.gh_calls.exists())
 
     def test_a_long_summary_is_cut_to_fit_and_kept_whole_in_the_evidence(
@@ -333,11 +341,80 @@ class Filing(unittest.TestCase):
             "Not filed from this Mac: settings sync's feedback at ", listed.stderr
         )
         self.assertIn(
-            ": Default apps wait\n    agent-ledger: gh api -X POST failed: error connecting to api.github.com",
+            ": Default apps wait\n    agent-ledger: gh api -X POST failed: gh: Forbidden (HTTP 403)",
             listed.stderr,
         )
         self.assertEqual(self.report().returncode, 0)
         self.assertNotIn("Not filed", self.ledger("list").stderr)
+
+    def test_independent_pending_entries_retain_evidence_and_retry(self) -> None:
+        self.offline.touch()
+        self.assertNotEqual(self.report(evidence="first\nfull evidence").returncode, 0)
+        self.assertNotEqual(self.report(evidence="second evidence").returncode, 0)
+        self.offline.unlink()
+        self.assertEqual(self.report("An independent success").returncode, 0)
+        self.assertEqual(self.ledger("list").stderr.count("Not filed from this Mac"), 2)
+        recovered = self.ledger("retry-feedback")
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(recovered.stdout.splitlines(), ["https://example.com/1"] * 2)
+        self.assertNotIn("Not filed", self.ledger("list").stderr)
+        self.assertEqual(self.payloads.read_text().count(r"first\nfull evidence"), 2)
+        self.assertEqual(self.payloads.read_text().count("second evidence"), 2)
+
+    def test_ambiguous_create_is_only_reconciled_and_never_reposted(self) -> None:
+        (self.home / "lost-response").touch()
+        self.assertNotEqual(self.report().returncode, 0)
+        first_payload = self.payloads.read_text()
+        missing = self.ledger("retry-feedback")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("no receipt is visible", missing.stderr)
+        self.assertEqual(self.payloads.read_text(), first_payload)
+
+        self.offline.touch()
+        unavailable = self.ledger("retry-feedback")
+        self.assertNotEqual(unavailable.returncode, 0)
+        self.assertIn("403", unavailable.stderr)
+        self.offline.unlink()
+        (self.home / "receipt").write_text("https://example.com/42\n")
+        reconciled = self.report()
+        self.assertEqual(reconciled.returncode, 0, reconciled.stderr)
+        self.assertEqual(reconciled.stdout.strip(), "https://example.com/42")
+        self.assertEqual(self.payloads.read_text(), first_payload)
+        self.assertNotIn("Not filed", self.ledger("list").stderr)
+        marker = cast("dict[str, str]", decode(first_payload))["body"].splitlines()[-1]
+        self.assertIn(marker, self.gh_calls.read_text())
+        self.assertIn("state=all&per_page=100", self.gh_calls.read_text())
+
+    def test_malformed_create_response_is_also_ambiguous(self) -> None:
+        (self.home / "bad-response").touch()
+        self.assertNotEqual(self.report().returncode, 0)
+        missing = self.ledger("retry-feedback")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("no receipt is visible", missing.stderr)
+        self.assertEqual(len(self.payloads.read_text().splitlines()), 1)
+
+    def test_uncertain_report_does_not_block_other_retries(self) -> None:
+        (self.home / "lost-response").touch()
+        self.assertNotEqual(self.report("Uncertain").returncode, 0)
+        (self.home / "lost-response").unlink()
+        self.offline.touch()
+        self.assertNotEqual(self.report("Rejected").returncode, 0)
+        self.offline.unlink()
+
+        retried = self.ledger("retry-feedback")
+        self.assertEqual(retried.returncode, 1)
+        self.assertEqual(retried.stdout.strip(), "https://example.com/1")
+        self.assertIn("no receipt is visible", retried.stderr)
+        listed = self.ledger("list")
+        self.assertIn(": Uncertain", listed.stderr)
+        self.assertNotIn(": Rejected", listed.stderr)
+
+    def test_legacy_note_is_visible_after_a_new_submission_succeeds(self) -> None:
+        folder = self.home / ".local/state/agent-ledger/unfiled"
+        folder.mkdir(parents=True)
+        (folder / "settings sync").write_text("Date\nOld title\nOld error\n")
+        self.assertEqual(self.report().returncode, 0)
+        self.assertIn("Old title\n    Old error", self.ledger("list").stderr)
 
     def test_a_request_github_rejects_shows_githubs_reason(self) -> None:
         (self.home / "rejected").touch()
