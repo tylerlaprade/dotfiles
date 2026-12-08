@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import plistlib
 import re
+import select
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unicodedata
 from collections import Counter, deque
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +40,9 @@ PART_BYTES = 983040
 UNSHOWN_CELL = (22, 45)
 REDRAW_PAUSE_SECONDS = 0.5
 REDRAW_CHECKS = 10
+CHROME_TIMEOUT = 60
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_END = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
 THEME_MATCH_COLORS = 8
 USAGE_ERROR = 2
 FAILED = 1
@@ -812,12 +819,65 @@ measure.remove();
 """
 
 
+def read_picture(picture: Path, expected: int | None) -> bytes | None:
+    try:
+        data = picture.read_bytes()
+    except FileNotFoundError:
+        return None
+    if expected is not None and len(data) != expected:
+        return None
+    return data if data.startswith(PNG_SIGNATURE) and data.endswith(PNG_END) else None
+
+
+def completed_picture(channel: int, picture: Path) -> bytes:
+    deadline = time.monotonic() + CHROME_TIMEOUT
+    suffix = b" bytes written to file " + os.fsencode(picture)
+    pending = b""
+    diagnostics: deque[bytes] = deque(maxlen=8)
+    while (remaining := deadline - time.monotonic()) > 0:
+        readable, _, _ = select.select([channel], (), (), remaining)
+        if len(readable) == 0:
+            break
+        chunk = os.read(channel, 65536)
+        if chunk == b"":
+            if (data := read_picture(picture, None)) is not None:
+                return data
+            break
+        complete, _, pending = (pending + chunk).rpartition(b"\n")
+        for line in complete.splitlines():
+            diagnostics.append(line)
+            if line.endswith(suffix):
+                count = line[: -len(suffix)].rpartition(b" ")[2]
+                if (
+                    count.isdigit()
+                    and (data := read_picture(picture, int(count))) is not None
+                ):
+                    return data
+    detail = b"\n".join(diagnostics).decode(errors="replace")
+    raise ScreenshotError(f"Chrome wrote no complete picture:\n{detail}")
+
+
+def chrome_picture(command: list[str], picture: Path) -> bytes:
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True
+    ) as browser:
+        messages = browser.stdout
+        if messages is None:
+            raise ScreenshotError("Chrome output pipe is missing")
+        try:
+            return completed_picture(messages.fileno(), picture)
+        finally:
+            # Headless Chrome can hang after writing the PNG on a Mac without an active display.
+            with suppress(ProcessLookupError):
+                os.killpg(browser.pid, signal.SIGKILL)
+
+
 def photograph(markup: str, grid: Grid, output: Path) -> None:
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / "screen.html"
         source.write_text(markup)
         picture = Path(folder) / "screen.png"
-        completed = subprocess.run(
+        data = chrome_picture(
             [
                 CHROME,
                 "--headless",
@@ -831,14 +891,9 @@ def photograph(markup: str, grid: Grid, output: Path) -> None:
                 f"--screenshot={picture}",
                 source.as_uri(),
             ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
+            picture,
         )
-        if not picture.exists():
-            raise ScreenshotError(f"Chrome wrote no picture:\n{completed.stderr}")
-        output.write_bytes(picture.read_bytes())
+        output.write_bytes(data)
 
 
 def new_picture_path(block: str) -> Path:
