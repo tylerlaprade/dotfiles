@@ -1,5 +1,5 @@
 {
-  "model": "Gemini 3.7 Flash (Low)",
+  "model": "Gemini 4 Hydrogen (XHigh)",
   "statusLine": {
     "type": "",
     "command": "",
@@ -8,6 +8,7 @@
   "toolPermission": "always-proceed",
   "trustedWorkspaces": [
     "/Users/tyler/Code/QueenspawnGames",
-    "/Users/tyler/Code/dotfiles"
+    "/Users/tyler/Code/dotfiles",
+    "/Users/tyler/Code/agents/bossman"
   ]
 }
