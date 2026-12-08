@@ -18,6 +18,7 @@ LEAD_MARK = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"
 UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 BRIEF_HOOK = REPOSITORY / ".claude/hooks/brief.sh"
 CLAUDE_PID = "4242"
+HOST_CONFIG_COPY = "|-S studio cp :.claude.json "
 
 
 @final
@@ -53,6 +54,25 @@ class SpawnSessionTest(unittest.TestCase):
         self.leads.parent.mkdir(parents=True)
         self.install(self.leads, '[ "$1" = is-lead ] || exit 2\n[ "$2" = Queen ]\n')
         self.lockout(0)
+        self.claude_trusts(self.home / ".claude.json", {self.root.resolve(): True})
+
+    def claude_trusts(self, config: Path, folders: dict[Path, bool]) -> None:
+        projects = {
+            str(folder): {"hasTrustDialogAccepted": trusted}
+            for folder, trusted in folders.items()
+        }
+        config.write_text(json.dumps({"projects": projects}))
+
+    def host_config(self) -> Path:
+        return Path(f"{self.calls}.host-claude-json")
+
+    def assert_copies_removed(self, rex_calls: list[str]) -> None:
+        copies = [
+            Path(call.removeprefix(HOST_CONFIG_COPY))
+            for call in rex_calls
+            if call.startswith(HOST_CONFIG_COPY)
+        ]
+        self.assertEqual([copy for copy in copies if copy.exists()], [])
 
     def install(self, path: Path, body: str) -> None:
         path.unlink(missing_ok=True)
@@ -75,8 +95,11 @@ class SpawnSessionTest(unittest.TestCase):
             '  ls) cat "$CALLS.rex-sessions" ;;\n'
             '  new) cat "$CALLS.rex-reply"; exit "$(cat "$CALLS.rex-status")" ;;\n'
             '  window) cat "$CALLS.rex-window"; exit "$(cat "$CALLS.rex-status")" ;;\n'
+            '  whoami) echo \'{"principal":{"kind":"tailscale"},"account":"tyler"}\' ;;\n'
+            '  cp) if [ "$2" = :.claude.json ]; then cp "$CALLS.host-claude-json" "$3"; fi ;;\n'
             "esac\n",
         )
+        self.claude_trusts(self.host_config(), {Path("/remote"): True})
         self.rex_sessions()
         Path(f"{self.calls}.rex-reply").write_text(
             '{"session_id":"session:1","initial_windows":[{"block_ids":["block:1"]}]}\n'
@@ -190,7 +213,14 @@ class SpawnSessionTest(unittest.TestCase):
 
     def test_a_session_on_this_mac_runs_claude_offers_seen(self) -> None:
         config = self.home / ".claude.json"
-        unanswered = '{"oauthAccount": {"accountUuid": "account-1"}}'
+        unanswered = json.dumps(
+            {
+                "oauthAccount": {"accountUuid": "account-1"},
+                "projects": {
+                    str(self.root.resolve()): {"hasTrustDialogAccepted": True}
+                },
+            }
+        )
         config.write_text(unanswered)
         result = self.run_command("spawn-session", str(self.folder))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -514,7 +544,10 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "block:1@studio\n")
-        listed, new, *typed = self.recorded("rex").split("\n", 2)
+        whoami, copied, listed, new, *typed = self.recorded("rex").split("\n", 4)
+        self.assertEqual(whoami, "|-S studio whoami --json")
+        self.assertTrue(copied.startswith(HOST_CONFIG_COPY), copied)
+        self.assert_copies_removed([copied])
         self.assertEqual(listed, "|-S studio ls --json")
         self.assertEqual(
             new, "|-S studio new Workers --window Kid tabs -c /remote/work --json"
@@ -621,7 +654,7 @@ class SpawnSessionTest(unittest.TestCase):
             "Kid tabs",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        typed = self.recorded("rex").split("\n", 2)[2]
+        typed = self.recorded("rex").split("\n", 4)[4]
         self.assertRegex(
             typed,
             r'^\|-S studio send -b block:1 cd -- /remote/work && workspace=\$\(cw -C /remote/work new Kid\\ tabs --session (?P<owner>[0-9a-f-]{36})\) && cd -- "\$workspace" && claude --name Kid\\ tabs --session-id (?P=owner)\n',
@@ -643,12 +676,12 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.briefs().exists())
-        sent = self.rex_calls()[3].removeprefix("|-S studio send -b block:1 ")
+        sent = self.rex_calls()[5].removeprefix("|-S studio send -b block:1 ")
         typed = shlex.split(sent)
         session = typed[typed.index("--session-id") + 1]
         self.assertRegex(session, UUID)
         self.assertEqual(
-            self.rex_calls()[0], f"|-S studio cp {self.brief} :{session}.md"
+            self.rex_calls()[2], f"|-S studio cp {self.brief} :{session}.md"
         )
         self.assertTrue(
             sent.startswith(
@@ -800,6 +833,138 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no folder", result.stderr)
         self.assertFalse(Path(f"{self.calls}.rex").exists())
+
+    def assert_refused_before_anything_starts(
+        self, result: subprocess.CompletedProcess[str], reason: str
+    ) -> None:
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(reason, result.stderr)
+        rex = Path(f"{self.calls}.rex")
+        calls = rex.read_text().splitlines() if rex.exists() else []
+        trust_check = ("|-S studio whoami --json", HOST_CONFIG_COPY)
+        self.assertEqual(
+            [call for call in calls if not call.startswith(trust_check)], []
+        )
+        self.assert_copies_removed(calls)
+        for helper in ("osascript", "claude", "cw", "guard"):
+            self.assertFalse(Path(f"{self.calls}.{helper}").exists(), helper)
+        self.assertFalse(self.briefs().exists())
+        self.assertEqual(self.spawns(), [])
+
+    def test_a_folder_trusted_itself_or_through_a_folder_above_starts(self) -> None:
+        self.install_rex(self.bin / "rex")
+        deeper = self.folder / "deeper"
+        deeper.mkdir()
+        link = self.root / "link"
+        link.symlink_to(self.folder)
+        work = self.folder.resolve()
+        for trusted, folder in (
+            ({work: True}, self.folder),
+            ({work: True}, link),
+            ({self.root.resolve(): True, deeper.resolve(): False}, deeper),
+        ):
+            with self.subTest(folder=folder.name, trusted=trusted):
+                self.claude_trusts(self.home / ".claude.json", trusted)
+                result = self.run_command(
+                    "spawn-session", str(folder), "--name", "Kid tabs"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "block:1\n")
+                self.assertTrue(
+                    self.rex_calls()[-1].startswith("|send -b block:1 claude ")
+                )
+
+    def test_a_folder_claude_code_would_ask_to_trust_is_refused(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.install_cw(self.root / "work-kid-tabs")
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        work = self.folder.resolve()
+        untrusted = f"Claude Code on this Mac has not trusted {work} or any folder above it, so the new session would wait on its prompt asking whether to trust the folder"
+        for trusted, options, reason in (
+            ({elsewhere.resolve(): True, work: False}, (), untrusted),
+            (
+                {work: True},
+                ("--workspace",),
+                f"has not trusted {self.root.resolve()}, where cw makes the session's workspace, or any folder above it",
+            ),
+        ):
+            with self.subTest(options=options):
+                self.claude_trusts(self.home / ".claude.json", trusted)
+                result = self.run_command(
+                    "spawn-session",
+                    str(self.folder),
+                    str(self.brief),
+                    "--lead",
+                    "Queen",
+                    "--name",
+                    "Kid tabs",
+                    *options,
+                )
+                self.assert_refused_before_anything_starts(result, reason)
+                self.assertIn(
+                    "ask Tyler to start Claude Code there once", result.stderr
+                )
+        (self.home / ".claude.json").unlink()
+        result = self.run_command("spawn-session", str(self.folder), "--lead", "Queen")
+        self.assert_refused_before_anything_starts(
+            result,
+            f"jq could not read {self.home}/.claude.json (exit 2), so whether Claude Code on this Mac trusts {self.folder} is unknown",
+        )
+
+    def test_the_home_folder_is_refused_though_a_folder_above_it_is_trusted(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.claude_trusts(self.home / ".claude.json", {Path("/"): True})
+        result = self.run_command(
+            "spawn-session", str(self.home), str(self.brief), "--lead", "Queen"
+        )
+        self.assert_refused_before_anything_starts(
+            result,
+            f"{self.home} is the home folder on this Mac, where Claude Code asks whether to trust the folder at every start",
+        )
+
+    def test_another_host_is_checked_against_its_own_claude_config(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.claude_trusts(self.home / ".claude.json", {Path("/"): True})
+        for host_trusted, folder, reason in (
+            (
+                {Path("/remote"): True},
+                "/elsewhere/work",
+                "Claude Code on studio has not trusted /elsewhere/work or any folder above it",
+            ),
+            (
+                {Path("/"): True},
+                "/Users/tyler",
+                "/Users/tyler is the home folder on studio",
+            ),
+            (
+                {Path("/"): True},
+                "remote/work",
+                "--host needs the folder's full path on studio",
+            ),
+            (
+                None,
+                "/remote/work",
+                "Rex could not copy studio's ~/.claude.json here, so whether Claude Code there trusts /remote/work is unknown",
+            ),
+        ):
+            with self.subTest(folder=folder, host_trusted=host_trusted):
+                if host_trusted is None:
+                    self.host_config().unlink()
+                else:
+                    self.claude_trusts(self.host_config(), host_trusted)
+                result = self.run_command(
+                    "spawn-session",
+                    folder,
+                    str(self.brief),
+                    "--host",
+                    "studio",
+                    "--lead",
+                    "Queen",
+                )
+                self.assert_refused_before_anything_starts(result, reason)
 
     def test_a_brief_and_the_callers_own_settings_both_reach_the_session(
         self,

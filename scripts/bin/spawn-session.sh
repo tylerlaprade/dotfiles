@@ -19,6 +19,17 @@
 # would keep no transcript. Before a session starts on this Mac,
 # claude-offers-seen marks Claude Code's unasked setting offers as answered, so
 # no Enter typed into the session can accept one.
+# Before anything starts, it refuses a folder where Claude Code would stop at
+# its trust prompt ("Is this a project you created or one you trust?"), since
+# nobody watches a spawned tab: a session waiting there writes no transcript and
+# takes no messages. Claude Code asks unless ~/.claude.json, on the host the
+# session runs on, records projects["<folder>"].hasTrustDialogAccepted for the
+# folder or a folder above it, and it always asks in the home folder, whose
+# answer holds for one session only. With --workspace the folder checked is the
+# one above <folder>, where cw makes the workspace. On another host Rex copies
+# that host's ~/.claude.json here to read, and <folder> must be a full path.
+# The refusal says on stderr what to do instead. spawn-session never writes
+# trust or answers the prompt: whether to trust a folder is Tyler's decision.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
 # session's --name or else its folder's name, and the id is its block. The tab
 # opens in the Rex session that --rex-session names, Workers by default, created
@@ -86,6 +97,61 @@ if [[ -z "$host" && ! -d "$folder" ]]; then
   echo "spawn-session: no folder $folder" >&2
   exit 1
 fi
+
+if [[ -n "$host" ]]; then
+  rex=$(rex-path) || { echo "spawn-session: --host needs Rex" >&2; exit 1; }
+  if [[ "$folder" != /* ]]; then
+    echo "spawn-session: --host needs the folder's full path on $host, such as /Users/tyler/Code/cw, not $folder" >&2
+    exit 1
+  fi
+  where="on $host"
+  start_folder=${folder%/}
+  account=$(unset REX_SESSION REX_BLOCK; "$rex" -S "$host" whoami --json | jq -er .account) ||
+    { echo "spawn-session: Rex could not tell who runs $host, so whether Claude Code there trusts $folder is unknown" >&2; exit 1; }
+  # Rex tells a host's account but not its home folder, which a Mac keeps in /Users.
+  home_folder=/Users/$account
+else
+  where="on this Mac"
+  start_folder=$(cd "$folder" && pwd -P)
+  home_folder=$(cd "$HOME" && pwd -P)
+fi
+trusted_folder=$start_folder
+described_folder=$start_folder
+if [[ -n "$workspace" ]]; then
+  trusted_folder=${start_folder%/*}
+  trusted_folder=${trusted_folder:-/}
+  described_folder="$trusted_folder, where cw makes the session's workspace,"
+elif [[ "$start_folder" == "$home_folder" ]]; then
+  echo "spawn-session: $folder is the home folder $where, where Claude Code asks whether to trust the folder at every start, since its answer there holds for one session only. The new session would wait on that prompt unseen, writing no transcript and taking no messages. Start it in a project folder instead, such as one in ~/Code." >&2
+  exit 1
+fi
+claude_config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+config_name=$claude_config
+if [[ -n "$host" ]]; then
+  config_name="$host's ~/.claude.json"
+  claude_config=$(mktemp)
+  if ! (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp :.claude.json "$claude_config"); then
+    rm -f "$claude_config"
+    echo "spawn-session: Rex could not copy $config_name here, so whether Claude Code there trusts $folder is unknown" >&2
+    exit 1
+  fi
+fi
+trust_check=0
+jq -e --arg folder "$trusted_folder" '.projects as $projects
+  | any($folder | recurse(if . == "/" then empty else sub("/[^/]*$"; "") | if . == "" then "/" else . end end);
+      $projects[.].hasTrustDialogAccepted == true)' "$claude_config" >/dev/null || trust_check=$?
+[[ -z "$host" ]] || rm -f "$claude_config"
+case $trust_check in
+  0) ;;
+  1)
+    echo "spawn-session: Claude Code $where has not trusted $described_folder or any folder above it, so the new session would wait on its prompt asking whether to trust the folder, unseen, writing no transcript and taking no messages. Start it in a folder under one Claude Code trusts, such as ~/Code, or ask Tyler to start Claude Code there once and answer the prompt: whether to trust a folder is Tyler's decision." >&2
+    exit 1
+    ;;
+  *)
+    echo "spawn-session: jq could not read $config_name (exit $trust_check), so whether Claude Code $where trusts $folder is unknown" >&2
+    exit 1
+    ;;
+esac
 caller_name=
 caller_cwd=
 caller_record="$HOME/.claude/sessions/${CLAUDE_PID:-}.json"
@@ -171,7 +237,6 @@ if [[ -n "$brief" ]]; then
   brief_name=$session_id
   [[ -n "$fresh" ]] || brief_name=$resumed
   if [[ -n "$host" ]]; then
-    rex=$(rex-path) || { echo "spawn-session: --host needs Rex" >&2; exit 1; }
     # Inside a Rex terminal, REX_SESSION or REX_BLOCK names its own session, and Rex finds no block in any other.
     (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":$brief_name.md")
     # rex cp makes no folders, so the command typed there moves the brief into place.
@@ -201,10 +266,6 @@ if rex-path >/dev/null 2>&1; then
     label="$lead › ${label:-${folder_path##*/}}"
   fi
   exec rex-tab ${host:+-S "$host"} "$folder" "$command_line" "$label" "$rex_session"
-fi
-if [[ -n "$host" ]]; then
-  echo "spawn-session: --host needs Rex" >&2
-  exit 1
 fi
 
 guard="$HOME/.cargo/bin/session-guard"
