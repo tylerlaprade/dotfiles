@@ -264,8 +264,8 @@
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
-  has looked at its live render in Rex, captured with `rex capture
-  --format=html` from a real pane, in light and dark, at the size Tyler sees.
+  has looked at its live render in Rex, captured with `rex-screenshot <block>`
+  from a real pane, in light and dark, at the size Tyler sees.
   A mockup, a font preview or a passing test doesn't count: Rex draws ▓ ▒ ░ as
   solid tints, which other fonts hide. On Nov 19 two status line changes
   shipped with flaws the worker's own output showed, and Tyler found them:
