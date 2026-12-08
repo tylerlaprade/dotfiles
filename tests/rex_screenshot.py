@@ -1,7 +1,9 @@
 # Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
 from __future__ import annotations
 
+import base64
 import sys
+import tempfile
 import unittest
 from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
@@ -16,6 +18,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts/rex-screenshot.py"
 APP = "client:app"
 DARK = "\x1b[0m\x1b[48;5;236m"
+PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/64sAAAAASUVORK5CYII="
 
 
 class Cell(Protocol):
@@ -53,6 +56,7 @@ class Screenshot(Protocol):
     def parse_screen(self, chunks: Iterable[str], height: int) -> Screen: ...
     def page(self, screen: Screen, grid: Grid, colors: Colors, font: str) -> str: ...
     def grid_tyler_sees(self, rex: FakeRex, block: str) -> Grid: ...
+    def chrome_picture(self, command: list[str], picture: Path) -> bytes: ...
 
 
 def load() -> Screenshot:
@@ -262,6 +266,28 @@ class RexScreenshotTest(unittest.TestCase):
         grid = self.screenshot.grid_tyler_sees(rex, "demo")
         self.assertEqual((grid.columns, grid.rows), (40, 24))
         self.assertEqual(rex.changes, [])
+
+    def test_chrome_can_finish_the_picture_without_exiting(self) -> None:
+        fake_chrome = """\
+import base64
+import sys
+import time
+from pathlib import Path
+
+picture = Path(sys.argv[1])
+written = picture.write_bytes(base64.b64decode(sys.argv[2]))
+print(f"{written} bytes written to file {picture}", file=sys.stderr, flush=True)
+time.sleep(30)
+"""
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(self.screenshot, "CHROME_TIMEOUT", 5),
+        ):
+            picture = Path(folder) / "screen.png"
+            content = self.screenshot.chrome_picture(
+                [sys.executable, "-c", fake_chrome, str(picture), PIXEL_PNG], picture
+            )
+            self.assertEqual(content, base64.b64decode(PIXEL_PNG))
 
 
 if __name__ == "__main__":
