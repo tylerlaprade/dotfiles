@@ -172,10 +172,11 @@ def sync_settings(hex_command: str, *, seed: bool) -> None:
         return
     repo_raw = threeway.read_json_object(SETTINGS_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
+    supported_repo = {key: value for key, value in repo.items() if key in local}
     if seed:
-        threeway.save_base(BASE_NAME, threeway.Sides(local, repo))
+        threeway.save_base(BASE_NAME, threeway.Sides(local, supported_repo))
         return
-    targets = threeway.merge(threeway.load_base(BASE_NAME), local, repo)
+    targets = threeway.merge(threeway.load_base(BASE_NAME), local, supported_repo)
     updates, _ = threeway.changes(local, targets.live)
     landed = targets.live
     if len(updates) > 0:
@@ -183,8 +184,9 @@ def sync_settings(hex_command: str, *, seed: bool) -> None:
         reread = read_live(hex_command) if applied else None
         landed = local if reread is None else reread
         threeway.log_applied("hex-settings", "Hex", {key: value for key, value in updates.items() if landed.get(key) == value})
-    if targets.repo != repo:
-        threeway.write_json(SETTINGS_PATH, targets.repo, sort_keys=True)
+    shared = targets.repo | {key: value for key, value in repo.items() if key not in local}
+    if shared != repo:
+        threeway.write_json(SETTINGS_PATH, shared, sort_keys=True)
     missed = [key for key, value in updates.items() if landed.get(key) != value]
     threeway.save_base(BASE_NAME, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
 

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
-"""Runs the Hex sync's vocabulary half on fake Macs, so nothing reads or writes this one's Hex."""
+"""Runs the Hex sync on fake Macs, so nothing reads or writes this one's Hex."""
 
 from __future__ import annotations
 
@@ -18,8 +18,16 @@ FAKE_HEX = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
 arguments = sys.argv[1:]
-if arguments[:2] == ["settings", "list"]:
-    print(json.dumps({{"settings": []}}))
+if arguments[0] == "settings":
+    settings_path = Path(os.environ["LIVE"]) / "settings.json"
+    settings = json.loads(settings_path.read_text()) if settings_path.exists() else {{}}
+    if arguments[1] == "list":
+        print(json.dumps({{"settings": [{{"key": key, "value": value, "writable": True}} for key, value in settings.items()]}}))
+        sys.exit()
+    updates = json.loads(Path(arguments[2]).read_text())
+    if updates.keys() - settings.keys():
+        sys.exit("Hex refused an unknown setting")
+    settings_path.write_text(json.dumps(settings | updates))
     sys.exit()
 path = Path(os.environ["LIVE"]) / "vocabulary.json"
 entries = json.loads(path.read_text()) if path.exists() else []
@@ -121,6 +129,30 @@ class WithoutThePrivateRepoTest(unittest.TestCase):
             laptop.sync()
             self.assertIsNone(laptop.repo_vocabulary())
             self.assertFalse((laptop.home / ".local/state/dotfiles-sync/hex-vocabulary.json").exists())
+
+
+@final
+class SettingsCompatibilityTest(VocabularyTest):
+    def test_each_mac_applies_a_shared_setting_once_its_hex_supports_it(self) -> None:
+        shared = {"indicator_position": "bottom", "labs.airpods_stereo": True}
+        repo_settings = self.host.repo / "scripts/setup/hex-settings.json"
+        live_settings = self.host.live / "settings.json"
+        repo_settings.write_text(json.dumps(shared))
+        live_settings.write_text(json.dumps({"indicator_position": "top"}))
+
+        for _ in range(2):
+            result = self.host.run_sync()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            live: object = json.loads(live_settings.read_text())
+            self.assertEqual(live, {"indicator_position": "bottom"})
+            self.assertEqual(repo_settings.read_text(), json.dumps(shared))
+
+        live_settings.write_text(json.dumps({"indicator_position": "bottom", "labs.airpods_stereo": False}))
+        self.host.sync()
+        live = json.loads(live_settings.read_text())
+        self.assertEqual(live, shared)
+        self.assertEqual(repo_settings.read_text(), json.dumps(shared))
 
 
 @final
