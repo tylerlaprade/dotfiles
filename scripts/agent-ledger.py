@@ -187,8 +187,10 @@ def gh(*args: str, payload: JSON | None = None) -> str:
         check=False,
     )
     if result.returncode != 0:
+        reply = result.stdout.strip()
+        github_reply = "" if reply == "" else f"\n{reply}"
         raise LedgerError(
-            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}"
+            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}{github_reply}"
         )
     return result.stdout
 

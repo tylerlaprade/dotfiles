@@ -256,6 +256,7 @@ class Filing(unittest.TestCase):
             f'echo "$@" >>{self.gh_calls}\n'
             f'case " $* " in *" --input - "*) cat >>{self.payloads}; echo >>{self.payloads} ;; esac\n'
             f'if [ -e {self.offline} ]; then echo "error connecting to api.github.com" >&2; exit 1; fi\n'
+            f'if [ -e {self.home / "rejected"} ]; then echo \'{{"message": "Validation Failed", "errors": [{{"resource": "Label", "code": "already_exists"}}]}}\'; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi\n'
             'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;;\n'
             f'issue) if [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
         )
@@ -337,6 +338,13 @@ class Filing(unittest.TestCase):
         )
         self.assertEqual(self.report().returncode, 0)
         self.assertNotIn("Not filed", self.ledger("list").stderr)
+
+    def test_a_request_github_rejects_shows_githubs_reason(self) -> None:
+        (self.home / "rejected").touch()
+        rejected = self.ledger("claim", "--as", "ask check", "5")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("Validation Failed (HTTP 422)", rejected.stderr)
+        self.assertIn('"code": "already_exists"', rejected.stderr)
 
     def test_holds_finds_a_session_id_in_any_open_issues_notes(self) -> None:
         held = "88ebf273-c69d-4303-bb41-68340784b6b0"
