@@ -83,6 +83,7 @@
   "labs.history_stats": false,
   "labs.history_stats_strip": false,
   "labs.hold_through_keys": false,
+  "labs.horizon_typing": false,
   "labs.hud_bottom_gap": 24,
   "labs.hud_height": false,
   "labs.indicator_follows_mouse": false,
