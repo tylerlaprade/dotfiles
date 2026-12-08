@@ -306,22 +306,10 @@
 - Never set Ghostty's `window-theme = dark`. With separate light and dark
   terminal themes it recolored the terminal itself, not just the tab bar, and
   Tyler had it removed (2026-11-05).
-- Rex plays its done, blocked and error sounds only for tabs in its Bosses
-  session: "I don't really want to know if anyone that's not a boss finishes"
-  (2026-12-02). The one exception is the "Needs you" session, whose tabs are
-  steps waiting on Tyler, so each one chimes as it waits. Rex mutes only single
-  tabs, and keeps each mute under the tab's session, so
-  `scripts/rex-mute-workers.lua`, kept running by the
-  `com.tylerlaprade.rex-mute-workers` LaunchAgent, mutes every other tab in
-  each connected Rex app as it opens or moves, and unmutes a tab moved into
-  Bosses or "Needs you". Its log is `~/Library/Logs/rex-mute-workers.log`.
-- A Bosses tab chimes for the done that answers Tyler, the first after his own
-  input, and for a question or plan approval shown to him, not for turns
-  that peers or background jobs start: "if it's like mostly just talking to
-  the other sessions I don't wanna hear the alert" (2026-12-02).
-  `.claude/hooks/rex-bosses-chime.sh` sets the tab's mute from Claude Code's
-  Stop hook, which finishes before Claude Code reports done to Rex, after
-  reading the turn's origin from the transcript, and unmutes it from the
-  PreToolUse hook of AskUserQuestion and ExitPlanMode, before their dialog
-  opens. Nothing unmutes a tab between turns: an unmute sent just after a muted
-  done can reach the Rex app first and make that done chime.
+- Rex leaves Done and Error quiet. A lead uses a question dialog or the
+  "Needs you" session when a step genuinely waits on Tyler. Both use Rex's
+  Blocked notification. Claude Code and Codex turn off their own local
+  terminal bells. The `com.tylerlaprade.rex-mute-workers` LaunchAgent still
+  runs `scripts/rex-mute-workers.lua` to quiet tabs outside Bosses and
+  "Needs you". It mutes only in connected apps attached to that session.
+  Its log is `~/Library/Logs/rex-mute-workers.log`.

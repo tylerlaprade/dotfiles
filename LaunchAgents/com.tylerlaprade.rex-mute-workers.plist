@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Mutes every Rex tab outside the Bosses session (scripts/rex-mute-workers.lua).
+  Mutes Rex tabs outside Bosses and Needs you (scripts/rex-mute-workers.lua).
   It never starts a Rex server itself: the Rex app runs its own, and this
   reconnects when launchd restarts it after the server goes away.
 -->
