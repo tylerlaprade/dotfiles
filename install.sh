@@ -242,9 +242,6 @@ if command -v cargo >/dev/null 2>&1; then
   if ! grep -qxF session-guard <<<"$installed_crates"; then
     echo "Installing session-guard..."
     step "session-guard" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
-    if command -v session-guard >/dev/null 2>&1; then
-      step "session-guard for Rex" session-guard install --terminal rex
-    fi
   fi
   if ! grep -qxF cw <<<"$installed_crates"; then
     echo "Installing cw..."
@@ -314,6 +311,14 @@ if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
     step "OpenCode" bash -c "$opencode_installer" opencode-install --no-modify-path
   else
     failed_steps+=("OpenCode: curl -fsSL https://opencode.ai/install")
+  fi
+fi
+
+if command -v session-guard >/dev/null 2>&1; then
+  if [[ -f "$HOME/.config/session-guard/terminal" ]]; then
+    step "Agent recovery hooks" session-guard install-hooks
+  else
+    step "session-guard for Rex" session-guard install --terminal rex
   fi
 fi
 

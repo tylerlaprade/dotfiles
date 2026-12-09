@@ -18,6 +18,11 @@ export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bi
 export NONINTERACTIVE=1
 
 failed=()
+session_guard_path=$(command -v session-guard) || session_guard_path=
+session_guard_before=
+if [[ -n "$session_guard_path" ]]; then
+  session_guard_before=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path") || failed+=("Session recovery: could not inspect $session_guard_path before updating")
+fi
 upgrade() {
   local name=$1
   shift
@@ -56,6 +61,15 @@ fi
 upgrade "Grok" grok update
 upgrade "Antigravity" agy update
 upgrade "OpenCode" opencode upgrade
+if [[ -n "$session_guard_path" ]]; then
+  if session_guard_after=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path"); then
+    if [[ "$session_guard_after" != "$session_guard_before" ]]; then
+      upgrade "Session recovery" session-guard install-hooks
+    fi
+  else
+    failed+=("Session recovery: could not inspect $session_guard_path after updating")
+  fi
+fi
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "These upgrades failed; their output is above:" >&2

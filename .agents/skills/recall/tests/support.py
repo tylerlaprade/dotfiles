@@ -171,8 +171,9 @@ class Corpus:
         self.codex: Path = self.root / "codex" / "sessions"
         self.grok: Path = self.root / "grok" / "sessions"
         self.antigravity: Path = self.root / "antigravity" / "brain"
+        self.muse: Path = self.root / "muse" / "sessions"
         self.opencode_db: Path = self.root / "opencode" / "opencode.db"
-        for directory in (self.claude, self.codex, self.grok, self.antigravity):
+        for directory in (self.claude, self.codex, self.grok, self.antigravity, self.muse):
             directory.mkdir(parents=True, exist_ok=True)
         self.opencode_db.parent.mkdir(parents=True, exist_ok=True)
         self._tick: int = 0
@@ -313,6 +314,7 @@ def pointed_at(corpus: Corpus, db_path: Path | str) -> Generator[None]:
             CODEX_SESSIONS_DIR=corpus.codex,
             GROK_SESSIONS_DIR=corpus.grok,
             ANTIGRAVITY_BRAIN_DIR=corpus.antigravity,
+            MUSE_SESSIONS_DIR=corpus.muse,
             OPENCODE_DB=corpus.opencode_db,
             GONE_DIR=corpus.root / "gone",
         ):

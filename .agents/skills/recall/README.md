@@ -1,6 +1,6 @@
 # recall
 
-Ever lost a conversation session with Claude Code, Codex, Grok, Antigravity, or OpenCode and wish you could resume it? This skill lets agents search across all your past conversations with full-text search. Builds a SQLite FTS5 index over every one of those tools' histories with BM25 ranking, Porter stemming, and incremental updates.
+Ever lost a conversation session with Claude Code, Codex, Grok, Antigravity, Muse Code, or OpenCode and wish you could resume it? This skill lets agents search across all your past conversations with full-text search. Builds a SQLite FTS5 index over every one of those tools' histories with BM25 ranking, Porter stemming, and incremental updates.
 
 This is a fork of [arjunkmrm/recall](https://github.com/arjunkmrm/recall), taken at
 0.2.2. It replaces upstream's `pi` support with Grok, indexes only what a session
@@ -25,6 +25,7 @@ Then use `/recall` in any of those agents, or ask "find a past session where we 
   ~/.codex/sessions/**/*.jsonl               │
   ~/.grok/sessions/**/chat_history.jsonl ────┼─▶ Index ──▶ ~/.recall.db (SQLite FTS5, 0600)
   ~/.gemini/antigravity-cli/brain/**         │      │
+  ~/.local/share/muse/sessions/**           │      │
   ~/.local/share/opencode/opencode.db ───────┘      │  reads only what was appended
                                                     │
   Query ──▶ FTS5 Match ──▶ BM25 rank ──▶ Recency boost ──▶ Results
@@ -40,7 +41,8 @@ Then use `/recall` in any of those agents, or ask "find a past session where we 
 - Indexes each tool call as a row of its own: the tool's name and a short form of its input, such as a command, a path, or a message and its recipient. Search them with the rest, alone with `--tools-only`, or leave them out with `--no-tools`
 - Skips tool results (except a one-line note when a call was denied or failed), thinking, synthetic harness context, and image blocks
 - Results ranked by BM25 with a slight recency bias (recent sessions get up to a 20% boost, decaying with a 30-day half-life)
-- Results tagged `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, or `[opencode]` with highlighted excerpts, an excerpt from a tool call starting with `[tool]`
+- Results tagged `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, `[muse]`, or `[opencode]` with highlighted excerpts, an excerpt from a tool call starting with `[tool]`
+- Muse Code history comes from `~/.local/share/muse/sessions/YYYY/MM/DD/<session-id>/session.jsonl`. It keeps native prompts, committed assistant messages, and tool-call inputs, excluding repeated snapshots, output deltas, and tool-result text.
 - Hyphenated search terms are split into quoted words, because FTS5 reads a bare `-` as NOT
 - Run it with no query at all to list recent sessions by date instead of searching
 - No dependencies — Python 3.13+ stdlib only, run by Homebrew's `/opt/homebrew/bin/python3`. POSIX only, since it uses `fcntl` for locking

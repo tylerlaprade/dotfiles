@@ -37,6 +37,7 @@ DB_LOCK_PATH = Path.home() / ".recall.db.lock"
 CLAUDE_PROJECTS_DIR = CLAUDE_DIR / "projects"
 CODEX_SESSIONS_DIR = CODEX_DIR / "sessions"
 GROK_SESSIONS_DIR = GROK_DIR / "sessions"
+MUSE_SESSIONS_DIR = Path.home() / ".local" / "share" / "muse" / "sessions"
 # Antigravity keeps one append-only transcript per trajectory, a subagent's
 # getting a directory of its own beside its parent's.
 ANTIGRAVITY_BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
@@ -307,7 +308,7 @@ def migrate_db_location() -> None:
 # rewrites the whole of chat_history.jsonl through a temp file on every save,
 # so a byte offset into it means nothing and those files are always read in
 # full; an OpenCode session is rows in a database, with no offset at all.
-APPEND_ONLY_SOURCES = {"claude", "codex", "antigravity"}
+APPEND_ONLY_SOURCES = {"claude", "codex", "antigravity", "muse"}
 
 # Bytes before the resume point that must still match for a tail read to be safe.
 # Claude can drop a message mid-file, which shifts every later byte and lands
@@ -517,7 +518,7 @@ TOOL_FIELDS: dict[str, tuple[str, ...]] = {
     "FileChange": ("paths",),
     "ImageView": ("path",),
     "run_terminal_command": ("command",),
-    "read_file": ("target_file", "Path"),
+    "read_file": ("target_file", "Path", "path"),
     "search_replace": ("file_path",),
     "write": ("file_path", "filePath"),
     "bash": ("command",),
@@ -1013,6 +1014,67 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
     return ParsedSession(metadata, messages, end_offset)
 
 
+def muse_run_event(entry: JSONObject) -> JSONObject:
+    payload = json_object(entry.get("payload"))
+    if entry.get("payload_type") != "runtime.session" or payload.get("kind") != "run":
+        return {}
+    return json_object(payload.get("event"))
+
+
+def muse_message(entry: JSONObject) -> Message | None:
+    event = muse_run_event(entry)
+    match event.get("kind"):
+        case "started":
+            return turn_message("user", event.get("prompt"), ())
+        case "assistant_message_committed":
+            return turn_message("assistant", event.get("text"), ())
+        case _:
+            return None
+
+
+def muse_tool_rows(entry: JSONObject) -> list[Message]:
+    event = muse_run_event(entry)
+    if event.get("kind") != "assistant_tool_calls_committed":
+        return []
+    calls = event.get("tool_calls")
+    return [
+        tool_call_row(json_text(json_object(call).get("name")), decoded(json_object(call).get("args")))
+        for call in (calls if isinstance(calls, list) else [])
+    ]
+
+
+def parse_muse_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+    session_id = Path(path).parent.name
+    project = ""
+    earliest_ts: int | None = None
+    messages: list[Message] = []
+    end_offset = start
+    canonical_id = ""
+    try:
+        for entry, offset in iter_entries(path, start):
+            end_offset = offset
+            stream = json_object(entry.get("stream"))
+            if stream.get("kind") != "session":
+                continue
+            canonical_id = first_text(canonical_id, json_text(stream.get("id")))
+            recorded_at = entry.get("recorded_at")
+            if isinstance(recorded_at, int):
+                earliest_ts = earliest(earliest_ts, recorded_at // 1_000_000)
+            if entry.get("payload_type") == "runtime.session.metadata":
+                record = json_object(json_object(entry.get("payload")).get("record"))
+                project = first_text(project, json_text(record.get("workspace_root")))
+            message = muse_message(entry)
+            if message is not None:
+                messages.append(message)
+            messages.extend(muse_tool_rows(entry))
+    except OSError as e:
+        skipped.append((path, str(e)))
+        return None
+    metadata = SessionMetadata(first_text(canonical_id, session_id), "muse", path, project, "",
+                               0 if earliest_ts is None else earliest_ts)
+    return ParsedSession(metadata, messages, end_offset)
+
+
 # — OpenCode session parser ————————————————————————————————————————————————
 
 def transcript_exists(path: str) -> bool:
@@ -1133,6 +1195,7 @@ FILE_PARSERS: dict[str, Callable[[str, int, list[Skip]], ParsedSession | None]] 
     "codex": parse_codex_session,
     "grok": parse_grok_session,
     "antigravity": parse_antigravity_session,
+    "muse": parse_muse_session,
 }
 SOURCES = sorted([*FILE_PARSERS, "opencode"])
 # The same readers the parsers use, for read_session.py to print what was indexed.
@@ -1141,6 +1204,7 @@ TOOL_ROW_READERS: dict[str, Callable[[JSONObject], list[Message]]] = {
     "codex": codex_tool_rows,
     "grok": grok_tool_rows,
     "antigravity": antigravity_tool_rows,
+    "muse": muse_tool_rows,
 }
 
 
@@ -1254,6 +1318,7 @@ def scan_session_files(skipped: list[Skip]) -> list[ScannedFile]:
         (CODEX_SESSIONS_DIR, PurePath("**", f"*.jsonl{COMPRESSED}"), "codex"),
         (GROK_SESSIONS_DIR, PurePath("**", "chat_history.jsonl"), "grok"),
         (ANTIGRAVITY_BRAIN_DIR, ANTIGRAVITY_TRANSCRIPT, "antigravity"),
+        (MUSE_SESSIONS_DIR, PurePath("*", "*", "*", "*", "session.jsonl"), "muse"),
     )
     found = [
         ScannedFile(str(fpath), source, None)

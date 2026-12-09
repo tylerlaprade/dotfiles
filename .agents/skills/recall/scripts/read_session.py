@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/python3
-"""Pretty-print a Claude Code, Codex, Grok, Antigravity, or OpenCode session transcript."""
+"""Pretty-print a Claude Code, Codex, Grok, Antigravity, Muse Code, or OpenCode session transcript."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from recall import (
     claude_turn,
     codex_turn,
     grok_turn,
+    muse_message,
     open_transcript,
     opencode_messages,
     parse_json,
@@ -40,6 +41,7 @@ SKIP_MARKERS: dict[str, tuple[str, ...]] = {
     "codex": CODEX_SKIP_MARKERS,
     "grok": GROK_SKIP_MARKERS,
     "antigravity": (),
+    "muse": (),
 }
 
 __all__ = ["SKIP_MARKERS", "detect_format", "iter_messages", "turn_message"]
@@ -78,6 +80,8 @@ def entry_message(fmt: str, entry: JSONObject) -> Message | None:
     """The (role, text) one transcript entry contributes, or None."""
     if fmt == "antigravity":
         return antigravity_message(entry)
+    if fmt == "muse":
+        return muse_message(entry)
     turn = TURN_READERS[fmt](entry)
     return turn_message(*turn, SKIP_MARKERS[fmt]) if turn is not None else None
 
@@ -107,24 +111,18 @@ def iter_messages(path: str, *, tools: bool = False) -> Iterator[Message]:
 
 def detect_format_from_entry(entry: JSONObject) -> str | None:
     """The format one entry gives away, or None when it could be any of them."""
-    if entry.get("record_type") == "state":
-        return "codex"
-    if "parentUuid" in entry or "message" in entry:
-        return "claude"
-    if "id" in entry and "instructions" in entry:
-        return "codex"
-    # Current Codex format uses type: "session_meta"
-    if entry.get("type") == "session_meta":
-        return "codex"
-    # Grok: top-level type user/assistant/system/reasoning/tool_result
-    # with synthetic_reason, or content blocks without message wrapper.
-    if entry.get("type") in ("reasoning", "tool_result") or "synthetic_reason" in entry:
-        return "grok"
-    return None
+    detected = (
+        ("muse", "retained_frame" in entry or ("payload_type" in entry and "stream" in entry)),
+        ("codex", entry.get("record_type") == "state"),
+        ("claude", "parentUuid" in entry or "message" in entry),
+        ("codex", ("id" in entry and "instructions" in entry) or entry.get("type") == "session_meta"),
+        ("grok", entry.get("type") in ("reasoning", "tool_result") or "synthetic_reason" in entry),
+    )
+    return next((name for name, matched in detected if matched), None)
 
 
 def detect_format(path: str) -> str:
-    """Detect whether a session file is Claude, Codex, Grok, or Antigravity."""
+    """Detect the harness that wrote a session file."""
     path_obj = Path(path)
     if path_obj.name == "chat_history.jsonl" or "/.grok/sessions/" in str(path_obj):
         return "grok"
@@ -144,7 +142,7 @@ class Arguments(argparse.Namespace):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Pretty-print a Claude Code, Codex, Grok, Antigravity, or OpenCode session transcript")
+    parser = argparse.ArgumentParser(description="Pretty-print a Claude Code, Codex, Grok, Antigravity, Muse Code, or OpenCode session transcript")
     parser.add_argument("path", help="Path to a session .jsonl file, or <opencode.db>#<session id>")
     parser.add_argument("--pretty", action="store_true", help="Human-readable output instead of JSON")
     parser.add_argument("--tools", action="store_true", help="Also print each tool call, as recall indexes it, after the turn that made it")

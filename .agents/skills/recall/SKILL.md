@@ -1,7 +1,7 @@
 ---
 name: recall
 description: >
-  Search and read past Claude Code, Codex, Grok, Antigravity, and OpenCode session
+  Search and read past Claude Code, Codex, Grok, Antigravity, Muse Code, and OpenCode session
   transcripts. Use whenever the answer depends on something said or done outside the
   current context: an earlier discussion, decision, or promise, or another agent's
   session. Triggers on /recall.
@@ -9,19 +9,19 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.12.0"
+  version: "0.13.0"
   license: MIT
 ---
 
 # /recall — Search Past Agent Sessions
 
-Search all past Claude Code, Codex, Grok, Antigravity, and OpenCode sessions
+Search all past Claude Code, Codex, Grok, Antigravity, Muse Code, and OpenCode sessions
 using full-text search with BM25 ranking.
 
 ## Usage
 
 ```bash
-~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|opencode] [--limit N] [--no-tools | --tools-only] [--reindex] [--host HOST|all]... [--json]
+~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|muse|opencode] [--limit N] [--no-tools | --tools-only] [--reindex] [--host HOST|all]... [--json]
 ```
 
 ## Examples
@@ -98,8 +98,8 @@ characters:
 Tool results are left out. A call that was denied or failed gets one line
 instead: `denied: KIND` with Claude Code's denial kind (such as
 `permission-rule` or `user-rejected`), or `error`. Codex and OpenCode put the
-tool's name first, as in `CommandExecution error`. Grok marks no failure, so
-its calls get none.
+tool's name first, as in `CommandExecution error`. Grok and Muse Code tool
+rows carry no failure marker.
 
 Tool calls are searched by default. `--no-tools` searches only what was said,
 and `--tools-only` searches only tool calls.
@@ -157,6 +157,10 @@ agy --conversation SESSION_ID
 # OpenCode sessions [opencode] — the id after the "#" in the File: line
 cd /path/to/project
 opencode --session SESSION_ID
+
+# Muse Code sessions [muse]
+cd /path/to/project
+muse resume SESSION_ID
 ```
 
 Each result includes a `File:` path. Use it to read the raw transcript (auto-detects format):
@@ -176,14 +180,16 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 - Indexes `~/.claude/projects/` (Claude Code), `~/.codex/sessions/` (Codex, its compressed `.jsonl.zst` rollouts included),
   `~/.grok/sessions/**/chat_history.jsonl` (Grok),
   `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
-  (Antigravity), and `~/.local/share/opencode/opencode.db` (OpenCode)
+  (Antigravity), `~/.local/share/muse/sessions/YYYY/MM/DD/*/session.jsonl`
+  (Muse Code), and `~/.local/share/opencode/opencode.db` (OpenCode)
 - First run indexes all sessions; after that only the bytes a session has added are read, except for Grok, which rewrites its whole history file on every save, and OpenCode, whose sessions are database rows re-read whenever one changes
 - The first run after a parser change, such as the one that added tool calls, reads every session still on disk once more, about a minute for the Air's history; a session whose transcript is gone keeps what was indexed before
 - Omit the query to list recent sessions instead of searching
 - The scripts run under Homebrew's `/opt/homebrew/bin/python3` (3.13 or newer) through their shebang; if it is missing, the shell reports a bad interpreter and `brew install python` fixes it
 - Run tests with `PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v` from the skill root
 - User and assistant messages are indexed, and each tool call as a row of its own; tool results, thinking blocks, state snapshots, and synthetic harness context are skipped
-- Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, or `[opencode]` tag to indicate the source, and an excerpt from a tool call starts with `[tool]`
+- Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, `[muse]`, or `[opencode]` tag to indicate the source, and an excerpt from a tool call starts with `[tool]`
+- Muse Code indexing keeps prompts, committed assistant messages, and native tool-call inputs. Repeated context snapshots, output deltas, tool-result text, and failed-turn errors are not answers.
 - An OpenCode session's `File:` is `<opencode.db>#<session id>`; pass it to `read_session.py` as-is
 - A session marked `(transcript gone)` keeps its indexed messages, and indexing
   also saves them to `~/.local/share/recall/gone/<date>_<source>_<project>_<id>.md`,
