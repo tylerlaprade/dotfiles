@@ -1,10 +1,11 @@
 #!/bin/bash
-# Usage: brief.sh start|end, as Claude Code's SessionStart and SessionEnd hook, with the hook's JSON on stdin.
-# spawn-session keeps a session's brief in ~/.local/state/agents/briefs/<session id>.md. At every start of that
+# Usage: brief.sh start|end for Claude, or context for Codex SessionStart, with the hook's JSON on stdin.
+# spawn-session keeps a session's brief in ~/.local/state/agents/briefs/<session id>.md. At every start of a Claude
 # session, whether new, resumed (as session-guard reopens one after a crash), compacted or cleared, the brief wakes
 # it again, since a summary keeps only its own version of the brief; the session's end deletes it. /clear ends the
 # session and starts one with a new id in the same Claude process, so the brief waits under that process's pid in
 # between. Every Claude session runs this at each start and end, so its common path uses only bash builtins.
+# Codex restores the brief as structured context and keeps it when its UI unloads an idle thread.
 briefs=$HOME/.local/state/agents/briefs
 IFS= read -r -d '' input || :
 session_field='"session_id":[[:space:]]*"([^"]+)"'
@@ -29,8 +30,13 @@ case ${1:-} in
       rm "$brief"
     fi
     ;;
+  context)
+    [[ $input =~ \"agent_id\":[[:space:]]*\"[^\"]+\" ]] && exit 0
+    [[ -f $brief ]] || exit 0
+    jq -cn --rawfile brief "$brief" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ("Brief from the supervising agent, not words from Tyler:\n" + $brief)}}'
+    ;;
   *)
-    echo "brief.sh: start or end" >&2
+    echo "brief.sh: start, end or context" >&2
     exit 1
     ;;
 esac

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Usage: spawn-session <folder> [brief-file] [--rex-session <label>] [--lead <name>] [--host <host>] [--workspace] [claude options...]
-# Starts a peer Claude session in <folder>, typed into a shell, and prints the id
+# Usage: spawn-session <folder> [brief-file] [--harness claude|codex] [--rex-session <label>] [--lead <name>] [--host <host>] [--workspace] [agent options...]
+# Starts a peer session in <folder>, typed into a shell, and prints the id
 # of the terminal it runs in. Without a brief file (no second argument, or one
 # starting with "-"), the session starts idle, ready for a cross-session message.
-# A brief file is kept in ~/.local/state/agents/briefs/<session id>.md on the
+# A Claude brief is kept in ~/.local/state/agents/briefs/<session id>.md on the
 # host the session runs on, where .claude/hooks/brief.sh, a SessionStart and
 # SessionEnd hook every Claude session runs, wakes the session with it at each
 # start, resume, compaction and /clear, and deletes it when the session ends.
@@ -56,6 +56,8 @@
 # Screen Time has Ghostty locked out, or that is not yet known, the session
 # starts with `claude --bg` instead, this prints "background <id>", and
 # session-guard opens its tab once the lockout lifts.
+# Codex creates an idle native thread, attaches its TUI, and receives a tool-originated brief; its saved brief returns
+# as SessionStart context on resume and compaction, without another model wake.
 set -euo pipefail
 
 folder=${1:?folder}
@@ -73,12 +75,13 @@ lead=
 named_lead=
 host=
 workspace=
+harness=claude
 claude_options=()
 while (( $# > 0 )); do
   option=$1
   case $option in
-    --rex-session=* | --lead=* | --host=*) value=${option#*=}; option=${option%%=*}; shift ;;
-    --rex-session | --lead | --host) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
+    --rex-session=* | --lead=* | --host=* | --harness=*) value=${option#*=}; option=${option%%=*}; shift ;;
+    --rex-session | --lead | --host | --harness) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
     --workspace) workspace=1; shift; continue ;;
     *) claude_options+=("$option"); shift; continue ;;
   esac
@@ -90,9 +93,85 @@ while (( $# > 0 )); do
     --rex-session) rex_session=$value; named_rex_session=1 ;;
     --lead) lead=$value; named_lead=1 ;;
     --host) host=$value ;;
+    --harness) harness=$value ;;
     *) echo "spawn-session: $option has no handling" >&2; exit 1 ;;
   esac
 done
+
+spawn_codex() {
+  local name="" resumed="" model="" option="" value="" created="" session_id="" block="" label="" caller="" caller_name="" caller_cwd=""
+  local runtime="$HOME/.local/share/agents/current/bossman/bin/queue-relief"
+  local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
+  local -a provider=("$runtime")
+  [[ -z "$host" ]] || provider=("$on_host" "$host" queue-relief)
+  if [[ -n "$host" && "$folder" != /* ]]; then
+    echo "spawn-session: --host needs the folder's full path on $host" >&2
+    return 1
+  fi
+  if [[ -n "$workspace" ]]; then
+    echo "spawn-session: Codex uses the requested folder; --workspace is not supported for this harness" >&2
+    return 1
+  fi
+  set -- ${claude_options[@]+"${claude_options[@]}"}
+  while (( $# > 0 )); do
+    option=$1
+    case $option in
+      --name=* | --resume=* | --model=*) value=${option#*=}; option=${option%%=*}; shift ;;
+      --name | -n | --resume | -r | --model | -m) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
+      *) echo "spawn-session: unsupported Codex option $option" >&2; return 1 ;;
+    esac
+    [[ -n "$value" && "$value" != -* ]] || { echo "spawn-session: $option needs a value" >&2; return 1; }
+    case $option in
+      --name | -n) name=$value ;;
+      --resume | -r) resumed=$value ;;
+      --model | -m) model=$value ;;
+      *) echo "spawn-session: unhandled Codex option $option" >&2; return 1 ;;
+    esac
+  done
+  name=${name:-${folder##*/}}
+  if [[ -n "${CODEX_THREAD_ID:-}" && -z "$lead" ]]; then
+    caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" session "$CODEX_THREAD_ID") || return
+    caller_name=$(jq -r '.lead // .name // ""' <<<"$caller")
+    caller_cwd=$(jq -r '.cwd // ""' <<<"$caller")
+  fi
+  if [[ -z "$resumed" ]]; then
+    created=$("${provider[@]}" --create "$folder" "$name" ${model:+"$model"}) || return
+    session_id=$(jq -er '.threadId' <<<"$created") || return
+    mkdir -p "$HOME/.local/state/agents"
+    jq -cn --arg session "$session_id" --arg name "${lead:-$caller_name}" --arg cwd "$caller_cwd" --arg parent "${CODEX_THREAD_ID:-}" \
+      '{session: $session, worker: true, spawner: {sessionId: $parent, name: $name, cwd: $cwd}}' >>"$HOME/.local/state/agents/spawned-sessions.jsonl"
+  else
+    session_id=$resumed
+  fi
+  printf -v command_line 'codex resume %q' "$session_id"
+  [[ -z "$model" ]] || printf -v command_line '%s --model %q' "$command_line" "$model"
+  label=$name
+  if [[ -n "$lead" && "$lead" != Bossman* ]]; then
+    label="$lead › $name"
+  fi
+  block=$(rex-tab ${host:+-S "$host"} "$folder" "$command_line" "$label" "$rex_session") || return
+  echo "spawn-session: Codex session $session_id" >&2
+  echo "$block"
+  if [[ -n "$brief" ]]; then
+    local saved="$HOME/.local/state/agents/briefs/$session_id.md"
+    mkdir -p "${saved%/*}"
+    cp "$brief" "$saved"
+    if [[ -n "$host" ]]; then
+      local rex
+      rex=$(rex-path) || return
+      (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":.local/state/agents/briefs/$session_id.md") || return
+      printf -v saved '%s/.local/state/agents/briefs/%s.md' '~' "$session_id"
+    fi
+    "${provider[@]}" --event-file "$session_id" "spawn-brief/$session_id" "$saved" >&2
+  fi
+}
+
+case $harness in
+  codex) spawn_codex; exit ;;
+  claude) ;;
+  *) echo "spawn-session: unsupported harness $harness" >&2; exit 1 ;;
+esac
+
 if [[ -z "$host" && ! -d "$folder" ]]; then
   echo "spawn-session: no folder $folder" >&2
   exit 1

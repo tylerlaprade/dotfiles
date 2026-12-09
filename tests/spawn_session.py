@@ -156,7 +156,7 @@ class SpawnSessionTest(unittest.TestCase):
             capture_output=True,
             check=False,
         )
-        return hook.returncode, hook.stderr
+        return hook.returncode, hook.stdout if event == "context" else hook.stderr
 
     def assert_brief_kept_until_the_session_ends(
         self, session: str, first_start: str
@@ -1081,6 +1081,105 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(self.recorded("owner"), "check\n")
         self.assertIn("lockout --wait", self.recorded("guard"))
         self.assertFalse(Path(f"{self.calls}.osascript").exists())
+
+    def codex_runtime(self) -> None:
+        self.install(
+            self.leads.with_name("queue-relief"),
+            'printf "%s\\n" "$@" >> "$CALLS.codex-runtime"\n'
+            'case "$1" in\n'
+            '  --create) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'
+            '  --event-file) [ -r "$4" ] || exit 3; echo "accepted $2 event" ;;\n'
+            "  *) exit 2 ;;\n"
+            "esac\n",
+        )
+
+    def test_codex_peer_receives_a_tool_brief_without_a_typed_user_prompt(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        (self.home / ".claude.json").unlink()
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            str(self.brief),
+            "--harness",
+            "codex",
+            "--name",
+            "Decision queue",
+            "--lead",
+            "Bossman Pro",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "block:1\n")
+        thread = "00000000-0000-0000-0000-000000000001"
+        runtime = self.recorded("codex-runtime").splitlines()
+        self.assertEqual(runtime[:3], ["--create", str(self.folder), "Decision queue"])
+        self.assertEqual(
+            runtime[3:6], ["--event-file", thread, f"spawn-brief/{thread}"]
+        )
+        self.assertEqual(
+            (self.briefs() / f"{thread}.md").read_text(), "Do the thing.\n"
+        )
+        self.assertIn(f"|send -b block:1 codex resume {thread}", self.recorded("rex"))
+        self.assertNotIn("Do the thing", self.recorded("rex"))
+        self.assertEqual(self.spawns()[0]["session"], thread)
+        self.assertEqual(
+            self.spawns()[0]["spawner"],
+            {"sessionId": "", "name": "Bossman Pro", "cwd": ""},
+        )
+
+    def test_resuming_codex_preserves_its_exact_session_and_creates_none(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            "--harness",
+            "codex",
+            "--resume",
+            "existing-session",
+            "--name",
+            "Decision queue",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("codex resume existing-session", self.recorded("rex"))
+        self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+        self.assertEqual(self.spawns(), [])
+
+    def test_an_unknown_harness_fails_before_starting_any_session(self) -> None:
+        result = self.run_command(
+            "spawn-session", str(self.folder), "--harness", "unknown"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unsupported harness unknown", result.stderr)
+        self.assertEqual(self.spawns(), [])
+
+    def test_codex_resume_and_compaction_restore_the_saved_brief_without_a_wake(
+        self,
+    ) -> None:
+        self.briefs().mkdir(parents=True)
+        saved = self.briefs() / "worker.md"
+        _ = saved.write_text("The original complete brief.\n")
+        for source in ("startup", "resume", "compact", "clear"):
+            with self.subTest(source=source):
+                code, output = self.run_hook(
+                    "context", {"session_id": "worker", "source": source}
+                )
+                self.assertEqual(code, 0, output)
+                hook = cast("dict[str, object]", json.loads(output))
+                self.assertIn("The original complete brief.", str(hook))
+                self.assertIn("not words from Tyler", str(hook))
+                self.assertTrue(saved.exists())
+
+    def test_codex_child_startup_does_not_inherit_a_parent_brief_as_its_own(
+        self,
+    ) -> None:
+        self.briefs().mkdir(parents=True)
+        _ = (self.briefs() / "parent.md").write_text("Parent lead duties.\n")
+        code, output = self.run_hook(
+            "context", {"session_id": "parent", "agent_id": "child"}
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output, "")
 
 
 if __name__ == "__main__":

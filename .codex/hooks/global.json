@@ -51,6 +51,15 @@
 						"command": "tool_pid=\"$PPID\"; shell_pid=\"$(ps -o ppid= -p \"$tool_pid\" | tr -d ' ')\"; if [ -n \"$shell_pid\" ]; then ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$tool_pid\" --shell-pid \"$shell_pid\"; else ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$tool_pid\"; fi"
 					}
 				]
+			},
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "\"$HOME\"/.local/share/dotfiles/current/.claude/hooks/brief.sh context",
+						"additionalContextLimit": 0
+					}
+				]
 			}
 		],
 		"Stop": [
