@@ -135,7 +135,8 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "\"$HOME\"/.local/share/dotfiles/current/scripts/bin/claude-prompt-broker.sh --harness codex"
+						"command": "\"$HOME\"/.local/share/dotfiles/current/scripts/bin/claude-prompt-broker.sh --harness codex",
+						"timeout": 604800
 					}
 				]
 			}

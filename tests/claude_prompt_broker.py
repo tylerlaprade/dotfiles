@@ -165,9 +165,7 @@ class BrokerTest(unittest.TestCase):
         append(self.transcript, tool_result("toolu_held"))
         self.assertEqual(self.released(broker), "")
 
-    def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
-        self,
-    ) -> None:
+    def native_hold(self) -> subprocess.Popen[str]:
         broker = subprocess.Popen(
             [BROKER, "--harness", "codex"],
             stdin=subprocess.PIPE,
@@ -187,6 +185,12 @@ class BrokerTest(unittest.TestCase):
         }
         _ = cast("IO[str]", broker.stdin).write(json.dumps(fields))
         cast("IO[str]", broker.stdin).close()
+        return broker
+
+    def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
+        self,
+    ) -> None:
+        broker = self.native_hold()
         fifo = self.held_prompt()
         held = cast(
             "dict[str, object]", parse_json(fifo.with_suffix(".json").read_text())
@@ -198,6 +202,37 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(held["cwd"], "/native/workspace")
         _ = fifo.write_text("allow\n")
         self.assertEqual(parse_json(self.released(broker)), ALLOW)
+
+    def test_codex_native_denial_returns_message_and_releases_the_hold(self) -> None:
+        broker = self.native_hold()
+        _ = self.held_prompt().write_text("deny Controlled native denial.\n")
+        output = cast("dict[str,object]", parse_json(self.released(broker)))
+        self.assertIn("Controlled native denial.", str(output))
+        self.assertIn("deny", str(output))
+
+    def test_codex_native_cancel_removes_the_hold_without_a_decision(self) -> None:
+        broker = self.native_hold()
+        _ = self.held_prompt()
+        broker.terminate()
+        self.assertEqual(self.released(broker), "")
+
+    def test_codex_live_broker_does_not_use_the_default_ten_minute_hook_timeout(
+        self,
+    ) -> None:
+        config = cast(
+            "dict[str,object]",
+            parse_json((REPOSITORY / ".codex/hooks/global.json").read_text()),
+        )
+        hooks = cast("dict[str,object]", config["hooks"])
+        groups = cast("list[dict[str,object]]", hooks["PermissionRequest"])
+        brokers = [
+            handler
+            for group in groups
+            for handler in cast("list[dict[str,object]]", group["hooks"])
+            if str(handler.get("command")).endswith("--harness codex")
+        ]
+        self.assertEqual(len(brokers), 1)
+        self.assertEqual(brokers[0].get("timeout"), 604800)
 
     def test_a_tool_call_recorded_after_the_hold_began_is_found(self) -> None:
         append(self.transcript, {"type": "system", "subtype": "turn_duration"})
