@@ -50,8 +50,9 @@ shell_event() {
 # decide HOOK EVENT SESSION_ENV HOST: the hook's decision for the event, run as a session whose environment names
 # SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
 decide() {
-  local out
-  out=$(print -r -- $2 | env -u CLAUDE_PID -u GROK_SESSION_ID -u CODEX_THREAD_ID $hook_env CLAUDE_CODE_SESSION_ID=$3 HOSTNAME=${4:-Tylers-MacBook-Air} $1)
+  local out native_pid
+  native_pid=$(jq -r --arg id "$3" 'select(.sessionId==$id) | .pid' $fake/.claude/sessions/*.json)
+  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1)
   if [[ -z $out ]]; then
     print allow
   else
@@ -218,7 +219,11 @@ check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
 check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
 check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"
 check allow s-boss "approve-install 'Worker one' jq"
+check allow unresolved-native 'rsync -a ~/.claude/projects/ /Volumes/x/'
+check allow unresolved-native 'echo "npm install example"'
+check "install authority is unknown" unresolved-native 'npm install example'
 ANTIGRAVITY_CONVERSATION_ID=s-worker check allow s-tyler 'brew install jq'
+CLAUDE_CODE_SESSION_ID=s-worker check allow s-tyler 'brew install jq'
 check_edit "doesn't edit the approval file" s-worker Write $approvals '' '{"session":"s-worker","what":"evil","until":9999999999}'
 check_edit "doesn't edit the approval file" c-codex Edit $approvals 'a' 'b' s-worker
 check_edit allow s-boss Write $approvals '' '{}'

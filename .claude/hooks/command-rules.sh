@@ -223,8 +223,15 @@ session_of_event() {
 
 starter_of_event() {
   event_starter=''
-  local candidate
-  for candidate in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}" "${GROK_SESSION_ID:-}" "${OPENCODE_SESSION_ID:-}" "${MUSE_SESSION_ID:-}"; do
+  local candidate='' record line session_field='"sessionId"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+  if [[ ${CLAUDE_PID:-} =~ ^[0-9]+$ ]]; then
+    record=$HOME/.claude/sessions/$CLAUDE_PID.json
+    if [[ -f $record ]]; then
+      IFS= read -r line <"$record" || [[ -n $line ]] || line=''
+      [[ $line =~ $session_field ]] && candidate=${BASH_REMATCH[1]}
+    fi
+  fi
+  for candidate in "$candidate" "${CODEX_THREAD_ID:-}" "${GROK_SESSION_ID:-}" "${OPENCODE_SESSION_ID:-}" "${MUSE_SESSION_ID:-}"; do
     if [[ -n $candidate && $candidate != "$event_session" ]]; then
       event_starter=$candidate
       return
@@ -410,7 +417,7 @@ parse_command() {
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
 check_command_rules() {
-  local command=$1 input=$2 audience='' raw line kind how item worker_known='' doing='' everything=()
+  local command=$1 input=$2 audience='' raw line kind how item worker_required='' doing='' everything=()
   shopt -s nocasematch
   if [[ $command =~ $rules_for_everyone ]]; then
     audience=everyone
@@ -423,11 +430,6 @@ check_command_rules() {
   cwd_of_event "$input"
   starter_of_event
   local starter=$event_starter
-  if [[ $audience != everyone ]]; then
-    find_worker "$event_session" "$starter"
-    [[ -n $worker_lead ]] || return 0
-    worker_known=1
-  fi
   raw=$(jq -j . <<<"\"$command\"")
   parse_command "$raw"
   for line in "${findings[@]}"; do
@@ -441,10 +443,16 @@ check_command_rules() {
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
   done
-  if [[ -z $worker_known ]]; then
-    find_worker "$event_session" "$starter"
-    [[ -n $worker_lead ]] || return 0
-  fi
+  for line in "${findings[@]}"; do
+    case $line in
+      install$'\t'*|dependency$'\t'*|run$'\t'*|manifest$'\t'*|approval$'\t'*|sound$'\t'*) worker_required=1 ;;
+      rule$'\t'*) ;;
+      *) deny_command "command-rules.jq reported an unknown worker-policy finding: $line" ;;
+    esac
+  done
+  [[ -n $worker_required || $command == *install-approvals* || ( -n $parse_failed && $command =~ $installer_words ) ]] || return 0
+  find_worker "$event_session" "$starter"
+  [[ -n $worker_lead ]] || return 0
   if [[ $command == *install-approvals* ]]; then
     deny_command "Approvals are a lead's to grant, so a worker doesn't read or write the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
   fi
