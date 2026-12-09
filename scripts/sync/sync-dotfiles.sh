@@ -318,6 +318,13 @@ for dir in "$DOTFILES"/.config/*/; do
   link_tree "$dir" "$HOME/.config/$(basename "$dir")"
 done
 
+# Biome and Pyrefly resolve Queenspawn's policy paths two levels above the checkout.
+worktree_config="$HOME/Code/.worktrees/.config"
+mkdir -p "$worktree_config/biome" "$worktree_config/pyrefly"
+link "$HOME/.config/biome/biome.jsonc" "$worktree_config/biome/biome.jsonc"
+link "$HOME/.config/pyrefly/pyrefly.toml" "$worktree_config/pyrefly/pyrefly.toml"
+reported_step "Spotlight Search Privacy" /bin/bash "$SNAPSHOT/scripts/setup/apply-spotlight-privacy.sh"
+
 # ~/.claude/* (skip machine-local files)
 mkdir -p "$HOME/.claude"
 for item in "$DOTFILES"/.claude/*; do
