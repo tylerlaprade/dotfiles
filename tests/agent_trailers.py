@@ -37,7 +37,16 @@ class AgentTrailersTest(unittest.TestCase):
         sessions = self.home / ".claude" / "sessions"
         sessions.mkdir(parents=True)
         (sessions / f"{CLAUDE_PID}.json").write_text(json.dumps(RECORD))
-        self.leads = self.home / ".local" / "share" / "agents" / "current" / "bossman" / "bin" / "leads"
+        self.leads = (
+            self.home
+            / ".local"
+            / "share"
+            / "agents"
+            / "current"
+            / "bossman"
+            / "bin"
+            / "leads"
+        )
         self.leads.parent.mkdir(parents=True)
 
     def write_leads(self, body: str) -> None:
@@ -79,6 +88,17 @@ class AgentTrailersTest(unittest.TestCase):
                 self.assertIn(
                     f"Agent-Harness: {harness.label}\n", self.message.read_text()
                 )
+
+    def test_an_unavailable_native_title_is_reported_instead_of_omitted(self) -> None:
+        self.write_leads("echo Bossman Pro")
+        self.assertEqual(
+            self.run_hook(("GROK_SESSION_ID", "grok-thread")).returncode, 0
+        )
+        self.assertIn(
+            "Agent-Session: unknown (Grok supplied no session name)\n",
+            self.message.read_text(),
+        )
+        self.assertIn("Agent-Session-Id: grok-thread\n", self.message.read_text())
 
     def test_running_again_adds_no_second_copy(self) -> None:
         self.write_leads("echo Bossman Pro")

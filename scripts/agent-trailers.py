@@ -17,7 +17,16 @@ from pathlib import Path
 
 from agent_session import Session, SessionError, current_session
 
-LEADS = Path.home() / ".local" / "share" / "agents" / "current" / "bossman" / "bin" / "leads"
+LEADS = (
+    Path.home()
+    / ".local"
+    / "share"
+    / "agents"
+    / "current"
+    / "bossman"
+    / "bin"
+    / "leads"
+)
 
 
 def session_words(session: Session) -> list[str]:
@@ -54,8 +63,12 @@ def trailers() -> dict[str, str]:
     if session is None:
         return {}
     return {
-        "Agent-Session": session.name,
-        "Agent-Session-Id": session.id,
+        "Agent-Session": session.name
+        if session.name != ""
+        else f"unknown ({session.harness} supplied no session name)",
+        "Agent-Session-Id": session.id
+        if session.id != ""
+        else f"unknown ({session.harness} supplied no session id)",
         "Agent-Lead": lead_of(session),
         "Agent-Harness": session.harness,
     }

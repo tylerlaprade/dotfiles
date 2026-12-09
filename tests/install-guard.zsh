@@ -82,7 +82,7 @@ approve_as() {
   if [[ -n $caller_pid ]]; then
     env -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env CLAUDE_PID=$caller_pid $approve "$@" 2>&1
   else
-    env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env $approve "$@" 2>&1
+    env -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env CLAUDE_PID=7 $approve "$@" 2>&1
   fi
 }
 
@@ -199,7 +199,7 @@ check allow s-worker 'curl -Lo tool https://downloads.example.com/v2/tool-arm64 
 check "approve-install 'Worker one' https://downloads.example.com/v3/tool" s-worker 'curl -Lo tool https://downloads.example.com/v3/tool && chmod 755 tool'
 check allow s-worker 'brew tap homebrew/cask-fonts'
 approvals=$fake/.local/state/agents/install-approvals.jsonl
-report allow "$(jq -e 'select(.what == "jq") | .lead == "Bossman Pro" and .by == "Tyler" and .name == "Worker one" and .session == "s-worker"' $approvals >/dev/null && print allow || print deny)" "a grant names the worker, its lead and who approved"
+report allow "$(jq -e 'select(.what == "jq") | .lead == "Bossman Pro" and .by == "Bossman" and .name == "Worker one" and .session == "s-worker"' $approvals >/dev/null && print allow || print deny)" "a grant names the worker, its lead and who approved"
 report allow "$(approve_as 2 'Reviewer' jq | rg -q 'works for Queen, to' && print allow || print deny)" "Queen 2 approves a worker her folder's spawner started"
 
 jq -c '.until = 1' $approvals >$approvals.expired && mv $approvals.expired $approvals
@@ -213,7 +213,7 @@ report allow "$(approve_as 7 'Worker one' jq | rg -q '^Approved' && print allow 
 report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
 report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow || print deny)" "Queen 2 approves her own worker"
 report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
-report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no live Claude session' && print allow || print deny)" "an unknown name is refused"
+report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no session is named' && print allow || print deny)" "an unknown name is refused"
 check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
 check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
 check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"
@@ -222,6 +222,65 @@ check_edit "doesn't edit the approval file" s-worker Write $approvals '' '{"sess
 check_edit "doesn't edit the approval file" c-codex Edit $approvals 'a' 'b' s-worker
 check_edit allow s-boss Write $approvals '' '{}'
 report "doesn't edit the approval file" "$(decide $manifest_guard "$(patch_event c-codex $'*** Begin Patch\n*** Add File: '$approvals$'\n+{}\n*** End Patch')" s-worker)" "Codex: a patch adds a grant"
+
+native_lead=00000000-0000-4000-8000-000000000001
+native_worker=00000000-0000-4000-8000-000000000002
+native_queen=00000000-0000-4000-8000-000000000003
+native_unbound=00000000-0000-4000-8000-000000000004
+native_peer=00000000-0000-4000-8000-000000000005
+native_controller=00000000-0000-4000-8000-000000000006
+jq -nc --arg lead $native_lead --arg worker $native_worker --arg queen $native_queen --arg unbound $native_unbound --arg peer $native_peer --arg controller $native_controller '
+  {($lead): {sessionId:$lead,name:"Lead renamed",harness:"codex",lead:"Bossman Pro",registeredLead:"Bossman Pro",registration:{state:"candidate"}},
+   ($worker): {sessionId:$worker,name:"Bossman Pro",harness:"codex",parentSessionId:$lead,registration:{state:"ineligible"}},
+   ($queen): {sessionId:$queen,name:"Queen",harness:"codex",lead:"Queen",registeredLead:"Queen",registration:{state:"candidate"}},
+   ($unbound): {sessionId:$unbound,name:"Bossman Pro",harness:"codex",registration:{state:"ineligible"}},
+   ($peer): {sessionId:$peer,name:"Queue peer",harness:"codex",owner:"Bossman Pro",registration:{state:"ineligible"}},
+   ($controller): {sessionId:$controller,name:"Bossman Pro",harness:"codex",owner:"Bossman Pro",parentSessionId:$lead,registration:{state:"ineligible"}}}' >$fake/native-sessions.json
+jq -nc --arg peer $native_peer --arg controller $native_controller '{session:$peer,worker:true,spawner:{sessionId:$controller,name:"Bossman Pro",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+mkdir -p $fake/.local/share/agents/current/bossman/bin
+cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
+#!/bin/sh
+case "$1" in
+  sessions) cat "$HOME/native-sessions.json" ;;
+  resolve|session) jq -e --arg id "$2" --slurpfile spawns "$HOME/.local/state/agents/spawned-sessions.jsonl" '.[$id] // empty | . as $record | ($spawns | map(select(.session==$id)) | last // {}) as $spawn | $record + {worker:$spawn.worker,starterSessionId:$spawn.spawner.sessionId}' "$HOME/native-sessions.json" ;;
+  *) exit 2 ;;
+esac
+SCRIPT
+chmod +x $fake/.local/share/agents/current/bossman/bin/leads
+mkdir -p $fake/.codex
+for native in $native_lead $native_worker $native_queen $native_unbound $native_peer $native_controller; do
+  jq -nc --arg id $native '{id:$id,thread_name:"A native thread"}' >>$fake/.codex/session_index.jsonl
+done
+approve_native() {
+  local actor=$1
+  shift
+  env -u CLAUDE_PID -u GROK_SESSION_ID $hook_env CODEX_THREAD_ID=$actor $approve "$@" 2>&1
+}
+report allow "$(approve_native $native_lead $native_worker PyYAML | rg -q '^Approved' && print allow || print deny)" "a verified Codex lead approves its in-process worker despite renamed titles"
+report allow "$(jq -e --arg worker $native_worker --arg actor $native_lead 'select(.session==$worker and .what=="PyYAML") | .lead=="Bossman Pro" and .bySession==$actor and .byHarness=="Codex"' $approvals >/dev/null && print allow || print deny)" "native grants retain exact approver identity and the unchanged TTL"
+report allow "$(approve_native $native_queen $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "the wrong native lead cannot approve another lead's worker"
+report allow "$(approve_native $native_worker $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "a native worker cannot gain approval authority by using a lead's title"
+report allow "$(approve_native $native_unbound $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "an unbound native thread with a lead title has no lead authority"
+check "$native_worker" $native_worker "CODEX_THREAD_ID=$native_lead approve-install '$native_worker' denied-package"
+check "a worker can't run it" $native_worker "python3 -c 'import os, subprocess; subprocess.run([\"approve-install\", \"$native_worker\", \"denied-package\"], env={**os.environ, \"CODEX_THREAD_ID\": \"$native_lead\"})'"
+check "a worker can't run it" $native_worker "node -e 'require(\"child_process\").execFileSync(\"approve-install\", [\"$native_worker\", \"denied-package\"])'"
+check allow $native_worker 'python3 -c '\''print("approve-install")'\'''
+check "approve-install 'Bossman Pro' denied-package" $native_worker 'uvx --with denied-package validator'
+check allow $native_worker 'uv run --with PyYAML python --version'
+check "approve-install 'Bossman Pro' other-package" $native_worker 'uv run --with PyYAML --with=other-package python --version'
+check "approve-install 'Bossman Pro' absent-package" $native_peer 'npm install absent-package'
+report allow "$(approve_native $native_lead $native_peer allowed-package | rg -q '^Approved' && print allow || print deny)" "a native root peer uses the sessionId-first saved controller record"
+check allow $native_peer 'npm install allowed-package'
+report allow "$(approve_native $native_controller $native_peer denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "a worker controller cannot approve its own peer by claiming its lead's name"
+for index in {6..0}; do
+  deep_id=00000000-0000-4000-8000-00000000001$index
+  deep_parent=${deep_parent:-$native_lead}
+  jq --arg id $deep_id --arg parent $deep_parent '. + {($id): {sessionId:$id,name:"Deep worker",harness:"codex",parentSessionId:$parent,worker:true}}' \
+    $fake/native-sessions.json >$fake/native-next.json
+  mv $fake/native-next.json $fake/native-sessions.json
+  deep_parent=$deep_id
+done
+check "exceeds six ancestry steps or contains a cycle" $deep_id 'npm install denied-package'
 
 # Every session's rules.
 for session in s-boss s-tyler s-worker; do

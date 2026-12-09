@@ -17,6 +17,7 @@ import json
 import os
 import sqlite3
 import sys
+from contextlib import closing
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -31,6 +32,7 @@ HOME = Path.home()
 CLAUDE_SESSIONS = HOME / ".claude" / "sessions"
 CODEX_THREADS = HOME / ".codex" / "session_index.jsonl"
 OPENCODE_DB = HOME / ".local" / "share" / "opencode" / "opencode.db"
+NATIVE_SESSIONS = HOME / ".local/state/agents/codex-relief/sessions.json"
 
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
@@ -40,6 +42,7 @@ BSD_INFO_PARENT = slice(16, 20)
 LIBC = ctypes.CDLL(None, use_errno=True)
 sysctl = cast("Callable[[object, int, object, object, object, int], int]", LIBC.sysctl)
 proc_pidinfo = cast("Callable[[int, int, int, object, int], int]", LIBC.proc_pidinfo)
+proc_pidpath = cast("Callable[[int, object, int], int]", LIBC.proc_pidpath)
 
 
 class SessionError(Exception):
@@ -61,6 +64,7 @@ class Harness(Enum):
     GROK = ("Grok", "GROK_SESSION_ID")
     OPENCODE = ("OpenCode", "OPENCODE_PID")
     ANTIGRAVITY = ("Antigravity", "ANTIGRAVITY_CONVERSATION_ID")
+    MUSE = ("Muse Code", "MUSE_SESSION_ID")
 
     @property
     def label(self) -> str:
@@ -111,6 +115,30 @@ def ancestors() -> Iterator[Ancestor]:
     while pid > 1:
         yield Ancestor(pid, environment_names(pid))
         pid = parent_of(pid)
+
+
+def program_of(pid: int) -> str | None:
+    buffer = ctypes.create_string_buffer(4096)
+    length = proc_pidpath(pid, buffer, len(buffer))
+    return (
+        ctypes.string_at(buffer, length).rstrip(b"\0").decode(errors="replace")
+        if length > 0
+        else None
+    )
+
+
+def reject_unmarked_agent(lineage: Callable[[], Iterator[Ancestor]]) -> None:
+    programs = {"claude", "codex", "grok", "agy", "opencode", "muse"}
+    for ancestor in lineage():
+        program = program_of(ancestor.pid)
+        if program is None:
+            raise SessionError(
+                f"process {ancestor.pid}'s native origin is unreadable, so human authority is unverified"
+            )
+        if Path(program).name in programs or "/claude/versions/" in program:
+            raise SessionError(
+                f"agent process {ancestor.pid} ({Path(program).name}) has no exact native session marker; it is not a human caller"
+            )
 
 
 def set_this(ancestor: Ancestor, harness: Harness, environ: Mapping[str, str]) -> bool:
@@ -179,9 +207,21 @@ def codex_thread_name(thread: str, index: Path) -> str:
     return name
 
 
+def native_session_name(session: str) -> str:
+    records = read_json(NATIVE_SESSIONS).get("records")
+    if not isinstance(records, dict):
+        return ""
+    record = cast("JSON", records).get(session)
+    if not isinstance(record, dict) or cast("JSON", record).get("sessionId") != session:
+        return ""
+    return text(cast("JSON", record).get("name"))
+
+
 def opencode_title(session: str, database: Path) -> str:
     try:
-        with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
+        with closing(
+            sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
+        ) as connection:
             row = cast(
                 "tuple[object] | None",
                 connection.execute(
@@ -213,16 +253,21 @@ def session_of(
             )
         case Harness.CODEX:
             thread = environ[harness.mark]
+            named = native_session_name(thread)
             return Session(
-                harness.label, thread, codex_thread_name(thread, codex_threads), folder
+                harness.label,
+                thread,
+                named if named != "" else codex_thread_name(thread, codex_threads),
+                folder,
             )
         case Harness.OPENCODE:
             session = environ.get(OPENCODE_SESSION, "")
             return Session(
                 harness.label, session, opencode_title(session, opencode_db), folder
             )
-        case Harness.GROK | Harness.ANTIGRAVITY:
-            return Session(harness.label, environ[harness.mark], "", folder)
+        case Harness.GROK | Harness.ANTIGRAVITY | Harness.MUSE:
+            session = environ[harness.mark]
+            return Session(harness.label, session, native_session_name(session), folder)
         case _:
             assert_never(harness)
 
@@ -240,6 +285,27 @@ def current_session(
         for harness in harness_chain(environ, lineage)[:2]
     ]
     if sessions == []:
+        reject_unmarked_agent(lineage)
         return None
     nearest, *starters = sessions
     return nearest if starters == [] else replace(nearest, started_by=starters[0])
+
+
+def main() -> int:
+    try:
+        actor = current_session()
+    except SessionError as error:
+        print(f"agent identity: {error}", file=sys.stderr)
+        return 1
+    print(
+        json.dumps(
+            {}
+            if actor is None
+            else {"id": actor.id, "name": actor.name, "harness": actor.harness}
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

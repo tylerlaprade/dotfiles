@@ -49,11 +49,12 @@ lead_named() {
 # Sets found_name and found_cwd to the name and folder of the live Claude session ID, or empty.
 session_name() {
   local record line name_field='"name":"(([^"\\]|\\.)*)"' cwd_field='"cwd":"(([^"\\]|\\.)*)"'
-  found_name='' found_cwd=''
+  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_owner='' found_role='' found_known='' found_worker=''
   for record in "$HOME"/.claude/sessions/*.json; do
     [[ -f $record ]] || continue
     IFS= read -r line <"$record" || [[ -n $line ]] || continue
     [[ $line == *"\"sessionId\":\"$1\""* ]] || continue
+    found_known=1 found_harness=claude
     if [[ $line =~ $name_field ]]; then
       found_name=${BASH_REMATCH[1]}
     fi
@@ -62,19 +63,44 @@ session_name() {
     fi
     return 0
   done
+  local resolver=$HOME/.local/share/agents/current/bossman/bin/leads native_fields field value
+  [[ -x $resolver ]] || return 0
+  native_fields=$("$resolver" resolve "$1" | jq -er --arg id "$1" 'select(type == "object" and .sessionId == $id and (.harness | type == "string")) | {name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, owner: .owner, worker: .worker, role: .registeredLead} | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
+  [[ -n $native_fields ]] || return 0
+  found_known=1
+  while IFS=$'\t' read -r field value; do
+    case $field in
+      name) found_name=$value ;;
+      cwd) found_cwd=$value ;;
+      harness) found_harness=$value ;;
+      parent) found_parent=$value ;;
+      starter) found_starter=$value ;;
+      owner) found_owner=$value ;;
+      worker) found_worker=$value ;;
+      role) found_role=$value ;;
+      *) deny_command "Native session resolution returned an unknown field: $field" ;;
+    esac
+  done <<<"$native_fields"
 }
 
 # Sets found_spawner and found_spawner_cwd to the name and folder of the session that started ID with spawn-session,
 # or empty.
 spawner_of() {
-  local spawns line spawner_field='"spawner":[{]"name":"(([^"\\]|\\.)*)"(,"cwd":"(([^"\\]|\\.)*)")?'
-  found_spawner='' found_spawner_cwd=''
+  local spawns line fields field value session_field='"session"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
+  found_spawner='' found_spawner_cwd='' found_worker=''
   for spawns in "$command_rules_state/spawned-sessions.jsonl" "$command_rules_state"/bossman-deputies/*.spawns.jsonl; do
     [[ -f $spawns ]] || continue
     while IFS= read -r line || [[ -n $line ]]; do
-      if [[ $line == *"\"session\":\"$1\""* && $line =~ $spawner_field ]]; then
-        found_spawner=${BASH_REMATCH[1]}
-        found_spawner_cwd=${BASH_REMATCH[4]}
+      if [[ $line =~ $session_field && ${BASH_REMATCH[1]} == "$1" ]]; then
+        fields=$(jq -r --arg id "$1" 'select(.session == $id) | {name:.spawner.name,cwd:.spawner.cwd,worker:.worker} | to_entries[] | [.key,(.value // "")] | @tsv' <<<"$line") || deny_command "The saved worker record for $1 cannot be read; restore it before installing."
+        while IFS=$'\t' read -r field value; do
+          case $field in
+            name) found_spawner=$value ;;
+            cwd) found_spawner_cwd=$value ;;
+            worker) found_worker=$value ;;
+            *) deny_command "Saved worker resolution returned an unknown field: $field" ;;
+          esac
+        done <<<"$fields"
       fi
     done <"$spawns"
   done
@@ -123,44 +149,87 @@ lead_of_worker() {
 # worker_sessions to the sessions whose approvals count. STARTER is the Claude session whose shell started ID, read
 # from the hook's environment.
 find_worker() {
-  local id=$1 starter=$2 depth
+  local id=$1 starter=$2 depth parent saved_starter native_owner=''
   worker_lead='' worker_target='' worker_target_name=''
   worker_sessions=()
   [[ -n $id ]] || return 0
   read_leads
   for ((depth = 0; depth < 6; depth++)); do
     session_name "$id"
-    lead_named "$found_name"
+    parent=$found_parent
+    saved_starter=$found_starter
+    if [[ -n $found_harness && $found_harness != claude ]]; then
+      [[ -n $native_owner ]] || native_owner=$found_owner
+      found_spawner='' found_spawner_cwd=''
+    else
+      spawner_of "$id"
+    fi
+    named_lead=''
+    if [[ $found_harness == claude && -z $found_worker ]]; then
+      lead_named "$found_name"
+    elif [[ -n $found_role && -z $found_worker ]]; then
+      named_lead=$found_role
+    fi
     if [[ -n $named_lead ]]; then
-      ((depth == 0)) || worker_lead=$named_lead
+      ((depth == 0)) || worker_lead=${native_owner:-$named_lead}
+      return
+    fi
+    if [[ -z $found_known && -n $native_owner ]]; then
+      worker_lead=$native_owner
       return
     fi
     worker_sessions+=("$id")
     worker_target=$id
     worker_target_name=$found_name
-    spawner_of "$id"
     if [[ -n $found_spawner ]]; then
       lead_of_worker "$found_name" "$found_cwd" "$found_spawner" "$found_spawner_cwd"
+      [[ -z $native_owner ]] || worker_lead=$native_owner
       return
     fi
-    ((depth == 0)) && [[ $starter != "$id" ]] || starter=''
+    if [[ -n $parent ]]; then
+      starter=$parent
+    elif [[ -n $saved_starter ]]; then
+      starter=$saved_starter
+    else
+      ((depth == 0)) && [[ $starter != "$id" ]] || starter=''
+    fi
+    if [[ -z $starter ]]; then
+      starter=$parent
+    fi
     if [[ -z $starter ]]; then
       parent_of "$id"
       starter=$found_parent
     fi
     if [[ -z $starter ]]; then
+      if [[ -n $found_worker && -n $native_owner ]]; then
+        worker_lead=$native_owner
+        return
+      fi
+      [[ -n $found_known && -z $found_worker ]] || deny_command "This agent session ($id) could not be resolved, so its install authority is unknown. Restore its native session record before installing."
       worker_sessions=()
       worker_target='' worker_target_name=''
       return
     fi
     id=$starter
   done
+  deny_command "This agent session's install authority exceeds six ancestry steps or contains a cycle. Resolve its full native managing lead before installing; it cannot be treated as an unowned session."
 }
 
 session_of_event() {
   local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"'
   event_session=${GROK_SESSION_ID:-}
   [[ $1 =~ $session_field ]] && event_session=${BASH_REMATCH[2]}
+}
+
+starter_of_event() {
+  event_starter=''
+  local candidate
+  for candidate in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}" "${GROK_SESSION_ID:-}" "${ANTIGRAVITY_CONVERSATION_ID:-}" "${OPENCODE_SESSION_ID:-}" "${MUSE_SESSION_ID:-}"; do
+    if [[ -n $candidate && $candidate != "$event_session" ]]; then
+      event_starter=$candidate
+      return
+    fi
+  done
 }
 
 cwd_of_event() {
@@ -352,7 +421,8 @@ check_command_rules() {
   [[ -n $audience ]] || return 0
   session_of_event "$input"
   cwd_of_event "$input"
-  local starter=${CLAUDE_CODE_SESSION_ID:-}
+  starter_of_event
+  local starter=$event_starter
   if [[ $audience != everyone ]]; then
     find_worker "$event_session" "$starter"
     [[ -n $worker_lead ]] || return 0
@@ -394,7 +464,7 @@ check_command_rules() {
         doing+="; $how $item, which downloads it first" everything+=("$item")
         ;;
       manifest) doing+="; add $item to $how" everything+=("$item") ;;
-      approval) deny_command "approve-install grants a lead's approval, so a worker can't run it, not even for itself. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees." ;;
+      approval) deny_command "approve-install grants a lead's approval, so a worker can't run it, not even for itself (session $event_session). Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees." ;;
       sound)
         read_role
         [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
@@ -414,7 +484,8 @@ check_manifest_edit() {
   local input=$1 manifests path kind absolute before names name added=() places=''
   session_of_event "$input"
   cwd_of_event "$input"
-  find_worker "$event_session" "${CLAUDE_CODE_SESSION_ID:-}"
+  starter_of_event
+  find_worker "$event_session" "$event_starter"
   [[ -n $worker_lead ]] || return 0
   manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input")
   while IFS=$'\t' read -r path kind; do
@@ -435,9 +506,9 @@ check_manifest_edit() {
   deny_unapproved "this edit would add ${places#, }" "${added[@]}"
 }
 
-installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|Applications|Brewfile'
+installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'
 rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
 rules_for_workers+='|(npm|pnpm|bun|yarn)[^;&|]*[[:space:]](i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|a|exec|x|dlx|un|uninstall|unlink|remove|rm|r|global)'
-rules_for_workers+='|npx|bunx|uvx|pipx|cargo[^;&|]*[[:space:]](install|binstall|uninstall|add)|pip[0-9.]*[^;&|]*[[:space:]](install|uninstall)|uv[^;&|]*[[:space:]](tool|add|pip)'
+rules_for_workers+='|npx|bunx|uvx|pipx|cargo[^;&|]*[[:space:]](install|binstall|uninstall|add)|pip[0-9.]*[^;&|]*[[:space:]](install|uninstall)|uv[^;&|]*[[:space:]](tool|add|pip|--with|--with-editable|--with-requirements)'
 rules_for_workers+='|gem[^;&|]*[[:space:]](install|i|uninstall)|go[[:space:]]+install|mas|add-dependency|installer|curl|wget|approve-install)([^[:alnum:]_.-]|$)|Applications/|Brewfile|install-approvals'

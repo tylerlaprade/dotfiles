@@ -69,6 +69,8 @@ def runner($how; $valued; $package_options; $rest):
   | (if ($packages | length) > 0 then $packages[] else ($rest | operands($valued))[0] // empty end)
   | finding("run"; $how; .);
 
+def uv_injections($how): option_values(["--with", "--with-editable", "--with-requirements"])[] | finding("dependency"; $how + " --with"; .);
+
 def venv_path: contains("/") and (test("^(/usr/|/opt/homebrew/|/Library/|/System/)") | not);
 
 def pip_valued: ["-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-t", "--target", "--prefix", "--root", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--platform", "--python-version", "--implementation", "--abi", "--upgrade-strategy", "--src", "--progress-bar", "--log", "--cache-dir", "--cert", "--client-cert", "--trusted-host", "--proxy", "--timeout", "--retries", "--exists-action", "--python", "-C", "--config-settings", "--report", "--root-user-action", "--only-binary", "--no-binary", "--global-option"];
@@ -149,12 +151,13 @@ def package_findings($activated):
     ($arguments | operands(["--directory", "--project", "-p", "--python", "--with", "--from", "--index", "--default-index", "--config-file", "--cache-dir", "--group", "--optional", "--extra", "--package"])) as $operands
     | if $operands[0:2] == ["tool", "install"] then (($arguments | option_values(["--with", "--from", "--with-editable", "--with-requirements"]))[], $operands[2:][]) | finding("install"; "uv tool install"; .)
       elif $operands[0:2] == ["tool", "uninstall"] then $operands[2:][] | finding("install"; "uv tool uninstall"; .)
-      elif $operands[0:2] == ["tool", "run"] then $arguments | runner("uv tool run"; ["--from", "--with", "-p", "--python", "--index"]; ["--from"]; $arguments | after("run"))
+      elif $operands[0:2] == ["tool", "run"] then ($arguments | uv_injections("uv tool run")), ($arguments | runner("uv tool run"; ["--from", "--with", "--with-editable", "--with-requirements", "-p", "--python", "--index"]; ["--from"]; $arguments | after("run")))
+      elif $operands[0] == "run" then $arguments | uv_injections("uv run")
       elif ($operands[0] // "") == "add" then $operands[1:][] | finding("dependency"; "uv add"; .)
       elif $operands[0:2] == ["pip", "install"] then
         $operands[2:][] | if $arguments | any(IN("--system", "--break-system-packages")) then finding("install"; "uv pip install --system"; .) else finding("dependency"; "uv pip install"; .) end
       else empty end
-  elif $name == "uvx" then $arguments | runner("uvx"; ["--from", "--with", "-p", "--python", "--index"]; ["--from"]; $arguments)
+  elif $name == "uvx" then ($arguments | uv_injections("uvx")), ($arguments | runner("uvx"; ["--from", "--with", "--with-editable", "--with-requirements", "-p", "--python", "--index"]; ["--from"]; $arguments))
   elif $name == "pipx" then
     ($arguments | operands(["--python", "--spec", "--index-url", "--pip-args", "--suffix"])) as $operands
     | ($operands[0] // "") as $subcommand
@@ -236,6 +239,14 @@ def code_arguments:
       ([range(1; $unwrapped | length) | select($unwrapped[.] | IN("-c", "-e", "-E", "--eval"))][0]) as $flag
       | if $flag != null then $arguments[$flag + 1] // empty elif $first_operand != null then $arguments[$first_operand] else empty end
     else empty end;
+
+def interpreter_approvals:
+  .. | objects | select(.Type? == "CallExpr")
+  | select(words | unwrapped | (.[0] // "" | base | test(interpreters)))
+  | code_arguments | text_of
+  | select(test("(^|[^A-Za-z0-9_.-])approve-install([^A-Za-z0-9_.-]|$)")
+      and test("\\b(run|Popen|call|check_call|check_output|system|exec[a-zA-Z_]*|spawn[a-zA-Z_]*)\\s*\\("))
+  | finding("approval"; ""; "");
 
 def fetched_code:
   [calls] as $all
@@ -351,6 +362,7 @@ def applescript_rules:
     fetched_code,
     (manifest_writes as $path | [$raw | scan("(?:^|[^A-Za-z0-9_])(?:brew|cask|tap|mas|vscode|whalebrew)\\s+\\\\?[\"']([^\"'\\\\]+)")[0]] as $entries | if ($entries | length) > 0 then $entries[] | finding("manifest"; $path; .) else finding("manifest"; $path; "Brewfile") end),
     (calls | select((.[0] | base) == "approve-install") | finding("approval"; ""; "")),
+    interpreter_approvals,
     git_rules,
     process_rules,
     applescript_rules,

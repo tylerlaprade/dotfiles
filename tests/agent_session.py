@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from typing import TYPE_CHECKING, final, override
+from typing import TYPE_CHECKING, cast, final, override
+from unittest import mock
 
 from scripts.agent_session import (
     Ancestor,
@@ -125,7 +126,7 @@ class CurrentSessionTest(unittest.TestCase):
     def session(self, environ: Mapping[str, str]) -> Session | None:
         return current_session(
             environ,
-            no_lineage,
+            no_lineage if len(environ) > 0 else lineage(),
             self.claude_sessions,
             self.codex_threads,
             self.opencode_db,
@@ -144,6 +145,16 @@ class CurrentSessionTest(unittest.TestCase):
                 "Claude Code", "b627", "Commit forensics", "/Users/tyler/Code/dotfiles"
             ),
         )
+
+    def test_an_unmarked_native_agent_never_becomes_a_human_caller(self) -> None:
+        with (
+            mock.patch(
+                "scripts.agent_session.program_of",
+                return_value="/Applications/Antigravity/agy",
+            ),
+            self.assertRaisesRegex(SessionError, "not a human caller"),
+        ):
+            current_session({}, lineage(Ancestor(42, frozenset())))
 
     def test_a_claude_session_without_a_record_has_no_name_and_works_in_this_folder(
         self,
@@ -166,6 +177,41 @@ class CurrentSessionTest(unittest.TestCase):
             self.session({"CODEX_THREAD_ID": CODEX_THREAD}),
             Session("Codex", CODEX_THREAD, "Renamed", str(Path.cwd())),
         )
+
+    def test_native_identity_names_in_process_threads_without_a_cli_index(self) -> None:
+        cache = self.folder / "native.json"
+        cache.write_text(
+            json.dumps(
+                {
+                    "records": {
+                        CODEX_THREAD: {
+                            "sessionId": CODEX_THREAD,
+                            "name": "In-process worker",
+                        }
+                    }
+                }
+            )
+        )
+        with mock.patch("scripts.agent_session.NATIVE_SESSIONS", cache):
+            selected = self.session({"CODEX_THREAD_ID": CODEX_THREAD})
+            self.assertIsNotNone(selected)
+            self.assertEqual(selected.name, "In-process worker")
+            cache.write_text(
+                json.dumps(
+                    {
+                        "records": {
+                            CODEX_THREAD: {
+                                "sessionId": "parent-thread",
+                                "name": "Wrong parent",
+                            }
+                        }
+                    }
+                )
+            )
+            self.assertEqual(
+                cast("Session", self.session({"CODEX_THREAD_ID": CODEX_THREAD})).name,
+                "",
+            )
 
     def test_an_opencode_session_is_named_by_its_title(self) -> None:
         with closing(sqlite3.connect(self.opencode_db)) as connection, connection:
@@ -216,6 +262,10 @@ class CurrentSessionTest(unittest.TestCase):
         self.assertEqual(
             self.session({"ANTIGRAVITY_CONVERSATION_ID": "9377"}),
             Session("Antigravity", "9377", "", str(Path.cwd())),
+        )
+        self.assertEqual(
+            self.session({"MUSE_SESSION_ID": "muse-1"}),
+            Session("Muse Code", "muse-1", "", str(Path.cwd())),
         )
 
 
