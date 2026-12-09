@@ -1,6 +1,7 @@
 """Which agent session a command runs under: its harness, id, name and folder, read from the harness's own records.
 
-Each harness marks the commands it runs with a variable of its own. One harness can start another, as when a Claude
+Supported harnesses mark shell commands with verified native variables. Antigravity has no verified shell marker;
+its hook conversationId is a separate native identity. One harness can start another, as when a Claude
 session runs `codex exec`, so a command can carry several marks; the session it runs under is that of the nearest
 harness among its ancestors. A mark that holds the harness's pid names that ancestor directly; any other mark first
 appears below the harness that set it, so the ancestor whose own environment lacks it is that harness. The next
@@ -63,7 +64,7 @@ class Harness(Enum):
     CODEX = ("Codex", "CODEX_THREAD_ID")
     GROK = ("Grok", "GROK_SESSION_ID")
     OPENCODE = ("OpenCode", "OPENCODE_PID")
-    ANTIGRAVITY = ("Antigravity", "ANTIGRAVITY_CONVERSATION_ID")
+    ANTIGRAVITY = ("Antigravity", None)
     MUSE = ("Muse Code", "MUSE_SESSION_ID")
 
     @property
@@ -71,7 +72,7 @@ class Harness(Enum):
         return self.value[0]
 
     @property
-    def mark(self) -> str:
+    def mark(self) -> str | None:
         return self.value[1]
 
 
@@ -142,16 +143,23 @@ def reject_unmarked_agent(lineage: Callable[[], Iterator[Ancestor]]) -> None:
 
 
 def set_this(ancestor: Ancestor, harness: Harness, environ: Mapping[str, str]) -> bool:
+    mark = harness.mark
+    if mark is None:
+        return False
     if harness in MARKED_WITH_PID:
-        return environ[harness.mark] == str(ancestor.pid)
-    return ancestor.environment is not None and harness.mark not in ancestor.environment
+        return environ[mark] == str(ancestor.pid)
+    return ancestor.environment is not None and mark not in ancestor.environment
 
 
 def harness_chain(
     environ: Mapping[str, str], lineage: Callable[[], Iterator[Ancestor]] = ancestors
 ) -> list[Harness]:
     """The harnesses whose marks this process carries, nearest first, so each one after the first started the one before."""
-    marked = [harness for harness in Harness if environ.get(harness.mark, "") != ""]
+    marked = [
+        harness
+        for harness in Harness
+        if (mark := harness.mark) is not None and environ.get(mark, "") != ""
+    ]
     if len(marked) <= 1:
         return marked
     chain: list[Harness] = []
@@ -241,9 +249,14 @@ def session_of(
     opencode_db: Path,
 ) -> Session:
     folder = str(Path.cwd())
+    mark = harness.mark
+    if mark is None:
+        raise SessionError(
+            f"{harness.label} has no verified native shell session marker"
+        )
     match harness:
         case Harness.CLAUDE:
-            record = read_json(claude_sessions / f"{environ[harness.mark]}.json")
+            record = read_json(claude_sessions / f"{environ[mark]}.json")
             started_in = text(record.get("cwd"))
             return Session(
                 harness.label,
@@ -252,7 +265,7 @@ def session_of(
                 folder if started_in == "" else started_in,
             )
         case Harness.CODEX:
-            thread = environ[harness.mark]
+            thread = environ[mark]
             named = native_session_name(thread)
             return Session(
                 harness.label,
@@ -266,7 +279,7 @@ def session_of(
                 harness.label, session, opencode_title(session, opencode_db), folder
             )
         case Harness.GROK | Harness.ANTIGRAVITY | Harness.MUSE:
-            session = environ[harness.mark]
+            session = environ[mark]
             return Session(harness.label, session, native_session_name(session), folder)
         case _:
             assert_never(harness)

@@ -79,9 +79,11 @@ class AgentTrailersTest(unittest.TestCase):
             self.message.read_text(), f"Fix the thing\n\n{CLAUDE_TRAILERS}"
         )
 
-    def test_every_harness_mark_reaches_the_trailers(self) -> None:
+    def test_every_verified_harness_mark_reaches_the_trailers(self) -> None:
         self.write_leads("echo Bossman Pro")
         for harness in Harness:
+            if harness.mark is None:
+                continue
             with self.subTest(harness=harness.label):
                 self.message.write_text("Fix the thing\n")
                 self.run_hook((harness.mark, CLAUDE_PID))

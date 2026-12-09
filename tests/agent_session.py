@@ -254,18 +254,24 @@ class CurrentSessionTest(unittest.TestCase):
             session, Session("Codex", CODEX_THREAD, "", str(Path.cwd()), starter)
         )
 
-    def test_grok_and_antigravity_sessions_carry_their_ids(self) -> None:
+    def test_verified_grok_and_muse_markers_carry_their_ids(self) -> None:
         self.assertEqual(
             self.session({"GROK_SESSION_ID": "grok-1"}),
             Session("Grok", "grok-1", "", str(Path.cwd())),
         )
         self.assertEqual(
-            self.session({"ANTIGRAVITY_CONVERSATION_ID": "9377"}),
-            Session("Antigravity", "9377", "", str(Path.cwd())),
-        )
-        self.assertEqual(
             self.session({"MUSE_SESSION_ID": "muse-1"}),
             Session("Muse Code", "muse-1", "", str(Path.cwd())),
+        )
+
+    def test_a_plausible_but_unverified_agy_variable_cannot_establish_identity(
+        self,
+    ) -> None:
+        self.assertIsNone(
+            current_session({"ANTIGRAVITY_CONVERSATION_ID": "unverified"}, lineage())
+        )
+        self.assertEqual(
+            harness_chain({"ANTIGRAVITY_CONVERSATION_ID": "unverified"}, no_lineage), []
         )
 
 

@@ -224,7 +224,7 @@ session_of_event() {
 starter_of_event() {
   event_starter=''
   local candidate
-  for candidate in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}" "${GROK_SESSION_ID:-}" "${ANTIGRAVITY_CONVERSATION_ID:-}" "${OPENCODE_SESSION_ID:-}" "${MUSE_SESSION_ID:-}"; do
+  for candidate in "${CLAUDE_CODE_SESSION_ID:-}" "${CODEX_THREAD_ID:-}" "${GROK_SESSION_ID:-}" "${OPENCODE_SESSION_ID:-}" "${MUSE_SESSION_ID:-}"; do
     if [[ -n $candidate && $candidate != "$event_session" ]]; then
       event_starter=$candidate
       return

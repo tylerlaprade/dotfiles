@@ -218,6 +218,7 @@ check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
 check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
 check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"
 check allow s-boss "approve-install 'Worker one' jq"
+ANTIGRAVITY_CONVERSATION_ID=s-worker check allow s-tyler 'brew install jq'
 check_edit "doesn't edit the approval file" s-worker Write $approvals '' '{"session":"s-worker","what":"evil","until":9999999999}'
 check_edit "doesn't edit the approval file" c-codex Edit $approvals 'a' 'b' s-worker
 check_edit allow s-boss Write $approvals '' '{}'
