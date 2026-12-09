@@ -86,7 +86,10 @@ make the new Mac the personal one instead, swap the two roles in
    - Chrome: sign in, then add the Claude and ChatGPT extensions.
    - Rex: sign in. Setup installs it from its public update feed.
    - Antigravity (`agy`) and CodeRabbit (`coderabbit auth login`): sign in;
-     setup installs both. Muse: install it by hand and sign in.
+     setup installs both.
+   - Muse Code: run `muse` and sign in. Setup installs it and carries its
+     settings; its browser sign-in connects the CLI's credential automatically.
+     If Meta returns a billing error, check billing in that account.
    - App Store: sign in, so setup can install Xcode with `mas`. Setup installs
      the newest Xcode this macOS runs, and names the macOS update a newer one
      needs. Signing needs no Apple ID in Xcode until a build goes onto the

@@ -309,6 +309,7 @@ link_tree() {
 DEDICATED_SYNC_PATHS+=(
   "$HOME/.config/helix/languages.toml"
   "$HOME/.config/zed/settings.json"
+  "$HOME/.config/muse/settings.json"
   "$HOME/.gemini/antigravity-cli/settings.json"
   "$HOME/.grok/config.toml"
 )

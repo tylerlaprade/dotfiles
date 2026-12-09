@@ -288,6 +288,10 @@ if ! command -v codex >/dev/null 2>&1; then
   echo "Installing Codex CLI..."
   install_script "Codex CLI" https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh
 fi
+if ! command -v muse >/dev/null 2>&1; then
+  echo "Installing Muse Code..."
+  install_script "Muse Code" https://dev.meta.ai/install.sh env MUSE_NO_MODIFY_PATH=1 MUSE_LOGIN=0 bash
+fi
 if command -v codex >/dev/null 2>&1; then
   step "Codex hook trust" "$take_turns" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
 fi

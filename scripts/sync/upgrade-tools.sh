@@ -50,6 +50,9 @@ upgrade "uv tools" uv tool upgrade --all
 upgrade "Bun" bun upgrade
 upgrade "Claude Code" claude update
 upgrade "Codex" codex update
+if command -v muse >/dev/null 2>&1; then
+  upgrade "Muse Code" env MUSE_SYNC_UPDATE=1 muse --version
+fi
 upgrade "Grok" grok update
 upgrade "Antigravity" agy update
 upgrade "OpenCode" opencode upgrade

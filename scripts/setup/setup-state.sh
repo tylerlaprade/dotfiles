@@ -30,7 +30,7 @@ section "uv tools"
 uv tool list | sed -E 's/^([^ ]+) v[0-9].*$/\1/'
 
 section "Commands"
-for command in claude codex grok agy opencode bun hx session-guard sourcery; do
+for command in claude codex grok agy opencode muse bun hx session-guard sourcery; do
   path=$(command -v "$command") || path="missing"
   if [[ -L $path ]]; then
     target=$(readlink "$path")

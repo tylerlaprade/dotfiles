@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Carries the settings files apps write for themselves between each app's own copy and the repo's.
 
-Claude Code, Zed, Antigravity and Grok each read and write a live copy outside the repo, and sessions edit the repo's.
+Each app reads and writes a live copy outside the repo, and sessions edit the repo's.
 Each run merges the two against the text they last agreed on, key by key: a key changed on one side takes that side's
 value, and a key changed on both takes the repo's, since a session's deliberate edit beats an app's toggle. The text
 written is one side's own, the two sides merged as text, or the repo's text with each change of the app's made to
@@ -55,8 +55,20 @@ class Copy:
 
 
 COPIES = (
-    Copy("claude-settings", DOTFILES / ".claude/settings.json", HOME / ".claude/settings.json", json.loads, patch_json),
-    Copy("zed-settings", DOTFILES / ".config/zed/settings.json", HOME / ".config/zed/settings.json", parse_jsonc, patch_json),
+    Copy(
+        "claude-settings",
+        DOTFILES / ".claude/settings.json",
+        HOME / ".claude/settings.json",
+        json.loads,
+        patch_json,
+    ),
+    Copy(
+        "zed-settings",
+        DOTFILES / ".config/zed/settings.json",
+        HOME / ".config/zed/settings.json",
+        parse_jsonc,
+        patch_json,
+    ),
     Copy(
         "antigravity-settings",
         DOTFILES / ".gemini/antigravity-cli/settings.json",
@@ -64,8 +76,22 @@ COPIES = (
         json.loads,
         patch_json,
     ),
-    Copy("grok-config", DOTFILES / ".grok/config.toml", HOME / ".grok/config.toml", tomllib.loads, patch_toml),
+    Copy(
+        "grok-config",
+        DOTFILES / ".grok/config.toml",
+        HOME / ".grok/config.toml",
+        tomllib.loads,
+        patch_toml,
+    ),
+    Copy(
+        "muse-settings",
+        DOTFILES / ".config/muse/settings.json",
+        HOME / ".config/muse/settings.json",
+        json.loads,
+        patch_json,
+    ),
 )
+
 
 def leaves(value: object, path: KeyPath = ()) -> dict[KeyPath, object]:
     """Each setting as its path of keys and its value; a list, like any value that is not a table, is one setting."""
@@ -79,7 +105,11 @@ def leaves(value: object, path: KeyPath = ()) -> dict[KeyPath, object]:
 
 
 def canonical(value: object) -> str:
-    return "missing" if value is MISSING else json.dumps(value, sort_keys=True, default=str)
+    return (
+        "missing"
+        if value is MISSING
+        else json.dumps(value, sort_keys=True, default=str)
+    )
 
 
 def same(first: object, second: object) -> bool:
@@ -115,11 +145,17 @@ class Agreed:
 
 def load_agreed(copy: Copy) -> Agreed | None:
     try:
-        loaded = cast("dict[str, object]", json.loads(threeway.base_path(copy.name).read_text()))
-    except (OSError, ValueError):
+        loaded = cast(
+            "dict[str, object]", json.loads(threeway.base_path(copy.name).read_text())
+        )
+    except OSError, ValueError:
         return None
     text, live, repo = loaded.get("text"), loaded.get("live"), loaded.get("repo")
-    if not isinstance(text, str) or not isinstance(live, dict) or not isinstance(repo, dict):
+    if (
+        not isinstance(text, str)
+        or not isinstance(live, dict)
+        or not isinstance(repo, dict)
+    ):
         return None
     return Agreed(text, cast("dict[str, str]", live), cast("dict[str, str]", repo))
 
@@ -127,7 +163,12 @@ def load_agreed(copy: Copy) -> Agreed | None:
 def save_agreed(copy: Copy, agreed: Agreed) -> None:
     path = threeway.base_path(copy.name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"text": agreed.text, "live": agreed.live, "repo": agreed.repo}, sort_keys=True))
+    path.write_text(
+        json.dumps(
+            {"text": agreed.text, "live": agreed.live, "repo": agreed.repo},
+            sort_keys=True,
+        )
+    )
 
 
 def moved(value: object, side: dict[str, str], path: KeyPath) -> bool:
@@ -145,7 +186,9 @@ def given_way(path: KeyPath, app: object, session: object) -> str:
     return f"{'.'.join(path)}: the app's {shown(app)} gave way to the repo's {shown(session)}"
 
 
-def merge(agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, object]) -> Merged:
+def merge(
+    agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, object]
+) -> Merged:
     """Each setting takes the app's value when only the app changed it, and the repo's otherwise."""
     values: dict[KeyPath, object] = {}
     given_up: list[str] = []
@@ -153,7 +196,10 @@ def merge(agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, objec
     agreed_paths = {key_path(key) for key in (*agreed.live, *agreed.repo)}
     for path in sorted(set(live) | set(repo) | agreed_paths):
         app, session = live.get(path, MISSING), repo.get(path, MISSING)
-        app_moved, session_moved = moved(app, agreed.live, path), moved(session, agreed.repo, path)
+        app_moved, session_moved = (
+            moved(app, agreed.live, path),
+            moved(session, agreed.repo, path),
+        )
         chosen = app if app_moved and not session_moved else session
         if app_moved and session_moved and not same(app, session):
             given_up.append(given_way(path, app, session))
@@ -169,16 +215,23 @@ def merged_as_text(base_text: str, live_text: str, repo_text: str) -> str | None
         files = [Path(folder) / side for side in ("repo", "base", "live")]
         for file, text in zip(files, (repo_text, base_text, live_text), strict=True):
             file.write_text(text)
-        result = subprocess.run(["git", "merge-file", "-p", *map(str, files)], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            ["git", "merge-file", "-p", *map(str, files)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     return result.stdout if result.returncode == 0 else None
 
 
 def parses_to(copy: Copy, text: str, values: dict[KeyPath, object]) -> bool:
     try:
         found = leaves(copy.parse(text))
-    except (ValueError, IndexError):
+    except ValueError, IndexError:
         return False
-    return found.keys() == values.keys() and all(same(found[path], values[path]) for path in values)
+    return found.keys() == values.keys() and all(
+        same(found[path], values[path]) for path in values
+    )
 
 
 @dataclass(frozen=True)
@@ -188,7 +241,12 @@ class Settled:
     app_kept: set[KeyPath]
 
 
-def settled(copy: Copy, agreed: Agreed, texts: tuple[str, str], sides: tuple[dict[KeyPath, object], dict[KeyPath, object]]) -> Settled:
+def settled(
+    copy: Copy,
+    agreed: Agreed,
+    texts: tuple[str, str],
+    sides: tuple[dict[KeyPath, object], dict[KeyPath, object]],
+) -> Settled:
     """The text both files take, each value of the app's it gives up, and each app change it keeps."""
     live_text, repo_text = texts
     if threeway.takes_only():
@@ -206,8 +264,20 @@ def settled(copy: Copy, agreed: Agreed, texts: tuple[str, str], sides: tuple[dic
         text = candidate()
         if text is not None and parses_to(copy, text, merged.values):
             return Settled(text, merged.given_up, merged.app_kept)
-    lost = [path for path in sorted(merged.app_kept) if not same(live.get(path, MISSING), repo.get(path, MISSING))]
-    return Settled(repo_text, merged.given_up + [given_way(path, live.get(path, MISSING), repo.get(path, MISSING)) for path in lost], set())
+    lost = [
+        path
+        for path in sorted(merged.app_kept)
+        if not same(live.get(path, MISSING), repo.get(path, MISSING))
+    ]
+    return Settled(
+        repo_text,
+        merged.given_up
+        + [
+            given_way(path, live.get(path, MISSING), repo.get(path, MISSING))
+            for path in lost
+        ],
+        set(),
+    )
 
 
 def live_text(copy: Copy) -> str | None:
@@ -233,11 +303,17 @@ def alike(text: str, values: dict[KeyPath, object]) -> Agreed:
     return Agreed(text, recorded(values), recorded(values))
 
 
-def live_record(agreed: Agreed, final: dict[KeyPath, object], app_kept: set[KeyPath]) -> dict[str, str]:
+def live_record(
+    agreed: Agreed, final: dict[KeyPath, object], app_kept: set[KeyPath]
+) -> dict[str, str]:
     """The live copy's values as the sync left them, keeping the record from before each app change it kept, so the
     change still counts as the app's until a run carries it to the repo."""
-    record = recorded({path: value for path, value in final.items() if path not in app_kept})
-    return record | {key: value for key, value in agreed.live.items() if key_path(key) in app_kept}
+    record = recorded(
+        {path: value for path, value in final.items() if path not in app_kept}
+    )
+    return record | {
+        key: value for key, value in agreed.live.items() if key_path(key) in app_kept
+    }
 
 
 @dataclass(frozen=True)
@@ -259,7 +335,9 @@ def read_both(copy: Copy) -> Read | None:
         repo = leaves(copy.parse(repo_text))
         live = repo if read is None else leaves(copy.parse(read))
     except (ValueError, IndexError) as error:
-        print(f"{copy.name}: left both files as they are, since one does not parse ({error}); the next run tries again")
+        print(
+            f"{copy.name}: left both files as they are, since one does not parse ({error}); the next run tries again"
+        )
         return None
     return Read(repo_text, read, repo, live)
 
@@ -271,8 +349,20 @@ def file_to_ledger(copy: Copy, given_up: list[str]) -> bool:
         f"\n\nThe app's copy is {copy.live} and the repo's is {copy.repo}. Ask Tyler which value he wants, then set"
         " it in the repo's copy, which reaches the app within seconds."
     )
-    command = [str(DOTFILES / "scripts/bin/agent-ledger"), "feedback", "--as", "app settings sync", "--project", "dotfiles"]
-    result = subprocess.run([*command, "--fit-summary", "--evidence", evidence, summary], capture_output=True, text=True, check=False)
+    command = [
+        str(DOTFILES / "scripts/bin/agent-ledger"),
+        "feedback",
+        "--as",
+        "app settings sync",
+        "--project",
+        "dotfiles",
+    ]
+    result = subprocess.run(
+        [*command, "--fit-summary", "--evidence", evidence, summary],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         print(f"{copy.name}: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
     return result.returncode == 0
@@ -288,7 +378,9 @@ def report_given_up(copy: Copy, given_up: list[str]) -> None:
     new = [line for line in given_up if f"{copy.name}: {line}" not in reported]
     if len(new) > 0 and file_to_ledger(copy, new):
         GIVEN_UP.parent.mkdir(parents=True, exist_ok=True)
-        GIVEN_UP.write_text(json.dumps([*reported, *(f"{copy.name}: {line}" for line in new)], indent=2))
+        GIVEN_UP.write_text(
+            json.dumps([*reported, *(f"{copy.name}: {line}" for line in new)], indent=2)
+        )
 
 
 def carry(copy: Copy, *, live_only: bool) -> None:
@@ -298,7 +390,9 @@ def carry(copy: Copy, *, live_only: bool) -> None:
     read, repo_text, repo = both.live_text, both.repo_text, both.repo
     agreed = load_agreed(copy)
     if read is None and not replace_live(copy, repo_text, read):
-        print(f"{copy.name}: its app wrote {copy.live} during the switch to a copy, so the next run merges it")
+        print(
+            f"{copy.name}: its app wrote {copy.live} during the switch to a copy, so the next run merges it"
+        )
         return
     if read is None or read == repo_text:
         if agreed != alike(repo_text, repo):
@@ -309,11 +403,18 @@ def carry(copy: Copy, *, live_only: bool) -> None:
     result = settled(copy, agreed, (read, repo_text), (both.live, repo))
     report_given_up(copy, result.given_up)
     if result.text != read and not replace_live(copy, result.text, read):
-        print(f"{copy.name}: its app wrote {copy.live} during the merge, so the next run merges it")
+        print(
+            f"{copy.name}: its app wrote {copy.live} during the merge, so the next run merges it"
+        )
         return
     final = leaves(copy.parse(result.text))
     if live_only:
-        save_agreed(copy, Agreed(repo_text, live_record(agreed, final, result.app_kept), recorded(repo)))
+        save_agreed(
+            copy,
+            Agreed(
+                repo_text, live_record(agreed, final, result.app_kept), recorded(repo)
+            ),
+        )
         return
     if result.text != repo_text:
         copy.repo.write_text(result.text)
