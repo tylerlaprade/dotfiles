@@ -9,6 +9,7 @@
   "trustedWorkspaces": [
     "/Users/tyler/Code/QueenspawnGames",
     "/Users/tyler/Code/dotfiles",
-    "/Users/tyler/Code/agents/bossman"
+    "/Users/tyler/Code/agents/bossman",
+    "/Users/tyler/.local/state/agents/muse-setup/recovery-probe-workspace"
   ]
 }

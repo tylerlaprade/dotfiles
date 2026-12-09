@@ -7,5 +7,27 @@
   },
   "tui": {
     "foreign_context_notice_shown": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard register --tool muse --pid \"$PPID\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard register --tool muse --pid \"$PPID\""
+          }
+        ]
+      }
+    ]
   }
 }
