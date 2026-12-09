@@ -1,5 +1,5 @@
 #!/bin/zsh
-# PermissionRequest hook. Holds each prompt for the lead that handles the asking session, as
+# PermissionRequest hook for Claude and Codex (--harness codex). Holds each prompt for its lead, as
 # ~/Code/agents/bossman/bin/leads names it (Queen for a Queenspawn session, Bossman for the rest and for a lead's own
 # prompts), and prints that lead's decision. A lead whose session runs on another Mac holds through its deputy here
 # (~/Code/agents/lib/deputies.py), and each held prompt records its holder's pid, so that deputy knows which are its
@@ -14,20 +14,27 @@
 # ends with the deny that dialogs convert prints, which tells the session its question became a card.
 set -uo pipefail
 zmodload zsh/datetime zsh/stat zsh/zselect
+harness=claude
+case ${1:-} in
+  '') ;;
+  --harness) [[ ${2:-} == codex && $# == 2 ]] || exit 2; harness=codex ;;
+  *) exit 2 ;;
+esac
 
 input=$(cat)
+[[ $harness != codex ]] || input=$(print -r -- "$input" | jq -c '. + {harness: "codex"}')
 state=$HOME/.local/state/agents
 dir=$state/claude-prompts
 log=$state/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
 bin=$HOME/.local/share/agents/current/bossman/bin
-IFS=$'\t' read -r session transcript tool < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and .transcript_path != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name] | @tsv')
+IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
 size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
 start=$size[1]
 seen=$start
-holder=$($bin/leads holder $session)
+holder=$($bin/leads holder "$session" "$folder")
 request() {
   print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" '. + {prompt_id: $id} + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
@@ -37,6 +44,7 @@ question=false
 $question || [[ -n $holder ]] || exit 0
 
 answered_by_hand() {
+  [[ $harness == claude ]] || return 1
   zstat -A size +size -- $transcript 2>/dev/null && (( size[1] != seen )) || return 1
   seen=$size[1]
   local results=(${(f)"$(tail -c +$((start + 1)) -- $transcript | jq -rR 'fromjson? | select(.type == "user") | .message.content[]? | select(.type? == "tool_result") | .tool_use_id')"})
@@ -97,7 +105,7 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
     answer=""
     unhold
   else
-    holder=$($bin/leads holder $session)
+    holder=$($bin/leads holder "$session" "$folder")
     if [[ -n $holder ]]; then request | tee $staged >> $log; zf_mv $staged $dir/$id.json; else unhold; fi
   fi
 done

@@ -87,7 +87,16 @@ class BrokerTest(unittest.TestCase):
         self.transcript = root / "projects" / f"{SESSION}.jsonl"
         self.fake = root / "fake"
         self.fake.mkdir()
-        tools = root / "home" / ".local" / "share" / "agents" / "current" / "bossman" / "bin"
+        tools = (
+            root
+            / "home"
+            / ".local"
+            / "share"
+            / "agents"
+            / "current"
+            / "bossman"
+            / "bin"
+        )
         tools.mkdir(parents=True)
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
         (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")
@@ -155,6 +164,40 @@ class BrokerTest(unittest.TestCase):
         broker = self.hold()
         append(self.transcript, tool_result("toolu_held"))
         self.assertEqual(self.released(broker), "")
+
+    def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
+        self,
+    ) -> None:
+        broker = subprocess.Popen(
+            [BROKER, "--harness", "codex"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=self.environment,
+            text=True,
+        )
+        self.addCleanup(self.end, broker)
+        fields = {
+            "session_id": SESSION,
+            "turn_id": "native-turn",
+            "transcript_path": None,
+            "cwd": "/native/workspace",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": HELD_COMMAND,
+        }
+        _ = cast("IO[str]", broker.stdin).write(json.dumps(fields))
+        cast("IO[str]", broker.stdin).close()
+        fifo = self.held_prompt()
+        held = cast(
+            "dict[str, object]", parse_json(fifo.with_suffix(".json").read_text())
+        )
+        self.assertEqual(held["harness"], "codex")
+        self.assertEqual(held["turn_id"], "native-turn")
+        self.assertEqual(held["session_id"], SESSION)
+        self.assertEqual(held["tool_name"], "Bash")
+        self.assertEqual(held["cwd"], "/native/workspace")
+        _ = fifo.write_text("allow\n")
+        self.assertEqual(parse_json(self.released(broker)), ALLOW)
 
     def test_a_tool_call_recorded_after_the_hold_began_is_found(self) -> None:
         append(self.transcript, {"type": "system", "subtype": "turn_duration"})

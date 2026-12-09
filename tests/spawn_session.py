@@ -147,7 +147,9 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(len(arguments), 4)
         self.assert_brief_kept_until_the_session_ends(arguments[3], "startup")
 
-    def run_hook(self, event: str, fields: dict[str, str]) -> tuple[int, str]:
+    def run_hook(
+        self, event: str, fields: dict[str, str], *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         hook = subprocess.run(
             [str(BRIEF_HOOK), event],
             input=json.dumps({"hook_event_name": event, **fields}),
@@ -155,6 +157,7 @@ class SpawnSessionTest(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
+            cwd=cwd,
         )
         return hook.returncode, hook.stdout if event == "context" else hook.stderr
 
@@ -1180,6 +1183,46 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(code, 0, output)
         self.assertEqual(output, "")
+
+    def test_codex_raw_bossman_startup_restores_registration_context_and_brief(
+        self,
+    ) -> None:
+        role = self.home / "Code/agents/bossman"
+        role.mkdir(parents=True)
+        supervisor = self.leads.with_name("relief-alerts")
+        context = {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": "Existing default owner retained; native observation pending.",
+            }
+        }
+        self.install(
+            supervisor,
+            "cat > \"$HOME/runtime-request.json\"\nprintf '%s\\n' "
+            + shlex.quote(json.dumps(context))
+            + "\n",
+        )
+        self.briefs().mkdir(parents=True)
+        _ = (self.briefs() / "raw.md").write_text("The entire supervisor brief.\n")
+        for source in ("startup", "resume", "compact"):
+            code, output = self.run_hook(
+                "context", {"session_id": "raw", "source": source}, cwd=role
+            )
+            self.assertEqual(code, 0, output)
+            hook = cast("dict[str,object]", json.loads(output))
+            self.assertIn("Existing default owner retained", str(hook))
+            self.assertIn("The entire supervisor brief.", str(hook))
+        code, output = self.run_hook(
+            "context", {"session_id": "raw", "agent_id": "child"}, cwd=role
+        )
+        self.assertEqual((code, output), (0, ""))
+
+    def test_codex_outside_the_role_folder_does_not_start_a_supervisor(self) -> None:
+        self.install(self.leads.with_name("relief-alerts"), "exit 99\n")
+        self.assertEqual(
+            self.run_hook("context", {"session_id": "ordinary"}, cwd=self.folder),
+            (0, ""),
+        )
 
 
 if __name__ == "__main__":

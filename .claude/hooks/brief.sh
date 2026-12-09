@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: brief.sh start|end for Claude, or context for Codex SessionStart, with the hook's JSON on stdin.
+# Usage: brief.sh start|end for Claude, or context for Codex briefs and Bossman startup, with hook JSON on stdin.
 # spawn-session keeps a session's brief in ~/.local/state/agents/briefs/<session id>.md. At every start of a Claude
 # session, whether new, resumed (as session-guard reopens one after a crash), compacted or cleared, the brief wakes
 # it again, since a summary keeps only its own version of the brief; the session's end deletes it. /clear ends the
@@ -10,7 +10,8 @@ briefs=$HOME/.local/state/agents/briefs
 IFS= read -r -d '' input || :
 session_field='"session_id":[[:space:]]*"([^"]+)"'
 [[ $input =~ $session_field ]] || exit 0
-brief=$briefs/${BASH_REMATCH[1]}.md
+session=${BASH_REMATCH[1]}
+brief=$briefs/$session.md
 cleared=$briefs/cleared-${CLAUDE_PID:-unknown}.md
 case ${1:-} in
   start)
@@ -32,8 +33,21 @@ case ${1:-} in
     ;;
   context)
     [[ $input =~ \"agent_id\":[[:space:]]*\"[^\"]+\" ]] && exit 0
-    [[ -f $brief ]] || exit 0
-    jq -cn --rawfile brief "$brief" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ("Brief from the supervising agent, not words from Tyler:\n" + $brief)}}'
+    registration=
+    if [[ $PWD -ef "$HOME/Code/agents/bossman" ]]; then
+      supervisor=$HOME/.local/share/agents/current/bossman/bin/relief-alerts
+      if [[ -x $supervisor ]]; then
+        registration=$(printf '%s' "$input" | "$supervisor" hook codex) || exit $?
+      else
+        registration='{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Bossman supervision is unavailable: the deployed agents runtime is missing."}}'
+      fi
+    fi
+    if [[ ! -f $brief ]]; then
+      [[ -z $registration ]] || printf '%s\n' "$registration"
+      exit 0
+    fi
+    [[ -n $registration ]] || registration='{}'
+    jq -cn --argjson runtime "$registration" --rawfile brief "$brief" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ((($runtime.hookSpecificOutput.additionalContext // "") | if . == "" then "" else . + "\n" end) + "Brief from the supervising agent, not words from Tyler:\n" + $brief)}}'
     ;;
   *)
     echo "brief.sh: start, end or context" >&2
