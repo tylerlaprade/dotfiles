@@ -37,18 +37,28 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export GIT_INDEX_FILE="$scratch/index"
 
-head_before=$(git rev-parse --verify HEAD)
-git read-tree "$head_before"
+head_before=''
+if head_before=$(git rev-parse --verify --quiet HEAD); then
+  base_tree=$head_before
+  git read-tree "$head_before"
+else
+  git symbolic-ref --quiet HEAD >/dev/null
+  base_tree=$(git mktree </dev/null)
+  git read-tree --empty
+fi
 git add -A -- "${paths[@]}"
 
 for path in "${paths[@]}"; do
-  if git diff --cached --quiet "$head_before" -- "$path"; then
+  if git diff --cached --quiet "$base_tree" -- "$path"; then
     echo "commit-own: no changes in $path" >&2
     exit 1
   fi
 done
 
-head_now=$(git rev-parse --verify HEAD)
+head_now=''
+if ! head_now=$(git rev-parse --verify --quiet HEAD); then
+  git symbolic-ref --quiet HEAD >/dev/null
+fi
 if [[ "$head_now" != "$head_before" ]]; then
   echo "commit-own: HEAD moved before the commit; nothing committed" >&2
   exit 1
@@ -56,14 +66,15 @@ fi
 
 git commit "${message_args[@]}"
 
-new_parent=$(git rev-parse --verify HEAD^)
+parents=$(git rev-list --parents -n 1 HEAD)
+read -r _ new_parent _ <<<"$parents"
 if [[ "$new_parent" != "$head_before" ]]; then
   echo "commit-own: HEAD moved during the commit; the new commit may not sit on $head_before" >&2
   exit 1
 fi
 
 unset GIT_INDEX_FILE
-git diff-tree -r -z "$head_before" HEAD |
+git diff-tree -r -z "$base_tree" HEAD |
   while IFS= read -r -d '' change && IFS= read -r -d '' path; do
     read -r _ mode _ object _ <<<"${change#:}"
     printf '%s %s\t%s\0' "$mode" "$object" "$path"

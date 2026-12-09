@@ -61,6 +61,24 @@ expect "real index matches the commit for every path it changed" test -z "$(git 
 expect "real index holds the committed fix, not the working copy" test "$(git show :mine.txt)" = formatted
 expect "other session's staged file stays staged past a fixer" test "$(git diff --cached --name-only)" = "theirs.txt"
 
+(
+  unborn=$scratch/unborn
+  git init -q "$unborn" && cd "$unborn" || exit 1
+  git config user.name Test && git config user.email test@example.com
+  print own > mine.txt
+  print foreign > theirs.txt
+  git add theirs.txt
+  foreign_index=$(git ls-files --stage -- theirs.txt)
+  "$commit_own" -m "first owned commit" mine.txt
+  expect "an unborn branch accepts its first owned commit" test $? -eq 0
+  expect "the root commit contains only the requested file" test "$(git ls-tree --name-only HEAD)" = mine.txt
+  expect "the first commit preserves the foreign index entry exactly" test "$(git ls-files --stage -- theirs.txt)" = "$foreign_index"
+  expect "the foreign file stays staged after the first commit" test "$(git diff --cached --name-only)" = theirs.txt
+  expect "the first owned file is clean in the real index" test -z "$(git status --porcelain -- mine.txt)"
+  expect "the first owned commit has no invented parent" test "$(git rev-list --count HEAD)" -eq 1
+  exit $failures
+) || ((failures++))
+
 wait_until() {
   local tries=0
   until "$@"; do
