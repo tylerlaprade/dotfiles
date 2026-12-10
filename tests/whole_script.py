@@ -89,6 +89,13 @@ class WholeScriptTest(unittest.TestCase):
     def test_a_script_read_whole_runs_only_its_own_lines(self) -> None:
         self.assertEqual(self.run_edited_mid_run(WHOLE), "second\n")
 
+    def test_an_indented_group_is_still_read_whole_before_the_file_changes(
+        self,
+    ) -> None:
+        indented = "{\n" + "\n".join("\t" + line for line in PLAIN.splitlines())
+        indented += "\n\texit\n}\n"
+        self.assertEqual(self.run_edited_mid_run(indented), "second\n")
+
     def test_each_entry_point_and_each_bash_script_it_starts_as_its_own_process_is_read_whole(
         self,
     ) -> None:
@@ -100,7 +107,7 @@ class WholeScriptTest(unittest.TestCase):
                 ]
                 self.assertEqual(body[0], "{")
                 self.assertEqual(body[-1], "}")
-                self.assertTrue(body[-2].startswith("exit"), body[-2])
+                self.assertRegex(body[-2].lstrip(), r"^exit(?:\s|$)")
 
 
 if __name__ == "__main__":
