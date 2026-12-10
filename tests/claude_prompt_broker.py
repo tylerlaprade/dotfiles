@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import signal
 import subprocess
 import tempfile
@@ -34,7 +35,6 @@ esac
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
 SETTLE_SECONDS = 2.5
 DEADLINE_SECONDS = 10.0
-REWRITES = 100
 ALLOW = {
     "hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
@@ -395,14 +395,84 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(request.get("holder_pid"), cover.pid)
 
     def test_a_hold_file_is_never_read_half_written(self) -> None:
+        ready, release = self.fake / "rewrite-ready", self.fake / "rewrite-release"
+        os.mkfifo(ready)
+        os.mkfifo(release)
+        tee = self.fake / "tee"
+        tee.write_text(
+            """#!/opt/homebrew/bin/python3
+import json, os, select, sys
+from pathlib import Path
+root = Path(os.environ['FAKE'])
+marker = root / 'partial-rewrite'
+if not marker.exists():
+    os.execv('/usr/bin/tee', ['tee', *sys.argv[1:]])
+marker.unlink()
+data = sys.stdin.buffer.read()
+with Path(sys.argv[1]).open('wb') as output:
+    output.write(data[:len(data)//2])
+    output.flush()
+    with os.fdopen(os.open(root / 'rewrite-ready', os.O_WRONLY | os.O_NONBLOCK), 'w') as signal:
+        signal.write(json.dumps({'path': sys.argv[1]}) + '\\n')
+    resume = os.open(root / 'rewrite-release', os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        readable, _, _ = select.select([resume], [], [], 10)
+        if not readable:
+            raise SystemExit('test staging release was not supplied')
+        os.read(resume, 1)
+    finally:
+        os.close(resume)
+    output.write(data[len(data)//2:])
+sys.stdout.buffer.write(data)
+"""
+        )
+        tee.chmod(0o755)
+        self.environment["PATH"] = (
+            str(self.fake) + os.pathsep + self.environment["PATH"]
+        )
         _ = self.hold()
         held = self.held_prompt().with_suffix(".json")
-        log = self.state / "claude-permission-prompts.jsonl"
-        self.block_the_lead()
-        deadline = time.monotonic() + DEADLINE_SECONDS
-        while len(log.read_text().splitlines()) < REWRITES:
-            self.assertLess(time.monotonic(), deadline, "the hold was never rewritten")
+        original, inode = held.read_bytes(), held.stat().st_ino
+        (self.fake / "holder").write_text(f"{os.getpid()} Bossman Pro\n")
+        ready_fd = os.open(ready, os.O_RDWR | os.O_NONBLOCK)
+        release_fd = os.open(release, os.O_RDWR)
+        try:
+            (self.fake / "partial-rewrite").touch()
+            self.block_the_lead()
+            readable, _, _ = select.select(
+                [ready_fd], list[int](), list[int](), DEADLINE_SECONDS
+            )
+            self.assertEqual(
+                readable, [ready_fd], "the controlled staging write did not begin"
+            )
+            staged = Path(
+                cast("dict[str,str]", parse_json(os.read(ready_fd, 4096).decode()))[
+                    "path"
+                ]
+            )
+            self.assertEqual(held.read_bytes(), original)
             _ = parse_json(held.read_text())
+            with self.assertRaises(json.JSONDecodeError):
+                _ = parse_json(staged.read_text())
+        finally:
+            _ = os.write(release_fd, b"x")
+            os.close(release_fd)
+            os.close(ready_fd)
+            (
+                Path(self.environment["HOME"])
+                / ".claude/sessions"
+                / f"{os.getpid()}.json"
+            ).unlink(missing_ok=True)
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while held.stat().st_ino == inode:
+            self.assertLess(
+                time.monotonic(), deadline, "the staged hold was not published"
+            )
+            time.sleep(0.01)
+        self.assertEqual(
+            cast("dict[str,object]", parse_json(held.read_text()))["holder"],
+            "Bossman Pro",
+        )
 
     def test_a_blocked_lead_with_no_cover_leaves_the_normal_dialog(self) -> None:
         broker = self.hold()
