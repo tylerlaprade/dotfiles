@@ -168,12 +168,43 @@ class CurrentSessionTest(unittest.TestCase):
         )
 
     def test_an_unmarked_native_agent_never_becomes_a_human_caller(self) -> None:
+        class NoNativeRecords:
+            def recovery_process(
+                self, _tool: str, _pid: int
+            ) -> dict[str, object] | None:
+                return None
+
+        provider = self.folder / "agents-lib"
+        provider.mkdir()
+        _ = (provider / "runtime_sessions.py").write_text("")
         with (
             mock.patch(
                 "scripts.agent_session.program_of",
                 return_value="/Applications/Antigravity/agy",
             ),
+            mock.patch("scripts.agent_session.AGENTS_LIB", provider),
+            mock.patch(
+                "scripts.agent_session.importlib.import_module",
+                return_value=NoNativeRecords(),
+            ),
             self.assertRaisesRegex(SessionError, "not a human caller"),
+        ):
+            current_session({}, lineage(Ancestor(42, frozenset())))
+
+    def test_missing_native_process_provider_fails_clearly_instead_of_returning_human(
+        self,
+    ) -> None:
+        with (
+            mock.patch(
+                "scripts.agent_session.program_of",
+                return_value="/Applications/Antigravity/agy",
+            ),
+            mock.patch(
+                "scripts.agent_session.AGENTS_LIB", self.folder / "not-installed"
+            ),
+            self.assertRaisesRegex(
+                SessionError, "required native process identity provider is missing"
+            ),
         ):
             current_session({}, lineage(Ancestor(42, frozenset())))
 

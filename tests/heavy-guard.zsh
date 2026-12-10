@@ -9,10 +9,14 @@ repo_root="${0:A:h:h}"
 hook="$repo_root/.claude/hooks/heavy-guard.sh"
 
 failures=0
+heavy_fixture_home=$(mktemp -d)
+trap 'rm -rf "$heavy_fixture_home"' EXIT
+mkdir -p "$heavy_fixture_home/.claude/sessions"
+print -r -- '{"sessionId":"heavy-rule-fixture","name":"Heavy rule fixture"}' >"$heavy_fixture_home/.claude/sessions/fixture.json"
 
 offered() {
   local out
-  out="$(print -r -- "$1" | "$hook")"
+  out="$(print -r -- "$1" | env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u OPENCODE_SESSION_ID -u MUSE_SESSION_ID HOME="$heavy_fixture_home" "$hook" --harness claude)"
   [[ -z "$out" ]] && { print allow; return; }
   print -r -- "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason | sub("^.*: "; "")'
 }
@@ -20,8 +24,8 @@ offered() {
 check() {
   local expected="$1" command="$2" got event
   for event in \
-    "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,description:"cargo build"}}')" \
-    "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c}}')"; do
+    "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c,description:"cargo build"}}')" \
+    "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",session_id:"heavy-rule-fixture",toolInput:{command:$c}}')"; do
     got="$(offered "$event")"
     [[ "$got" == "$expected" ]] && continue
     print -u2 -- "not ok - expected [$expected], got [$got]: $command"
@@ -30,6 +34,13 @@ check() {
   done
   print -- "ok - $command"
 }
+
+unknown_fixture=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"unknown-fixture",tool_input:{command:"npm install unapproved-fixture"}}')
+unknown_decision=$(offered "$unknown_fixture")
+if [[ $unknown_decision != *'install authority is unknown'* ]]; then
+  print -u2 -- "not ok - unknown native fixture must stay denied: $unknown_decision"
+  (( failures++ ))
+fi
 
 check 'heavy cargo build' 'cargo build'
 check 'heavy cargo test --release -- --nocapture' 'cargo test --release -- --nocapture'
@@ -180,7 +191,7 @@ check_purge allow 'git status --short'
 
 # git commit --amend: HEAD must carry only the amending session's Agent-Session-Id.
 amend_root=$(mktemp -d)
-trap 'rm -rf "$amend_root"' EXIT
+trap 'rm -rf "$heavy_fixture_home" "$amend_root"' EXIT
 make_repo() {
   local repo="$amend_root/$1" message="$2" harness=${3-'Claude Code'}
   [[ $message != *Agent-Session-Id:* || -z $harness ]] || message+=$'\nAgent-Harness: '"$harness"
@@ -268,7 +279,7 @@ check_native_amend allow grok '' native-grok
 
 # Session stores: removing, moving or trashing one, a path inside one or a folder holding one is denied.
 store_scripts=$(mktemp -d)
-trap 'rm -rf "$amend_root" "$store_scripts"' EXIT
+trap 'rm -rf "$heavy_fixture_home" "$amend_root" "$store_scripts"' EXIT
 print -r -- 'rm -rf ~/.codex/sessions' > "$store_scripts/clean.sh"
 print -r -- $'#!/bin/zsh\nrm -rf "$HOME/.grok/sessions"' > "$store_scripts/direct.sh"
 chmod +x "$store_scripts/direct.sh"
