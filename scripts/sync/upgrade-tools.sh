@@ -6,75 +6,75 @@
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
 # make the run read the wrong lines.
 {
-set -uo pipefail
+	set -uo pipefail
 
-_source="${BASH_SOURCE[0]}"
-while [[ -L "$_source" ]]; do
-  _source="$(readlink "$_source")"
-done
-DOTFILES="$(cd "$(dirname "$_source")/../.." && pwd)"
-export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# Homebrew asks nothing; a cask that needs sudo fails here and is listed.
-export NONINTERACTIVE=1
+	_source="${BASH_SOURCE[0]}"
+	while [[ -L "$_source" ]]; do
+		_source="$(readlink "$_source")"
+	done
+	DOTFILES="$(cd "$(dirname "$_source")/../.." && pwd)"
+	export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	# Homebrew asks nothing; a cask that needs sudo fails here and is listed.
+	export NONINTERACTIVE=1
 
-failed=()
-session_guard_path=$(command -v session-guard) || session_guard_path=
-session_guard_before=
-if [[ -n "$session_guard_path" ]]; then
-  session_guard_before=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path") || failed+=("Session recovery: could not inspect $session_guard_path before updating")
-fi
-upgrade() {
-  local name=$1
-  shift
-  command -v "$1" >/dev/null 2>&1 || return 0
-  echo "--- $name: $*"
-  "$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 || failed+=("$name: $*")
-}
+	failed=()
+	session_guard_path=$(command -v session-guard) || session_guard_path=
+	session_guard_before=
+	if [[ -n "$session_guard_path" ]]; then
+		session_guard_before=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path") || failed+=("Session recovery: could not inspect $session_guard_path before updating")
+	fi
+	upgrade() {
+		local name=$1
+		shift
+		command -v "$1" >/dev/null 2>&1 || return 0
+		echo "--- $name: $*"
+		"$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 || failed+=("$name: $*")
+	}
 
-upgrade "Homebrew" brew update --quiet
-# Casks marked auto_updates update themselves, so Homebrew leaves them alone here. The upgrade replaces libraries under
-# the programs using them, as it did libllhttp under a node test run, so it runs alone, holding back each heavy job
-# that arrives until it ends. While a heavy job runs, heavy leaves it pending, says since when and when it last ran,
-# and exits 75, which is not a failure: the next heavy job to end with none other running or waiting starts it, and
-# logs it to ~/Library/Logs/heavy.log.
-if command -v brew >/dev/null 2>&1; then
-  upgrade "Homebrew trust" env DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
-  echo "--- Homebrew packages: brew upgrade --yes"
-  "$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages" \
-    brew upgrade --yes 2>&1
-  case $? in
-    0 | 75) ;;
-    *) failed+=("Homebrew packages: brew upgrade --yes") ;;
-  esac
-fi
-upgrade "Rust" rustup update
-if command -v cargo-install-update >/dev/null 2>&1; then
-  upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
-fi
-upgrade "uv tools" uv tool upgrade --all
-upgrade "Bun" bun upgrade
-upgrade "Claude Code" claude update
-upgrade "Codex" codex update
-if command -v muse >/dev/null 2>&1; then
-  upgrade "Muse Code" env MUSE_SYNC_UPDATE=1 muse --version
-fi
-upgrade "Grok" grok update
-upgrade "Antigravity" agy update
-upgrade "OpenCode" opencode upgrade
-if [[ -n "$session_guard_path" ]]; then
-  if session_guard_after=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path"); then
-    if [[ "$session_guard_after" != "$session_guard_before" ]]; then
-      upgrade "Session recovery" session-guard install-hooks
-    fi
-  else
-    failed+=("Session recovery: could not inspect $session_guard_path after updating")
-  fi
-fi
+	upgrade "Homebrew" brew update --quiet
+	# The upgrade replaces libraries under the programs using them, as it did libllhttp under a node test run,
+	# so it runs alone, holding back each heavy job
+	# that arrives until it ends. While a heavy job runs, heavy leaves it pending, says since when and when it last ran,
+	# and exits 75, which is not a failure: the next heavy job to end with none other running or waiting starts it, and
+	# logs it to ~/Library/Logs/heavy.log.
+	if command -v brew >/dev/null 2>&1; then
+		upgrade "Homebrew trust" env DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
+		echo "--- Homebrew packages: brew upgrade --yes --no-quit"
+		"$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages" \
+			brew upgrade --yes --no-quit 2>&1
+		case $? in
+		0 | 75) ;;
+		*) failed+=("Homebrew packages: brew upgrade --yes --no-quit") ;;
+		esac
+	fi
+	upgrade "Rust" rustup update
+	if command -v cargo-install-update >/dev/null 2>&1; then
+		upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
+	fi
+	upgrade "uv tools" uv tool upgrade --all
+	upgrade "Bun" bun upgrade
+	upgrade "Claude Code" claude update
+	upgrade "Codex" codex update
+	if command -v muse >/dev/null 2>&1; then
+		upgrade "Muse Code" env MUSE_SYNC_UPDATE=1 muse --version
+	fi
+	upgrade "Grok" grok update
+	upgrade "Antigravity" agy update
+	upgrade "OpenCode" opencode upgrade
+	if [[ -n "$session_guard_path" ]]; then
+		if session_guard_after=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path"); then
+			if [[ "$session_guard_after" != "$session_guard_before" ]]; then
+				upgrade "Session recovery" session-guard install-hooks
+			fi
+		else
+			failed+=("Session recovery: could not inspect $session_guard_path after updating")
+		fi
+	fi
 
-if [[ ${#failed[@]} -gt 0 ]]; then
-  echo "These upgrades failed; their output is above:" >&2
-  printf '  %s\n' "${failed[@]}" >&2
-  exit 1
-fi
-exit
+	if [[ ${#failed[@]} -gt 0 ]]; then
+		echo "These upgrades failed; their output is above:" >&2
+		printf '  %s\n' "${failed[@]}" >&2
+		exit 1
+	fi
+	exit
 }
