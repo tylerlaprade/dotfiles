@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec \"$HOME\"/.local/share/agents/current/bossman/bin/relief-alerts observe"
+          }
+        ]
+      }
+    ]
+  }
+}
