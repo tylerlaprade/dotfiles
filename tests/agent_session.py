@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import tempfile
@@ -17,6 +18,7 @@ from scripts.agent_session import (
     current_session,
     harness_chain,
     hook_harness,
+    main,
 )
 
 if TYPE_CHECKING:
@@ -40,6 +42,24 @@ def no_lineage() -> Iterator[Ancestor]:
 
 @final
 class HarnessChainTest(unittest.TestCase):
+    def test_identity_mark_inventory_is_metadata_without_an_actor_or_kernel_walk(
+        self,
+    ) -> None:
+        output = io.StringIO()
+        with (
+            mock.patch("sys.argv", ["agent_session.py", "--identity-marks"]),
+            mock.patch("sys.stdout", output),
+            mock.patch(
+                "scripts.agent_session.ancestors",
+                side_effect=AssertionError("No actor query is needed"),
+            ),
+        ):
+            self.assertEqual(main(), 0)
+        markers = cast("dict[str, object]", json.loads(output.getvalue()))
+        self.assertEqual(markers["opencode"], "OPENCODE_SESSION_ID")
+        self.assertIsNone(markers["antigravity"])
+        self.assertNotIn("ANTIGRAVITY_CONVERSATION_ID", markers.values())
+
     def test_hook_harness_uses_nearest_native_executable_without_inherited_session_marks(
         self,
     ) -> None:

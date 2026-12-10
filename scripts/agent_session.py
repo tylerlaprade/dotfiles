@@ -429,8 +429,16 @@ def main() -> int:
         if sys.argv[1:] == ["--hook-harness"]:
             print(hook_harness())
             return 0
+        if sys.argv[1:] == ["--identity-marks"]:
+            print(
+                json.dumps({harness.name.lower(): harness.mark for harness in Harness})
+            )
+            return 0
         if sys.argv[1:] != []:
-            print("usage: agent_session.py [--hook-harness]", file=sys.stderr)
+            print(
+                "usage: agent_session.py [--hook-harness|--identity-marks]",
+                file=sys.stderr,
+            )
             return 2
         actor = current_session()
     except SessionError as error:
