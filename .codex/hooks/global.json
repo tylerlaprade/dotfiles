@@ -24,6 +24,15 @@
         ]
       },
       {
+        "matcher": "mcp__.*(deploy|publish).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "failed-command-guard"
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

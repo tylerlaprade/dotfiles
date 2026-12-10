@@ -18,7 +18,10 @@
 # approved, and any session git commit --no-verify, a git identity override and
 # the like. A command that may delete something goes on to
 # session-store-guard.sh, sourced only then, which denies removing, moving or
-# trashing a session store and deleting several sessions at once. Those checks
+# trashing a session store and deleting several sessions at once. A command that
+# may run git commit, git push or commit-own goes on to failed-command-guard.sh,
+# sourced only then, which holds it while the session's latest shell command
+# failed. Those checks
 # live here rather than in hooks of their own so no extra process starts before
 # every shell command, and they cut text with regex captures, since bash's
 # pattern cuts take seconds on a long command.
@@ -143,6 +146,19 @@ if [[ "$command" =~ $session_gate ]]; then
   # shellcheck source-path=SCRIPTDIR source=session-store-guard.sh
   source "$session_store_guard"
   check_session_stores "$command" "$input" "$removal_word" "$code_removal" "$script_file"
+fi
+
+commit_or_push='(^|[;&|({]|\\n|[[:space:]])(git([[:space:]]+-[Cc][[:space:]]+[^;&|[:space:]]+|[[:space:]]+--?[[:alnum:]-]+(=[^;&|[:space:]]*)?)*[[:space:]]+(commit|push)|([^;&|[:space:]]*/)?commit-own)([[:space:];&|)]|\\n|$)'
+if [[ "$command" =~ $commit_or_push ]]; then
+  outward_step=${BASH_REMATCH[2]}
+  [[ $outward_step == *commit-own ]] && outward_step=commit-own || outward_step="git ${BASH_REMATCH[5]}"
+  hooks_folder=${BASH_SOURCE[0]%/*}
+  for failed_command_guard in "$hooks_folder/failed-command-guard.sh" "$hooks_folder/../../.claude/hooks/failed-command-guard.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/failed-command-guard.sh"; do
+    [[ -f $failed_command_guard ]] && break
+  done
+  # shellcheck source-path=SCRIPTDIR source=failed-command-guard.sh
+  source "$failed_command_guard"
+  check_failed_command "$input" "$outward_step"
 fi
 
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|queue-client.mjs|--native-context'

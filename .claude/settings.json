@@ -150,6 +150,15 @@
         ]
       },
       {
+        "matcher": "mcp__.*(deploy|publish).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/failed-command-guard.sh"
+          }
+        ]
+      },
+      {
         "matcher": "AskUserQuestion|ExitPlanMode",
         "hooks": [
           {
