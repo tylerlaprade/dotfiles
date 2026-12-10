@@ -7,13 +7,14 @@ harness among its ancestors. A mark that holds the harness's pid names that ance
 appears below the harness that set it, so the ancestor whose own environment lacks it is that harness. The next
 harness up started the session, and a session started inside another works for that session's lead.
 
-Grok's path rests on GROK_SESSION_ID, which Grok sets for its hooks; whether it sets it for its shell commands too
-has not been tested live, since Grok was signed out on the Pro when this was written.
+Grok's hooks can carry GROK_SESSION_ID, but its native Bash mode was observed without that mark. An unmarked
+native process uses its unique session-guard PID/start registration; missing or ambiguous registration stays unknown.
 """
 
 from __future__ import annotations
 
 import ctypes
+import importlib
 import json
 import os
 import sqlite3
@@ -22,7 +23,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never, cast
+from typing import TYPE_CHECKING, Protocol, assert_never, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -34,6 +35,7 @@ CLAUDE_SESSIONS = HOME / ".claude" / "sessions"
 CODEX_THREADS = HOME / ".codex" / "session_index.jsonl"
 OPENCODE_DB = HOME / ".local" / "share" / "opencode" / "opencode.db"
 NATIVE_SESSIONS = HOME / ".local/state/agents/codex-relief/sessions.json"
+AGENTS_LIB = HOME / ".local/share/agents/current/lib"
 
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
@@ -63,7 +65,7 @@ class Harness(Enum):
     CLAUDE = ("Claude Code", "CLAUDE_PID")
     CODEX = ("Codex", "CODEX_THREAD_ID")
     GROK = ("Grok", "GROK_SESSION_ID")
-    OPENCODE = ("OpenCode", "OPENCODE_PID")
+    OPENCODE = ("OpenCode", "OPENCODE_SESSION_ID")
     ANTIGRAVITY = ("Antigravity", None)
     MUSE = ("Muse Code", "MUSE_SESSION_ID")
 
@@ -76,7 +78,7 @@ class Harness(Enum):
         return self.value[1]
 
 
-MARKED_WITH_PID = frozenset((Harness.CLAUDE, Harness.OPENCODE))
+MARKED_WITH_PID = frozenset((Harness.CLAUDE,))
 OPENCODE_SESSION = "OPENCODE_SESSION_ID"
 
 
@@ -128,15 +130,115 @@ def program_of(pid: int) -> str | None:
     )
 
 
+def native_program(program: str) -> Harness | None:
+    path = Path(program)
+    named = {
+        "claude": Harness.CLAUDE,
+        "codex": Harness.CODEX,
+        "grok": Harness.GROK,
+        "agy": Harness.ANTIGRAVITY,
+        "opencode": Harness.OPENCODE,
+        "muse": Harness.MUSE,
+    }
+    found = named.get(path.name)
+    if found is not None:
+        return found
+    if "/claude/versions/" in program:
+        return Harness.CLAUDE
+    if path.parent == HOME / ".grok/downloads" and path.name.startswith("grok-"):
+        return Harness.GROK
+    return None
+
+
+def normalized_harness(value: str) -> str | None:
+    return next(
+        (
+            harness.name.lower()
+            for harness in Harness
+            if value.casefold() in {harness.name.lower(), harness.label.casefold()}
+        ),
+        None,
+    )
+
+
+def hook_harness(lineage: Callable[[], Iterator[Ancestor]] = ancestors) -> str:
+    for ancestor in lineage():
+        program = program_of(ancestor.pid)
+        if program is None:
+            raise SessionError("The native hook emitter's executable is unreadable")
+        harness = native_program(program)
+        if harness is not None:
+            return harness.name.lower()
+    raise SessionError("The native hook emitter's harness is unknown")
+
+
+class RecoveryRecords(Protocol):
+    def recovery_process(self, tool: str, pid: int) -> JSON | None: ...
+
+
+def recovered_process(harness: Harness, pid: int) -> Session:
+    if not (AGENTS_LIB / "runtime_sessions.py").is_file():
+        raise SessionError("required native process identity provider is missing")
+    sys.path.insert(0, str(AGENTS_LIB))
+    provider = cast("RecoveryRecords", importlib.import_module("runtime_sessions"))
+    wire = {
+        Harness.CLAUDE: "claude",
+        Harness.CODEX: "codex",
+        Harness.GROK: "grok",
+        Harness.ANTIGRAVITY: "antigravity",
+        Harness.OPENCODE: "opencode",
+        Harness.MUSE: "muse",
+    }
+    try:
+        record = provider.recovery_process(wire[harness], pid)
+    except (OSError, ValueError, TypeError) as error:
+        raise SessionError(
+            f"native process identity is ambiguous/unreadable: {error}"
+        ) from error
+    if record is None:
+        raise SessionError(
+            f"agent process {pid} ({harness.label}) has no exact native session record; it is not a human caller"
+        )
+    identifier = record.get("session_id")
+    if not isinstance(identifier, str) or identifier == "":
+        raise SessionError("native process record has no exact session ID")
+    folder = record.get("directory")
+    named = native_session_name(identifier)
+    return Session(
+        harness.label,
+        identifier,
+        named if named != "" else text(record.get("session_name")),
+        folder if isinstance(folder, str) else "",
+    )
+
+
+def nearest_unmarked(
+    environ: Mapping[str, str], lineage: tuple[Ancestor, ...]
+) -> Session | None:
+    marked = {
+        harness
+        for harness in Harness
+        if harness.mark is not None and environ.get(harness.mark, "") != ""
+    }
+    for ancestor in lineage:
+        program = program_of(ancestor.pid)
+        if program is None:
+            continue
+        harness = native_program(program)
+        if harness is None:
+            continue
+        return None if harness in marked else recovered_process(harness, ancestor.pid)
+    return None
+
+
 def reject_unmarked_agent(lineage: Callable[[], Iterator[Ancestor]]) -> None:
-    programs = {"claude", "codex", "grok", "agy", "opencode", "muse"}
     for ancestor in lineage():
         program = program_of(ancestor.pid)
         if program is None:
             raise SessionError(
                 f"process {ancestor.pid}'s native origin is unreadable, so human authority is unverified"
             )
-        if Path(program).name in programs or "/claude/versions/" in program:
+        if native_program(program) is not None:
             raise SessionError(
                 f"agent process {ancestor.pid} ({Path(program).name}) has no exact native session marker; it is not a human caller"
             )
@@ -230,15 +332,30 @@ def opencode_title(session: str, database: Path) -> str:
         with closing(
             sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
         ) as connection:
-            row = cast(
-                "tuple[object] | None",
-                connection.execute(
-                    "select title from session where id = ?", (session,)
-                ).fetchone(),
-            )
+            tables = {
+                row[0]
+                for row in cast(
+                    "list[tuple[str]]",
+                    connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('session_v2','session')"
+                    ).fetchall(),
+                )
+            }
+            for table, query in (
+                ("session_v2", "SELECT title FROM session_v2 WHERE id=?"),
+                ("session", "SELECT title FROM session WHERE id=?"),
+            ):
+                if table not in tables:
+                    continue
+                row = cast(
+                    "tuple[object]|None",
+                    connection.execute(query, (session,)).fetchone(),
+                )
+                if row is not None:
+                    return text(row[0])
     except sqlite3.Error:
         return ""
-    return "" if row is None else text(row[0])
+    return ""
 
 
 def session_of(
@@ -293,12 +410,15 @@ def current_session(
     opencode_db: Path = OPENCODE_DB,
 ) -> Session | None:
     """The session of the nearest harness, with the session of the harness that started it, if one did."""
-    sessions = [
+    observed = tuple(lineage())
+    recovered = nearest_unmarked(environ, observed)
+    chain = harness_chain(environ, lambda: iter(observed))
+    sessions = ([recovered] if recovered is not None else []) + [
         session_of(harness, environ, claude_sessions, codex_threads, opencode_db)
-        for harness in harness_chain(environ, lineage)[:2]
+        for harness in chain[: 1 if recovered is not None else 2]
     ]
     if sessions == []:
-        reject_unmarked_agent(lineage)
+        reject_unmarked_agent(lambda: iter(observed))
         return None
     nearest, *starters = sessions
     return nearest if starters == [] else replace(nearest, started_by=starters[0])
@@ -306,6 +426,12 @@ def current_session(
 
 def main() -> int:
     try:
+        if sys.argv[1:] == ["--hook-harness"]:
+            print(hook_harness())
+            return 0
+        if sys.argv[1:] != []:
+            print("usage: agent_session.py [--hook-harness]", file=sys.stderr)
+            return 2
         actor = current_session()
     except SessionError as error:
         print(f"agent identity: {error}", file=sys.stderr)
@@ -314,7 +440,12 @@ def main() -> int:
         json.dumps(
             {}
             if actor is None
-            else {"id": actor.id, "name": actor.name, "harness": actor.harness}
+            else {
+                "id": actor.id,
+                "name": actor.name,
+                "harness": actor.harness,
+                "harnessWire": normalized_harness(actor.harness),
+            }
         )
     )
     return 0

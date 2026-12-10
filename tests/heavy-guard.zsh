@@ -182,7 +182,8 @@ check_purge allow 'git status --short'
 amend_root=$(mktemp -d)
 trap 'rm -rf "$amend_root"' EXIT
 make_repo() {
-  local repo="$amend_root/$1" message="$2"
+  local repo="$amend_root/$1" message="$2" harness=${3-'Claude Code'}
+  [[ $message != *Agent-Session-Id:* || -z $harness ]] || message+=$'\nAgent-Harness: '"$harness"
   git init -q "$repo"
   git -C "$repo" config user.name Test
   git -C "$repo" config user.email test@example.com
@@ -201,7 +202,7 @@ check_amend() {
   for event in \
     "$(jq -nc --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:$s,cwd:$d}')" \
     "$(jq -n --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:$s,workspaceRoot:$d}')"; do
-    got="$(print -r -- "$event" | "$hook")"
+    got="$(print -r -- "$event" | "$hook" --harness claude)"
     if [[ "$expected" == allow ]]; then
       [[ -z "$got" ]] && continue
     else
@@ -228,6 +229,42 @@ check_amend 'Amender' '' "$amend_root/mine" 'git commit --amend --no-edit'
 check_amend 'Durable machinery' s-mine "$amend_root/other" 'git commit -m "Leave the old --amend flag out"; git log -1'
 check_amend allow s-mine "$amend_root/other" 'git commit -m "Normal commit"'
 check_amend allow s-mine "$amend_root/plain" 'git commit --amend --no-edit'
+
+make_repo native-child $'Child\n\nAgent-Session: Native child\nAgent-Session-Id: native-child' Codex
+make_repo native-parent $'Parent\n\nAgent-Session: Native parent\nAgent-Session-Id: native-parent' Codex
+make_repo native-legacy $'Unverified old harness\n\nAgent-Session-Id: native-child' ''
+make_repo native-grok $'Grok\n\nAgent-Session-Id: native-child' Grok
+make_repo native-mixed $'Mixed\n\nAgent-Session-Id: native-child\nAgent-Harness: Grok' Codex
+native_home="$amend_root/native-home"
+mkdir -p "$native_home/.local/share/agents/current/bossman/bin"
+cat >"$native_home/.local/share/agents/current/bossman/bin/leads" <<'SCRIPT'
+#!/bin/sh
+if [ "$1" = resolve-hook ] && [ "$2" = native-parent ] && [ "$3" = child-turn ]; then
+  printf '%s\n' '{"sessionId":"native-child","harness":"codex","name":"Native child","hookScopeSessionId":"native-parent","hookTurnId":"child-turn"}'
+else
+  exit 75
+fi
+SCRIPT
+chmod +x "$native_home/.local/share/agents/current/bossman/bin/leads"
+check_native_amend() {
+  local expected="$1" harness="$2" turn="$3" target="$4" got event
+  event=$(jq -nc --arg turn "$turn" --arg cwd "$amend_root/$target" --arg scope "$([[ $harness == codex ]] && print native-parent || print native-child)" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git commit --amend --no-edit"},session_id:$scope,turn_id:$turn,cwd:$cwd}')
+  got=$(print -r -- "$event" | HOME="$native_home" "$hook" --harness "$harness")
+  if [[ $expected == allow && -z $got ]] || [[ $expected != allow && $got == *'"permissionDecision":"deny"'*"$expected"* ]]; then
+    print -- "ok - native amend: $harness $turn in $target"
+  else
+    print -u2 -- "not ok - native amend: expected [$expected], got [$got]: $harness $turn in $target"
+    (( failures++ ))
+  fi
+}
+check_native_amend allow codex child-turn native-child
+check_native_amend 'was made by Native parent' codex child-turn native-parent
+check_native_amend 'own session could not be verified' codex unknown-turn native-child
+check_native_amend 'no exact native turn' codex '' native-child
+check_native_amend "HEAD's harness" grok '' native-child
+check_native_amend "HEAD's harness" codex child-turn native-legacy
+check_native_amend "HEAD's harness" codex child-turn native-mixed
+check_native_amend allow grok '' native-grok
 
 # Session stores: removing, moving or trashing one, a path inside one or a folder holding one is denied.
 store_scripts=$(mktemp -d)

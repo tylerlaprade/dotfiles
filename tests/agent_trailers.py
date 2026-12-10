@@ -2,15 +2,43 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import final, override
+from typing import TYPE_CHECKING, Protocol, cast, final, override
+from unittest import mock
 
-from scripts.agent_session import Harness
+from scripts.agent_session import Harness, Session, current_session
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from scripts.agent_session import Ancestor
+
+
+class TrailerModule(Protocol):
+    LEADS: Path
+    current_session: Callable[[], Session | None]
+
+    def add_trailers(self, message_file: str) -> None: ...
+
+
+def trailer_module() -> TrailerModule:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    spec = spec_from_file_location("agent_trailers_test", HOOK.with_suffix(".py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(HOOK)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return cast("TrailerModule", module)
+
 
 HOOK = Path(__file__).resolve().parents[1] / "scripts" / "agent-trailers.sh"
 MARKS = frozenset(harness.mark for harness in Harness)
@@ -29,6 +57,21 @@ Agent-Harness: Claude Code
 
 @final
 class AgentTrailersTest(unittest.TestCase):
+    def test_a_native_id_used_as_the_session_name_keeps_both_exact_keys_once(
+        self,
+    ) -> None:
+        self.write_leads("echo Bossman Pro")
+        record = {**RECORD, "name": RECORD["sessionId"]}
+        (self.home / ".claude/sessions" / f"{CLAUDE_PID}.json").write_text(
+            json.dumps(record)
+        )
+        self.assertEqual(self.run_hook(("CLAUDE_PID", CLAUDE_PID)).returncode, 0)
+        before = self.message.read_text()
+        self.assertIn("Agent-Session: b627\n", before)
+        self.assertIn("Agent-Session-Id: b627\n", before)
+        self.assertEqual(self.run_hook(("CLAUDE_PID", CLAUDE_PID)).returncode, 0)
+        self.assertEqual(self.message.read_text(), before)
+
     @override
     def setUp(self) -> None:
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -50,19 +93,46 @@ class AgentTrailersTest(unittest.TestCase):
         self.leads.parent.mkdir(parents=True)
 
     def write_leads(self, body: str) -> None:
+        body = body.replace(
+            "echo Bossman Pro",
+            'printf \'{"sessionId":"%s","harness":"%s","owner":"Bossman Pro"}\\n\' "$2" "$4"',
+        )
         self.leads.write_text(f"#!/bin/sh\n{body}\n")
         self.leads.chmod(0o755)
 
-    def run_hook(self, *marks: tuple[str, str]) -> subprocess.CompletedProcess[str]:
+    def run_hook(
+        self, *marks: tuple[str, str], raw: bool = False
+    ) -> subprocess.CompletedProcess[str]:
         environ = {
             name: value for name, value in os.environ.items() if name not in MARKS
         }
-        return subprocess.run(
-            [HOOK, self.message, "message"],
-            env={**environ, "HOME": str(self.home), **dict(marks)},
-            capture_output=True,
-            text=True,
-            check=False,
+        environ.update({"HOME": str(self.home), **dict(marks)})
+        if raw:
+            return subprocess.run(
+                [HOOK, self.message, "message"],
+                env=environ,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        native = current_session(
+            environ,
+            lineage=lambda: iter(cast("tuple[Ancestor,...]", ())),
+            claude_sessions=self.home / ".claude/sessions",
+            codex_threads=self.home / ".codex/session_index.jsonl",
+            opencode_db=self.home / ".local/share/opencode/opencode.db",
+        )
+        module = trailer_module()
+        module.LEADS = self.leads
+        output, error = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(module, "current_session", return_value=native),
+            redirect_stdout(output),
+            redirect_stderr(error),
+        ):
+            module.add_trailers(str(self.message))
+        return subprocess.CompletedProcess(
+            [str(HOOK), str(self.message)], 0, output.getvalue(), error.getvalue()
         )
 
     def test_a_commit_with_no_agent_mark_is_left_alone(self) -> None:
@@ -72,7 +142,7 @@ class AgentTrailersTest(unittest.TestCase):
 
     def test_an_agent_commit_names_its_session_lead_and_harness(self) -> None:
         self.write_leads(
-            '[ "$*" = "owner b627 Commit forensics /Users/tyler/Code/dotfiles" ] && echo Bossman Pro'
+            '[ "$*" = "resolve b627 --harness claude" ] && echo Bossman Pro'
         )
         self.assertEqual(self.run_hook(("CLAUDE_PID", CLAUDE_PID)).returncode, 0)
         self.assertEqual(
@@ -125,16 +195,35 @@ class AgentTrailersTest(unittest.TestCase):
         )
         self.assertEqual(self.run_hook(("CLAUDE_PID", CLAUDE_PID)).returncode, 0)
         self.assertIn(
-            "Agent-Lead: unknown (leads owner exited 1: leads.RegistryError: leads.json needs exactly one lead with no parent)\n",
+            "Agent-Lead: unknown (leads resolve exited 1: leads.RegistryError: leads.json needs exactly one lead with no parent)\n",
             self.message.read_text(),
         )
+
+    def test_same_native_id_in_another_harness_cannot_inherit_its_lead(self) -> None:
+        self.write_leads(
+            'printf \'%s\\n\' \'{"sessionId":"b627","harness":"codex","owner":"Bossman Pro"}\''
+        )
+        module = trailer_module()
+        module.LEADS = self.leads
+        with mock.patch.object(
+            module,
+            "current_session",
+            return_value=Session("Grok", "b627", "Grok fixture", str(self.home)),
+        ):
+            module.add_trailers(str(self.message))
+        self.assertIn("Agent-Harness: Grok\n", self.message.read_text())
+        self.assertIn(
+            "Agent-Lead: unknown (leads resolve did not verify",
+            self.message.read_text(),
+        )
+        self.assertNotIn("Agent-Lead: Bossman Pro", self.message.read_text())
 
     def test_a_failure_to_write_the_trailers_is_reported_and_never_stops_the_commit(
         self,
     ) -> None:
         self.write_leads("echo Bossman Pro")
         self.message.unlink()
-        result = self.run_hook(("CLAUDE_PID", CLAUDE_PID))
+        result = self.run_hook(("CLAUDE_PID", CLAUDE_PID), raw=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn(
             "agent-trailers: could not add the agent trailers; committing without them",

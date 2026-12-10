@@ -29,6 +29,8 @@
 # the working tree.
 
 IFS= read -r -d '' input
+hook_harness=''
+[[ ${1:-} != --harness ]] || hook_harness=${2:-}
 reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/share/dotfiles|agents ~/\.local/share/agents)/current"'
 [[ "$input" =~ $reversal ]] && exit 0
 
@@ -54,6 +56,20 @@ if [[ "$command" == *purge* ]]; then
   done
 fi
 
+
+command_rules_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go |mas |add-dependency|installer|curl|wget|approve-install|Applications/|Brewfile|install-approvals'
+command_rules_words+='|no-veri|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Uu][Ss][Ee][Rr]\.|[Dd][Ii][Ff][Ff]\.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|gpg|[Kk][Ii][Ll][Ll][Aa][Gg][Ee][Nn][Tt]'
+command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]'
+if [[ "$command" =~ $command_rules_words ]]; then
+  hooks_folder=${BASH_SOURCE[0]%/*}
+  for command_rules_file in "$hooks_folder/command-rules.sh" "$hooks_folder/../../.claude/hooks/command-rules.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/command-rules.sh"; do
+    [[ -f $command_rules_file ]] && break
+  done
+  # shellcheck source-path=SCRIPTDIR source=command-rules.sh
+  source "$command_rules_file"
+  check_command_rules "$command" "$input"
+fi
+
 if [[ "$command" == *--amend* ]]; then
   amend_call='^((.*[^[:alnum:]_.-])?)git(([[:space:]]+[^;&|[:space:]]+)*)[[:space:]]+commit([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+--amend([^[:alnum:]-]|$)'
   if [[ "$command" =~ $amend_call ]]; then
@@ -62,7 +78,6 @@ if [[ "$command" == *--amend* ]]; then
     folder_option='-C[[:space:]]+(\\"([^\\]*)\\"|([^[:space:]\\]+))'
     last_change_folder='^((.*[;&|(`{[:space:]]|.*\\n)?)cd[[:space:]]+(\\"([^\\]*)\\"|([^[:space:];&|\\]+))'
     cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
-    session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"'
     repo=
     if [[ "$git_options" =~ $folder_option ]]; then
       repo=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
@@ -71,8 +86,17 @@ if [[ "$command" == *--amend* ]]; then
     fi
     cwd=$PWD
     [[ "$input" =~ $cwd_field ]] && cwd=${BASH_REMATCH[2]}
-    session=${GROK_SESSION_ID:-}
-    [[ "$input" =~ $session_field ]] && session=${BASH_REMATCH[2]}
+    session_of_event "$input"
+    native_hook_harness
+    if [[ $event_harness == codex && -n $event_turn ]]; then
+      session_name "$event_session" "$event_turn" codex
+      [[ -n $found_session ]] || deny_command "This native hook's own session could not be verified from its exact turn, so it cannot amend a commit."
+      session=$found_session
+    else
+      [[ $event_harness != codex ]] || deny_command "This Codex hook has no exact native turn, so it cannot amend a commit."
+      session_name "$event_session" '' "$event_harness"
+      session=$event_session
+    fi
     repo=${repo/#\~/$HOME}
     repo=${repo/#\$HOME/$HOME}
     [[ -z "$repo" ]] && repo=$cwd
@@ -87,21 +111,24 @@ if [[ "$command" == *--amend* ]]; then
         printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
         exit 0
       fi
+      head_harnesses=$(git -C "$repo" log -1 --format='%(trailers:key=Agent-Harness,valueonly)' 2>/dev/null)
+      harness_matches=1
+      [[ -n $head_harnesses ]] || harness_matches=''
+      while IFS= read -r head_harness; do
+        case $head_harness in
+          'Claude Code'|claude) head_harness=claude ;;
+          Codex|codex) head_harness=codex ;;
+          Grok|grok) head_harness=grok ;;
+          Antigravity|antigravity) head_harness=antigravity ;;
+          'Muse Code'|muse) head_harness=muse ;;
+          OpenCode|opencode) head_harness=opencode ;;
+          *) harness_matches='' ;;
+        esac
+        [[ $head_harness == "$event_harness" ]] || harness_matches=''
+      done <<<"$head_harnesses"
+      [[ -n $harness_matches ]] || deny_command "git commit --amend requires HEAD's harness to match the actual native session ($event_harness); its recorded Agent-Harness is different or unknown. Make a new commit instead."
     fi
   fi
-fi
-
-command_rules_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go |mas |add-dependency|installer|curl|wget|approve-install|Applications/|Brewfile|install-approvals'
-command_rules_words+='|no-veri|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Uu][Ss][Ee][Rr]\.|[Dd][Ii][Ff][Ff]\.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|gpg|[Kk][Ii][Ll][Ll][Aa][Gg][Ee][Nn][Tt]'
-command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]'
-if [[ "$command" =~ $command_rules_words ]]; then
-  hooks_folder=${BASH_SOURCE[0]%/*}
-  for command_rules_file in "$hooks_folder/command-rules.sh" "$hooks_folder/../../.claude/hooks/command-rules.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/command-rules.sh"; do
-    [[ -f $command_rules_file ]] && break
-  done
-  # shellcheck source-path=SCRIPTDIR source=command-rules.sh
-  source "$command_rules_file"
-  check_command_rules "$command" "$input"
 fi
 
 removal_word='(^|[^[:alnum:]_.-]|\\n)(rm|rmdir|unlink|trash|srm|mv|rsync|find|fd|xargs|tar|zip|delete|clean)([^[:alnum:]_.-]|$)'

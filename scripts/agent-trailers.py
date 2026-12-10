@@ -11,11 +11,13 @@ added again, so amending keeps one copy, and amending another session's commit a
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
-from agent_session import Session, SessionError, current_session
+from agent_session import Session, SessionError, current_session, normalized_harness
 
 LEADS = (
     Path.home()
@@ -29,30 +31,36 @@ LEADS = (
 )
 
 
-def session_words(session: Session) -> list[str]:
-    return [session.id, session.name, session.folder]
-
-
-def starter_words(session: Session) -> list[str]:
-    return [] if session.started_by is None else session_words(session.started_by)
-
-
 def lead_of(session: Session) -> str:
+    harness = normalized_harness(session.harness)
+    if harness is None or session.id == "":
+        return "unknown (native session identity or harness is missing)"
     try:
         result = subprocess.run(
-            [LEADS, "owner", *session_words(session), *starter_words(session)],
+            [LEADS, "resolve", session.id, "--harness", harness],
             check=False,
             capture_output=True,
             text=True,
         )
     except OSError as error:
         return f"unknown ({LEADS} did not run: {error.strerror})"
-    lead = result.stdout.strip()
-    if result.returncode != 0 or lead == "":
+    if result.returncode != 0:
         complaint = result.stderr.strip().splitlines()
         reason = "no output" if complaint == [] else complaint[-1]
-        return f"unknown (leads owner exited {result.returncode}: {reason})"
-    return lead
+        return f"unknown (leads resolve exited {result.returncode}: {reason})"
+    try:
+        record: object = json.loads(result.stdout)
+    except ValueError:
+        return "unknown (leads resolve returned invalid native session metadata)"
+    native = cast("dict[str,object]", record) if isinstance(record, dict) else {}
+    if native.get("sessionId") != session.id or native.get("harness") != harness:
+        return "unknown (leads resolve did not verify this session's native harness and ID)"
+    owner = native.get("owner")
+    return (
+        owner
+        if isinstance(owner, str) and owner != ""
+        else "unknown (the verified native session has no logical owner)"
+    )
 
 
 def trailers() -> dict[str, str]:
@@ -75,8 +83,22 @@ def trailers() -> dict[str, str]:
 
 
 def add_trailers(message_file: str) -> None:
+    parsed = subprocess.run(
+        ["git", "interpret-trailers", "--parse", message_file],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    existing = {
+        (key.casefold(), value)
+        for line in parsed.stdout.splitlines()
+        if (separator := line.find(": ")) >= 0
+        for key, value in [(line[:separator], line[separator + 2 :])]
+    }
     known = [
-        f"--trailer={key}: {value}" for key, value in trailers().items() if value != ""
+        f"--trailer={key}: {value}"
+        for key, value in trailers().items()
+        if value != "" and (key.casefold(), value) not in existing
     ]
     if known == []:
         return
@@ -86,7 +108,7 @@ def add_trailers(message_file: str) -> None:
             "interpret-trailers",
             "--in-place",
             "--if-exists",
-            "addIfDifferent",
+            "add",
             *known,
             message_file,
         ],

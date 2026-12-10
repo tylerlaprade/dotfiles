@@ -16,6 +16,7 @@ from scripts.agent_session import (
     SessionError,
     current_session,
     harness_chain,
+    hook_harness,
 )
 
 if TYPE_CHECKING:
@@ -39,6 +40,26 @@ def no_lineage() -> Iterator[Ancestor]:
 
 @final
 class HarnessChainTest(unittest.TestCase):
+    def test_hook_harness_uses_nearest_native_executable_without_inherited_session_marks(
+        self,
+    ) -> None:
+        seen = lineage(
+            Ancestor(10, frozenset({"CODEX_THREAD_ID"})), Ancestor(20, frozenset())
+        )
+        paths = {
+            10: str(Path.home() / ".grok/downloads/grok-1.0.106-macos-aarch64"),
+            20: "/native/codex",
+        }
+        with mock.patch("scripts.agent_session.program_of", side_effect=paths.get):
+            self.assertEqual(hook_harness(seen), "grok")
+
+    def test_unreadable_hook_emitter_never_defaults_to_an_agent_family(self) -> None:
+        with (
+            mock.patch("scripts.agent_session.program_of", return_value=None),
+            self.assertRaisesRegex(SessionError, "unreadable"),
+        ):
+            _ = hook_harness(lineage(Ancestor(10, frozenset({"CODEX_THREAD_ID"}))))
+
     def test_no_mark_is_no_agent(self) -> None:
         self.assertEqual(harness_chain({"HOME": "/Users/tyler"}, no_lineage), [])
 
@@ -126,7 +147,7 @@ class CurrentSessionTest(unittest.TestCase):
     def session(self, environ: Mapping[str, str]) -> Session | None:
         return current_session(
             environ,
-            no_lineage if len(environ) > 0 else lineage(),
+            lineage(),
             self.claude_sessions,
             self.codex_threads,
             self.opencode_db,
@@ -155,6 +176,52 @@ class CurrentSessionTest(unittest.TestCase):
             self.assertRaisesRegex(SessionError, "not a human caller"),
         ):
             current_session({}, lineage(Ancestor(42, frozenset())))
+
+    def test_nearest_unmarked_antigravity_beats_an_inherited_codex_parent(self) -> None:
+        actor = Session(
+            "Antigravity", "native-conversation", "AGY worker", "/workspace"
+        )
+        with (
+            mock.patch(
+                "scripts.agent_session.program_of",
+                return_value="/Applications/Antigravity/agy",
+            ),
+            mock.patch("scripts.agent_session.recovered_process", return_value=actor),
+        ):
+            found = current_session(
+                {"CODEX_THREAD_ID": CODEX_THREAD},
+                lineage(Ancestor(42, frozenset({"CODEX_THREAD_ID"}))),
+                self.claude_sessions,
+                self.codex_threads,
+                self.opencode_db,
+            )
+        self.assertIsNotNone(found)
+        if found is None:
+            self.fail("Native process record should resolve")
+        self.assertEqual(found.id, "native-conversation")
+        self.assertEqual(found.harness, "Antigravity")
+        self.assertEqual(cast("Session", found.started_by).id, CODEX_THREAD)
+
+    def test_versioned_native_grok_without_marker_is_never_a_human_caller(self) -> None:
+        executable = str(Path.home() / ".grok/downloads/grok-1.0.106-macos-aarch64")
+        with (
+            mock.patch("scripts.agent_session.program_of", return_value=executable),
+            mock.patch(
+                "scripts.agent_session.recovered_process",
+                side_effect=SessionError("native ambiguity; not a human caller"),
+            ),
+            self.assertRaisesRegex(SessionError, "not a human"),
+        ):
+            current_session({}, lineage(Ancestor(16116, frozenset())))
+
+    def test_opencode2_title_uses_own_native_session_table(self) -> None:
+        with closing(sqlite3.connect(self.opencode_db)) as db, db:
+            db.execute("CREATE TABLE session_v2(id TEXT PRIMARY KEY,title TEXT)")
+            db.execute("INSERT INTO session_v2 VALUES('ses-v2','Native v2 title')")
+        self.assertEqual(
+            self.session({"OPENCODE_SESSION_ID": "ses-v2"}),
+            Session("OpenCode", "ses-v2", "Native v2 title", str(Path.cwd())),
+        )
 
     def test_a_claude_session_without_a_record_has_no_name_and_works_in_this_folder(
         self,
@@ -224,11 +291,10 @@ class CurrentSessionTest(unittest.TestCase):
             Session("OpenCode", "ses_1", "Fix the build", str(Path.cwd())),
         )
 
-    def test_an_opencode_session_without_its_plugin_has_no_id(self) -> None:
-        self.assertEqual(
-            self.session({"OPENCODE_PID": "8100"}),
-            Session("OpenCode", "", "", str(Path.cwd())),
-        )
+    def test_unverified_opencode_pid_alias_does_not_create_native_identity(
+        self,
+    ) -> None:
+        self.assertIsNone(self.session({"OPENCODE_PID": "8100"}))
 
     def test_a_session_started_inside_another_names_its_starter(self) -> None:
         record = {

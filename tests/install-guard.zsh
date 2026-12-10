@@ -42,17 +42,43 @@ print -r -- $'// swift-tools-version: 6.0\nlet package = Package(name: "Demo", d
 print -r -- $'tap "homebrew/core"\nbrew "jq"\ncask "ghostty"' >$project/Brewfile
 
 hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started)
+mkdir -p $fake/.local/share/agents/current/lib $fake/.local/share/agents/current/bossman/bin
+cat >$fake/.local/share/agents/current/lib/runtime_sessions.py <<'PYTHON'
+import json,os
+from pathlib import Path
+
+def recovery_process(tool,pid):
+    source=Path.home()/'.claude/sessions'/f"{os.environ.get('CLAUDE_PID','')}.json"
+    if tool!='codex' or not source.exists():return None
+    row=json.loads(source.read_text())
+    return {'session_id':row['sessionId'],'session_name':row.get('name',''),'directory':str(Path.home()/'project')}
+PYTHON
+jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true}}' >$fake/native-sessions.json
+cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
+#!/bin/sh
+case "$1" in
+  resolve-hook)
+    own=$(jq -er --arg scope "$2" --arg turn "$3" '.[$turn] | select(.scope==$scope) | .session' "$HOME/native-turns.json") || exit 75
+    "$0" resolve "$own" --harness codex | jq --arg scope "$2" --arg turn "$3" '. + {hookScopeSessionId:$scope,hookTurnId:$turn}'
+    ;;
+  sessions) cat "$HOME/native-sessions.json" ;;
+  resolve|session) jq -e --arg id "$2" --arg harness "${4:-}" --slurpfile spawns "$HOME/.local/state/agents/spawned-sessions.jsonl" '.[$id] // empty | . as $record | ($spawns | map(select(.session==$id)) | last // {}) as $spawn | $record + {worker:($spawn.worker // $record.worker),starterSessionId:$spawn.spawner.sessionId,starterHarness:$spawn.spawner.harness} | select($harness=="" or .harness==$harness)' "$HOME/native-sessions.json" ;;
+  *) exit 2 ;;
+esac
+SCRIPT
+chmod +x $fake/.local/share/agents/current/bossman/bin/leads
 
 shell_event() {
-  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}, session_id: $session, cwd: $cwd}'
+  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}, session_id: $session, cwd: $cwd} + (if $session|startswith("00000000-") then {turn_id:("turn-"+$session)} else {} end)'
 }
 
 # decide HOOK EVENT SESSION_ENV HOST: the hook's decision for the event, run as a session whose environment names
 # SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
 decide() {
-  local out native_pid
+  local out native_pid harness=${5:-claude}
+  [[ "$2" != *'"turn_id"'* ]] || harness=codex
   native_pid=$(jq -r --arg id "$3" 'select(.sessionId==$id) | .pid' $fake/.claude/sessions/*.json)
-  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1)
+  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
   if [[ -z $out ]]; then
     print allow
   else
@@ -241,18 +267,11 @@ jq -nc --arg lead $native_lead --arg worker $native_worker --arg queen $native_q
    ($queen): {sessionId:$queen,name:"Queen",harness:"codex",lead:"Queen",registeredLead:"Queen",registration:{state:"candidate"}},
    ($unbound): {sessionId:$unbound,name:"Bossman Pro",harness:"codex",registration:{state:"ineligible"}},
    ($peer): {sessionId:$peer,name:"Queue peer",harness:"codex",owner:"Bossman Pro",registration:{state:"ineligible"}},
-   ($controller): {sessionId:$controller,name:"Bossman Pro",harness:"codex",owner:"Bossman Pro",parentSessionId:$lead,registration:{state:"ineligible"}}}' >$fake/native-sessions.json
-jq -nc --arg peer $native_peer --arg controller $native_controller '{session:$peer,worker:true,spawner:{sessionId:$controller,name:"Bossman Pro",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
-mkdir -p $fake/.local/share/agents/current/bossman/bin
-cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
-#!/bin/sh
-case "$1" in
-  sessions) cat "$HOME/native-sessions.json" ;;
-  resolve|session) jq -e --arg id "$2" --slurpfile spawns "$HOME/.local/state/agents/spawned-sessions.jsonl" '.[$id] // empty | . as $record | ($spawns | map(select(.session==$id)) | last // {}) as $spawn | $record + {worker:$spawn.worker,starterSessionId:$spawn.spawner.sessionId}' "$HOME/native-sessions.json" ;;
-  *) exit 2 ;;
-esac
-SCRIPT
-chmod +x $fake/.local/share/agents/current/bossman/bin/leads
+   ($controller): {sessionId:$controller,name:"Bossman Pro",harness:"codex",owner:"Bossman Pro",parentSessionId:$lead,registration:{state:"ineligible"}}}' >$fake/native-additions.json
+jq -s '.[0] + .[1]' $fake/native-sessions.json $fake/native-additions.json >$fake/native-next.json
+mv $fake/native-next.json $fake/native-sessions.json
+jq -nc --arg peer $native_peer --arg controller $native_controller '{session:$peer,worker:true,spawner:{sessionId:$controller,harness:"codex",name:"Bossman Pro",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+jq -nc --arg lead $native_lead --arg worker $native_worker --arg queen $native_queen --arg unbound $native_unbound --arg peer $native_peer --arg controller $native_controller '[$lead,$worker,$queen,$unbound,$peer,$controller] | map({key:("turn-"+.),value:{scope:.,session:.}}) | from_entries | . + {"child-under-parent":{scope:$lead,session:$worker}}' >$fake/native-turns.json
 mkdir -p $fake/.codex
 for native in $native_lead $native_worker $native_queen $native_unbound $native_peer $native_controller; do
   jq -nc --arg id $native '{id:$id,thread_name:"A native thread"}' >>$fake/.codex/session_index.jsonl
@@ -263,7 +282,26 @@ approve_native() {
   env -u CLAUDE_PID -u GROK_SESSION_ID $hook_env CODEX_THREAD_ID=$actor $approve "$@" 2>&1
 }
 report allow "$(approve_native $native_lead $native_worker PyYAML | rg -q '^Approved' && print allow || print deny)" "a verified Codex lead approves its in-process worker despite renamed titles"
-report allow "$(jq -e --arg worker $native_worker --arg actor $native_lead 'select(.session==$worker and .what=="PyYAML") | .lead=="Bossman Pro" and .bySession==$actor and .byHarness=="Codex"' $approvals >/dev/null && print allow || print deny)" "native grants retain exact approver identity and the unchanged TTL"
+report allow "$(jq -e --arg worker $native_worker --arg actor $native_lead 'select(.session==$worker and .what=="PyYAML") | .harness=="codex" and .lead=="Bossman Pro" and .bySession==$actor and .byHarness=="Codex"' $approvals >/dev/null && print allow || print deny)" "native grants retain distinct target and approver harness with unchanged TTL"
+parent_scoped=$(shell_event $native_lead "approve-install '$native_worker' denied-package" | jq '.turn_id="child-under-parent"')
+report "a worker can't run it" "$(decide $guard "$parent_scoped" s-tyler)" "native parent hook scope cannot grant the actual child lead authority"
+parent_unknown=$(print -r -- "$parent_scoped" | jq '.turn_id="unrelated-native-turn"')
+report "own session could not be verified" "$(decide $guard "$parent_unknown" s-tyler)" "unverified child turn never falls back to the registered parent lead"
+missing_turn=$(print -r -- "$parent_scoped" | jq 'del(.turn_id)')
+report "no exact native turn" "$(decide $guard "$missing_turn" s-tyler '' codex)" "Codex missing native turn is unknown even when scope names a lead"
+parent_before=$(<$project/package.json)
+parent_after=$(jq -c '.dependencies["unapproved-native-package"]="latest"' $project/package.json)
+parent_patch=$(patch_event $native_lead $'*** Begin Patch\n*** Update File: package.json\n@@\n-'"$parent_before"$'\n+'"$parent_after"$'\n*** End Patch' | jq '.turn_id="child-under-parent"')
+report "this edit would add" "$(decide $manifest_guard "$parent_patch" s-tyler)" "manifest policy resolves actual child rather than parent scope"
+grant_harnesses() {
+  /bin/bash -c 'source "$1"; command_rules_state=$2; worker_sessions=("$3"); worker_harnesses=("$4"); read_approvals; is_covered PyYAML' bash "$repo_root/.claude/hooks/command-rules.sh" "$fake/.local/state/agents" "$native_worker" "$1"
+}
+report allow "$(grant_harnesses codex && print allow || print deny)" "matching native target harness receives its own grant"
+report allow "$(grant_harnesses grok && print deny || print allow)" "same UUID in Grok cannot borrow a Codex target grant"
+cp $approvals $approvals.namespaced
+jq -c 'del(.harness)' $approvals.namespaced >$approvals
+report allow "$(grant_harnesses codex && print deny || print allow)" "legacy grant missing target harness remains unverified"
+mv $approvals.namespaced $approvals
 report allow "$(approve_native $native_queen $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "the wrong native lead cannot approve another lead's worker"
 report allow "$(approve_native $native_worker $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "a native worker cannot gain approval authority by using a lead's title"
 report allow "$(approve_native $native_unbound $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "an unbound native thread with a lead title has no lead authority"
@@ -284,6 +322,8 @@ for index in {6..0}; do
   jq --arg id $deep_id --arg parent $deep_parent '. + {($id): {sessionId:$id,name:"Deep worker",harness:"codex",parentSessionId:$parent,worker:true}}' \
     $fake/native-sessions.json >$fake/native-next.json
   mv $fake/native-next.json $fake/native-sessions.json
+  jq --arg id $deep_id '. + {("turn-"+$id):{scope:$id,session:$id}}' $fake/native-turns.json >$fake/native-turns-next.json
+  mv $fake/native-turns-next.json $fake/native-turns.json
   deep_parent=$deep_id
 done
 check "exceeds six ancestry steps or contains a cycle" $deep_id 'npm install denied-package'

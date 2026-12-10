@@ -29,6 +29,7 @@ decode: Callable[[str], object] = json.loads
 class Session(Protocol):
     name: str
     id: str
+    harness: str
 
 
 class Ledger(Protocol):
@@ -41,7 +42,7 @@ class Ledger(Protocol):
         /,
     ) -> Session: ...
 
-    def verified_owner(self, session_id: str, name: str) -> Session: ...
+    def verified_owner(self, session_id: str, name: str, harness: str) -> Session: ...
 
     def owner_roles(self) -> dict[str, object]: ...
 
@@ -108,7 +109,8 @@ class SessionName(unittest.TestCase):
         self.codex = Path(folder.name) / "session_index.jsonl"
 
     def find(self, environ: Mapping[str, str], as_name: str | None = None) -> str:
-        return find_session(as_name, environ, self.claude, self.codex).name
+        with mock.patch("agent_session.program_of", return_value=None):
+            return find_session(as_name, environ, self.claude, self.codex).name
 
     def test_claude_session_name_comes_from_its_pid_file(self) -> None:
         (self.claude / "123.json").write_text(
@@ -134,9 +136,10 @@ class SessionName(unittest.TestCase):
         self.codex.write_text(
             json.dumps({"id": "t1", "thread_name": "Different title"}) + "\n"
         )
-        selected = find_session(
-            "Role name", {"CODEX_THREAD_ID": "t1"}, self.claude, self.codex
-        )
+        with mock.patch("agent_session.program_of", return_value=None):
+            selected = find_session(
+                "Role name", {"CODEX_THREAD_ID": "t1"}, self.claude, self.codex
+            )
         self.assertEqual(selected.name, "Role name")
         self.assertEqual(selected.id, "t1")
 
@@ -235,11 +238,135 @@ class Listing(unittest.TestCase):
 
 
 class NativeOwnershipTest(unittest.TestCase):
-    def session(self, name: str, identifier: str) -> Session:
+    def test_same_native_id_in_another_harness_never_inherits_verified_owner_or_successor(
+        self,
+    ) -> None:
+        actor = self.session("Bossman Pro", "same-native-id", "Grok")
+        item: dict[str, object] = {
+            "owner": "Bossman Pro",
+            "owner_session": "same-native-id",
+            "owner_harness": "codex",
+            "owner_state": "verified",
+        }
+        self.assertFalse(ledger.mine(item, actor, {}))
+        old: dict[str, object] = {
+            "owner": "Old owner",
+            "owner_session": "old",
+            "owner_harness": "codex",
+            "owner_state": "verified",
+        }
+        roles: dict[str, object] = {
+            "old": {
+                "harness": "codex",
+                "state": "retired",
+                "successorSessionId": "same-native-id",
+                "successorHarness": "codex",
+            }
+        }
+        self.assertFalse(ledger.mine(old, actor, roles))
+        self.assertTrue(
+            ledger.mine(old, self.session("Bossman Pro", "same-native-id"), roles)
+        )
+
+    def test_missing_owner_or_successor_harness_stays_unverified_despite_same_id_and_name(
+        self,
+    ) -> None:
+        actor = self.session("Role", "same-native-id")
+        item: dict[str, object] = {
+            "owner": "Role",
+            "owner_session": "same-native-id",
+            "owner_state": "verified",
+        }
+        self.assertFalse(ledger.mine(item, actor, {}))
+        issue: dict[str, object] = {
+            "number": 1,
+            "title": "Task",
+            "url": "https://example.com/1",
+            "updatedAt": "2026-12-09T15:00:00Z",
+            "labels": [{"name": "owner:Role"}],
+            "comments": [],
+            "body": '<!-- agent-owner {"name":"Role","id":"same-native-id"} -->',
+        }
+        parsed = entry(issue)
+        self.assertEqual(parsed["owner_state"], "unresolved")
+        self.assertFalse(ledger.mine(parsed, actor, {}))
+        old: dict[str, object] = {
+            "owner": "Old",
+            "owner_session": "old",
+            "owner_harness": "codex",
+        }
+        self.assertFalse(
+            ledger.mine(
+                old,
+                actor,
+                {
+                    "old": {
+                        "harness": "codex",
+                        "state": "retired",
+                        "successorSessionId": "same-native-id",
+                    }
+                },
+            )
+        )
+
+    def session(self, name: str, identifier: str, harness: str = "Codex") -> Session:
         constructor = cast(
             "Callable[...,Session]", vars(cast("ModuleType", ledger))["Session"]
         )
-        return constructor(name, "", identifier, "Codex")
+        return constructor(name, "", identifier, harness)
+
+    def test_missing_successor_edge_cannot_take_namespace_from_mutable_destination(
+        self,
+    ) -> None:
+        item: dict[str, object] = {
+            "owner": "Old",
+            "owner_session": "old",
+            "owner_harness": "codex",
+            "owner_state": "verified",
+        }
+        for destination in ("codex", "grok"):
+            with self.subTest(destination=destination):
+                roles: dict[str, object] = {
+                    "old": {
+                        "harness": "codex",
+                        "state": "retired",
+                        "successorSessionId": "same-id",
+                    },
+                    "same-id": {
+                        "harness": destination,
+                        "lead": "Role",
+                        "state": "active",
+                    },
+                }
+                self.assertFalse(
+                    ledger.mine(item, self.session("Role", "same-id"), roles)
+                )
+                self.assertFalse(
+                    ledger.mine(item, self.session("Role", "same-id", "Grok"), roles)
+                )
+
+    def test_explicit_cross_harness_successor_edge_preserves_exact_new_owner(
+        self,
+    ) -> None:
+        item: dict[str, object] = {
+            "owner": "Old",
+            "owner_session": "old",
+            "owner_harness": "codex",
+            "owner_state": "verified",
+        }
+        roles: dict[str, object] = {
+            "old": {
+                "harness": "codex",
+                "state": "retired",
+                "successorSessionId": "same-id",
+                "successorHarness": "grok",
+            },
+            "same-id": {"harness": "codex", "lead": "Unrelated", "state": "candidate"},
+        }
+        self.assertTrue(
+            ledger.mine(item, self.session("Role", "same-id", "Grok"), roles)
+        )
+        self.assertFalse(ledger.mine(item, self.session("Role", "same-id"), roles))
 
     def test_owner_backfill_requires_exact_provider_identity_and_preserves_label(
         self,
@@ -263,28 +390,43 @@ class NativeOwnershipTest(unittest.TestCase):
                 mock.patch.object(ledger, "LEADS", helper),
                 mock.patch("subprocess.run", return_value=result),
             ):
-                owner = ledger.verified_owner("native-root", "Bossman portability")
+                owner = ledger.verified_owner(
+                    "native-root", "Bossman portability", "Codex"
+                )
                 self.assertEqual(owner.id, "native-root")
                 self.assertEqual(owner.name, "Bossman portability")
                 failure = cast(
                     "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
                 )
                 with self.assertRaisesRegex(failure, "different"):
-                    ledger.verified_owner("another-native", "Bossman portability")
+                    ledger.verified_owner(
+                        "another-native", "Bossman portability", "codex"
+                    )
+                with self.assertRaisesRegex(failure, "different"):
+                    ledger.verified_owner("native-root", "Bossman portability", "grok")
 
     def test_current_native_root_keeps_401_despite_its_old_owner_label(self) -> None:
         root = "01a25b5d-9a20-78b0-aa79-5c96a8dd17de"
         session = self.session("Bossman Pro", root)
         self.assertTrue(
             ledger.mine(
-                {"number": 401, "owner": "Bossman portability", "owner_session": root},
+                {
+                    "number": 401,
+                    "owner": "Bossman portability",
+                    "owner_session": root,
+                    "owner_harness": "codex",
+                },
                 session,
                 {},
             )
         )
         self.assertFalse(
             ledger.mine(
-                {"owner": "Bossman Pro", "owner_session": "different-native"},
+                {
+                    "owner": "Bossman Pro",
+                    "owner_session": "different-native",
+                    "owner_harness": "codex",
+                },
                 session,
                 {},
             )
@@ -292,19 +434,37 @@ class NativeOwnershipTest(unittest.TestCase):
 
     def test_only_exact_retired_successor_coverage_carries_old_ownership(self) -> None:
         session = self.session("Bossman Pro", "current")
-        item: dict[str, object] = {"owner": "Old display label", "owner_session": "old"}
+        item: dict[str, object] = {
+            "owner": "Old display label",
+            "owner_session": "old",
+            "owner_harness": "codex",
+        }
         self.assertTrue(
             ledger.mine(
                 item,
                 session,
-                {"old": {"state": "retired", "successorSessionId": "current"}},
+                {
+                    "old": {
+                        "state": "retired",
+                        "harness": "codex",
+                        "successorSessionId": "current",
+                        "successorHarness": "codex",
+                    }
+                },
             )
         )
         self.assertFalse(
             ledger.mine(
                 item,
                 session,
-                {"old": {"state": "candidate", "successorSessionId": "current"}},
+                {
+                    "old": {
+                        "state": "candidate",
+                        "harness": "codex",
+                        "successorSessionId": "current",
+                        "successorHarness": "codex",
+                    }
+                },
             )
         )
 
@@ -424,6 +584,8 @@ class NativeOwnershipTest(unittest.TestCase):
                 "New",
                 "--owner-session",
                 "new-native",
+                "--owner-harness",
+                "codex",
             ]
         )
         with (

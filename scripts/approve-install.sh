@@ -8,10 +8,17 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: approve-install <session name or id> <what>..." >&2
+  echo "usage: approve-install [--harness HARNESS] <session name or id> <what>..." >&2
   exit 2
 }
 
+target_harness=''
+if [[ ${1:-} == --harness ]]; then
+  (($# >= 4)) || usage
+  target_harness=$2
+  case $target_harness in claude|codex|grok|antigravity|muse|opencode) ;; *) usage ;; esac
+  shift 2
+fi
 (($# >= 2)) || usage
 target=$1
 shift
@@ -26,16 +33,16 @@ resolver=$HOME/.local/share/agents/current/bossman/bin/leads
 native_matches=''
 if [[ -x $resolver ]]; then
   native_records=$("$resolver" sessions)
-  native_matches=$(jq -r --arg target "$target" '.[] | select(.name == $target or .sessionId == $target) | [.sessionId, .name // ""] | @tsv' <<<"$native_records")
+  native_matches=$(jq -r --arg target "$target" --arg harness "$target_harness" '.[] | select((.name == $target or .sessionId == $target) and ($harness == "" or .harness == $harness)) | [.sessionId, .name // "", .harness // ""] | @tsv' <<<"$native_records")
   [[ -z $native_matches ]] || matches+=("$native_matches")
 fi
 claude_records=("$HOME"/.claude/sessions/*.json)
-if ((${#claude_records[@]})); then
-  claude_matches=$(jq -r --arg target "$target" 'select(.name == $target or .sessionId == $target) | [.sessionId, .name // ""] | @tsv' "${claude_records[@]}")
+if ((${#claude_records[@]})) && [[ -z $target_harness || $target_harness == claude ]]; then
+  claude_matches=$(jq -r --arg target "$target" 'select(.name == $target or .sessionId == $target) | [.sessionId, .name // "", "claude"] | @tsv' "${claude_records[@]}")
   [[ -z $claude_matches ]] || matches+=("$claude_matches")
 fi
-if [[ -z $native_matches && -f $HOME/.codex/session_index.jsonl ]]; then
-  codex_matches=$(jq -sr --arg target "$target" 'reduce .[] as $row ({}; .[$row.id] = $row) | .[] | select(.thread_name == $target or .id == $target) | [.id, .thread_name // ""] | @tsv' "$HOME/.codex/session_index.jsonl" | sort -u)
+if [[ -z $native_matches && ( -z $target_harness || $target_harness == codex ) && -f $HOME/.codex/session_index.jsonl ]]; then
+  codex_matches=$(jq -sr --arg target "$target" 'reduce .[] as $row ({}; .[$row.id] = $row) | .[] | select(.thread_name == $target or .id == $target) | [.id, .thread_name // "", "codex"] | @tsv' "$HOME/.codex/session_index.jsonl" | sort -u)
   [[ -z $codex_matches ]] || matches+=("$codex_matches")
 fi
 found=$(printf '%s\n' ${matches[@]+"${matches[@]}"} | sed '/^$/d' | sort -u)
@@ -45,16 +52,21 @@ if [[ -z $found ]]; then
     echo "approve-install: no session is named $target. Pass its full session ID instead." >&2
     exit 1
   fi
-  found=$target$'\t'
+  found=$target$'\t\t'$target_harness
 fi
 if [[ $found == *$'\n'* ]]; then
-  echo "approve-install: several sessions are named $target; pass one's session id:" >&2
+  echo "approve-install: several sessions match $target; pass its full session id and --harness:" >&2
   printf '%s\n' "$found" >&2
   exit 1
 fi
-IFS=$'\t' read -r session name <<<"$found"
+session=${found%%$'\t'*}
+remaining=${found#*$'\t'}
+name=${remaining%$'\t'*}
+discovered_harness=${remaining##*$'\t'}
+[[ -n $target_harness ]] || target_harness=$discovered_harness
+[[ -n $target_harness ]] || { echo "approve-install: the target's actual harness is required; use --harness with its full native session id." >&2; exit 1; }
 
-find_worker "$session" ''
+find_worker "$session" '' '' "$target_harness"
 if [[ -z $worker_lead ]]; then
   echo "approve-install: ${name:-$session} is no worker, since no lead started it, so it needs no approval." >&2
   exit 1
@@ -81,9 +93,11 @@ approver_harness=''
 identity=$(/opt/homebrew/bin/python3 "${script%/*}/agent_session.py")
 approver_id=$(jq -r '.id // ""' <<<"$identity")
 approver_harness=$(jq -r '.harness // ""' <<<"$identity")
+approver_wire=$(jq -r '.harnessWire // ""' <<<"$identity")
 if [[ -n $approver_harness ]]; then
   [[ -n $approver_id ]] || { echo "approve-install: this agent has no verified session identity" >&2; exit 1; }
-  session_name "$approver_id"
+  [[ -n $approver_wire ]] || { echo "approve-install: this agent's actual harness is unverified" >&2; exit 1; }
+  session_name "$approver_id" '' "$approver_wire"
   if [[ $found_harness == claude || -z $found_harness ]]; then
     spawner_of "$approver_id"
   fi
@@ -108,8 +122,8 @@ fi
 
 until=$(($(date +%s) + 3600))
 for what in "$@"; do
-  jq -cn --arg session "$session" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" \
-    '{session: $session, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end)' >>"$command_rules_state/install-approvals.jsonl"
+  jq -cn --arg session "$session" --arg harness "$target_harness" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" \
+    '{session: $session, harness: $harness, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end)' >>"$command_rules_state/install-approvals.jsonl"
 done
 ends=$(date -r "$until" +%H:%M)
 echo "Approved ${name:-$session}, which works for $worker_lead, to install, remove or add $* until $ends. Tell it to try again."

@@ -36,7 +36,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_session import SessionError, current_session
+from agent_session import SessionError, current_session, normalized_harness
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
@@ -121,6 +121,7 @@ class Args(argparse.Namespace):
     project: str | None = None
     owner: str | None = None
     owner_session: str | None = None
+    owner_harness: str | None = None
     waiting: bool | None = None
     dropped: bool = False
     mine: bool = False
@@ -278,7 +279,7 @@ def provenance(session: Session, *, owns: bool = False) -> str:
 def owner_marker(session: Session, *, owns: bool = True) -> str:
     if session.id == "":
         return ""
-    return f"\n\n{OWNER_MARKER}{json.dumps({'kind': 'owner' if owns else 'author', 'name': session.name, 'id': session.id, 'harness': session.harness})} -->"
+    return f"\n\n{OWNER_MARKER}{json.dumps({'kind': 'owner' if owns else 'author', 'name': session.name, 'id': session.id, 'harness': normalized_harness(session.harness)})} -->"
 
 
 def owner_identity(issue: JSON, owner: str | None) -> JSON:
@@ -315,10 +316,20 @@ def owner_identity(issue: JSON, owner: str | None) -> JSON:
             if marker.get("name") != owner:
                 continue
             identifier = marker.get("id")
+            harness = marker.get("harness")
+            namespace = (
+                normalized_harness(harness) if isinstance(harness, str) else None
+            )
             return (
-                {"state": "verified", "id": identifier}
-                if isinstance(identifier, str) and identifier != ""
-                else {"state": "unresolved"}
+                {"state": "verified", "id": identifier, "harness": namespace}
+                if isinstance(identifier, str)
+                and identifier != ""
+                and namespace is not None
+                else {
+                    "state": "unresolved",
+                    "id": identifier if isinstance(identifier, str) else None,
+                    "harness": namespace,
+                }
             )
     return {"state": "legacy"}
 
@@ -406,6 +417,7 @@ def entry(issue: JSON) -> JSON:
         "url": issue["url"],
         "owner": labeled(labels, OWNER),
         "owner_session": ownership.get("id"),
+        "owner_harness": ownership.get("harness"),
         "owner_state": ownership["state"],
         "status": status_of(labels),
         "project": labeled(labels, PROJECT),
@@ -467,26 +479,69 @@ def claim(args: Args) -> None:
     print(issue["html_url"])
 
 
-def verified_owner(session_id: str, name: str) -> Session:
+def verified_owner(session_id: str, name: str, harness: str) -> Session:
     if not LEADS.exists():
         raise LedgerError(
             "native owner lookup is unavailable; install the existing agents tools"
         )
+    expected = normalized_harness(harness)
+    if expected is None:
+        raise LedgerError(
+            "native owner harness is unknown; supply its verified --owner-harness"
+        )
     result = subprocess.run(
-        [str(LEADS), "resolve", session_id], capture_output=True, text=True, check=False
+        [str(LEADS), "resolve", session_id, "--harness", expected],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if result.returncode != 0:
         raise LedgerError(
             f"native owner {session_id} could not be resolved: {result.stderr.strip()}"
         )
     record = read_native_record(result.stdout)
-    if record.get("sessionId") != session_id or not isinstance(
-        record.get("harness"), str
-    ):
+    if record.get("sessionId") != session_id or record.get("harness") != expected:
         raise LedgerError(
             "native owner lookup returned a different or incomplete session"
         )
-    return Session(name, "", session_id, record["harness"])
+    return Session(name, "", session_id, expected)
+
+
+def record_namespace(value: object) -> str | None:
+    record = cast("JSON", value) if isinstance(value, dict) else {}
+    harness = record.get("harness")
+    return normalized_harness(harness) if isinstance(harness, str) else None
+
+
+def owner_namespace(session_id: str, actor: Session, explicit: str | None) -> str:
+    if explicit is not None:
+        namespace = normalized_harness(explicit)
+    elif session_id == actor.id:
+        namespace = normalized_harness(actor.harness)
+    else:
+        roles = owner_roles()
+        binding = roles.get(session_id)
+        namespace = record_namespace(binding)
+        if namespace is None:
+            result = subprocess.run(
+                [str(LEADS), "sessions"], capture_output=True, text=True, check=False
+            )
+            if result.returncode != 0:
+                raise LedgerError(
+                    f"native owner namespace discovery failed: {result.stderr.strip()}"
+                )
+            raw = read_native_record(result.stdout).get(session_id)
+            record = cast("JSON", raw) if isinstance(raw, dict) else {}
+            namespace = (
+                record_namespace(record)
+                if record.get("sessionId") == session_id
+                else None
+            )
+    if namespace is None:
+        raise LedgerError(
+            "native owner namespace is unverified; supply its actual --owner-harness"
+        )
+    return namespace
 
 
 def read_native_record(raw: str) -> JSON:
@@ -499,12 +554,14 @@ def read_native_record(raw: str) -> JSON:
 def assignment_marker(name: str, owner: Session | None) -> str:
     identity: JSON = {"kind": "owner", "name": name, "id": None, "harness": None}
     if owner is not None:
-        identity.update({"id": owner.id, "harness": owner.harness})
+        identity.update({"id": owner.id, "harness": normalized_harness(owner.harness)})
     return f"\n\n{OWNER_MARKER}{json.dumps(identity)} -->"
 
 
 def update(args: Args) -> None:
     session = find_session(args.as_name)
+    if args.owner_harness is not None and args.owner_session is None:
+        raise LedgerError("--owner-harness requires --owner-session")
     if args.note.strip() == "":
         sys.exit("agent-ledger: the note can't be empty.")
     match args.waiting:
@@ -526,6 +583,7 @@ def update(args: Args) -> None:
         verified_owner(
             args.owner_session,
             target_name if target_name not in (None, "") else args.owner_session,
+            owner_namespace(args.owner_session, session, args.owner_harness),
         )
         if args.owner_session is not None
         else None
@@ -761,26 +819,42 @@ def mine(item: JSON, session: Session, roles: JSON) -> bool:
     if state not in (None, "legacy", "verified"):
         raise LedgerError(f"unsupported native owner state: {state}")
     identifier = item.get("owner_session")
+    harness = normalized_harness(str(item.get("owner_harness")))
+    actor_harness = normalized_harness(session.harness)
     if state == "verified" and (not isinstance(identifier, str) or identifier == ""):
         raise LedgerError("verified native owner metadata has no session ID")
     if not isinstance(identifier, str) or identifier == "":
         return item.get("owner") == session.name
-    visited: set[str] = set()
-    while identifier not in visited:
-        if identifier == session.id:
+    if harness is None or actor_harness is None:
+        return False
+    current = (harness, identifier)
+    visited: set[tuple[str, str]] = set()
+    while current not in visited:
+        if current == (actor_harness, session.id):
             return True
-        visited.add(identifier)
-        binding = roles.get(identifier)
-        if not isinstance(binding, dict):
+        visited.add(current)
+        successor = owner_successor(roles, current)
+        if successor is None:
             return False
-        row = cast("JSON", binding)
-        successor = row.get("successorSessionId")
-        if row.get("state") != "retired" or not isinstance(successor, str):
-            return False
-        identifier = successor
+        current = successor
     raise LedgerError(
         "native owner succession contains a cycle; ownership is unverified"
     )
+
+
+def owner_successor(roles: JSON, identity: tuple[str, str]) -> tuple[str, str] | None:
+    harness, identifier = identity
+    binding = roles.get(identifier)
+    row = cast("JSON", binding) if isinstance(binding, dict) else {}
+    successor = row.get("successorSessionId")
+    if (
+        record_namespace(row) != harness
+        or row.get("state") != "retired"
+        or not isinstance(successor, str)
+    ):
+        return None
+    successor_harness = normalized_harness(str(row.get("successorHarness")))
+    return (successor_harness, successor) if successor_harness is not None else None
 
 
 def owner_roles() -> JSON:
@@ -901,6 +975,11 @@ def parser() -> argparse.ArgumentParser:
         "--owner-session",
         metavar="SESSION_ID",
         help="verified native owner ID, retaining the current owner label unless --owner changes it",
+    )
+    command.add_argument(
+        "--owner-harness",
+        metavar="HARNESS",
+        help="verified native namespace of --owner-session",
     )
     command.set_defaults(run=update, waiting=None)
 

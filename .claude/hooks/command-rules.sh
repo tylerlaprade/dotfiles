@@ -49,12 +49,14 @@ lead_named() {
 # Sets found_name and found_cwd to the name and folder of the live Claude session ID, or empty.
 session_name() {
   local record line name_field='"name":"(([^"\\]|\\.)*)"' cwd_field='"cwd":"(([^"\\]|\\.)*)"'
-  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_owner='' found_role='' found_known='' found_worker=''
+  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_starter_harness='' found_owner='' found_role='' found_known='' found_worker='' found_session=''
   for record in "$HOME"/.claude/sessions/*.json; do
+    [[ -z ${2:-} && ( -z ${3:-} || ${3:-} == claude ) ]] || break
     [[ -f $record ]] || continue
     IFS= read -r line <"$record" || [[ -n $line ]] || continue
     [[ $line == *"\"sessionId\":\"$1\""* ]] || continue
     found_known=1 found_harness=claude
+    found_session=$1
     if [[ $line =~ $name_field ]]; then
       found_name=${BASH_REMATCH[1]}
     fi
@@ -63,18 +65,24 @@ session_name() {
     fi
     return 0
   done
-  local resolver=$HOME/.local/share/agents/current/bossman/bin/leads native_fields field value
+  local resolver=$HOME/.local/share/agents/current/bossman/bin/leads native_fields field value resolver_args=(resolve "$1")
   [[ -x $resolver ]] || return 0
-  native_fields=$("$resolver" resolve "$1" | jq -er --arg id "$1" 'select(type == "object" and .sessionId == $id and (.harness | type == "string")) | {name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, owner: .owner, worker: .worker, role: .registeredLead} | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
+  [[ -z ${2:-} ]] || resolver_args=(resolve-hook "$1" "$2")
+  if [[ -z ${2:-} && -n ${3:-} ]]; then
+    resolver_args+=(--harness "$3")
+  fi
+  native_fields=$("$resolver" "${resolver_args[@]}" | jq -er --arg id "$1" --arg turn "${2:-}" --arg harness "${3:-}" 'select(type == "object" and (.harness | type == "string") and (.sessionId | type == "string" and length > 0) and ($harness == "" or .harness == $harness) and (if $turn == "" then .sessionId == $id else .harness == "codex" and .hookScopeSessionId == $id and .hookTurnId == $turn end)) | {session: .sessionId, name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, starterHarness: .starterHarness, owner: .owner, worker: .worker, role: .registeredLead} | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
   [[ -n $native_fields ]] || return 0
   found_known=1
   while IFS=$'\t' read -r field value; do
     case $field in
+      session) found_session=$value ;;
       name) found_name=$value ;;
       cwd) found_cwd=$value ;;
       harness) found_harness=$value ;;
       parent) found_parent=$value ;;
       starter) found_starter=$value ;;
+      starterHarness) found_starter_harness=$value ;;
       owner) found_owner=$value ;;
       worker) found_worker=$value ;;
       role) found_role=$value ;;
@@ -149,15 +157,26 @@ lead_of_worker() {
 # worker_sessions to the sessions whose approvals count. STARTER is the Claude session whose shell started ID, read
 # from the hook's environment.
 find_worker() {
-  local id=$1 starter=$2 depth parent saved_starter native_owner=''
+  local id=$1 starter=$2 depth parent saved_starter saved_starter_harness native_owner='' expected_harness=${4:-}
   worker_lead='' worker_target='' worker_target_name=''
-  worker_sessions=()
+  worker_sessions=() worker_harnesses=()
   [[ -n $id ]] || return 0
   read_leads
   for ((depth = 0; depth < 6; depth++)); do
-    session_name "$id"
+    if ((depth == 0)) && [[ ${5:-} == hook && ${4:-} == codex && -n ${3:-} ]]; then
+      session_name "$id" "$3" codex
+      [[ -n $found_session ]] || deny_command "The native hook's own session could not be verified from its exact turn; install authority is unknown."
+      id=$found_session
+      event_session=$id
+    else
+      session_name "$id" '' "$expected_harness"
+      if ((depth == 0)) && [[ ${5:-} == hook && ${4:-} == codex ]]; then
+        deny_command "This Codex hook has no exact native turn, so its own session and install authority are unknown."
+      fi
+    fi
     parent=$found_parent
     saved_starter=$found_starter
+    saved_starter_harness=$found_starter_harness
     if [[ -n $found_harness && $found_harness != claude ]]; then
       [[ -n $native_owner ]] || native_owner=$found_owner
       found_spawner='' found_spawner_cwd=''
@@ -179,6 +198,7 @@ find_worker() {
       return
     fi
     worker_sessions+=("$id")
+    worker_harnesses+=("$found_harness")
     worker_target=$id
     worker_target_name=$found_name
     if [[ -n $found_spawner ]]; then
@@ -188,8 +208,11 @@ find_worker() {
     fi
     if [[ -n $parent ]]; then
       starter=$parent
+      expected_harness=$found_harness
     elif [[ -n $saved_starter ]]; then
       starter=$saved_starter
+      expected_harness=$saved_starter_harness
+      [[ -n $expected_harness ]] || { worker_lead=$native_owner; [[ -n $worker_lead ]] || deny_command "The native worker's starter harness is unverified; restore that exact source before installing."; return; }
     else
       ((depth == 0)) && [[ $starter != "$id" ]] || starter=''
     fi
@@ -206,7 +229,7 @@ find_worker() {
         return
       fi
       [[ -n $found_known && -z $found_worker ]] || deny_command "This agent session ($id) could not be resolved, so its install authority is unknown. Restore its native session record before installing."
-      worker_sessions=()
+      worker_sessions=() worker_harnesses=()
       worker_target='' worker_target_name=''
       return
     fi
@@ -216,9 +239,23 @@ find_worker() {
 }
 
 session_of_event() {
-  local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"' turn_field='"turn_id"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
   event_session=${GROK_SESSION_ID:-}
+  event_turn=''
   [[ $1 =~ $session_field ]] && event_session=${BASH_REMATCH[2]}
+  [[ $1 =~ $turn_field ]] && event_turn=${BASH_REMATCH[1]}
+}
+
+native_hook_harness() {
+  local helper=${command_rules_folder%/.claude/hooks}/scripts/agent_session.py
+  event_harness=${hook_harness:-}
+  if [[ -z $event_harness ]]; then
+    event_harness=$(/opt/homebrew/bin/python3 "$helper" --hook-harness) || deny_command "The native hook emitter could not be verified, so install and commit authority are unknown."
+  fi
+  case $event_harness in
+    claude|codex|grok|antigravity|muse|opencode) ;;
+    *) deny_command "The native hook emitter supplied an unknown harness: $event_harness" ;;
+  esac
 }
 
 starter_of_event() {
@@ -259,7 +296,7 @@ normalized() {
 
 # Sets approvals to what the worker's sessions may still install, from approve-install's grants.
 read_approvals() {
-  local line now session counted until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"'
+  local line now session harness index until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' harness_field='"harness":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"'
   approvals=()
   [[ -f $command_rules_state/install-approvals.jsonl ]] || return 0
   now=$(date +%s)
@@ -268,8 +305,10 @@ read_approvals() {
     ((BASH_REMATCH[1] > now)) || continue
     [[ $line =~ $session_field ]] || continue
     session=${BASH_REMATCH[1]}
-    for counted in "${worker_sessions[@]}"; do
-      [[ $session == "$counted" && $line =~ $what_field ]] && approvals+=("${BASH_REMATCH[1]}")
+    [[ $line =~ $harness_field ]] || continue
+    harness=${BASH_REMATCH[1]}
+    for ((index = 0; index < ${#worker_sessions[@]}; index++)); do
+      [[ -n $harness && $session == "${worker_sessions[index]}" && $harness == "${worker_harnesses[index]}" && $line =~ $what_field ]] && approvals+=("${BASH_REMATCH[1]}")
     done
   done <"$command_rules_state/install-approvals.jsonl"
 }
@@ -451,7 +490,8 @@ check_command_rules() {
     esac
   done
   [[ -n $worker_required || $command == *install-approvals* || ( -n $parse_failed && $command =~ $installer_words ) ]] || return 0
-  find_worker "$event_session" "$starter"
+  native_hook_harness
+  find_worker "$event_session" "$starter" "$event_turn" "$event_harness" hook
   [[ -n $worker_lead ]] || return 0
   if [[ $command == *install-approvals* ]]; then
     deny_command "Approvals are a lead's to grant, so a worker doesn't read or write the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
@@ -493,7 +533,8 @@ check_manifest_edit() {
   session_of_event "$input"
   cwd_of_event "$input"
   starter_of_event
-  find_worker "$event_session" "$event_starter"
+  native_hook_harness
+  find_worker "$event_session" "$event_starter" "$event_turn" "$event_harness" hook
   [[ -n $worker_lead ]] || return 0
   manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input")
   while IFS=$'\t' read -r path kind; do

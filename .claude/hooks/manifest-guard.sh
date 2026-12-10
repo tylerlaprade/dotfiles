@@ -6,6 +6,8 @@
 # names a manifest or the grants.
 
 IFS= read -r -d '' input
+hook_harness=''
+[[ ${1:-} != --harness ]] || hook_harness=${2:-}
 manifest='Cargo\.toml|package\.json|Package\.swift|Brewfile|install-approvals'
 [[ $input =~ $manifest ]] || exit 0
 
