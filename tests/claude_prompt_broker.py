@@ -98,6 +98,7 @@ class BrokerTest(unittest.TestCase):
             / "bin"
         )
         tools.mkdir(parents=True)
+        self.tools = tools
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
         (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")
         (tools / "dialogs").write_text(FAKE_DIALOGS)
@@ -215,6 +216,64 @@ class BrokerTest(unittest.TestCase):
         _ = self.held_prompt()
         broker.terminate()
         self.assertEqual(self.released(broker), "")
+
+    def test_a_legacy_reader_does_not_advertise_framed_answers(self) -> None:
+        broker = self.native_hold()
+        held = cast(
+            "dict[str, object]",
+            parse_json(self.held_prompt().with_suffix(".json").read_text()),
+        )
+        self.assertNotIn("brokerProtocol", held)
+        broker.terminate()
+        self.assertEqual(self.released(broker), "")
+
+    def test_framed_answers_use_the_installed_reader_before_native_decision(
+        self,
+    ) -> None:
+        library = self.tools.parents[1] / "lib"
+        library.mkdir()
+        (library / "prompt_responses.py").touch()
+        consumer = self.tools / "answer-prompt"
+        consumer.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE/frame"\n[ "$1" != --ready ] || exit 0\nprintf "%s\\n" "deny Exact native frame answer"\n'
+        )
+        consumer.chmod(0o755)
+        broker = self.native_hold()
+        fifo = self.held_prompt()
+        held = cast(
+            "dict[str, object]", parse_json(fifo.with_suffix(".json").read_text())
+        )
+        self.assertEqual(held["brokerProtocol"], "bossman-fifo/2")
+        frame = '{"protocol":"bossman-fifo/2","key":"one-answer","scope":"exact"}'
+        _ = fifo.write_text(frame + "\n")
+        output = cast("dict[str, object]", parse_json(self.released(broker)))
+        self.assertIn("Exact native frame answer", str(output))
+        self.assertEqual(
+            (self.fake / "frame").read_text(),
+            f"--recover {fifo.stem} {frame}\n--ready {fifo.stem} {frame}\n",
+        )
+
+    def test_interrupted_answer_helper_recovers_without_another_fifo_write(
+        self,
+    ) -> None:
+        library = self.tools.parents[1] / "lib"
+        library.mkdir()
+        (library / "prompt_responses.py").touch()
+        consumer = self.tools / "answer-prompt"
+        consumer.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE/frame"\n[ "$1" != --ready ] || exit 0\nif [ ! -f "$FAKE/interrupted" ]; then touch "$FAKE/interrupted"; exit 75; fi\nprintf "%s\\n" "deny Recovered committed native answer"\n'
+        )
+        consumer.chmod(0o755)
+        broker = self.native_hold()
+        fifo = self.held_prompt()
+        frame = '{"protocol":"bossman-fifo/2","key":"recover-one","scope":"exact"}'
+        _ = fifo.write_text(frame + "\n")
+        output = cast("dict[str, object]", parse_json(self.released(broker)))
+        self.assertIn("Recovered committed native answer", str(output))
+        self.assertEqual(
+            (self.fake / "frame").read_text(),
+            f"--recover {fifo.stem} {frame}\n--recover {fifo.stem} {frame}\n--ready {fifo.stem} {frame}\n",
+        )
 
     def test_codex_live_broker_does_not_use_the_default_ten_minute_hook_timeout(
         self,

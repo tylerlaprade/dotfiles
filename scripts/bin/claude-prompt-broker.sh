@@ -29,6 +29,8 @@ log=$state/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
 bin=$HOME/.local/share/agents/current/bossman/bin
+broker_protocol=''
+[[ ! -r $bin/../../lib/prompt_responses.py ]] || broker_protocol=bossman-fifo/2
 IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
 size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
@@ -36,7 +38,7 @@ start=$size[1]
 seen=$start
 holder=$($bin/leads holder "$session" "$folder")
 request() {
-  print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" '. + {prompt_id: $id} + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
+  print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" --arg broker_protocol "$broker_protocol" '. + {prompt_id: $id} + (if $broker_protocol == "" then {} else {brokerProtocol: $broker_protocol} end) + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
 request >> $log
 question=false
@@ -91,6 +93,11 @@ trap 'end_dialog; exit 0' TERM HUP INT
 ! $question || request | $bin/dialogs open > /dev/null 2>&1 &!
 [[ -z $holder ]] || hold
 answer=""
+pending_response=''
+framed_answer() {
+  answer=$($bin/answer-prompt --recover "$id" "$pending_response") || return $?
+  $bin/answer-prompt --ready "$id" "$pending_response"
+}
 while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
   if $question && [[ -e $walked ]]; then
     answer=$($bin/dialogs convert $id)
@@ -100,7 +107,22 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
     $question || break
     zselect -t 100
   elif kill -0 ${holder%% *} 2>/dev/null && ! blocked ${holder%% *}; then
-    read -r -t 1 answer <&3 || continue
+    if [[ -z $pending_response ]]; then
+      read -r -t 1 answer <&3 || continue
+      [[ $answer != \{* || -z $broker_protocol ]] || pending_response=$answer
+    fi
+    if [[ -n $pending_response ]]; then
+      if framed_answer; then
+        pending_response=''
+      else
+        response_status=$?
+        [[ $response_status != 69 ]] || pending_response=''
+        answer=''
+        zselect -t 100
+        continue
+      fi
+      [[ -n $answer ]] || continue
+    fi
     [[ $answer == ask ]] && $question || break
     answer=""
     unhold
