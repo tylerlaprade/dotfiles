@@ -118,7 +118,7 @@ if [[ "$command" =~ $session_gate ]]; then
   check_session_stores "$command" "$input" "$removal_word" "$code_removal" "$script_file"
 fi
 
-mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-'
+mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|--native-context'
 [[ "$command" =~ $mentions ]] || exit 0
 
 starts=$'[;&|(`{]|\\\\n'
@@ -231,7 +231,20 @@ while [[ "$pending" =~ $heredoc ]]; do
   pending=$after
 done
 wrap_code "$pending"
-[[ -n "$runs_heavy$foregrounds_apps$stops_local_server" ]] || exit 0
+if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server" ]]; then
+  case "$command" in
+    *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*--native-context*)
+      queue_calls=$HOME/.local/share/agents/current/lib/queue_calls.py
+      if [[ ! -r $queue_calls ]]; then
+        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"The native queue context provider is not installed; no queue command ran"}}'
+        exit 0
+      fi
+      printf '%s' "$input" | /opt/homebrew/bin/python3 -I "$queue_calls" --rewrite
+      exit $?
+      ;;
+    *) exit 0 ;;
+  esac
+fi
 
 reason=''
 [[ -z "$runs_heavy" ]] || reason+='This runs a memory-heavy command outside the heavy gate, which runs one such job per 8 GB of memory and waits for free memory first. It goes through the gate (in the background if it may wait). '
