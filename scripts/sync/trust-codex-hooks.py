@@ -25,9 +25,10 @@ type JSON = dict[str, object]
 parse_json: Callable[[str], object] = json.loads
 
 OWN_HOOKS = Path.home() / ".codex" / "hooks.json"
+# Hook definitions stay in the working tree while this program runs from its snapshot.
 DOTFILES_HOOKS = (
-    Path(__file__).resolve().parents[2] / ".codex" / "hooks" / "global.json"
-)
+    Path.home() / "Code" / "dotfiles" / ".codex" / "hooks" / "global.json"
+).resolve()
 NEEDS_REVIEW = {"untrusted", "modified"}
 CONTROL_TRANSPORT = r"""import process from "node:process";
 import { createInterface } from "node:readline";

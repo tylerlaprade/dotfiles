@@ -183,9 +183,10 @@ class NativeTransportTest(unittest.TestCase):
         self.started: Path = self.root / "standalone-started"
         self.binary: Path = self.root / "bin"
         self.binary.mkdir()
-        _ = (self.home / ".codex/hooks.json").symlink_to(
-            SCRIPT.parents[2] / ".codex/hooks/global.json"
-        )
+        self.definition: Path = self.home / "Code/dotfiles/.codex/hooks/global.json"
+        self.definition.parent.mkdir(parents=True)
+        _ = self.definition.write_text("{}\n")
+        _ = (self.home / ".codex/hooks.json").symlink_to(self.definition)
         self.env: dict[str, str] = {
             **os.environ,
             "HOME": str(self.home),
@@ -230,9 +231,9 @@ class NativeTransportTest(unittest.TestCase):
         process.terminate()
         _ = process.communicate(timeout=5)
 
-    def run_helper(self) -> subprocess.CompletedProcess[str]:
+    def run_helper(self, script: Path = SCRIPT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(SCRIPT)],
+            [sys.executable, str(script)],
             env=self.env,
             capture_output=True,
             text=True,
@@ -253,6 +254,7 @@ class NativeTransportTest(unittest.TestCase):
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.started.exists())
+
         requests = self.requests()
         initialization = cast("dict[str, object]", requests[0]["params"])
         self.assertEqual(
@@ -279,6 +281,54 @@ class NativeTransportTest(unittest.TestCase):
                 "reloadUserConfig": True,
             },
         )
+
+    def test_snapshot_execution_owns_the_same_working_tree_hook_definition(
+        self,
+    ) -> None:
+        self.start_live("untrusted")
+        snapshot = self.root / "snapshot/scripts/sync/trust-codex-hooks.py"
+        snapshot.parent.mkdir(parents=True)
+        _ = shutil.copyfile(SCRIPT, snapshot)
+        result = self.run_helper(snapshot)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            len(
+                [
+                    request
+                    for request in self.requests()
+                    if request.get("method") == "config/batchWrite"
+                ]
+            ),
+            1,
+        )
+        self.assertFalse(self.started.exists())
+
+    def test_foreign_link_or_copied_definition_does_not_gain_automatic_trust(
+        self,
+    ) -> None:
+        self.start_live("untrusted")
+        own = self.home / ".codex/hooks.json"
+        foreign = self.root / "foreign-hooks.json"
+        _ = foreign.write_text(self.definition.read_text())
+        for kind in ("foreign-link", "regular-copy"):
+            with self.subTest(kind=kind):
+                own.unlink()
+                if kind == "foreign-link":
+                    own.symlink_to(foreign)
+                else:
+                    _ = own.write_text(self.definition.read_text())
+                result = self.run_helper()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("wait for Tyler's review", result.stderr)
+        self.assertEqual(
+            [
+                request
+                for request in self.requests()
+                if request.get("method") == "config/batchWrite"
+            ],
+            [],
+        )
+        self.assertFalse(self.started.exists())
 
     def test_already_trusted_live_hooks_still_refresh_cached_loaded_profiles(
         self,
