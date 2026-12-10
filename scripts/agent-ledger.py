@@ -34,6 +34,10 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, TypedDict, cast
 from uuid import uuid4
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from agent_session import SessionError, current_session
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
 
@@ -68,12 +72,15 @@ LIST_OPEN = (
     "--limit",
     "1000",
     "--json",
-    "number,title,labels,updatedAt,comments,url",
+    "number,title,body,labels,updatedAt,comments,url",
 )
 LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
 UNFILED = Path.home() / ".local" / "state" / "agent-ledger" / "unfiled"
 CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
+NATIVE_SESSIONS = Path.home() / ".local/state/agents/codex-relief/sessions.json"
+OWNER_MARKER = "<!-- agent-owner "
+LEADS = Path.home() / ".local/share/agents/current/bossman/bin/leads"
 
 
 class LedgerError(Exception):
@@ -94,6 +101,8 @@ class Submission(TypedDict):
 class Session:
     name: str
     source: str
+    id: str = ""
+    harness: str = ""
 
 
 class Args(argparse.Namespace):
@@ -111,6 +120,7 @@ class Args(argparse.Namespace):
     check: Sequence[str] = ()
     project: str | None = None
     owner: str | None = None
+    owner_session: str | None = None
     waiting: bool | None = None
     dropped: bool = False
     mine: bool = False
@@ -149,22 +159,41 @@ def find_session(
     claude_sessions: Path = CLAUDE_SESSIONS,
     codex_threads: Path = CODEX_THREADS,
 ) -> Session:
-    if as_name is not None and as_name != "":
-        return Session(as_name, "")
-    name: object = None
-    source = ""
-    if (pid := environ.get("CLAUDE_PID", "")) != "":
-        record = read_json(claude_sessions / f"{pid}.json")
-        name = record.get("name")
-        source = f"Claude Code session {record.get('sessionId')}"
-    elif (thread := environ.get("CODEX_THREAD_ID", "")) != "":
-        name = codex_thread_name(thread, codex_threads)
-        source = f"Codex thread {thread}"
+    try:
+        native = current_session(
+            environ=environ,
+            claude_sessions=claude_sessions,
+            codex_threads=codex_threads,
+        )
+    except SessionError as error:
+        if as_name in (None, ""):
+            sys.exit(f"agent-ledger: native session identity is unverified: {error}")
+        native = None
+    name: object = as_name
+    if native is None:
+        source, session, harness = "", "", ""
+    else:
+        session, harness = native.id, native.harness
+        source = f"{harness} {'thread' if harness == 'Codex' else 'session'} {session}"
+        if name in (None, ""):
+            name = native.name
+        if name in (None, ""):
+            records = read_json(NATIVE_SESSIONS).get("records")
+            record = (
+                cast("JSON", records).get(session)
+                if isinstance(records, dict)
+                else None
+            )
+            name = (
+                cast("JSON", record).get("name") if isinstance(record, dict) else None
+            )
+    if (not isinstance(name, str) or name == "") and session != "":
+        name = session
     if not isinstance(name, str) or name == "":
         sys.exit(
             "agent-ledger: can't find this session's name. Name the session, or pass --as NAME."
         )
-    return Session(name, source)
+    return Session(name, source, session, harness)
 
 
 def current_project() -> str:
@@ -239,9 +268,59 @@ def relabel(
     )
 
 
-def provenance(session: Session) -> str:
+def provenance(session: Session, *, owns: bool = False) -> str:
     source = f", {session.source}" if session.source != "" else ""
-    return f"From {session.name}{source}, in {Path.cwd()}."
+    return f"From {session.name}{source}, in {Path.cwd()}." + owner_marker(
+        session, owns=owns
+    )
+
+
+def owner_marker(session: Session, *, owns: bool = True) -> str:
+    if session.id == "":
+        return ""
+    return f"\n\n{OWNER_MARKER}{json.dumps({'kind': 'owner' if owns else 'author', 'name': session.name, 'id': session.id, 'harness': session.harness})} -->"
+
+
+def owner_identity(issue: JSON, owner: str | None) -> JSON:
+    comments = cast("list[JSON]", issue.get("comments", []))
+    texts = [str(row.get("body", "")) for row in reversed(comments)] + [
+        str(issue.get("body", ""))
+    ]
+    for text in texts:
+        for line in reversed(text.splitlines()):
+            if not line.startswith(OWNER_MARKER):
+                continue
+            if not line.endswith(" -->"):
+                return {"state": "unresolved", "error": "Incomplete ownership marker"}
+            try:
+                parsed = parse_json(line[len(OWNER_MARKER) : -4])
+            except ValueError:
+                return {"state": "unresolved", "error": "Invalid ownership marker JSON"}
+            if not isinstance(parsed, dict):
+                return {
+                    "state": "unresolved",
+                    "error": "Ownership marker is not an object",
+                }
+            marker = cast("JSON", parsed)
+            match marker.get("kind", "owner"):
+                case "author":
+                    continue
+                case "owner":
+                    pass
+                case other:
+                    return {
+                        "state": "unresolved",
+                        "error": f"Unsupported ownership marker kind: {other}",
+                    }
+            if marker.get("name") != owner:
+                continue
+            identifier = marker.get("id")
+            return (
+                {"state": "verified", "id": identifier}
+                if isinstance(identifier, str) and identifier != ""
+                else {"state": "unresolved"}
+            )
+    return {"state": "legacy"}
 
 
 def checkable(source: str) -> bool:
@@ -292,7 +371,7 @@ def latest_check(issue: JSON) -> str | None:
 
 
 def signed(note: str, session: Session) -> str:
-    return f"{note.strip()}\n\n— {session.name}"
+    return f"{note.strip()}\n\n— {session.name}" + owner_marker(session, owns=False)
 
 
 def status_of(labels: Sequence[str]) -> str:
@@ -320,11 +399,14 @@ def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
     comments = cast("list[JSON]", issue.get("comments", []))
     latest = str(comments[-1].get("body", "")).strip() if len(comments) > 0 else ""
+    ownership = owner_identity(issue, labeled(labels, OWNER))
     return {
         "number": issue["number"],
         "title": issue["title"],
         "url": issue["url"],
         "owner": labeled(labels, OWNER),
+        "owner_session": ownership.get("id"),
+        "owner_state": ownership["state"],
         "status": status_of(labels),
         "project": labeled(labels, PROJECT),
         "updated": issue["updatedAt"],
@@ -357,7 +439,17 @@ def claim(args: Args) -> None:
         labels = relabel(
             label_names(api("GET", f"issues/{number}")), owner=session.name
         )
+        api(
+            "POST",
+            f"issues/{number}/comments",
+            {"body": assignment_marker(session.name, None)},
+        )
         issue = api("PATCH", f"issues/{number}", {"labels": labels})
+        api(
+            "POST",
+            f"issues/{number}/comments",
+            {"body": provenance(session, owns=True)},
+        )
     else:
         checks = check_lines(args.check, "new work")
         issue = api(
@@ -365,7 +457,7 @@ def claim(args: Args) -> None:
             "issues",
             {
                 "title": one_line(args.work, "work"),
-                "body": f"{checks}\n\n{provenance(session)}",
+                "body": f"{checks}\n\n{provenance(session, owns=True)}",
                 "labels": [
                     OWNER + session.name,
                     project_label(args.project),
@@ -373,6 +465,42 @@ def claim(args: Args) -> None:
             },
         )
     print(issue["html_url"])
+
+
+def verified_owner(session_id: str, name: str) -> Session:
+    if not LEADS.exists():
+        raise LedgerError(
+            "native owner lookup is unavailable; install the existing agents tools"
+        )
+    result = subprocess.run(
+        [str(LEADS), "resolve", session_id], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise LedgerError(
+            f"native owner {session_id} could not be resolved: {result.stderr.strip()}"
+        )
+    record = read_native_record(result.stdout)
+    if record.get("sessionId") != session_id or not isinstance(
+        record.get("harness"), str
+    ):
+        raise LedgerError(
+            "native owner lookup returned a different or incomplete session"
+        )
+    return Session(name, "", session_id, record["harness"])
+
+
+def read_native_record(raw: str) -> JSON:
+    parsed = parse_json(raw)
+    if not isinstance(parsed, dict):
+        raise LedgerError("native provider returned no record")
+    return cast("JSON", parsed)
+
+
+def assignment_marker(name: str, owner: Session | None) -> str:
+    identity: JSON = {"kind": "owner", "name": name, "id": None, "harness": None}
+    if owner is not None:
+        identity.update({"id": owner.id, "harness": owner.harness})
+    return f"\n\n{OWNER_MARKER}{json.dumps(identity)} -->"
 
 
 def update(args: Args) -> None:
@@ -393,10 +521,33 @@ def update(args: Args) -> None:
     )
     issue = api("GET", f"issues/{args.number}")
     labels = label_names(issue)
+    target_name = args.owner if args.owner is not None else labeled(labels, OWNER)
+    owner = (
+        verified_owner(
+            args.owner_session,
+            target_name if target_name not in (None, "") else args.owner_session,
+        )
+        if args.owner_session is not None
+        else None
+    )
+    assigning = args.owner is not None or args.owner_session is not None
+    if assigning and target_name is None:
+        raise LedgerError(
+            "an unowned issue needs --owner NAME before its native owner can be assigned"
+        )
+    if assigning and target_name is not None:
+        api(
+            "POST",
+            f"issues/{args.number}/comments",
+            {"body": assignment_marker(target_name, None)},
+        )
     changed = relabel(labels, owner=args.owner, waiting=args.waiting)
     if changed != labels:
         api("PATCH", f"issues/{args.number}", {"labels": changed})
-    api("POST", f"issues/{args.number}/comments", {"body": signed(note, session)})
+    body = signed(note, session)
+    if assigning and target_name is not None and owner is not None:
+        body += assignment_marker(target_name, owner)
+    api("POST", f"issues/{args.number}/comments", {"body": body})
     print(issue["html_url"])
 
 
@@ -603,12 +754,55 @@ def holds(args: Args) -> None:
         sys.exit(1)
 
 
+def mine(item: JSON, session: Session, roles: JSON) -> bool:
+    state = item.get("owner_state")
+    if state == "unresolved":
+        return False
+    if state not in (None, "legacy", "verified"):
+        raise LedgerError(f"unsupported native owner state: {state}")
+    identifier = item.get("owner_session")
+    if state == "verified" and (not isinstance(identifier, str) or identifier == ""):
+        raise LedgerError("verified native owner metadata has no session ID")
+    if not isinstance(identifier, str) or identifier == "":
+        return item.get("owner") == session.name
+    visited: set[str] = set()
+    while identifier not in visited:
+        if identifier == session.id:
+            return True
+        visited.add(identifier)
+        binding = roles.get(identifier)
+        if not isinstance(binding, dict):
+            return False
+        row = cast("JSON", binding)
+        successor = row.get("successorSessionId")
+        if row.get("state") != "retired" or not isinstance(successor, str):
+            return False
+        identifier = successor
+    raise LedgerError(
+        "native owner succession contains a cycle; ownership is unverified"
+    )
+
+
+def owner_roles() -> JSON:
+    if not LEADS.exists():
+        raise LedgerError(
+            "required native owner succession component is missing; install the existing agents tools"
+        )
+    result = subprocess.run(
+        [str(LEADS), "roles"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise LedgerError(
+            f"native owner succession lookup failed: {result.stderr.strip()}"
+        )
+    return read_native_record(result.stdout)
+
+
 def list_open(args: Args) -> None:
     show_unfiled()
     issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN)))
     now = datetime.now(UTC)
     wanted = {
-        *([OWNER + find_session(args.as_name).name] if args.mine else []),
         *(
             [PROJECT + args.project]
             if args.project is not None and args.project != ""
@@ -623,6 +817,18 @@ def list_open(args: Args) -> None:
         if wanted <= set(label_names(issue))
         and (stale_before is None or updated_at(issue) < stale_before)
     ]
+    if args.mine:
+        session = find_session(args.as_name)
+        roles = (
+            owner_roles()
+            if session.id != ""
+            and any(
+                item.get("owner_session") not in (None, "", session.id)
+                for item in items
+            )
+            else {}
+        )
+        items = [item for item in items if mine(item, session, roles)]
     if args.json:
         print(json.dumps(items, indent=1))
         return
@@ -690,6 +896,11 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument(
         "--owner", metavar="NAME", help="hand the issue to this session"
+    )
+    command.add_argument(
+        "--owner-session",
+        metavar="SESSION_ID",
+        help="verified native owner ID, retaining the current owner label unless --owner changes it",
     )
     command.set_defaults(run=update, waiting=None)
 

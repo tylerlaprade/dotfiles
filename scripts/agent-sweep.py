@@ -1,13 +1,15 @@
 #!/opt/homebrew/bin/python3
-"""Report every live Claude Code session's health: status, what it waits on, how its last turn ended, and work left in flight."""
+"""Report live agent health, native turn failures, prompts and work left in flight."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -19,6 +21,7 @@ type JSON = dict[str, object]
 parse_json: Callable[[str], object] = json.loads
 
 HOME = Path.home()
+LEADS = HOME / ".local/share/agents/current/bossman/bin/leads"
 TAIL_BYTES = 400_000
 RECENT_MESSAGES = 6
 SUBAGENT_WINDOW_HOURS = 6
@@ -135,6 +138,71 @@ def background_tasks() -> dict[str, list[str]]:
     return tasks
 
 
+def runtime_records() -> list[JSON]:
+    if not LEADS.exists():
+        raise RuntimeError(
+            "agent-sweep: required native session discovery is missing; install the existing agents tools"
+        )
+    result = subprocess.run(
+        [str(LEADS), "sessions"], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"agent-sweep: native session discovery failed: {result.stderr.strip()}"
+        )
+    records = parse_json(result.stdout)
+    if not isinstance(records, dict):
+        raise TypeError("agent-sweep: leads sessions returned no session map")
+    return [
+        cast("JSON", row)
+        for row in cast("dict[str, object]", records).values()
+        if isinstance(row, dict)
+        and cast("JSON", row).get("harness", "claude") != "claude"
+    ]
+
+
+def native_health(record: JSON, now: float) -> JSON:
+    updated = record.get("statusUpdatedAt")
+    path = record.get("transcriptPath")
+    transcript = Path(path) if isinstance(path, str) and path != "" else None
+    modified = (
+        transcript.stat().st_mtime
+        if transcript is not None and transcript.exists()
+        else None
+    )
+    last_entry = (
+        datetime.fromtimestamp(modified, UTC).isoformat()
+        if modified is not None
+        else None
+    )
+    turn = record.get("turn")
+    failed = isinstance(turn, dict) and cast("JSON", turn).get("status") == "failed"
+    backgrounds = record.get("backgroundTasks")
+    name = record.get("name")
+    return {
+        "name": name if name not in (None, "") else record.get("sessionId"),
+        "session": record.get("sessionId"),
+        "harness": record.get("harness"),
+        "cwd": record.get("cwd"),
+        "status": record.get("status"),
+        "waiting_for": record.get("waitingFor"),
+        "status_minutes": round((now - updated / 1000) / 60)
+        if isinstance(updated, (int, float))
+        else None,
+        "last_entry": last_entry,
+        "problems": ["api error"] if failed or record.get("status") == "error" else [],
+        "subagents": [],
+        "background_tasks": [
+            task_label(cast("JSON", task))
+            for task in cast("list[object]", backgrounds)
+            if isinstance(task, dict)
+        ]
+        if isinstance(backgrounds, list)
+        else [],
+        "turn": turn,
+    }
+
+
 def sweep() -> list[JSON]:
     now = time.time()
     in_flight = background_tasks()
@@ -173,6 +241,7 @@ def sweep() -> list[JSON]:
                 "background_tasks": in_flight.get(session_id, []),
             }
         )
+    report.extend(native_health(record, now) for record in runtime_records())
     return report
 
 
@@ -208,7 +277,7 @@ def main() -> int:
             else ""
         )
         print(
-            f"{entry['name']} [{str(entry['session'])[:8]}] {entry['status']}{waiting}, "
+            f"{entry['name']} [{str(entry['session']) if entry.get('harness') is not None else str(entry['session'])[:8]}] {entry['status']}{waiting}, "
             f"status {entry['status_minutes']}m old, last entry {entry['last_entry']}"
         )
         for label in LISTED:

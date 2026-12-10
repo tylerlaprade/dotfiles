@@ -13,9 +13,13 @@ from datetime import UTC, datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, override
+from unittest import mock
+
+from scripts.agent_session import Session as NativeSession
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from types import ModuleType
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 LEDGER = REPOSITORY / "scripts" / "agent-ledger.py"
@@ -24,6 +28,7 @@ decode: Callable[[str], object] = json.loads
 
 class Session(Protocol):
     name: str
+    id: str
 
 
 class Ledger(Protocol):
@@ -35,6 +40,18 @@ class Ledger(Protocol):
         codex_threads: Path,
         /,
     ) -> Session: ...
+
+    def verified_owner(self, session_id: str, name: str) -> Session: ...
+
+    def owner_roles(self) -> dict[str, object]: ...
+
+    def claim(self, args: argparse.Namespace) -> None: ...
+
+    def update(self, args: argparse.Namespace) -> None: ...
+
+    def mine(
+        self, item: dict[str, object], session: Session, roles: dict[str, object]
+    ) -> bool: ...
 
     def relabel(
         self,
@@ -113,6 +130,30 @@ class SessionName(unittest.TestCase):
     def test_as_names_the_session_without_looking(self) -> None:
         self.assertEqual(self.find({}, "Grok helper"), "Grok helper")
 
+    def test_an_alias_keeps_the_actual_native_thread_identity(self) -> None:
+        self.codex.write_text(
+            json.dumps({"id": "t1", "thread_name": "Different title"}) + "\n"
+        )
+        selected = find_session(
+            "Role name", {"CODEX_THREAD_ID": "t1"}, self.claude, self.codex
+        )
+        self.assertEqual(selected.name, "Role name")
+        self.assertEqual(selected.id, "t1")
+
+    def test_unnamed_native_session_keeps_identity_without_requiring_a_rename(
+        self,
+    ) -> None:
+        with mock.patch.object(
+            ledger,
+            "current_session",
+            return_value=NativeSession("Codex", "unnamed-native", "", "/workspace"),
+        ):
+            found = find_session(
+                None, {"CODEX_THREAD_ID": "unnamed-native"}, self.claude, self.codex
+            )
+        self.assertEqual(found.name, "unnamed-native")
+        self.assertEqual(found.id, "unnamed-native")
+
     def test_a_session_with_no_name_is_refused(self) -> None:
         (self.claude / "123.json").write_text(json.dumps({"pid": 123}))
         with self.assertRaises(SystemExit):
@@ -181,6 +222,227 @@ class Listing(unittest.TestCase):
         self.assertEqual(item["status"], "untriaged feedback")
         self.assertIsNone(item["owner"])
         self.assertIsNone(item["latest"])
+
+    def test_owner_identity_comes_from_the_matching_ownership_record(self) -> None:
+        issue = self.issue(
+            "owner:Role",
+            comments=[
+                'Changed\n\n<!-- agent-owner {"name":"Role","id":"native-thread"} -->',
+                'Another actor\n\n<!-- agent-owner {"name":"Other","id":"other-thread"} -->',
+            ],
+        )
+        self.assertEqual(entry(issue)["owner_session"], "native-thread")
+
+
+class NativeOwnershipTest(unittest.TestCase):
+    def session(self, name: str, identifier: str) -> Session:
+        constructor = cast(
+            "Callable[...,Session]", vars(cast("ModuleType", ledger))["Session"]
+        )
+        return constructor(name, "", identifier, "Codex")
+
+    def test_owner_backfill_requires_exact_provider_identity_and_preserves_label(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "leads"
+            helper.touch()
+            result = subprocess.CompletedProcess(
+                [str(helper), "resolve", "native-root"],
+                0,
+                json.dumps(
+                    {
+                        "sessionId": "native-root",
+                        "harness": "codex",
+                        "name": "Bossman Pro",
+                    }
+                ),
+                "",
+            )
+            with (
+                mock.patch.object(ledger, "LEADS", helper),
+                mock.patch("subprocess.run", return_value=result),
+            ):
+                owner = ledger.verified_owner("native-root", "Bossman portability")
+                self.assertEqual(owner.id, "native-root")
+                self.assertEqual(owner.name, "Bossman portability")
+                failure = cast(
+                    "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
+                )
+                with self.assertRaisesRegex(failure, "different"):
+                    ledger.verified_owner("another-native", "Bossman portability")
+
+    def test_current_native_root_keeps_401_despite_its_old_owner_label(self) -> None:
+        root = "01a25b5d-9a20-78b0-aa79-5c96a8dd17de"
+        session = self.session("Bossman Pro", root)
+        self.assertTrue(
+            ledger.mine(
+                {"number": 401, "owner": "Bossman portability", "owner_session": root},
+                session,
+                {},
+            )
+        )
+        self.assertFalse(
+            ledger.mine(
+                {"owner": "Bossman Pro", "owner_session": "different-native"},
+                session,
+                {},
+            )
+        )
+
+    def test_only_exact_retired_successor_coverage_carries_old_ownership(self) -> None:
+        session = self.session("Bossman Pro", "current")
+        item: dict[str, object] = {"owner": "Old display label", "owner_session": "old"}
+        self.assertTrue(
+            ledger.mine(
+                item,
+                session,
+                {"old": {"state": "retired", "successorSessionId": "current"}},
+            )
+        )
+        self.assertFalse(
+            ledger.mine(
+                item,
+                session,
+                {"old": {"state": "candidate", "successorSessionId": "current"}},
+            )
+        )
+
+    def test_proxy_authorship_cannot_replace_owner_and_unverified_handoff_cannot_reuse_stale_id(
+        self,
+    ) -> None:
+        issue: dict[str, object] = {
+            "number": 401,
+            "title": "Task",
+            "url": "https://example.com/401",
+            "updatedAt": "2026-12-09T15:00:00Z",
+            "labels": [{"name": "owner:Role"}],
+            "body": '<!-- agent-owner {"kind":"owner","name":"Role","id":"actual-owner"} -->',
+            "comments": [
+                {
+                    "body": '<!-- agent-owner {"kind":"author","name":"Role","id":"proxy-writer"} -->'
+                }
+            ],
+        }
+        self.assertEqual(entry(issue)["owner_session"], "actual-owner")
+        comments = cast("list[dict[str,object]]", issue["comments"])
+        comments.append(
+            {"body": '<!-- agent-owner {"kind":"owner","name":"Role","id":null} -->'}
+        )
+        unresolved = entry(issue)
+        self.assertIsNone(unresolved["owner_session"])
+        self.assertEqual(unresolved["owner_state"], "unresolved")
+        self.assertFalse(
+            ledger.mine(unresolved, self.session("Role", "different-native"), {})
+        )
+
+    def test_malformed_array_marker_is_unresolved_and_missing_provider_is_explicit(
+        self,
+    ) -> None:
+        issue: dict[str, object] = {
+            "number": 401,
+            "title": "Task",
+            "url": "https://example.com/401",
+            "updatedAt": "2026-12-09T15:00:00Z",
+            "labels": [{"name": "owner:Role"}],
+            "body": "<!-- agent-owner [] -->",
+            "comments": [],
+        }
+        found = entry(issue)
+        self.assertEqual(found["owner_state"], "unresolved")
+        self.assertFalse(ledger.mine(found, self.session("Role", "native"), {}))
+        failure = cast(
+            "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
+        )
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(ledger, "LEADS", Path(folder) / "absent"),
+            self.assertRaisesRegex(failure, "missing"),
+        ):
+            ledger.owner_roles()
+
+    def test_claim_barrier_survives_failed_label_patch(self) -> None:
+        self.assignment_failure("claim", "PATCH")
+
+    def test_reassignment_barrier_survives_failed_final_comment(self) -> None:
+        self.assignment_failure("update", "final-comment")
+
+    def assignment_failure(self, operation: str, fail_at: str) -> None:
+        failure = cast(
+            "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
+        )
+        issue: dict[str, object] = {
+            "number": 401,
+            "title": "Task",
+            "html_url": "https://example.com/401",
+            "url": "https://example.com/401",
+            "updatedAt": "2026-12-09T15:00:00Z",
+            "labels": [{"name": "owner:Same"}],
+            "body": '<!-- agent-owner {"name":"Same","id":"old-native"} -->',
+            "comments": [],
+        }
+        comments = cast("list[dict[str,object]]", issue["comments"])
+        if operation == "update":
+            comments.append(
+                {"body": '<!-- agent-owner {"name":"New","id":"stale-native"} -->'}
+            )
+        calls: list[str] = []
+
+        def exchange(
+            method: str, path: str, data: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            if method == "GET":
+                return issue
+            if method == "PATCH":
+                calls.append("labels")
+                if fail_at == "PATCH":
+                    raise failure("simulated label failure")
+                if data is None:
+                    raise AssertionError("Missing label payload")
+                issue["labels"] = [
+                    {"name": str(label)}
+                    for label in cast("list[object]", data["labels"])
+                ]
+                return issue
+            if method != "POST" or data is None:
+                raise AssertionError((method, path))
+            calls.append("comment")
+            if "labels" in calls and fail_at == "final-comment":
+                raise failure("simulated final comment failure")
+            comments.append({"body": str(data["body"])})
+            return {}
+
+        selected = self.session("Same", "new-native")
+        arguments = parser().parse_args(
+            ["claim", "401"]
+            if operation == "claim"
+            else [
+                "update",
+                "401",
+                "Backfill native owner",
+                "--owner",
+                "New",
+                "--owner-session",
+                "new-native",
+            ]
+        )
+        with (
+            mock.patch.object(ledger, "find_session", return_value=selected),
+            mock.patch.object(ledger, "verified_owner", return_value=selected),
+            mock.patch.object(ledger, "api", side_effect=exchange),
+            self.assertRaisesRegex(failure, "simulated"),
+        ):
+            if operation == "claim":
+                ledger.claim(arguments)
+            else:
+                ledger.update(arguments)
+        self.assertEqual(calls[:2], ["comment", "labels"])
+        found = entry(issue)
+        self.assertEqual(found["owner_state"], "unresolved")
+        self.assertIsNone(found["owner_session"])
+        self.assertFalse(
+            ledger.mine(found, self.session(str(found["owner"]), "old-native"), {})
+        )
 
 
 class Sources(unittest.TestCase):
@@ -265,7 +527,21 @@ class Filing(unittest.TestCase):
         )
         fake_gh.chmod(0o755)
         self.environ = {
-            **{key: value for key, value in os.environ.items() if key != "CI"},
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if key
+                not in {
+                    "CI",
+                    "CODEX_THREAD_ID",
+                    "CLAUDE_PID",
+                    "GROK_SESSION_ID",
+                    "ANTIGRAVITY_CONVERSATION_ID",
+                    "OPENCODE_PID",
+                    "OPENCODE_SESSION_ID",
+                    "MUSE_SESSION_ID",
+                }
+            },
             "HOME": str(self.home),
             "PATH": f"{bin_folder}:{os.environ['PATH']}",
         }
