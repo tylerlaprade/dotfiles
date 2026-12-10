@@ -88,10 +88,23 @@ wait_until() {
 }
 
 flags="$scratch/race-flags"
-home="$scratch/race-home"
-mkdir -p "$home/.claude/sessions"
-print '{"sessionId": "session-a", "name": "Session A"}' > "$home/.claude/sessions/4101.json"
-print '{"sessionId": "session-b", "name": "Session B"}' > "$home/.claude/sessions/4102.json"
+race_home="$scratch/race-home"
+mkdir -p "$race_home/.claude/sessions"
+print '{"sessionId": "session-a", "name": "Session A"}' > "$race_home/.claude/sessions/4101.json"
+print '{"sessionId": "session-b", "name": "Session B"}' > "$race_home/.claude/sessions/4102.json"
+cat > "$scratch/actor-trailers.py" <<'PYTHON'
+import importlib.util,json,os,sys
+from pathlib import Path
+source=Path(os.environ['AGENT_TRAILERS']).with_suffix('.py')
+sys.path.insert(0,str(source.parent))
+from agent_session import Session
+spec=importlib.util.spec_from_file_location('commit_actor_trailers_fixture',source)
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+record=json.loads((Path.home()/'.claude/sessions'/f"{os.environ['CLAUDE_PID']}.json").read_text())
+actor=Session('Claude Code',record['sessionId'],record['name'],str(Path.cwd()))
+module.current_session=lambda:actor
+module.add_trailers(sys.argv[1])
+PYTHON
 git init -q "$scratch/race" && cd "$scratch/race" || exit 1
 git config user.name Test && git config user.email test@example.com
 git config hook.commit-turn.event pre-commit && git config hook.commit-turn.command "$commit_turn"
@@ -102,7 +115,7 @@ cat > .git/hooks/prepare-commit-msg <<'HOOK'
 #!/bin/sh
 touch "$RACE_FLAGS/$CLAUDE_PID"
 while [ ! -e "$RACE_FLAGS/release" ]; do sleep 0.05; done
-exec "$AGENT_TRAILERS" "$@"
+exec /opt/homebrew/bin/python3 "$ACTOR_TRAILERS_FIXTURE" "$@"
 HOOK
 chmod +x .git/hooks/prepare-commit-msg
 
@@ -111,9 +124,10 @@ new_race() {
   print "$1" > a.txt; print "$1" > b.txt
 }
 as_session() {
-  unset CODEX_THREAD_ID GROK_SESSION_ID OPENCODE_PID ANTIGRAVITY_CONVERSATION_ID
-  export HOME="$home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 CLAUDE_PID="$1"
+  unset CODEX_THREAD_ID GROK_SESSION_ID OPENCODE_PID OPENCODE_SESSION_ID MUSE_SESSION_ID
+  export HOME="$race_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 CLAUDE_PID="$1"
   export RACE_FLAGS="$flags" AGENT_TRAILERS="$agent_trailers"
+  export ACTOR_TRAILERS_FIXTURE="$scratch/actor-trailers.py"
 }
 session_of() { git log -1 --format="%(trailers:key=$2,valueonly,separator=%x2C)" --grep="^$1\$" }
 expect_own_trailers() {

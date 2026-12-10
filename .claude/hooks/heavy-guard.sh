@@ -29,10 +29,10 @@
 # the working tree.
 
 IFS= read -r -d '' input
-hook_harness=''
-[[ ${1:-} != --harness ]] || hook_harness=${2:-}
 reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/share/dotfiles|agents ~/\.local/share/agents)/current"'
 [[ "$input" =~ $reversal ]] && exit 0
+hook_harness=''
+[[ ${1:-} != --harness ]] || hook_harness=${2:-}
 
 command_field='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 [[ "$input" =~ $command_field ]] || exit 0
