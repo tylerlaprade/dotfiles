@@ -3,10 +3,12 @@
 # memory-heavy command (a build, a test suite, a browser test run, a model)
 # runs only through the heavy gate, which runs one such job per 8 GB of memory
 # machine-wide and waits for free memory. An unwrapped one is denied with the wrapped
-# command to run. Two other commands that disturb the Mac share its parsing, so
+# command to run. Other commands that disturb the Mac share its parsing, so
 # they are denied the same way with the corrected command: open -a without -g
-# (the app would jump in front of Tyler) and rex server stop or restart without
-# -S (an unannounced restart cuts off every session running in Rex). It reads
+# (the app would jump in front of Tyler), rex run, split or window new without
+# --focus=false (the new block would take his focus on the Mac it runs on,
+# -S HOST included) and rex server stop or restart without -S (an unannounced
+# restart cuts off every session running in Rex). It reads
 # the raw event with builtins only, since it runs before every shell command.
 # It also denies claude purge, because purging a folder deletes the project
 # entry of the git repo around it; probe-purge is the checked route. It denies
@@ -175,8 +177,8 @@ tools+='|playwright[[:space:]]+test|node([[:space:]]+-[^[:space:];&|]*)*[[:space
 tools+='|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test(:[^[:space:];&|]*)?'
 tools+='|demucs|whisper|whisper-cli|mlx_whisper|mlx_lm\.[[:alpha:]_]+|ollama[[:space:]]+(run|serve)|llama-(cli|server)'
 tools+='|python[0-9.]*([[:space:]]+-[[:alpha:]]+)*[[:space:]]+-m[[:space:]]+(demucs|whisper|mlx_whisper|mlx_lm(\.[[:alpha:]_]+)?)'
-rex_option='[[:space:]]+(-v+|--autostart(=[^[:space:];&|]*)?|--[[:alpha:]]+=[^[:space:];&|]*|(-C|--client|--timeout|--color)[[:space:]]+[^[:space:];&|]+)'
-tools+="|open|rex(${rex_option})*[[:space:]]+server[[:space:]]+(stop|restart))"
+rex_option='[[:space:]]+(-v+|--autostart(=[^[:space:];&|]*)?|--[[:alpha:]]+=[^[:space:];&|]*|(-S|-C|--server|--client|--timeout|--color)[[:space:]]+[^[:space:];&|]+)'
+tools+="|open|rex(${rex_option})*[[:space:]]+(server[[:space:]]+(stop|restart)|run|split|window[[:space:]]+new))"
 ends=$'[[:space:];&|)`\'\\\\]'
 heavy="($starts)$lead$runner$folder$tools$ends"
 tool_at_end="$runner$folder$tools$ends\$"
@@ -186,6 +188,8 @@ open_background='[[:space:]]-[[:alpha:]]*g'
 rex_tool='[[:space:]]server[[:space:]]+(stop|restart)$'
 rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
+rex_new_block='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]](run|split|window[[:space:]]+new)$'
+rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
 
 cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
@@ -238,6 +242,19 @@ wrap_code() {
       out+=${original:copied:start+${#BASH_REMATCH[0]}-copied}" -S HOST"
       copied=$((start + ${#BASH_REMATCH[0]}))
       stops_local_server=1
+    elif [[ "$tool" =~ $rex_new_block ]]; then
+      segment=${tail%%[;&|)\`]*}
+      segment=${segment%%"$newline"*}
+      rex_arguments=${segment%%[[:space:]]--[[:space:]]*}
+      focus_flag_at=$offset
+      if [[ " $tool$rex_arguments" =~ $rex_last_focus ]]; then
+        [[ ${BASH_REMATCH[3]} == false ]] && continue
+        # rex parses flags with pflag, where the last --focus wins, so --focus=false goes after an explicit one.
+        focus_flag_at=$((start + ${#BASH_REMATCH[1]} - 1))
+      fi
+      out+=${original:copied:focus_flag_at-copied}" --focus=false"
+      copied=$focus_flag_at
+      takes_focus=1
     else
       out+=${original:copied:start-copied}"heavy "
       copied=$start
@@ -254,6 +271,7 @@ wrapped=''
 runs_heavy=''
 foregrounds_apps=''
 stops_local_server=''
+takes_focus=''
 while [[ "$pending" =~ $heredoc ]]; do
   marker=${BASH_REMATCH[0]}
   word=${BASH_REMATCH[2]}
@@ -274,7 +292,7 @@ while [[ "$pending" =~ $heredoc ]]; do
   pending=$after
 done
 wrap_code "$pending"
-if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server" ]]; then
+if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus" ]]; then
   case "$command" in
     *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*queue-client.mjs*|*--native-context*)
       queue_calls=$HOME/.local/share/agents/current/lib/queue_calls.py
@@ -292,6 +310,7 @@ fi
 reason=''
 [[ -z "$runs_heavy" ]] || reason+='This runs a memory-heavy command outside the heavy gate, which runs one such job per 8 GB of memory and waits for free memory first. It goes through the gate (in the background if it may wait). '
 [[ -z "$foregrounds_apps" ]] || reason+='open -a without -g brings the app in front of whatever Tyler is doing; -g opens it in the background. '
+[[ -z "$takes_focus" ]] || reason+='rex run, split or window new without --focus=false moves the focus to the new block, in front of whatever Tyler is doing on that Mac; --focus=false leaves his focus where it is. '
 [[ -z "$stops_local_server" ]] || reason+='rex server stop or restart without -S would cut off every session running in the local Rex server. Name the server with -S (HOST is its label; never stop the local server unannounced). '
 reason+="Run the corrected command instead: $wrapped"
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"

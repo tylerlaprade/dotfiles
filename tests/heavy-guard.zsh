@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 # Tests for .claude/hooks/heavy-guard.sh (heavy commands, open -a without -g,
-# rex server stop or restart without -S, claude purge): pipes shell-tool PreToolUse events
+# rex run, split or window new without --focus=false, rex server stop or
+# restart without -S, claude purge): pipes shell-tool PreToolUse events
 # in the Claude/Codex and Grok shapes into the hook and checks the decision
 # and the wrapped command it offers. Run by hand: tests/heavy-guard.zsh —
 # exit 0 for pass, 1 for fail.
@@ -82,6 +83,19 @@ check 'rex -S HOST -v server stop' 'rex -v server stop'
 check 'rex -S HOST --timeout 5s server restart' 'rex --timeout 5s server restart'
 check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex server stop && open -a Rex'
 check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
+check 'rex run --focus=false' 'rex run'
+check 'rex run --focus=false -- htop' 'rex run -- htop'
+check 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime'
+check 'rex --server air -v split --focus=false --split=below -- tail -f x' 'rex --server air -v split --split=below -- tail -f x'
+check 'echo go | rex split --focus=false -- cat | tail -1' 'echo go | rex split -- cat | tail -1'
+check 'rex split --focus=false' 'rex split'
+check 'rex window new --focus=false logs -- tail -f app.log' 'rex window new logs -- tail -f app.log'
+check '/opt/homebrew/bin/rex run --focus=false --wait -- make' '/opt/homebrew/bin/rex run --wait -- make'
+check 'rex run --focus=false -- printf "%s" --focus=false' 'rex run -- printf "%s" --focus=false'
+check 'rex run --focus --focus=false -- htop' 'rex run --focus -- htop'
+check 'rex run --focus=false --focus=true --focus=false 2>&1 | tail -1' 'rex run --focus=false --focus=true 2>&1 | tail -1'
+check 'rex -S HOST server stop; rex split --focus=false' 'rex server stop; rex split'
+check 'rex --focus=true --focus=false run -- htop' 'rex --focus=true run -- htop'
 
 check allow $'review_dir=x\nheavy cargo test'
 check allow $'review_dir="$HOME/review"\nheavy cargo test\nheavy cargo build'
@@ -150,6 +164,17 @@ check allow 'echo "open -a Ghostty; rex server stop"'
 check allow 'rg "open -a" docs'
 check allow $'cat > notes.md <<\'EOF\'\nopen -a Ghostty\nrex server stop\nEOF'
 check allow 'git commit -m "Refuse rex server restart"'
+check allow 'rex -S air run --focus=false'
+check allow 'rex -S air run --focus=false -- uptime'
+check allow 'rex split --split=below --focus=false -- htop | tail -1'
+check allow 'rex --focus=false split'
+check allow 'rex window new logs --focus=false -- tail -f app.log'
+check allow 'echo "rex run -- htop"'
+check allow 'git commit -m "Deny rex split without focus"'
+check allow 'rex send -b block:1 "rex run -- htop"'
+check allow 'rex capture -b block:1 | rg run'
+check allow 'rex window list'
+check allow 'rex runs'
 
 check_purge() {
   local expected="$1" command="$2" got event
