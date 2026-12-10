@@ -159,6 +159,16 @@
           }
         ]
       }
+    ],
+    "PostModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "read -r -d '' hook; [[ $hook == *'\"status\":\"failed\"'* && $hook == *'usage limit'* ]] || exit 0; printf '%s' \"$hook\" | \"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume --codex"
+          }
+        ]
+      }
     ]
   }
 }
