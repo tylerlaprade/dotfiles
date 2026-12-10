@@ -76,9 +76,11 @@ shell_event() {
 # SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
 decide() {
   local out native_pid harness=${5:-claude}
+  local -a inherited_native
+  [[ -z ${6:-} ]] || inherited_native=(GROK_SESSION_ID=$6)
   [[ "$2" != *'"turn_id"'* ]] || harness=codex
   native_pid=$(jq -r --arg id "$3" 'select(.sessionId==$id) | .pid' $fake/.claude/sessions/*.json)
-  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
+  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env $inherited_native CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
   if [[ -z $out ]]; then
     print allow
   else
@@ -254,6 +256,25 @@ check_edit "doesn't edit the approval file" s-worker Write $approvals '' '{"sess
 check_edit "doesn't edit the approval file" c-codex Edit $approvals 'a' 'b' s-worker
 check_edit allow s-boss Write $approvals '' '{}'
 report "doesn't edit the approval file" "$(decide $manifest_guard "$(patch_event c-codex $'*** Begin Patch\n*** Add File: '$approvals$'\n+{}\n*** End Patch')" s-worker)" "Codex: a patch adds a grant"
+
+unresolved_opencode=$(shell_event ses-native-unresolved 'npm install fixture-only-no-install')
+report 'session (ses-native-unresolved) could not be resolved' "$(decide $guard "$unresolved_opencode" s-boss '' opencode)" "an unresolved OpenCode hook cannot replace its own ID with an inherited lead"
+missing_opencode=$(print -r -- "$unresolved_opencode" | jq 'del(.session_id)')
+report 'no exact session ID' "$(decide $guard "$missing_opencode" s-boss '' opencode)" "an agent hook without a native ID cannot become an unowned installer"
+report allow "$(decide $guard "$(print -r -- "$missing_opencode" | jq '.tool_input.command="git status --short"')" s-boss '' opencode)" "ordinary commands preserve the early exit without native discovery"
+
+grok_lead=00000000-0000-4000-8000-000000000007
+jq --arg id $grok_lead '. + {($id): {sessionId:$id,name:"Grok lead",harness:"grok",registeredLead:"Bossman Pro"}}' $fake/native-sessions.json >$fake/native-next.json
+mv $fake/native-next.json $fake/native-sessions.json
+missing_grok=$(print -r -- "$missing_opencode" | jq '.tool_input.command="npm install fixture-only-no-install"')
+report 'no exact session ID' "$(decide $guard "$missing_grok" s-boss '' grok $grok_lead)" "missing Grok hook payload cannot borrow an inherited same-harness lead ID"
+empty_grok=$(print -r -- "$missing_grok" | jq '.sessionId=""')
+report 'no exact session ID' "$(decide $guard "$empty_grok" s-boss '' grok $grok_lead)" "empty Grok payload ID remains unknown despite an inherited lead"
+valid_grok=$(print -r -- "$missing_grok" | jq --arg id $grok_lead '.sessionId=$id')
+report allow "$(decide $guard "$valid_grok" s-boss '' grok $grok_lead)" "valid Grok native payload retains its own registered lead authority"
+report allow "$(decide $guard "$(print -r -- "$missing_grok" | jq '.tool_input.command="git status --short"')" s-boss '' grok $grok_lead)" "ordinary Grok commands keep their early exit without consulting inherited authority"
+missing_grok_edit=$(edit_event $grok_lead Write $project/package.json '' '{"dependencies":{"fixture-only-no-install":"*"}}' | jq 'del(.session_id)')
+report 'no exact session ID' "$(decide $manifest_guard "$missing_grok_edit" s-boss '' grok $grok_lead)" "manifest hooks also reject missing payload identity before inherited Grok authority"
 
 native_lead=00000000-0000-4000-8000-000000000001
 native_worker=00000000-0000-4000-8000-000000000002

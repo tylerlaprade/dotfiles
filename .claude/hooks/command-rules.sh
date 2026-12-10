@@ -160,7 +160,10 @@ find_worker() {
   local id=$1 starter=$2 depth parent saved_starter saved_starter_harness native_owner='' expected_harness=${4:-}
   worker_lead='' worker_target='' worker_target_name=''
   worker_sessions=() worker_harnesses=()
-  [[ -n $id ]] || return 0
+  if [[ -z $id ]]; then
+    [[ ${5:-} != hook ]] || deny_command "The native hook has no exact session ID, so its install authority is unknown."
+    return 0
+  fi
   read_leads
   for ((depth = 0; depth < 6; depth++)); do
     if ((depth == 0)) && [[ ${5:-} == hook && ${4:-} == codex && -n ${3:-} ]]; then
@@ -173,6 +176,9 @@ find_worker() {
       if ((depth == 0)) && [[ ${5:-} == hook && ${4:-} == codex ]]; then
         deny_command "This Codex hook has no exact native turn, so its own session and install authority are unknown."
       fi
+    fi
+    if ((depth == 0)) && [[ ${5:-} == hook && -n $expected_harness && $expected_harness != claude && -z $found_known ]]; then
+      deny_command "This $expected_harness agent session ($id) could not be resolved, so its install authority is unknown. Restore its own native session record before installing."
     fi
     parent=$found_parent
     saved_starter=$found_starter
@@ -240,7 +246,7 @@ find_worker() {
 
 session_of_event() {
   local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"' turn_field='"turn_id"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
-  event_session=${GROK_SESSION_ID:-}
+  event_session=''
   event_turn=''
   [[ $1 =~ $session_field ]] && event_session=${BASH_REMATCH[2]}
   [[ $1 =~ $turn_field ]] && event_turn=${BASH_REMATCH[1]}
