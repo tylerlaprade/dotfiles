@@ -85,6 +85,10 @@ ls /etc/sudoers.d
 pmset -g custom
 pmset -g | grep SleepDisabled
 
+section "Accessibility motion preference"
+defaults read-type com.apple.Accessibility ReduceMotionEnabled 2>&1 || echo "read-type exited $?"
+defaults read com.apple.Accessibility ReduceMotionEnabled 2>&1 || echo "read exited $?"
+
 section "Settings the sync would still write"
 /usr/bin/python3 "$DOTFILES/scripts/sync/sync-macos-defaults.py" --dry-run 2>&1
 "$DOTFILES/scripts/sync/sync-power.py" --dry-run 2>&1
