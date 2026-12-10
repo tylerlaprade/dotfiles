@@ -100,7 +100,14 @@ class BrokerTest(unittest.TestCase):
         tools.mkdir(parents=True)
         self.tools = tools
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
-        (tools / "leads").write_text(f"#!/bin/sh\n{holder}\n")
+        (tools / "leads").write_text(
+            '#!/bin/sh\nif [ "$1" = hook-session ]; then\n'
+            '  printf "%s\\n" "$*" >> "$FAKE/mapping-calls"\n'
+            '  [ ! -f "$FAKE/mapping-unavailable" ] || exit 75\n'
+            '  if [ -f "$FAKE/own-session" ]; then cat "$FAKE/own-session"; else printf "%s\\n" "$2"; fi\n'
+            '  exit\nfi\nprintf "%s\\n" "$*" >> "$FAKE/holder-calls"\n'
+            f"{holder}\n"
+        )
         (tools / "dialogs").write_text(FAKE_DIALOGS)
         for tool in tools.iterdir():
             tool.chmod(0o755)
@@ -199,10 +206,40 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(held["harness"], "codex")
         self.assertEqual(held["turn_id"], "native-turn")
         self.assertEqual(held["session_id"], SESSION)
+        self.assertEqual(held["hook_scope_session_id"], SESSION)
         self.assertEqual(held["tool_name"], "Bash")
         self.assertEqual(held["cwd"], "/native/workspace")
         _ = fifo.write_text("allow\n")
         self.assertEqual(parse_json(self.released(broker)), ALLOW)
+
+    def test_codex_parent_scope_is_canonicalized_before_native_holder_routing(
+        self,
+    ) -> None:
+        (self.fake / "own-session").write_text("actual-child")
+        broker = self.native_hold()
+        fifo = self.held_prompt()
+        held = cast(
+            "dict[str,object]", parse_json(fifo.with_suffix(".json").read_text())
+        )
+        self.assertEqual(held["session_id"], "actual-child")
+        self.assertEqual(held["hook_scope_session_id"], SESSION)
+        self.assertEqual(
+            (self.fake / "holder-calls").read_text(),
+            "holder actual-child /native/workspace --harness codex\n",
+        )
+        _ = fifo.write_text("deny Controlled child denial\n")
+        self.assertIn("Controlled child denial", self.released(broker))
+
+    def test_unverified_codex_subject_does_not_create_a_hold_or_grant_a_decision(
+        self,
+    ) -> None:
+        (self.fake / "mapping-unavailable").touch()
+        broker = self.native_hold()
+        output, _ = broker.communicate(timeout=DEADLINE_SECONDS)
+        self.assertEqual(broker.returncode, 0)
+        self.assertEqual(output, "")
+        self.assertEqual(self.holding(), [])
+        self.assertFalse((self.fake / "holder-calls").exists())
 
     def test_codex_native_denial_returns_message_and_releases_the_hold(self) -> None:
         broker = self.native_hold()

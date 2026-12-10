@@ -22,13 +22,24 @@ case ${1:-} in
 esac
 
 input=$(cat)
-[[ $harness != codex ]] || input=$(print -r -- "$input" | jq -c '. + {harness: "codex"}')
+bin=$HOME/.local/share/agents/current/bossman/bin
+if [[ $harness == codex ]]; then
+  IFS=$'\x1f' read -r scope turn < <(print -r -- "$input" | jq -r '[.session_id, .turn_id] | map(. // "") | join("\u001f")')
+  if ! subject=$($bin/leads hook-session "$scope" "$turn"); then
+    print -u2 'claude-prompt-broker: native owning thread is unverified; the normal approval remains available'
+    exit 0
+  fi
+  if [[ -z $subject || $subject == *[[:space:]]* ]]; then
+    print -u2 'claude-prompt-broker: native owning thread is invalid; the normal approval remains available'
+    exit 0
+  fi
+  input=$(print -r -- "$input" | jq -c --arg subject "$subject" '. + {harness: "codex", hook_scope_session_id: .session_id, session_id: $subject}')
+fi
 state=$HOME/.local/state/agents
 dir=$state/claude-prompts
 log=$state/claude-permission-prompts.jsonl
 mkdir -p $dir
 id=${EPOCHREALTIME/./}-$$
-bin=$HOME/.local/share/agents/current/bossman/bin
 broker_protocol=''
 [[ ! -r $bin/../../lib/prompt_responses.py ]] || broker_protocol=bossman-fifo/2
 IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
@@ -36,7 +47,14 @@ size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
 start=$size[1]
 seen=$start
-holder=$($bin/leads holder "$session" "$folder")
+find_holder() {
+  if [[ $harness == codex ]]; then
+    $bin/leads holder "$session" "$folder" --harness codex
+  else
+    $bin/leads holder "$session" "$folder"
+  fi
+}
+holder=$(find_holder)
 request() {
   print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" --arg broker_protocol "$broker_protocol" '. + {prompt_id: $id} + (if $broker_protocol == "" then {} else {brokerProtocol: $broker_protocol} end) + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
@@ -127,7 +145,7 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
     answer=""
     unhold
   else
-    holder=$($bin/leads holder "$session" "$folder")
+    holder=$(find_holder)
     if [[ -n $holder ]]; then request | tee $staged >> $log; zf_mv $staged $dir/$id.json; else unhold; fi
   fi
 done
