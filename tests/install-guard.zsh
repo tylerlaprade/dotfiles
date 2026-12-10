@@ -42,6 +42,29 @@ print -r -- $'// swift-tools-version: 6.0\nlet package = Package(name: "Demo", d
 print -r -- $'tap "homebrew/core"\nbrew "jq"\ncask "ghostty"' >$project/Brewfile
 
 hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started)
+approve_source=$approve
+approve_snapshot=$fake/approver-snapshot
+mkdir -p "$approve_snapshot/scripts"
+cp "$approve_source" "$approve_snapshot/scripts/approve-install.sh"
+ln -s "$repo_root/.claude" "$approve_snapshot/.claude"
+approve=$approve_snapshot/scripts/approve-install.sh
+hook_env+=(FIXTURE_IDENTITY_SOURCE=$repo_root/scripts/agent_session.py)
+cat >"$approve_snapshot/scripts/agent_session.py" <<'PYTHON'
+import importlib.util,os,sys
+spec=importlib.util.spec_from_file_location('fixture_agent_session',os.environ['FIXTURE_IDENTITY_SOURCE'])
+module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+select=module.current_session
+module.current_session=lambda:select(lineage=lambda:iter(()))
+def emitter():
+    declared=os.environ.get('FIXTURE_EMITTER')
+    if declared=='none':raise module.SessionError('native emitter is unverified')
+    if declared:return declared
+    if os.environ.get('CODEX_THREAD_ID'):return 'codex'
+    if os.environ.get('CLAUDE_PID'):return 'claude'
+    raise module.SessionError('native emitter is unverified')
+module.hook_harness=emitter
+sys.exit(module.main())
+PYTHON
 mkdir -p $fake/.local/share/agents/current/lib $fake/.local/share/agents/current/bossman/bin
 cat >$fake/.local/share/agents/current/lib/runtime_sessions.py <<'PYTHON'
 import json,os
@@ -215,7 +238,7 @@ for command item in $installs; do
   items+=($item)
 done
 approved=$(approve_as '' 'Worker one' $items)
-report allow "$([[ $approved == Approved* ]] && print allow || print -r -- "deny: $approved")" "Tyler approves the worker's installs"
+report allow "$([[ $approved == Approved* ]] && print allow || print -r -- "deny: $approved")" "a verified Claude ancestor lead approves the worker's installs"
 for command item in $installs; do
   check allow s-worker $command
 done
@@ -236,10 +259,10 @@ for command item in $installs; do
   check "approve-install 'Worker one' $item" s-worker $command
 done
 
-# Who may approve: the worker's own lead or a lead above it, or Tyler; never a worker.
+# Who may approve: the worker's own verified lead or a lead above it; never a worker.
 report allow "$(approve_as 3 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman Pro approves its own worker"
 report allow "$(approve_as 7 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman, the lead above, approves it too"
-report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
+report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
 report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow || print deny)" "Queen 2 approves her own worker"
 report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
 report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no session is named' && print allow || print deny)" "an unknown name is refused"
@@ -323,9 +346,9 @@ cp $approvals $approvals.namespaced
 jq -c 'del(.harness)' $approvals.namespaced >$approvals
 report allow "$(grant_harnesses codex && print deny || print allow)" "legacy grant missing target harness remains unverified"
 mv $approvals.namespaced $approvals
-report allow "$(approve_native $native_queen $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "the wrong native lead cannot approve another lead's worker"
-report allow "$(approve_native $native_worker $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "a native worker cannot gain approval authority by using a lead's title"
-report allow "$(approve_native $native_unbound $native_worker denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "an unbound native thread with a lead title has no lead authority"
+report allow "$(approve_native $native_queen $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "the wrong native lead cannot approve another lead's worker"
+report allow "$(approve_native $native_worker $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a native worker cannot gain approval authority by using a lead's title"
+report allow "$(approve_native $native_unbound $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "an unbound native thread with a lead title has no lead authority"
 check "$native_worker" $native_worker "CODEX_THREAD_ID=$native_lead approve-install '$native_worker' denied-package"
 check "a worker can't run it" $native_worker "python3 -c 'import os, subprocess; subprocess.run([\"approve-install\", \"$native_worker\", \"denied-package\"], env={**os.environ, \"CODEX_THREAD_ID\": \"$native_lead\"})'"
 check "a worker can't run it" $native_worker "node -e 'require(\"child_process\").execFileSync(\"approve-install\", [\"$native_worker\", \"denied-package\"])'"
@@ -336,7 +359,7 @@ check "approve-install 'Bossman Pro' other-package" $native_worker 'uv run --wit
 check "approve-install 'Bossman Pro' absent-package" $native_peer 'npm install absent-package'
 report allow "$(approve_native $native_lead $native_peer allowed-package | rg -q '^Approved' && print allow || print deny)" "a native root peer uses the sessionId-first saved controller record"
 check allow $native_peer 'npm install allowed-package'
-report allow "$(approve_native $native_controller $native_peer denied-package | rg -q 'only Bossman Pro, Bossman or Tyler' && print allow || print deny)" "a worker controller cannot approve its own peer by claiming its lead's name"
+report allow "$(approve_native $native_controller $native_peer denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a worker controller cannot approve its own peer by claiming its lead's name"
 for index in {6..0}; do
   deep_id=00000000-0000-4000-8000-00000000001$index
   deep_parent=${deep_parent:-$native_lead}
@@ -348,6 +371,50 @@ for index in {6..0}; do
   deep_parent=$deep_id
 done
 check "exceeds six ancestry steps or contains a cycle" $deep_id 'npm install denied-package'
+
+
+before_spoof=$(<"$approvals")
+spoof_output=$(env -u CLAUDE_PID -u GROK_SESSION_ID $hook_env CODEX_THREAD_ID=$native_lead FIXTURE_EMITTER=none /bin/bash "$approve" --harness codex $native_worker no-native-emitter-package 2>&1)
+spoof_status=$?
+if [[ $spoof_status -eq 0 || $spoof_output != *'native emitter is unverified'* || $(<"$approvals") != "$before_spoof" ]]; then
+  print -u2 -- "not ok - a selected lead marker without native emitter cannot grant: status=$spoof_status output=$spoof_output"
+  ((failures++))
+else
+  print -- 'ok - a selected lead marker without native emitter remains unverified and creates no receipt'
+fi
+
+mismatch_output=$(env -u CLAUDE_PID -u GROK_SESSION_ID $hook_env CODEX_THREAD_ID=$native_lead FIXTURE_EMITTER=grok /bin/bash "$approve" --harness codex $native_worker mismatched-emitter-package 2>&1)
+mismatch_status=$?
+if [[ $mismatch_status -eq 0 || $mismatch_output != *'native harness does not match its selected identity'* || $(<"$approvals") != "$before_spoof" ]]; then
+  print -u2 -- "not ok - a different native harness must not borrow the selected lead: status=$mismatch_status output=$mismatch_output"
+  ((failures++))
+else
+  print -- 'ok - a different native harness cannot borrow the selected lead namespace'
+fi
+
+unknown_snapshot=$fake/unknown-approver
+mkdir -p "$unknown_snapshot/scripts"
+cp "$approve" "$unknown_snapshot/scripts/approve-install.sh"
+ln -s "$repo_root/.claude" "$unknown_snapshot/.claude"
+print -r -- 'print("{}")' >"$unknown_snapshot/scripts/agent_session.py"
+before_unknown=$(<"$approvals")
+unknown_output=$(env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u MUSE_SESSION_ID -u OPENCODE_SESSION_ID $hook_env /bin/bash "$unknown_snapshot/scripts/approve-install.sh" --harness claude s-worker unknown-caller-package 2>&1)
+unknown_status=$?
+if [[ $unknown_status -eq 0 || $unknown_output != *'no verified native session identity'* || $(<"$approvals") != "$before_unknown" ]]; then
+  print -u2 -- "not ok - unknown approving caller cannot grant or be labeled Tyler: status=$unknown_status output=$unknown_output"
+  ((failures++))
+else
+  print -- 'ok - unknown approving caller refuses before a named grant with immutable existing receipts'
+fi
+print -r -- 'import sys; print("ambiguous own identity",file=sys.stderr); sys.exit(1)' >"$unknown_snapshot/scripts/agent_session.py"
+ambiguous_output=$(env $hook_env /bin/bash "$unknown_snapshot/scripts/approve-install.sh" --harness claude s-worker ambiguous-caller-package 2>&1)
+ambiguous_status=$?
+if [[ $ambiguous_status -eq 0 || $ambiguous_output != *'ambiguous own identity'* || $(<"$approvals") != "$before_unknown" ]]; then
+  print -u2 -- "not ok - ambiguous approving identity must not borrow an ancestor: status=$ambiguous_status output=$ambiguous_output"
+  ((failures++))
+else
+  print -- 'ok - ambiguous own identity fails without ancestor borrowing or receipt mutation'
+fi
 
 # Every session's rules.
 for session in s-boss s-tyler s-worker; do

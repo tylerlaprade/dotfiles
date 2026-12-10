@@ -3,7 +3,7 @@
 # named project dependency, for an hour, which heavy-guard and manifest-guard check before letting a worker do it.
 # <session> is the worker's name or session id. <what> is the name the worker's command or edit uses: a formula, cask
 # or tap, a crate or package, an App Store id, or a download's URL, where one ending in / covers every URL under it.
-# Only the worker's own lead, a lead above it in leads.json, or Tyler outside any agent session may approve. Each grant
+# Only the worker's verified native lead, or a lead above it in leads.json, may approve. Each grant
 # is a line in ~/.local/state/agents/install-approvals.jsonl, which only grows.
 set -euo pipefail
 
@@ -87,37 +87,38 @@ else
   [[ -z $root ]] || lead_chain+=("$root")
 fi
 
-approver=Tyler
+approver=''
 approver_id=''
 approver_harness=''
 identity=$(/opt/homebrew/bin/python3 "${script%/*}/agent_session.py")
 approver_id=$(jq -r '.id // ""' <<<"$identity")
 approver_harness=$(jq -r '.harness // ""' <<<"$identity")
 approver_wire=$(jq -r '.harnessWire // ""' <<<"$identity")
-if [[ -n $approver_harness ]]; then
-  [[ -n $approver_id ]] || { echo "approve-install: this agent has no verified session identity" >&2; exit 1; }
-  [[ -n $approver_wire ]] || { echo "approve-install: this agent's actual harness is unverified" >&2; exit 1; }
-  session_name "$approver_id" '' "$approver_wire"
-  if [[ $found_harness == claude || -z $found_harness ]]; then
-    spawner_of "$approver_id"
-  fi
-  approver=${found_name:-$approver_id}
-  approver_role=''
-  if [[ $found_harness == claude && -z $found_worker ]]; then
-    lead_named "$found_name"
-    approver_role=$named_lead
-  elif [[ -n $found_role && -z $found_worker ]]; then
-    approver_role=$found_role
-  fi
-  allowed=''
-  for lead in "${lead_chain[@]}"; do
-    [[ $approver_role == "$lead" ]] && allowed=1
-  done
-  if [[ -z $allowed ]]; then
-    approvers=$(printf '%s, ' "${lead_chain[@]}")
-    echo "approve-install: ${name:-$session} works for $worker_lead, so only ${approvers%, } or Tyler can approve its installs, not ${approver:-this session}." >&2
-    exit 1
-  fi
+[[ -n $approver_harness ]] || { echo "approve-install: the approving caller has no verified native session identity; a running lead must issue this grant." >&2; exit 1; }
+approver_emitter=$(/opt/homebrew/bin/python3 "${script%/*}/agent_session.py" --hook-harness)
+[[ $approver_emitter == "$approver_wire" ]] || { echo "approve-install: the caller's native harness does not match its selected identity; grant authority is unverified." >&2; exit 1; }
+[[ -n $approver_id ]] || { echo "approve-install: this agent has no verified session identity" >&2; exit 1; }
+[[ -n $approver_wire ]] || { echo "approve-install: this agent's actual harness is unverified" >&2; exit 1; }
+session_name "$approver_id" '' "$approver_wire"
+if [[ $found_harness == claude || -z $found_harness ]]; then
+  spawner_of "$approver_id"
+fi
+approver=${found_name:-$approver_id}
+approver_role=''
+if [[ $found_harness == claude && -z $found_worker ]]; then
+  lead_named "$found_name"
+  approver_role=$named_lead
+elif [[ -n $found_role && -z $found_worker ]]; then
+  approver_role=$found_role
+fi
+allowed=''
+for lead in "${lead_chain[@]}"; do
+  [[ $approver_role == "$lead" ]] && allowed=1
+done
+if [[ -z $allowed ]]; then
+  approvers=$(printf '%s, ' "${lead_chain[@]}")
+  echo "approve-install: ${name:-$session} works for $worker_lead, so only ${approvers%, } can approve its installs, not ${approver:-this session}." >&2
+  exit 1
 fi
 
 until=$(($(date +%s) + 3600))
