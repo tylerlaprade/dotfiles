@@ -55,7 +55,7 @@ if [[ "$command" == *purge* ]]; then
     [[ "$unchecked" =~ ^[[:alnum:]_-] ]] && continue
     [[ "$unchecked" =~ $arguments_field ]]
     [[ "${BASH_REMATCH[1]}" =~ $read_only ]] && continue
-    reason='claude purge deletes more than its folder: the project entry of the git repo around it (trust, allowed tools, MCP servers) and the transcripts of every project under it. Purge a throwaway probe with probe-purge <folder>, which purges only a folder in a temp directory, outside every git repo, once claude purge'"'"'s own plan names nothing but that folder'"'"'s data. claude purge --dry-run and --help still run. A command that only mentions it, such as a search or a commit message, can read that text from a file.'
+    reason='Purge a probe with probe-purge <folder> instead: claude purge also deletes the project entry of the git repo around it and every transcript under it. --dry-run and --help still run; to only mention it, read that text from a file.'
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
     exit 0
   done
@@ -95,10 +95,10 @@ if [[ "$command" == *--amend* ]]; then
     native_hook_harness
     if [[ $event_harness == codex && -n $event_turn ]]; then
       session_name "$event_session" "$event_turn" codex
-      [[ -n $found_session ]] || deny_command "This native hook's own session could not be verified from its exact turn, so it cannot amend a commit."
+      [[ -n $found_session ]] || deny_command "Make a new commit instead: this native hook's own session could not be verified from its exact turn."
       session=$found_session
     else
-      [[ $event_harness != codex ]] || deny_command "This Codex hook has no exact native turn, so it cannot amend a commit."
+      [[ $event_harness != codex ]] || deny_command "Make a new commit instead: this Codex hook has no exact native turn to verify its session."
       session_name "$event_session" '' "$event_harness"
       session=$event_session
     fi
@@ -110,9 +110,11 @@ if [[ "$command" == *--amend* ]]; then
       others=$(grep -vxF -e "$session" -e '' <<<"$head_sessions")
       if [[ -z "$session" || -z "${head_sessions//[[:space:]]/}" || -n "$others" ]]; then
         maker=$(git -C "$repo" log -1 --format='%(trailers:key=Agent-Session,valueonly,separator=%x2C )' 2>/dev/null)
-        [[ -z "${head_sessions//[[:space:]]/}" ]] && maker="no agent session: a commit of Tyler's, or one older than the Agent-Session trailers"
+        [[ -z "${head_sessions//[[:space:]]/}" ]] && maker="no agent session, so Tyler or an old commit"
         [[ -z "$maker" ]] && maker="another session"
-        reason="git commit --amend rewrites HEAD, and HEAD in ${repo//[\"\\]/} was made by ${maker//[\"\\]/}, not this session, so amending would replace a commit that another session or Tyler made. Make a new commit instead. If --amend appears only in text, such as a commit message, put that text in a file and pass it with -F."
+        shown_repo=${repo/#"$HOME"/\~}
+        ((${#shown_repo} <= 40)) || shown_repo="…${shown_repo: -39}"
+        reason="Make a new commit instead: HEAD in ${shown_repo//[\"\\]/} was made by ${maker//[\"\\]/}, not this session, and --amend would replace it. If --amend is only text, pass that text with -F."
         printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
         exit 0
       fi
@@ -131,7 +133,7 @@ if [[ "$command" == *--amend* ]]; then
         esac
         [[ $head_harness == "$event_harness" ]] || harness_matches=''
       done <<<"$head_harnesses"
-      [[ -n $harness_matches ]] || deny_command "git commit --amend requires HEAD's harness to match the actual native session ($event_harness); its recorded Agent-Harness is different or unknown. Make a new commit instead."
+      [[ -n $harness_matches ]] || deny_command "Make a new commit instead: --amend needs HEAD's harness, its Agent-Harness trailer, to match this session's ($event_harness), and it is different or unknown."
     fi
   fi
 fi
@@ -308,9 +310,9 @@ if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus" ]]; then
 fi
 
 reason=''
-[[ -z "$runs_heavy" ]] || reason+='This runs a memory-heavy command outside the heavy gate, which runs one such job per 8 GB of memory and waits for free memory first. It goes through the gate (in the background if it may wait). '
-[[ -z "$foregrounds_apps" ]] || reason+='open -a without -g brings the app in front of whatever Tyler is doing; -g opens it in the background. '
-[[ -z "$takes_focus" ]] || reason+='rex run, split or window new without --focus=false moves the focus to the new block, in front of whatever Tyler is doing on that Mac; --focus=false leaves his focus where it is. '
-[[ -z "$stops_local_server" ]] || reason+='rex server stop or restart without -S would cut off every session running in the local Rex server. Name the server with -S (HOST is its label; never stop the local server unannounced). '
-reason+="Run the corrected command instead: $wrapped"
+[[ -z "$runs_heavy" ]] || reason+='Put heavy before each build, test or model run: it waits for free memory, so background it if long. '
+[[ -z "$foregrounds_apps" ]] || reason+='Add -g to open -a, or the app jumps in front of whatever Tyler is doing. '
+[[ -z "$takes_focus" ]] || reason+="Add --focus=false to rex run, split or window new, or the new block takes Tyler's focus. "
+[[ -z "$stops_local_server" ]] || reason+='Add -S HOST (its label) to rex server stop or restart, or every local Rex session is cut off. '
+reason+="Corrected command: $wrapped"
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"

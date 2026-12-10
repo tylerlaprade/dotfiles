@@ -80,16 +80,24 @@ check_session_stores() {
     ((last >= 0)) && fields[last]=${fields[last]%$'\n'}
   }
 
-  # Denies the command, saying WHAT it would delete, and gives the route for a deletion Tyler wants.
+  # Denies the command with the FIX that leads it, then gives the route for a deletion Tyler wants.
   deny_deletion() {
-    local reason="$1 Agents never delete a working session or its transcript, whether Claude, Codex, Grok, Gemini, Antigravity or a browser's, and this check stops an agent even when Tyler approves. If Tyler wants it deleted, tell him what it deletes and how much (how many sessions or files, and their size), and give him the exact command to run himself: after ! in a Claude Code session, which skips this check, or in his own terminal. A probe deletes only its own session, one id per command with its harness's delete command (codex delete, grok sessions delete, opencode session delete, agy conversations clean), and probe-purge <folder> purges a probe's Claude folder."
+    local reason="$1 If Tyler wants it gone, give him the command to run after ! or in his terminal, saying what and how much it deletes."
     reason=${reason//[\"\\]/}
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "${reason//[[:cntrl:]]/}"
     exit 0
   }
 
+  # Sets shown to TEXT, cut to WIDTH characters.
+  shorten() {
+    shown=$1
+    ((${#shown} <= $2)) || shown="${shown:0:$2-1}…"
+  }
+
   deny_removal() {
-    deny_deletion "This command could remove, move or trash $1, which holds agent session history or its backup."
+    local path=${1/#"$HOME"/\~}
+    shorten "$path" 50
+    deny_deletion "Leave $shown alone: agents never delete session history or backups, even with Tyler's OK."
   }
 
   # Denies when TEXT names a session store, a path inside one or a folder holding one.
@@ -215,7 +223,8 @@ check_session_stores() {
     done
     [[ $name == agy && $ids == 0 ]] && filtered=1
     if [[ -n $fed || -n $filtered || $ids -gt 1 || ($whole_text =~ $loop_start && $whole_text =~ $loop_end) ]]; then
-      deny_deletion "This command deletes several agent sessions at once ($name ${deletion_arguments[*]})."
+      shorten "$name ${deletion_arguments[*]}" 40
+      deny_deletion "Delete only a probe's own session, one id per command, not several at once ($shown)."
     fi
   }
 

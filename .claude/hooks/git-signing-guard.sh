@@ -18,7 +18,7 @@ reversal='"command"[[:space:]]*:[[:space:]]*"ln -sfh ~/Code/(dotfiles ~/\.local/
 
 shopt -s nocasematch
 
-signing_off_reason='Commits must stay GPG-signed, and this command turns signing off. If signing fails, report the exact gpg error; if gpg-agent needs a passphrase the tool cannot show, ask Tyler to unlock it (for example: echo test | gpg --clearsign) and retry.'
+signing_off_reason="Keep commits GPG-signed: drop what turns signing off here. If signing fails, report the exact gpg error, or if gpg-agent needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry."
 
 deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
@@ -36,8 +36,8 @@ signing_off+='|GIT_CONFIG_(KEY_[0-9]+|PARAMETERS)=[^[:space:]]*gpgsign'
 [[ "$input" =~ $signing_off ]] && deny "$signing_off_reason"
 [[ "$input" == *GIT_CONFIG_GLOBAL=* ]] || exit 0
 
-global_config_reason="$signing_off_reason Setting GIT_CONFIG_GLOBAL drops the global git config that turns signing on. Text that only mentions it can go in a quoted argument or in a heredoc that no shell runs."
-unparsed_reason='Commits must stay GPG-signed. This command mentions GIT_CONFIG_GLOBAL, which drops the global git config that turns signing on, and shfmt could not parse it to tell whether it sets it. Fix the syntax, or put the text that mentions it in a file.'
+global_config_reason='Set GIT_CONFIG_GLOBAL only for a git clone, fetch or ls-remote: it drops the global config that signs commits. If signing fails, report the exact gpg error. To only mention it, quote it or use a heredoc no shell runs.'
+unparsed_reason="Fix the syntax, or put text that mentions GIT_CONFIG_GLOBAL in a file: shfmt couldn't parse this to tell whether it sets it, and setting it drops the global config that signs commits."
 
 command_field='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 [[ "$input" =~ $command_field ]] || deny "$signing_off_reason"

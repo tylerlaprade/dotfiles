@@ -422,10 +422,9 @@ deny_command() {
   exit 0
 }
 
-# Denies the worker the things it would do, DOING, unless its lead approved each of ITEMS (the rest of the arguments).
+# Denies the worker the ITEMS it would install, download or add, unless its lead approved each one.
 deny_unapproved() {
-  local doing=$1 item uncovered=() quoted_items='' asker
-  shift
+  local item uncovered=() quoted_items='' asker
   read_approvals
   for item in "$@"; do
     is_covered "$item" || uncovered+=("$item")
@@ -435,9 +434,9 @@ deny_unapproved() {
     normalized "$item"
     quoted_items+=" $normal"
   done
-  asker="Message $worker_lead"
-  [[ $worker_target == "$event_session" ]] || asker="Ask ${worker_target_name:-the session that started you, $worker_target}, which started this session, to message $worker_lead"
-  deny_command "Workers don't install, remove or download tools, or add project dependencies, on their own: a lead approves each one, since the Mac and its projects are shared. This session works for $worker_lead, and $doing. $asker with what you need, where it comes from and why. If $worker_lead agrees, it runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items. That lets this session do it for an hour; then try again. Don't route around this with another installer, a script, a download or a copy."
+  asker="Ask $worker_lead"
+  [[ $worker_target == "$event_session" ]] || asker="Ask ${worker_target_name:-$worker_target}, which started you, to ask $worker_lead"
+  deny_command "$asker to approve it, saying what you need, from where and why, then retry. A lead OKs every install, removal, download or new dependency; don't route around it. The lead runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items"
 }
 
 # Sets agent_mac when machines.conf gives this Mac the agent role.
@@ -488,7 +487,7 @@ parse_command() {
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
 check_command_rules() {
-  local command=$1 input=$2 audience='' raw line kind how item worker_required='' doing='' everything=()
+  local command=$1 input=$2 audience='' raw line kind how item worker_required='' everything=()
   shopt -s nocasematch
   if [[ $command =~ $rules_for_everyone ]]; then
     audience=everyone
@@ -505,10 +504,10 @@ check_command_rules() {
   for line in "${findings[@]}"; do
     [[ $line == rule$'\t'* ]] || continue
     case ${line#rule$'\t'} in
-      no-verify*) deny_command "Tyler's rule: Never commit with --no-verify unless I ask. If a hook fails, report the exact failure and leave the staged changes intact. git commit --no-verify or -n, git push --no-verify, and a core.hooksPath override on a commit or push all skip the hooks. Report the hook's exact output and leave the changes staged as they are. If Tyler asks to skip the hooks, he runs the command himself, after ! in a Claude Code session, which skips this check, or in his own terminal." ;;
+      no-verify*) deny_command "Report the hook's exact failure and leave the changes staged. Never commit with --no-verify unless Tyler asks: --no-verify, -n and core.hooksPath skip the hooks, and if he wants that, he runs it himself after ! or in his own terminal." ;;
       identity*) deny_command "git -c user.name or -c user.email overrides the repository's git identity, which agents never do. Commit with the identity the repository has configured." ;;
       diff-external*) deny_command "This changes diff.external, which stays as Tyler set it, with difft. For a raw unified diff, run git diff --no-ext-diff." ;;
-      gpg-agent*) deny_command "This kills gpg-agent, which signs every session's commits, so agents never kill it. To load changed agent settings, run gpgconf --reload gpg-agent. If signing needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry." ;;
+      gpg-agent*) deny_command "Run gpgconf --reload gpg-agent to load changed settings: this kills gpg-agent, which signs every session's commits. If signing needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry." ;;
       chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
@@ -534,17 +533,17 @@ check_command_rules() {
   for line in "${findings[@]}"; do
     IFS=$'\t' read -r kind how item <<<"$line"
     case $kind in
-      install) doing+="; $how $item" everything+=("$item") ;;
+      install) everything+=("$item") ;;
       dependency)
         already_listed "$how" "$item" && continue
-        doing+="; $how $item" everything+=("$item")
+        everything+=("$item")
         ;;
       run)
         runs_installed "$how" "$item" && continue
-        doing+="; $how $item, which downloads it first" everything+=("$item")
+        everything+=("$item")
         ;;
-      manifest) doing+="; add $item to $how" everything+=("$item") ;;
-      approval) deny_command "approve-install grants a lead's approval, so a worker can't run it, not even for itself (session $event_session). Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees." ;;
+      manifest) everything+=("$item") ;;
+      approval) deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
       sound)
         read_role
         [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
@@ -554,14 +553,14 @@ check_command_rules() {
     esac
   done
   ((${#everything[@]})) || return 0
-  deny_unapproved "this command would: ${doing#; }" "${everything[@]}"
+  deny_unapproved "${everything[@]}"
 }
 
 # check_manifest_edit INPUT: an edit tool's raw event. Denies a worker an edit that adds a third-party dependency to a
 # Cargo.toml, package.json or Package.swift, or an entry to a Brewfile, unless its lead approved each one, and any edit
 # of approve-install's grants.
 check_manifest_edit() {
-  local input=$1 manifests path kind absolute before names name added=() places=''
+  local input=$1 manifests path kind absolute before names name added=()
   session_of_event "$input"
   starter_of_event
   native_hook_harness
@@ -580,11 +579,10 @@ check_manifest_edit() {
     while IFS= read -r name; do
       [[ -n $name ]] || continue
       added+=("$name")
-      places+=", $name to $path"
     done <<<"$names"
   done <<<"$manifests"
   ((${#added[@]})) || return 0
-  deny_unapproved "this edit would add ${places#, }" "${added[@]}"
+  deny_unapproved "${added[@]}"
 }
 
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'

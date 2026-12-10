@@ -43,7 +43,7 @@ tool_event() {
 expect() {
   local expected=$1 hook=$2 event=$3 label=$4 got
   got=$(decision "$hook" "$event")
-  if [[ $expected == allow && $got == allow ]] || [[ $expected != allow && $got == "$expected"* ]]; then
+  if [[ $expected == allow && $got == allow ]] || { [[ $expected != allow && $got == "$expected"* ]] && (( ${#got} < 256 )); }; then
     print -- "ok - $label"
     return
   fi
@@ -51,10 +51,10 @@ expect() {
   (( failures++ ))
 }
 
-held='git commit waits, because this session'"'"'s latest shell command exited 1: npm test.'
+held='Before git commit, fix what made the last command exit 1 and rerun the check, or say in your reply why that was expected and run the check showing this change is ready. It was: npm test'
 expect "$held" "$heavy_guard" "$(shell_event 'git commit -m "Ship it"' failed)" 'git commit after a failed command'
-expect 'git push waits' "$heavy_guard" "$(shell_event 'cd ~/Code/app && git -C . push' failed)" 'git -C . push after a failed command'
-expect 'commit-own waits' "$heavy_guard" "$(shell_event '~/.local/bin/commit-own -m x file' failed)" 'commit-own after a failed command'
+expect 'Before git push,' "$heavy_guard" "$(shell_event 'cd ~/Code/app && git -C . push' failed)" 'git -C . push after a failed command'
+expect 'Before commit-own,' "$heavy_guard" "$(shell_event '~/.local/bin/commit-own -m x file' failed)" 'commit-own after a failed command'
 expect allow "$heavy_guard" "$(shell_event 'git commit -m "Ship it"' passed)" 'git commit after a passing command'
 expect allow "$heavy_guard" "$(shell_event 'rg "git commit" notes.md' failed)" 'a search that only mentions git commit'
 expect allow "$heavy_guard" "$(shell_event 'git log --grep push' failed)" 'git log mentioning push'
@@ -62,8 +62,8 @@ expect allow "$heavy_guard" "$(shell_event 'git commit-tree HEAD^{tree}' failed)
 expect allow "$heavy_guard" "$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"failed-command-fixture",tool_input:{command:"git commit -m x"}}')" 'an event without a transcript'
 
 deploy=mcp__codex_apps__sites_save_version_and_deploy_private
-expect "$deploy waits" "$direct_guard" "$(tool_event $deploy failed)" 'a deploy tool after a failed command'
-expect 'mcp__claude-artifacts__publish_files waits' "$direct_guard" "$(tool_event mcp__claude-artifacts__publish_files failed)" 'a publish tool after a failed command'
+expect "Before $deploy," "$direct_guard" "$(tool_event $deploy failed)" 'a deploy tool after a failed command'
+expect 'Before mcp__claude-artifacts__publish_files,' "$direct_guard" "$(tool_event mcp__claude-artifacts__publish_files failed)" 'a publish tool after a failed command'
 expect allow "$direct_guard" "$(tool_event $deploy passed)" 'a deploy tool after a passing command'
 expect allow "$direct_guard" "$(tool_event mcp__codex_apps__sites_get_deployment_status failed)" 'a deployment status read'
 

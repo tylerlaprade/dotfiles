@@ -112,7 +112,14 @@ decide() {
 }
 
 report() {
-  local expected=$1 got=$2 label=$3
+  local expected=$1 got=$2 label=$3 shown_by_grok
+  # Grok cuts a hook's reason at 256 characters, so everything before the lead's exact command must fit in it.
+  shown_by_grok=${${got#deny: }%%The lead runs: *}
+  if [[ $got == deny:* ]] && (( ${#shown_by_grok} >= 256 )); then
+    print -u2 -- "not ok - $label: ${#shown_by_grok} characters before the lead's command, past the 256 Grok shows: $got"
+    ((failures++))
+    return
+  fi
   if [[ $expected == allow && $got == allow ]] || [[ $expected != allow && $got == deny:*"$expected"* ]]; then
     print -- "ok - $label"
   else
@@ -204,17 +211,18 @@ for command item in $installs; do
   check allow s-tyler $command
   check allow s-queen $command
   check "approve-install 'Worker one' $item" s-worker $command
-  check "works for Bossman Pro" s-worker $command
+  check "Bossman Pro to approve it" s-worker $command
 done
 check "approve-install 'Worker one' jq" c-codex 'brew install jq' '' s-worker
 check "Ask Worker one" c-codex 'brew install jq' '' s-worker
 check "approve-install 'Child job' jq" s-child 'brew install jq'
-check "works for Bossman Pro" s-child 'brew install jq'
-check "works for Queen, and" s-queens-worker 'brew install jq'
-check "works for Queen, and" s-review-worker 'brew install jq'
-check "works for Bossman, and" s-card-worker 'brew install jq'
-check "works for Bossman, and" s-social 'brew install jq'
-check "works for Bossman, and" s-deputys-worker 'brew install jq'
+check "The lead runs: approve-install 'Worker one' center-pad-with-a-long-name left-pad-with-a-long-name right-pad-with-a-long-name" s-worker 'npm install left-pad-with-a-long-name right-pad-with-a-long-name center-pad-with-a-long-name'
+check "Bossman Pro to approve it" s-child 'brew install jq'
+check "Queen to approve it" s-queens-worker 'brew install jq'
+check "Queen to approve it" s-review-worker 'brew install jq'
+check "Bossman to approve it" s-card-worker 'brew install jq'
+check "Bossman to approve it" s-social 'brew install jq'
+check "Bossman to approve it" s-deputys-worker 'brew install jq'
 check allow c-tylers-codex 'brew install jq' '' s-tyler
 
 # Plain commands, and installs of what is already listed or installed, stay allowed for a worker.
@@ -336,7 +344,7 @@ report "no exact native turn" "$(decide $guard "$missing_turn" s-tyler '' codex)
 parent_before=$(<$project/package.json)
 parent_after=$(jq -c '.dependencies["unapproved-native-package"]="latest"' $project/package.json)
 parent_patch=$(patch_event $native_lead $'*** Begin Patch\n*** Update File: package.json\n@@\n-'"$parent_before"$'\n+'"$parent_after"$'\n*** End Patch' | jq '.turn_id="child-under-parent"')
-report "this edit would add" "$(decide $manifest_guard "$parent_patch" s-tyler)" "manifest policy resolves actual child rather than parent scope"
+report "' unapproved-native-package" "$(decide $manifest_guard "$parent_patch" s-tyler)" "manifest policy resolves actual child rather than parent scope"
 grant_harnesses() {
   /bin/bash -c 'source "$1"; command_rules_state=$2; worker_sessions=("$3"); worker_harnesses=("$4"); read_approvals; is_covered PyYAML' bash "$repo_root/.claude/hooks/command-rules.sh" "$fake/.local/state/agents" "$native_worker" "$1"
 }

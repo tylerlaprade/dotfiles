@@ -9,9 +9,12 @@ hook="$repo_root/.claude/hooks/git-signing-guard.sh"
 failures=0
 
 decision() {
-  local out
+  local out reason
   out="$(print -r -- "$1" | "$hook")"
   [[ -z "$out" ]] && { print allow; return; }
+  reason=$(print -r -- "$out" | jq -r .hookSpecificOutput.permissionDecisionReason)
+  # Grok cuts a hook's reason at 256 characters.
+  (( ${#reason} < 256 )) || { print "a reason of ${#reason} characters, past the 256 Grok shows"; return; }
   print -r -- "$out" | jq -r .hookSpecificOutput.permissionDecision
 }
 
@@ -47,6 +50,7 @@ check deny  'git config unset commit.gpgsign'
 check deny  'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false git commit -m x'
 check deny  "GIT_CONFIG_PARAMETERS=\"'commit.gpgsign'='false'\" git commit -m x"
 check deny  'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
+check deny  'GIT_CONFIG_GLOBAL=/dev/null git commit -m "unclosed'
 check deny  'env GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
 check deny  'export GIT_CONFIG_GLOBAL=/dev/null && git commit -m x'
 check deny  'cd repo && GIT_CONFIG_GLOBAL="$HOME/plain.gitconfig" git commit -m "Fix the feed"'

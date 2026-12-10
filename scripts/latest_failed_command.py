@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 type JSON = dict[str, object]
 
 TAIL_BYTES = 8 * 2**20
-SHOWN_CHARACTERS = 200
+# Grok shows only the first 256 characters of a hook's reason.
+REASON_CHARACTERS = 255
 CLAUDE_EXIT = re.compile(r"^Exit code (\d+)")
 
 
@@ -108,19 +109,16 @@ def latest_finished(transcript: Path) -> Finished | None:
 
 
 def refusal(finished: Finished, step: str) -> str:
-    shown = (
-        finished.command.strip().splitlines()[0]
-        if finished.command.strip() != ""
-        else "(empty command)"
+    lead = (
+        f"Before {step}, fix what made the last command exit {finished.exit_code} and rerun the check, "
+        "or say in your reply why that was expected and run the check showing this change is ready. It was: "
     )
-    if len(shown) > SHOWN_CHARACTERS or "\n" in finished.command.strip():
-        shown = shown[:SHOWN_CHARACTERS] + " …"
-    reason = (
-        f"{step} waits, because this session's latest shell command exited {finished.exit_code}: {shown}. "
-        "Read that failure first. If something is wrong, fix it and rerun the check; if the failure was expected, "
-        "such as a search that found nothing, say so in your reply and run the check that shows this change is ready. "
-        "The next command that succeeds clears this."
-    )
+    room = REASON_CHARACTERS - len(lead)
+    lines = finished.command.strip().splitlines()
+    shown = lines[0] if len(lines) > 0 else "(empty command)"
+    if len(shown) > room or len(lines) > 1:
+        shown = shown[: room - 2] + " …"
+    reason = lead + shown
     return json.dumps(
         {
             "hookSpecificOutput": {

@@ -118,9 +118,24 @@ class LatestFailedCommandTest(unittest.TestCase):
         output = decision["hookSpecificOutput"]
         reason = output["permissionDecisionReason"]
         self.assertEqual(output["permissionDecision"], "deny")
-        self.assertIn("git commit waits", reason)
-        self.assertIn("exited 1: rg needle …", reason)
+        self.assertTrue(
+            reason.startswith(
+                "Before git commit, fix what made the last command exit 1"
+            )
+        )
+        self.assertTrue(reason.endswith("It was: rg needle …"))
         self.assertNotIn("second line", reason)
+
+    def test_a_long_command_is_cut_so_grok_shows_the_whole_refusal(self) -> None:
+        deploy = "mcp__codex_apps__sites_save_version_and_deploy_private"
+        decision = cast(
+            "dict[str, dict[str, str]]",
+            json.loads(refusal(Finished("x" * 1000, 2), deploy)),
+        )
+        reason = decision["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertLess(len(reason), 256)
+        self.assertTrue(reason.startswith(f"Before {deploy}, fix"))
+        self.assertTrue(reason.endswith("x …"))
 
 
 if __name__ == "__main__":

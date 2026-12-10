@@ -15,11 +15,33 @@ trap 'rm -rf "$heavy_fixture_home"' EXIT
 mkdir -p "$heavy_fixture_home/.claude/sessions"
 print -r -- '{"sessionId":"heavy-rule-fixture","name":"Heavy rule fixture"}' >"$heavy_fixture_home/.claude/sessions/fixture.json"
 
+# Grok cuts a hook's denial reason at 256 characters, so everything before the corrected command must fit in it.
+grok_reason_limit=256
+reason_fits() {
+  local reason
+  reason=$(print -r -- "$1" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  reason=${reason%%Corrected command: *}
+  (( ${#reason} < grok_reason_limit ))
+}
+
 offered() {
-  local out
+  local out reason
   out="$(print -r -- "$1" | env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u OPENCODE_SESSION_ID -u MUSE_SESSION_ID HOME="$heavy_fixture_home" "$hook" --harness claude)"
   [[ -z "$out" ]] && { print allow; return; }
-  print -r -- "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason | sub("^.*: "; "")'
+  reason_fits "$out" || { print "a reason too long for Grok: $out"; return; }
+  reason=$(print -r -- "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+  print -r -- "${reason#*Corrected command: }"
+}
+
+check_whole_reason_fits() {
+  local reason
+  reason=$(jq -nc --arg c "$1" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c}}' | HOME="$heavy_fixture_home" "$hook" --harness claude | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  if [[ -n "$reason" ]] && (( ${#reason} < grok_reason_limit )); then
+    print -- "ok - whole reason fits Grok (${#reason}): $1"
+  else
+    print -u2 -- "not ok - whole reason ${#reason} characters, Grok shows $grok_reason_limit: $1: $reason"
+    (( failures++ ))
+  fi
 }
 
 check() {
@@ -176,12 +198,20 @@ check allow 'rex capture -b block:1 | rg run'
 check allow 'rex window list'
 check allow 'rex runs'
 
+check_whole_reason_fits 'cd ~/Code/app && cargo test --release 2>&1 | tail -40'
+check_whole_reason_fits 'open -n -a "Google Chrome" --args --headless'
+check_whole_reason_fits 'rex -S air run -- uptime'
+check_whole_reason_fits 'rex server restart'
+check_whole_reason_fits 'cargo build && open -a Ghostty'
+check_whole_reason_fits 'rex server stop; cargo test'
+
 check_purge() {
   local expected="$1" command="$2" got event
   for event in \
     "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,description:"Purge the probe"}}')" \
     "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c}}')"; do
     got="$(print -r -- "$event" | "$hook")"
+    reason_fits "$got" || got="a reason too long for Grok"
     if [[ "$got" == *probe-purge* ]]; then got=deny; elif [[ -z "$got" ]]; then got=allow; fi
     [[ "$got" == "$expected" ]] && continue
     print -u2 -- "not ok - expected [$expected], got [$got]: $command"
@@ -242,7 +272,7 @@ check_amend() {
     if [[ "$expected" == allow ]]; then
       [[ -z "$got" ]] && continue
     else
-      [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"was made by $expected"*"Make a new commit instead."* ]] && continue
+      reason_fits "$got" && [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"Make a new commit instead: "*"was made by $expected"* ]] && continue
     fi
     print -u2 -- "not ok - expected [$expected], got [$got]: $session in $cwd: $command"
     (( failures++ ))
@@ -286,7 +316,7 @@ check_native_amend() {
   local expected="$1" harness="$2" turn="$3" target="$4" got event
   event=$(jq -nc --arg turn "$turn" --arg cwd "$amend_root/$target" --arg scope "$([[ $harness == codex ]] && print native-parent || print native-child)" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git commit --amend --no-edit"},session_id:$scope,turn_id:$turn,cwd:$cwd}')
   got=$(print -r -- "$event" | HOME="$native_home" "$hook" --harness "$harness")
-  if [[ $expected == allow && -z $got ]] || [[ $expected != allow && $got == *'"permissionDecision":"deny"'*"$expected"* ]]; then
+  if [[ $expected == allow && -z $got ]] || { [[ $expected != allow && $got == *'"permissionDecision":"deny"'*"$expected"* ]] && reason_fits "$got"; }; then
     print -- "ok - native amend: $harness $turn in $target"
   else
     print -u2 -- "not ok - native amend: expected [$expected], got [$got]: $harness $turn in $target"
@@ -317,10 +347,11 @@ check_store() {
     "$(jq -nc --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:"s-mine",cwd:$d}')" \
     "$(jq -n --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:"s-mine",workspaceRoot:$d}')"; do
     got="$(print -r -- "$event" | "$hook")"
+    reason_fits "$got" || { print -u2 -- "not ok - a reason too long for Grok: $got: $command"; (( failures++ )); return; }
     case $expected in
       allow) [[ -z "$got" ]] && continue ;;
-      deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'agent session history or its backup'*'the exact command to run himself: after ! in a Claude Code session'* ]] && continue ;;
-      bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'deletes several agent sessions at once'*'or in his own terminal'* ]] && continue ;;
+      deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'Leave '*'agents never delete session history or backups'*'give him the command to run after ! or in his terminal'* ]] && continue ;;
+      bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"Delete only a probe's own session, one id per command, not several at once"*'or in his terminal'* ]] && continue ;;
       *) print -u2 -- "unknown expectation $expected"; exit 2 ;;
     esac
     print -u2 -- "not ok - expected [$expected], got [$got]: in $cwd: $command"
@@ -405,6 +436,8 @@ check_store bulk "$code" "grok sessions delete '*'"
 check_store bulk "$code" 'agy conversations clean --older-than 30d --yes'
 check_store bulk "$code" 'agy conversations clean --yes'
 check_store bulk "$code" 'opencode session list | while read s; do opencode session delete $s; done'
+check_store bulk "$code" 'codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66262 01a242b3-0c02-7992-a6e5-e8d944f66263 01a242b3-0c02-7992-a6e5-e8d944f66264'
+check_store deny "$code" 'rm -rf ~/.claude/projects/-Users-tyler-Code-QueenspawnGames-conway-newcomer-long-branch-name/01a242b3-0c02-7992-a6e5-e8d944f66262.jsonl'
 
 check_store allow "$code" 'codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66262 2>&1 | tail -1'
 check_store allow "$code" $'thread=$(git log -1 --format=\'%(trailers:key=Agent-Session-Id,valueonly)\'); codex delete --force "$thread"'
