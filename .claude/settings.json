@@ -248,6 +248,17 @@
             "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; exec ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$PPID\""
           }
         ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
       }
     ],
     "Stop": [
@@ -341,6 +352,17 @@
           {
             "type": "command",
             "command": "/opt/homebrew/bin/claude-title hook"
+          }
+        ]
+      },
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }
