@@ -10,6 +10,8 @@ reports them. It also exits 1 naming anything else that failed.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -27,6 +29,28 @@ DOTFILES_HOOKS = (
     Path(__file__).resolve().parents[2] / ".codex" / "hooks" / "global.json"
 )
 NEEDS_REVIEW = {"untrusted", "modified"}
+CONTROL_TRANSPORT = r"""import process from "node:process";
+import { createInterface } from "node:readline";
+import { env } from "bun";
+
+const socket = new WebSocket(`ws+unix://${env.CODEX_HOOK_TRUST_SOCKET}`);
+const deadline = setTimeout(() => {
+  throw new Error("Codex live control API timed out");
+}, 30_000);
+socket.onmessage = ({ data }) => process.stdout.write(`${data}\n`);
+await new Promise((resolve, reject) => {
+  socket.onopen = resolve;
+  socket.onerror = () =>
+    reject(new Error("Codex live control connection failed"));
+});
+const input = createInterface({ input: process.stdin });
+socket.onclose = () => input.close();
+for await (const line of input) {
+  socket.send(line);
+}
+clearTimeout(deadline);
+socket.close();
+"""
 
 
 class AppServerError(Exception):
@@ -35,12 +59,32 @@ class AppServerError(Exception):
 
 class AppServer:
     def __init__(self) -> None:
+        home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+        control = home / "app-server-control/app-server-control.sock"
+        self.live: bool = (
+            control.exists()
+            or control.is_symlink()
+            or (control.parent.is_symlink() and not control.parent.exists())
+        )
+        command = ["codex", "app-server"]
+        environment = os.environ.copy()
+        if self.live:
+            bun = shutil.which(
+                "bun", path=f"{Path.home()}/.bun/bin:{os.environ.get('PATH', '')}"
+            )
+            if bun is None:
+                raise AppServerError(
+                    "Bun is required to refresh the running Codex server"
+                )
+            command = [bun, "--eval", CONTROL_TRANSPORT]
+            environment["CODEX_HOOK_TRUST_SOCKET"] = str(control.resolve())
         process = subprocess.Popen(
-            ["codex", "app-server"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
             cwd=Path.home(),
+            env=environment,
         )
         stdin, stdout = process.stdin, process.stdout
         if stdin is None or stdout is None:
@@ -99,34 +143,61 @@ def awaiting_review(listing: JSON, own: str | None) -> Review:
     return review
 
 
+def apply_review(server: AppServer, untrusted: dict[str, str]) -> None:
+    config = server.request("config/read", {"includeLayers": True})
+    version = next(
+        (
+            layer["version"]
+            for layer in cast("list[JSON]", config["layers"])
+            if cast("JSON", layer["name"])["type"] == "user"
+        ),
+        None,
+    )
+    _ = server.request(
+        "config/batchWrite",
+        {
+            "edits": [
+                {
+                    "keyPath": "hooks.state",
+                    "value": {
+                        key: {"trusted_hash": digest}
+                        for key, digest in untrusted.items()
+                    },
+                    "mergeStrategy": "upsert",
+                }
+            ]
+            if len(untrusted) > 0
+            else [],
+            "expectedVersion": version,
+            "reloadUserConfig": True,
+        },
+    )
+
+
 def main() -> int:
     server = AppServer()
     try:
         _ = server.request(
-            "initialize", {"clientInfo": {"name": "trust-codex-hooks", "version": "1"}}
+            "initialize",
+            {
+                # Codex exempts this name from changing the daemon's global originator.
+                "clientInfo": {"name": "codex_app_server_daemon", "version": "1"},
+                "capabilities": {"experimentalApi": True},
+            },
         )
         server.notify("initialized")
-        review = awaiting_review(
-            server.request("hooks/list", {"cwds": [str(Path.home())]}), own_source()
-        )
+        listing = server.request("hooks/list", {"cwds": [str(Path.home())]})
+        own = own_source()
+        review = awaiting_review(listing, own)
         untrusted = review.own
+        own_loaded = own is not None and any(
+            hook["sourcePath"] == own
+            for inventory in cast("list[JSON]", listing["data"])
+            for hook in cast("list[JSON]", inventory["hooks"])
+        )
+        if len(untrusted) > 0 or (server.live and own_loaded):
+            apply_review(server, untrusted)
         if len(untrusted) > 0:
-            _ = server.request(
-                "config/batchWrite",
-                {
-                    "edits": [
-                        {
-                            "keyPath": "hooks.state",
-                            "value": {
-                                key: {"trusted_hash": digest}
-                                for key, digest in untrusted.items()
-                            },
-                            "mergeStrategy": "upsert",
-                        }
-                    ],
-                    "reloadUserConfig": True,
-                },
-            )
             print("Trusted Codex hooks:", ", ".join(sorted(untrusted)))
         if len(review.others) > 0:
             print(

@@ -213,6 +213,12 @@ if ! command -v claude >/dev/null 2>&1; then
   install_script "Claude Code" https://claude.ai/install.sh bash
 fi
 
+# Bun's installer adds no shell PATH line when SHELL is sh; hook trust uses its native WebSocket client.
+if ! command -v bun >/dev/null 2>&1; then
+  echo "Installing Bun..."
+  install_script "Bun" https://bun.sh/install env SHELL=/bin/sh bash
+fi
+
 # Linked after Rust, whose installs and updates put rustup's own proxy where the cargo-clippy link goes, and before
 # the installers below, so each sees the shell files it would otherwise add to.
 echo "Linking dotfiles..."
@@ -265,18 +271,13 @@ if [[ ! -e "$theme_link" ]]; then
   fi
 fi
 
-# Bun's and Grok's installers choose the shell file to add a PATH line to from $SHELL, and add none for sh.
-if ! command -v bun >/dev/null 2>&1; then
-  echo "Installing Bun..."
-  install_script "Bun" https://bun.sh/install env SHELL=/bin/sh bash
-fi
-
 if ! command -v sourcery >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
   echo "Installing Sourcery..."
   step "Sourcery" uv tool install sourcery
 fi
 
 if ! command -v grok >/dev/null 2>&1; then
+  # Grok's installer also leaves shell files alone when SHELL is sh.
   echo "Installing Grok..."
   install_script "Grok" https://x.ai/cli/install.sh env SHELL=/bin/sh bash
 fi
