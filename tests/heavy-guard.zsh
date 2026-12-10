@@ -72,6 +72,12 @@ check 'rex -S HOST --timeout 5s server restart' 'rex --timeout 5s server restart
 check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex server stop && open -a Rex'
 check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
 
+check allow $'review_dir=x\nheavy cargo test'
+check allow $'review_dir="$HOME/review"\nheavy cargo test\nheavy cargo build'
+check allow $'python3 - <<\'PY\'\nx="body"\nPY\nreview_dir=x\nheavy cargo test'
+check $'review_dir=x\nheavy cargo test' $'review_dir=x\ncargo test'
+check $'python3 - <<\'PY\'\nx="body"\nPY\nreview_dir=x\nheavy cargo test' $'python3 - <<\'PY\'\nx="body"\nPY\nreview_dir=x\ncargo test'
+
 check allow 'heavy cargo build'
 check allow 'cd app && heavy cargo test 2>&1 | tail'
 check allow 'heavy env RUSTFLAGS=-Dwarnings cargo clippy'

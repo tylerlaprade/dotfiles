@@ -122,7 +122,7 @@ mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm
 [[ "$command" =~ $mentions ]] || exit 0
 
 starts=$'[;&|(`{]|\\\\n'
-lead='[[:space:]]*(([[:alpha:]_][[:alnum:]_]*=[^[:space:];&|]*|time|nohup|exec|command|env|nice|caffeinate( -[[:alpha:]]+)*|timeout( -[^[:space:]]+)* [0-9.]+[smhd]?|if|then|else|elif|do|while|until)[[:space:]]+)*'
+lead='[[:space:]]*(([[:alpha:]_][[:alnum:]_]*=([^[:space:];&|\\]|\\[^n])*|time|nohup|exec|command|env|nice|caffeinate( -[[:alpha:]]+)*|timeout( -[^[:space:]]+)* [0-9.]+[smhd]?|if|then|else|elif|do|while|until)[[:space:]]+)*'
 runner='((npx|bunx|pnpx|pnpm exec|pnpm dlx|npm exec|yarn|uv run|uvx)[[:space:]]+)?'
 folder='([^[:space:];&|()`\\=]*/)?'
 cargo='cargo([[:space:]]+[-+][^[:space:];&|]*)*[[:space:]]+(build|b|test|t|run|r|check|c|clippy|nextest|bench|install|rustc|doc|llvm-cov|miri)'
