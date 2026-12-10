@@ -118,7 +118,7 @@ if [[ "$command" =~ $session_gate ]]; then
   check_session_stores "$command" "$input" "$removal_word" "$code_removal" "$script_file"
 fi
 
-mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|--native-context'
+mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|queue-client.mjs|--native-context'
 [[ "$command" =~ $mentions ]] || exit 0
 
 starts=$'[;&|(`{]|\\\\n'
@@ -233,7 +233,7 @@ done
 wrap_code "$pending"
 if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server" ]]; then
   case "$command" in
-    *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*--native-context*)
+    *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*queue-client.mjs*|*--native-context*)
       queue_calls=$HOME/.local/share/agents/current/lib/queue_calls.py
       if [[ ! -r $queue_calls ]]; then
         printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"The native queue context provider is not installed; no queue command ran"}}'
