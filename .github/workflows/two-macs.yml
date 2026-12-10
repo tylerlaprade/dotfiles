@@ -22,19 +22,17 @@ permissions:
 
 jobs:
   macos:
-    # GitHub's Apple-silicon runners are too short of capacity to start jobs reliably (actions/runner-images#15291).
-    runs-on: macos-26-intel
+    # Current rsync has an Apple-silicon bottle; Intel builds its dependencies from source.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.x'
           check-latest: true
-      # carry-keys-and-settings.sh runs rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
       - name: Install rsync where carry-keys-and-settings.sh runs it from Homebrew
         run: |
           brew install rsync
-          sudo mkdir -p /opt/homebrew/bin
-          sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
+          /opt/homebrew/bin/rsync --version
       - name: Test roles, the settings syncs, and the Mac-to-Mac copy
         run: python3 -m unittest tests/machine_role.py tests/settings_sync.py tests/threeway.py tests/mac_to_mac.py tests/keep_shell_files.py

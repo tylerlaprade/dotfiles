@@ -21,30 +21,21 @@ permissions:
 
 jobs:
   macos:
-    # GitHub's Apple-silicon runners are too short of capacity to start jobs reliably (actions/runner-images#15291).
-    runs-on: macos-26-intel
+    # Current Homebrew tools have Apple-silicon bottles; Intel builds their dependencies from source.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
+        id: python
         with:
           python-version: '3.x'
           check-latest: true
-      # The scripts run python3 and rsync from Apple-silicon Homebrew's prefix; Intel runners keep Homebrew in /usr/local.
       - name: Install the tools the scripts run, where they run them from
         run: |
-          brew install rsync coreutils
-          sudo mkdir -p /opt/homebrew/bin
-          sudo ln -s "$(brew --prefix)/bin/rsync" /opt/homebrew/bin/rsync
-          sudo ln -s "$(command -v python3)" /opt/homebrew/bin/python3
-      # Homebrew no longer builds for Intel, and git-signing-guard and claudex depend on current shfmt and ripgrep.
-      - name: Install the latest shfmt and ripgrep releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download --repo mvdan/sh --pattern 'shfmt_*_darwin_amd64' --output /usr/local/bin/shfmt
-          chmod +x /usr/local/bin/shfmt
-          gh release download --repo BurntSushi/ripgrep --pattern 'ripgrep-*-x86_64-apple-darwin.tar.gz' --output - \
-            | tar -xz --strip-components=1 -C /usr/local/bin '*/rg'
+          brew install rsync coreutils shfmt ripgrep
+          sudo ln -sf "${{ steps.python.outputs.python-path }}" /opt/homebrew/bin/python3
+          /opt/homebrew/bin/rsync --version
+          gtimeout --version
           shfmt --version
           rg --version
       - name: Install Claude Code, whose purge command probe-purge runs
