@@ -104,5 +104,5 @@ def added_by_edit($path; $before; $kind):
       reduce ($edit.command | patch_sections[] | select(.path == $path)) as $section ($before;
         patched(.; $section) // (. + "\n" + ($section.lines | map(select(startswith("+")) | .[1:]) | join("\n"))))
     elif ($edit.content // $edit.contents | type) == "string" then $edit.content // $edit.contents
-    else $before | replaced($edit.old_string // $edit.old_str // ""; $edit.new_string // $edit.new_str // ""; $edit.replace_all // false) end) as $after
+    else $before | replaced($edit.old_string // $edit.old_str // $edit.find // ""; $edit.new_string // $edit.new_str // $edit.replace // ""; $edit.replace_all // false) end) as $after
   | added($kind; $before; $after)[];

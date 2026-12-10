@@ -283,9 +283,35 @@ starter_of_event() {
 }
 
 cwd_of_event() {
-  local cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
-  event_cwd=$PWD
-  [[ $1 =~ $cwd_field ]] && event_cwd=${BASH_REMATCH[2]}
+  local fields mode base workdir harness=${event_harness:-${hook_harness:-}}
+  fields=$(jq -jr --arg fallback "$PWD" '
+    def directory:
+      if type == "string" and length > 0 and (test("[\u0000-\u001f]") | not)
+      then . else error("working directory is empty, malformed, or contains control characters") end;
+    (.cwd // .workspaceRoot // $fallback | directory) as $base
+    | (.tool_input // .toolInput // {}) as $tool
+    | if ($tool | type) != "object" then error("tool input is not an object")
+      elif ($tool | has("workdir")) then "workdir\n", $base, "\n", ($tool.workdir | directory)
+      else "default\n", $base end
+  ' <<<"$1") || deny_command "The native tool working directory cannot be decoded; use a nonempty directory path without control characters."
+  mode=${fields%%$'\n'*}
+  fields=${fields#*$'\n'}
+  base=${fields%%$'\n'*}
+  [[ $base == /* ]] || deny_command "The native workspace directory is not absolute, so the tool working directory is unknown."
+  event_cwd=$base
+  [[ $mode == workdir ]] || return 0
+  workdir=${fields#*$'\n'}
+  case $workdir in
+    /workspace)
+      [[ $harness != muse ]] || workdir=$base
+      ;;
+    /workspace/*)
+      [[ $harness != muse ]] || deny_command "A path beneath the /workspace alias has unverified native resolution; use the actual directory path instead."
+      ;;
+    /*) ;;
+    *) workdir=$base/$workdir ;;
+  esac
+  event_cwd=$(cd -P -- "$workdir" && pwd -P) || deny_command "The native tool working directory does not resolve to an existing readable directory; restore it or use an existing path."
 }
 
 # Sets normal to ITEM without quotes or a version: pkg@1.2, @scope/pkg@^1, crate@1, name==1.0 or name[extra]. A URL
@@ -472,7 +498,6 @@ check_command_rules() {
   shopt -u nocasematch
   [[ -n $audience ]] || return 0
   session_of_event "$input"
-  cwd_of_event "$input"
   starter_of_event
   local starter=$event_starter
   raw=$(jq -j . <<<"\"$command\"")
@@ -505,6 +530,7 @@ check_command_rules() {
   if ((parse_failed)) && [[ $command =~ $installer_words ]]; then
     deny_command "This command may install or download a tool, and shfmt could not parse it to tell. Fix its syntax, or split it into simpler commands."
   fi
+  cwd_of_event "$input"
   for line in "${findings[@]}"; do
     IFS=$'\t' read -r kind how item <<<"$line"
     case $kind in
@@ -537,11 +563,11 @@ check_command_rules() {
 check_manifest_edit() {
   local input=$1 manifests path kind absolute before names name added=() places=''
   session_of_event "$input"
-  cwd_of_event "$input"
   starter_of_event
   native_hook_harness
   find_worker "$event_session" "$event_starter" "$event_turn" "$event_harness" hook
   [[ -n $worker_lead ]] || return 0
+  cwd_of_event "$input"
   manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input")
   while IFS=$'\t' read -r path kind; do
     [[ -n $path ]] || continue
