@@ -14,7 +14,8 @@ Macs do:
 
 - `personal` keeps the weekly Messages attachment prune for its small disk,
   Limbic's consolidation job, and the ChatGPT app.
-- `agent` adds nothing of its own.
+- `agent` keeps its sound muted, stays awake with the lid closed, and runs
+  Bossman Mini and Queenspawn's backup, Monday check-in and social trends jobs.
 
 Both Macs carry their settings changes to each other through this repo. The
 steps below give the new Mac `agent`, and the old Mac stays `personal`. To
@@ -25,7 +26,8 @@ make the new Mac the personal one instead, swap the two roles in
 
 1. **His.** Finish Apple's setup on the new Mac with the account name `tyler`,
    so every path matches the old Mac's, and sign in to iCloud. Then turn on
-   System Settings > General > Sharing > Remote Login.
+   System Settings > General > Sharing > Remote Login. `install.sh` makes it
+   accept SSH keys only, which is all the steps below use.
 2. **Automatic.** On the old Mac, find the new Mac's name with
    `dns-sd -B _ssh._tcp` and `dns-sd -L "<name>" _ssh._tcp`, add
    `<LocalHostName>   agent` to `machines.conf`, commit and push. `install.sh`
@@ -84,7 +86,10 @@ make the new Mac the personal one instead, swap the two roles in
    - Codex: `codex login`.
    - Grok: run `grok` and sign in in the browser.
    - Chrome: sign in, then add the Claude and ChatGPT extensions.
-   - Rex: sign in. Setup installs it from its public update feed.
+   - Rex: sign in. Setup installs it from its public update feed. Then finish
+     its Tailscale sign-in, from the link `rex server status` shows: the
+     synced Rex settings turn its tailnet node on, and the other Macs reach
+     this one through it.
    - Antigravity (`agy`) and CodeRabbit (`coderabbit auth login`): sign in;
      setup installs both.
    - Muse Code: run `muse` and sign in. Setup installs it and carries its
@@ -121,8 +126,7 @@ make the new Mac the personal one instead, swap the two roles in
   state (Bossman's stuck scan, ask sweep, prompt holds and watchers) in
   `~/.local/state/agents`, the sync bases in `~/.local/state/dotfiles-sync`,
   and `heavy`'s line and job records in the per-user cache folder.
-- Launch agents their own projects installed by hand: `games.queenspawn.backup`,
-  `games.queenspawn.check-in`, `games.queenspawn.check-in-resume` and
+- Launch agents their own projects installed by hand, such as
   `io.nulspace.backup`. Move one by copying its plist from
   `~/Library/LaunchAgents` and unloading it on the old Mac, so a backup never
   runs on both.

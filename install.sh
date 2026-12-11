@@ -392,6 +392,13 @@ while IFS= read -r entry || [[ -n "$entry" ]]; do
 done < "$DOTFILES/scripts/setup/hosts"
 [[ ${#missing_hosts[@]} -eq 0 ]] || as_root "Hosts entries" sh -c "printf '%s\n' \"\$@\" >>/etc/hosts" sh "${missing_hosts[@]}"
 
+remote_login_keys_only=/etc/ssh/sshd_config.d/050-key-only.conf
+if launchctl print system/com.openssh.sshd >/dev/null 2>&1 \
+  && ! cmp -s "$DOTFILES/scripts/setup/sshd-key-only.conf" "$remote_login_keys_only"; then
+  as_root "Remote Login keys only" install -m 644 -o root -g wheel "$DOTFILES/scripts/setup/sshd-key-only.conf" \
+    "$remote_login_keys_only"
+fi
+
 echo ""
 echo "Applying macOS settings..."
 step "macOS settings" "$DOTFILES/scripts/setup/apply-macos-defaults.py"
@@ -446,6 +453,7 @@ fi
 
 case "$role" in
   agent)
+    step "Sound muted" osascript -e 'set volume output muted true'
     ;;
   personal)
     ;;

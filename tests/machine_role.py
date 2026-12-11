@@ -175,18 +175,29 @@ class RoleTableTest(unittest.TestCase):
         names = [path.name for path in (REPOSITORY / "LaunchAgents").rglob("*.plist")]
         self.assertEqual(len(names), len(set(names)))
 
+    def role_arms(self, script: str) -> dict[str, str]:
+        case = re.search(
+            r'^case "\$role" in\n(?P<arms>.*?)^esac$',
+            (REPOSITORY / script).read_text(),
+            re.DOTALL | re.MULTILINE,
+        )
+        if case is None:
+            self.fail(f"{script} has no case on the role")
+        return dict(
+            re.findall(
+                r"^  (\S+)\)\n(.*?)^    ;;$", case["arms"], re.DOTALL | re.MULTILINE
+            )
+        )
+
     def test_the_installer_handles_each_role(self) -> None:
         for script in ("install.sh", "scripts/setup/restore.sh"):
             with self.subTest(script):
-                case = re.search(
-                    r'^case "\$role" in\n(?P<arms>.*?)^esac$',
-                    (REPOSITORY / script).read_text(),
-                    re.DOTALL | re.MULTILINE,
-                )
-                if case is None:
-                    self.fail(f"{script} has no case on the role")
-                arms = set(re.findall(r"^  (\S+)\)$", case["arms"], re.MULTILINE))
-                self.assertEqual(arms, {*ROLES, "*"})
+                self.assertEqual(set(self.role_arms(script)), {*ROLES, "*"})
+
+    def test_only_the_agent_mac_is_muted(self) -> None:
+        mute = "set volume output muted true"
+        self.assertIn(mute, self.role_arms("install.sh")["agent"])
+        self.assertEqual((REPOSITORY / "install.sh").read_text().count("set volume"), 1)
 
 
 if __name__ == "__main__":

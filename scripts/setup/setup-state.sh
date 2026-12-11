@@ -80,7 +80,8 @@ done
 
 section "System"
 scutil --get HostName
-shasum -a 256 /etc/hosts /etc/pam.d/sudo_local 2>&1
+shasum -a 256 /etc/hosts /etc/pam.d/sudo_local /etc/ssh/sshd_config.d/050-key-only.conf 2>&1
+osascript -e 'output muted of (get volume settings)' 2>&1
 ls /etc/sudoers.d
 pmset -g custom
 pmset -g | grep SleepDisabled
