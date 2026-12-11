@@ -35,9 +35,10 @@ import { createInterface } from "node:readline";
 import { env } from "bun";
 
 const socket = new WebSocket(`ws+unix://${env.CODEX_HOOK_TRUST_SOCKET}`);
-const deadline = setTimeout(() => {
+const timeoutMs = __TIMEOUT_MS__;
+const deadline = timeoutMs === null ? null : setTimeout(() => {
   throw new Error("Codex live control API timed out");
-}, 30_000);
+}, timeoutMs);
 socket.onmessage = ({ data }) => process.stdout.write(`${data}\n`);
 await new Promise((resolve, reject) => {
   socket.onopen = resolve;
@@ -49,9 +50,15 @@ socket.onclose = () => input.close();
 for await (const line of input) {
   socket.send(line);
 }
-clearTimeout(deadline);
+if (deadline !== null) clearTimeout(deadline);
 socket.close();
 """
+
+
+def control_transport(timeout_ms: int | None = 30_000) -> str:
+    if timeout_ms is not None and (type(timeout_ms) is not int or timeout_ms <= 0):
+        raise ValueError("Codex control timeout must be positive milliseconds or None")
+    return CONTROL_TRANSPORT.replace("__TIMEOUT_MS__", json.dumps(timeout_ms))
 
 
 class AppServerError(Exception):
@@ -77,7 +84,7 @@ class AppServer:
                 raise AppServerError(
                     "Bun is required to refresh the running Codex server"
                 )
-            command = [bun, "--eval", CONTROL_TRANSPORT]
+            command = [bun, "--eval", control_transport()]
             environment["CODEX_HOOK_TRUST_SOCKET"] = str(control.resolve())
         process = subprocess.Popen(
             command,

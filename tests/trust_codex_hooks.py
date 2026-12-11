@@ -31,6 +31,7 @@ class Review(Protocol):
 
 class TrustCodexHooks(Protocol):
     awaiting_review: Callable[[dict[str, object], str | None], Review]
+    control_transport: Callable[[int | None], str]
 
 
 def loaded() -> TrustCodexHooks:
@@ -76,6 +77,14 @@ LISTING: dict[str, object] = {
 
 
 class AwaitingReviewTest(unittest.TestCase):
+    def test_transport_default_deadline_and_owned_lifetime_are_distinct(self) -> None:
+        native = loaded()
+        self.assertIn("const timeoutMs = 30000;", native.control_transport(30_000))
+        self.assertIn("const timeoutMs = null;", native.control_transport(None))
+        for invalid in (0, -1, True):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                native.control_transport(invalid)
+
     def test_only_the_dotfiles_hooks_are_trusted_and_every_other_one_is_named(
         self,
     ) -> None:
