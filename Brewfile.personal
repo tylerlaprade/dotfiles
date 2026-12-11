@@ -1,3 +1,6 @@
-# Apps only Tyler uses, on the Mac he uses: his mail client, and Discord, which agents reach through the browser.
+# Software only Tyler uses, on the Mac he uses.
+# Claudex sends Claude Code's requests through cliproxyapi's service on port 8317.
+brew "cliproxyapi"
+# His mail client, and Discord, which agents reach through the browser.
 cask "avec"
 cask "discord"
