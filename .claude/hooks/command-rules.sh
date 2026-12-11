@@ -256,7 +256,7 @@ native_hook_harness() {
   local helper=${command_rules_folder%/.claude/hooks}/scripts/agent_session.py
   event_harness=${hook_harness:-}
   if [[ -z $event_harness ]]; then
-    event_harness=$(/opt/homebrew/bin/python3 "$helper" --hook-harness) || deny_command "The native hook emitter could not be verified, so install and commit authority are unknown."
+    event_harness=$(/opt/homebrew/bin/python3 "$helper" --hook-harness 2>&1) || deny_command "The native hook emitter could not be verified, so install and commit authority are unknown.${event_harness:+ Helper diagnostic: $event_harness}"
   fi
   case $event_harness in
     claude|codex|grok|antigravity|muse|opencode) ;;

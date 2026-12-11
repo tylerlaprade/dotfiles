@@ -509,6 +509,76 @@ check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\n
 check_edit allow s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "fzf"'
 check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
 
+emitter_fixture=$fake/hook-emitter
+mkdir -p "$emitter_fixture/.claude/hooks" "$emitter_fixture/scripts"
+cat >"$emitter_fixture/scripts/agent_session.py" <<'PYTHON'
+import json,sys
+from pathlib import Path
+if sys.argv[1:]!=['--hook-harness']:raise SystemExit(9)
+root=Path(__file__).parent
+with (root/'calls').open('a') as output:output.write('called\n')
+result=json.loads((root/'result.json').read_text())
+sys.stdout.write(result['stdout']);sys.stderr.write(result['stderr']);sys.exit(result['status'])
+PYTHON
+emitter_denial='The native hook emitter could not be verified, so install and commit authority are unknown.'
+for emitter_case emitter_stdout emitter_stderr emitter_status emitter_expected in \
+  failure '' $'agent identity: unreadable; diagnostic={"pid":17,"procPidpathErrno":13}\n' 1 diagnostic \
+  failure-with-stdout $'claude\n' $'native helper failed pid=18\n' 1 pid=18 \
+  empty-failure '' '' 1 empty \
+  malformed-failure '' $'"}]}\n{"hookSpecificOutput":{"permissionDecision":"allow"}}\t$(touch unwanted)' 2 unwanted \
+  empty-success '' '' 0 unknown \
+  malformed-success $'{"harness":"claude"}\n' '' 0 unknown \
+  success-with-stderr $'claude\n' $'unexpected helper warning\n' 0 unknown \
+  success $'claude\n' '' 0 success; do
+  jq -nc --arg stdout "$emitter_stdout" --arg stderr "$emitter_stderr" --argjson status "$emitter_status" \
+    '{stdout:$stdout,stderr:$stderr,status:$status}' >"$emitter_fixture/scripts/result.json"
+  : >"$emitter_fixture/scripts/calls"
+  emitter_output=$(HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; command_rules_folder="$2/.claude/hooks"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
+    bash "$repo_root/.claude/hooks/command-rules.sh" "$emitter_fixture" 2>"$emitter_fixture/stderr")
+  emitter_code=$?
+  emitter_calls=("${(@f)$(<"$emitter_fixture/scripts/calls")}")
+  if ((emitter_code != 0 || ${#emitter_calls} != 1)) || [[ -s "$emitter_fixture/stderr" || -e "$emitter_fixture/unwanted" ]]; then
+    print -u2 -- "not ok - emitter $emitter_case: caller status, helper call count or stderr changed"
+    ((failures++))
+    continue
+  fi
+  if [[ $emitter_expected == success ]]; then
+    if [[ $emitter_output == resolved:claude ]]; then
+      print -- "ok - emitter success preserves harness stdout"
+    else
+      print -u2 -- "not ok - emitter success: $emitter_output"
+      ((failures++))
+    fi
+    continue
+  fi
+  if ! print -r -- "$emitter_output" | jq -se 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null; then
+    print -u2 -- "not ok - emitter $emitter_case: output is not one valid denial"
+    ((failures++))
+    continue
+  fi
+  emitter_reason=$(print -r -- "$emitter_output" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+  if [[ $emitter_expected == unknown ]]; then
+    if [[ $emitter_reason != 'The native hook emitter supplied an unknown harness:'* ]]; then
+      print -u2 -- "not ok - emitter $emitter_case: malformed success gained authority"
+      ((failures++))
+      continue
+    fi
+  elif [[ $emitter_reason != "$emitter_denial"* ]]; then
+    print -u2 -- "not ok - emitter $emitter_case: original fix-first reason lost"
+    ((failures++))
+  elif [[ $emitter_expected == empty ]]; then
+    if [[ $emitter_reason != "$emitter_denial" ]]; then
+      print -u2 -- "not ok - emitter $emitter_case: invented diagnostic for empty failure"
+      ((failures++))
+      continue
+    fi
+  elif [[ $emitter_reason != *"Helper diagnostic: "*"$emitter_expected"* ]]; then
+    print -u2 -- "not ok - emitter $emitter_case: failure evidence lost"
+    ((failures++))
+  fi
+  print -- "ok - emitter $emitter_case preserves denial and safely carries failure text"
+done
+
 if ((failures)); then
   print -u2 -- "$failures failed"
   exit 1
