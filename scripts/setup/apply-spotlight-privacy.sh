@@ -20,7 +20,8 @@ else
   "$helper" \
     "$HOME/Code" \
     "$HOME/Library/Developer/Xcode/DerivedData" \
-    "$HOME/Library/Caches/qg-release-target"
+    "$HOME/Library/Caches/qg-release-target" \
+    "$HOME/Library/Caches/ms-playwright"
 fi
 exit
 }
