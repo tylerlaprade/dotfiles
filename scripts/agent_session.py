@@ -41,11 +41,19 @@ CTL_KERN = 1
 KERN_PROCARGS2 = 49
 PROC_PIDTBSDINFO = 3
 BSD_INFO_SIZE = 136
+BSD_INFO_PID = slice(12, 16)
 BSD_INFO_PARENT = slice(16, 20)
+BSD_INFO_STARTED_SECONDS = slice(120, 128)
+BSD_INFO_STARTED_MICROSECONDS = slice(128, 136)
+CS_OPS_STATUS = 0
+CS_OPS_IDENTITY = 11
+SIGNING_HEADER_BYTES = 8
+SIGNING_IDENTITY_BYTES = 1024
 LIBC = ctypes.CDLL(None, use_errno=True)
 sysctl = cast("Callable[[object, int, object, object, object, int], int]", LIBC.sysctl)
 proc_pidinfo = cast("Callable[[int, int, int, object, int], int]", LIBC.proc_pidinfo)
 proc_pidpath = cast("Callable[[int, object, int], int]", LIBC.proc_pidpath)
+csops = cast("Callable[[int, int, object, int], int]", LIBC.csops)
 
 
 class SessionError(Exception):
@@ -88,11 +96,79 @@ class Ancestor:
     environment: frozenset[str] | None
 
 
-def parent_of(pid: int) -> int:
+def process_info(pid: int) -> bytes | None:
     info = ctypes.create_string_buffer(BSD_INFO_SIZE)
     if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info, BSD_INFO_SIZE) != BSD_INFO_SIZE:
-        return 0
-    return int.from_bytes(info.raw[BSD_INFO_PARENT], sys.byteorder)
+        return None
+    return info.raw
+
+
+def parent_of(pid: int) -> int:
+    info = process_info(pid)
+    return 0 if info is None else int.from_bytes(info[BSD_INFO_PARENT], sys.byteorder)
+
+
+def process_stamp(pid: int) -> JSON | None:
+    info = process_info(pid)
+    if info is None:
+        return None
+    return {
+        "pid": int.from_bytes(info[BSD_INFO_PID], sys.byteorder),
+        "parentPid": int.from_bytes(info[BSD_INFO_PARENT], sys.byteorder),
+        "startedAtSeconds": int.from_bytes(
+            info[BSD_INFO_STARTED_SECONDS], sys.byteorder
+        ),
+        "startedAtMicroseconds": int.from_bytes(
+            info[BSD_INFO_STARTED_MICROSECONDS], sys.byteorder
+        ),
+    }
+
+
+def signing_evidence(pid: int) -> JSON:
+    flags = ctypes.c_uint32()
+    result = csops(pid, CS_OPS_STATUS, ctypes.byref(flags), ctypes.sizeof(flags))
+    error = ctypes.get_errno()
+    status: JSON = {
+        "result": result,
+        "errno": error if result != 0 else None,
+        "flags": flags.value if result == 0 else None,
+    }
+    if result != 0:
+        return {"status": status, "identity": None}
+    identity = ctypes.create_string_buffer(SIGNING_IDENTITY_BYTES)
+    result = csops(pid, CS_OPS_IDENTITY, identity, len(identity))
+    error = ctypes.get_errno()
+    signed: JSON = {"result": result, "errno": error if result != 0 else None}
+    if result == 0:
+        raw = identity.raw
+        length = int.from_bytes(raw[4:SIGNING_HEADER_BYTES], "big")
+        bounded = raw[:4] == b"\0" * 4 and SIGNING_HEADER_BYTES < length <= len(raw)
+        value = raw[SIGNING_HEADER_BYTES:length] if bounded else b""
+        valid = bounded and value.endswith(b"\0") and b"\0" not in value[:-1]
+        signed.update(
+            headerHex=raw[:SIGNING_HEADER_BYTES].hex(),
+            validFormat=valid,
+            valueHex=value.hex() if bounded else None,
+            value=value[:-1].decode(errors="backslashreplace") if valid else None,
+        )
+    return {"status": status, "identity": signed}
+
+
+def unreadable_hook_diagnostic(pid: int, path_errno: int) -> JSON:
+    before = process_stamp(pid)
+    signing = signing_evidence(pid)
+    after = process_stamp(pid)
+    return {
+        "scope": "Diagnostic only; unreadable executable remains refused",
+        "pid": pid,
+        "procPidpathErrno": path_errno,
+        "before": before,
+        "after": after,
+        "stableProcess": before is not None
+        and before == after
+        and before["pid"] == pid,
+        "codeSigning": signing,
+    }
 
 
 def environment_names(pid: int) -> frozenset[str] | None:
@@ -122,6 +198,7 @@ def ancestors() -> Iterator[Ancestor]:
 
 def program_of(pid: int) -> str | None:
     buffer = ctypes.create_string_buffer(4096)
+    ctypes.set_errno(0)
     length = proc_pidpath(pid, buffer, len(buffer))
     return (
         ctypes.string_at(buffer, length).rstrip(b"\0").decode(errors="replace")
@@ -165,7 +242,12 @@ def hook_harness(lineage: Callable[[], Iterator[Ancestor]] = ancestors) -> str:
     for ancestor in lineage():
         program = program_of(ancestor.pid)
         if program is None:
-            raise SessionError("The native hook emitter's executable is unreadable")
+            path_errno = ctypes.get_errno()
+            diagnostic = unreadable_hook_diagnostic(ancestor.pid, path_errno)
+            raise SessionError(
+                "The native hook emitter's executable is unreadable; diagnostic="
+                + json.dumps(diagnostic, sort_keys=True)
+            )
         harness = native_program(program)
         if harness is not None:
             return harness.name.lower()

@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import ctypes
+import errno
 import io
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, final, override
 from unittest import mock
 
 from scripts.agent_session import (
+    CS_OPS_IDENTITY,
     Ancestor,
     Harness,
     Session,
@@ -19,6 +24,8 @@ from scripts.agent_session import (
     harness_chain,
     hook_harness,
     main,
+    signing_evidence,
+    unreadable_hook_diagnostic,
 )
 
 if TYPE_CHECKING:
@@ -38,6 +45,15 @@ def shell_with(*marks: str) -> Ancestor:
 
 def no_lineage() -> Iterator[Ancestor]:
     raise AssertionError("a single mark needs no walk through the ancestors")
+
+
+def process_record(pid: int = 10, parent: int = 20) -> bytes:
+    raw = bytearray(136)
+    raw[12:16] = pid.to_bytes(4, sys.byteorder)
+    raw[16:20] = parent.to_bytes(4, sys.byteorder)
+    raw[120:128] = (100).to_bytes(8, sys.byteorder)
+    raw[128:136] = (9).to_bytes(8, sys.byteorder)
+    return bytes(raw)
 
 
 @final
@@ -79,6 +95,227 @@ class HarnessChainTest(unittest.TestCase):
             self.assertRaisesRegex(SessionError, "unreadable"),
         ):
             _ = hook_harness(lineage(Ancestor(10, frozenset({"CODEX_THREAD_ID"}))))
+
+    def test_unreadable_hook_diagnostic_captures_errno_before_other_native_calls_and_still_refuses(
+        self,
+    ) -> None:
+        queried: list[int] = []
+        operations: list[tuple[int, int]] = []
+
+        def missing_path(pid: int, _address: object, _size: int) -> int:
+            queried.append(pid)
+            self.assertEqual(ctypes.get_errno(), 0)
+            ctypes.set_errno(errno.EACCES)
+            return 0
+
+        def pidinfo(
+            _pid: int, _flavor: int, _arg: int, address: object, _size: int
+        ) -> int:
+            ctypes.memmove(cast("ctypes.c_void_p", address), process_record(), 136)
+            ctypes.set_errno(errno.ENOENT)
+            return 136
+
+        def signing(pid: int, operation: int, address: object, size: int) -> int:
+            operations.append((pid, operation))
+            if operation == 0:
+                flags = ctypes.c_uint32(0x04000001)
+                ctypes.memmove(
+                    cast("ctypes.c_void_p", address), ctypes.byref(flags), size
+                )
+            elif operation == CS_OPS_IDENTITY:
+                value = b"com.apple.bash\0"
+                raw = b"\0" * 4 + (8 + len(value)).to_bytes(4, "big") + value
+                ctypes.memmove(cast("ctypes.c_void_p", address), raw, len(raw))
+            else:
+                self.fail(
+                    "Only read-only signing status/identity operations are permitted"
+                )
+            ctypes.set_errno(errno.EIO)
+            return 0
+
+        def one_unreadable() -> Iterator[Ancestor]:
+            yield Ancestor(10, frozenset({"CLAUDE_PID"}))
+            self.fail(
+                "An unreadable nearer image cannot be skipped for farther authority"
+            )
+
+        with (
+            mock.patch("scripts.agent_session.proc_pidpath", side_effect=missing_path),
+            mock.patch("scripts.agent_session.proc_pidinfo", side_effect=pidinfo),
+            mock.patch("scripts.agent_session.csops", side_effect=signing),
+            self.assertRaisesRegex(SessionError, "unreadable") as raised,
+        ):
+            _ = hook_harness(one_unreadable)
+        diagnostic = cast(
+            "dict[str, object]",
+            json.loads(str(raised.exception).split("diagnostic=", 1)[1]),
+        )
+        self.assertEqual(diagnostic["pid"], 10)
+        self.assertEqual(diagnostic["procPidpathErrno"], errno.EACCES)
+        self.assertTrue(diagnostic["stableProcess"])
+        self.assertEqual(
+            diagnostic["before"],
+            {
+                "pid": 10,
+                "parentPid": 20,
+                "startedAtSeconds": 100,
+                "startedAtMicroseconds": 9,
+            },
+        )
+        signing_record = cast("dict[str, dict[str, object]]", diagnostic["codeSigning"])
+        self.assertEqual(signing_record["status"]["flags"], 0x04000001)
+        self.assertEqual(signing_record["identity"]["value"], "com.apple.bash")
+        self.assertEqual(queried, [10])
+        self.assertEqual(operations, [(10, 0), (10, 11)])
+
+    def test_diagnostic_stability_never_accepts_missing_reused_or_reparented_pid(
+        self,
+    ) -> None:
+        before = {
+            "pid": 10,
+            "parentPid": 20,
+            "startedAtSeconds": 100,
+            "startedAtMicroseconds": 9,
+        }
+        for label, first, last in [
+            ("missing-before", None, before),
+            ("missing-after", before, None),
+            ("wrong-pid", {**before, "pid": 11}, {**before, "pid": 11}),
+            ("parent-changed", before, {**before, "parentPid": 21}),
+            ("birth-changed", before, {**before, "startedAtMicroseconds": 10}),
+        ]:
+            with (
+                self.subTest(label=label),
+                mock.patch(
+                    "scripts.agent_session.process_stamp", side_effect=[first, last]
+                ),
+                mock.patch(
+                    "scripts.agent_session.signing_evidence",
+                    return_value={"status": {"flags": 0x04000001}},
+                ),
+            ):
+                result = unreadable_hook_diagnostic(10, errno.EACCES)
+                self.assertFalse(result["stableProcess"])
+                self.assertEqual(result["before"], first)
+                self.assertEqual(result["after"], last)
+
+    def test_diagnostic_signing_denials_retain_their_own_errno(self) -> None:
+        def denied(_pid: int, _operation: int, _address: object, _size: int) -> int:
+            ctypes.set_errno(errno.EPERM)
+            return -1
+
+        with mock.patch("scripts.agent_session.csops", side_effect=denied) as call:
+            self.assertEqual(
+                signing_evidence(10),
+                {
+                    "status": {"result": -1, "errno": errno.EPERM, "flags": None},
+                    "identity": None,
+                },
+            )
+        self.assertEqual(call.call_count, 1)
+
+    def test_diagnostic_malformed_signing_blobs_are_not_decoded_as_identity(
+        self,
+    ) -> None:
+        def signing(
+            raw: bytes, _pid: int, operation: int, address: object, _size: int
+        ) -> int:
+            if operation == CS_OPS_IDENTITY:
+                ctypes.memmove(cast("ctypes.c_void_p", address), raw, len(raw))
+            return 0
+
+        for raw in [
+            b"bad!" + (12).to_bytes(4, "big") + b"sh\0\0",
+            b"\0" * 4 + (2048).to_bytes(4, "big"),
+            b"\0" * 4 + (8).to_bytes(4, "big"),
+            b"\0" * 4 + (12).to_bytes(4, "big") + b"bash",
+            b"\0" * 4 + (12).to_bytes(4, "big") + b"x\0y\0",
+        ]:
+            with (
+                self.subTest(raw=raw),
+                mock.patch(
+                    "scripts.agent_session.csops", side_effect=partial(signing, raw)
+                ),
+            ):
+                result = signing_evidence(10)
+                identity = cast("dict[str, object]", result["identity"])
+                self.assertFalse(identity["validFormat"])
+                self.assertIsNone(identity["value"])
+
+    def test_diagnostic_identity_denial_keeps_status_and_identity_errors_separate(
+        self,
+    ) -> None:
+        def signing(_pid: int, operation: int, _address: object, _size: int) -> int:
+            ctypes.set_errno(
+                errno.EACCES if operation == CS_OPS_IDENTITY else errno.EIO
+            )
+            return -1 if operation == CS_OPS_IDENTITY else 0
+
+        with mock.patch("scripts.agent_session.csops", side_effect=signing):
+            self.assertEqual(
+                signing_evidence(10),
+                {
+                    "status": {"result": 0, "errno": None, "flags": 0},
+                    "identity": {"result": -1, "errno": errno.EACCES},
+                },
+            )
+
+    def test_unreadable_helper_cli_keeps_stdout_empty_exit_one_and_existing_stderr_channel(
+        self,
+    ) -> None:
+        output = io.StringIO()
+        errors = io.StringIO()
+        diagnostic = {"pid": 10, "procPidpathErrno": errno.EPERM}
+        ctypes.set_errno(errno.EPERM)
+        with (
+            mock.patch("scripts.agent_session.program_of", return_value=None),
+            mock.patch(
+                "scripts.agent_session.unreadable_hook_diagnostic",
+                return_value=diagnostic,
+            ) as observed,
+            mock.patch(
+                "scripts.agent_session.hook_harness",
+                side_effect=lambda: hook_harness(lineage(Ancestor(10, None))),
+            ),
+            mock.patch("sys.argv", ["agent_session.py", "--hook-harness"]),
+            mock.patch("sys.stdout", output),
+            mock.patch("sys.stderr", errors),
+        ):
+            self.assertEqual(main(), 1)
+        observed.assert_called_once_with(10, errno.EPERM)
+        self.assertEqual(output.getvalue(), "")
+        self.assertTrue(
+            errors.getvalue().startswith(
+                "agent identity: The native hook emitter's executable is unreadable; diagnostic="
+            )
+        )
+        self.assertEqual(
+            cast("object", json.loads(errors.getvalue().split("diagnostic=", 1)[1])),
+            diagnostic,
+        )
+
+    def test_readable_hook_uses_no_diagnostic_queries_or_success_logging(self) -> None:
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            mock.patch(
+                "scripts.agent_session.program_of", return_value="/native/claude"
+            ),
+            mock.patch(
+                "scripts.agent_session.unreadable_hook_diagnostic",
+                side_effect=AssertionError("No diagnostic on a readable image"),
+            ),
+            mock.patch(
+                "scripts.agent_session.hook_harness",
+                side_effect=lambda: hook_harness(lineage(Ancestor(10, None))),
+            ),
+            mock.patch("sys.argv", ["agent_session.py", "--hook-harness"]),
+            mock.patch("sys.stdout", output),
+            mock.patch("sys.stderr", errors),
+        ):
+            self.assertEqual(main(), 0)
+        self.assertEqual(output.getvalue(), "claude\n")
+        self.assertEqual(errors.getvalue(), "")
 
     def test_no_mark_is_no_agent(self) -> None:
         self.assertEqual(harness_chain({"HOME": "/Users/tyler"}, no_lineage), [])
