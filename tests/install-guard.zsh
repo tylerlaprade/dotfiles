@@ -76,7 +76,7 @@ def recovery_process(tool,pid):
     row=json.loads(source.read_text())
     return {'session_id':row['sessionId'],'session_name':row.get('name',''),'directory':str(Path.home()/'project')}
 PYTHON
-jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true}}' >$fake/native-sessions.json
+jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",worker:false,registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",worker:false,registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",worker:false,registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true,managingLead:{sessionId:"s-boss",harness:"codex",registeredLead:"Bossman Pro"}}}' >$fake/native-sessions.json
 cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
 #!/bin/sh
 case "$1" in
@@ -295,7 +295,7 @@ report 'no exact session ID' "$(decide $guard "$missing_opencode" s-boss '' open
 report allow "$(decide $guard "$(print -r -- "$missing_opencode" | jq '.tool_input.command="git status --short"')" s-boss '' opencode)" "ordinary commands preserve the early exit without native discovery"
 
 grok_lead=00000000-0000-4000-8000-000000000007
-jq --arg id $grok_lead '. + {($id): {sessionId:$id,name:"Grok lead",harness:"grok",registeredLead:"Bossman Pro"}}' $fake/native-sessions.json >$fake/native-next.json
+jq --arg id $grok_lead '. + {($id): {sessionId:$id,name:"Grok lead",harness:"grok",worker:false,registeredLead:"Bossman Pro"}}' $fake/native-sessions.json >$fake/native-next.json
 mv $fake/native-next.json $fake/native-sessions.json
 missing_grok=$(print -r -- "$missing_opencode" | jq '.tool_input.command="npm install fixture-only-no-install"')
 report 'no exact session ID' "$(decide $guard "$missing_grok" s-boss '' grok $grok_lead)" "missing Grok hook payload cannot borrow an inherited same-harness lead ID"
@@ -314,12 +314,12 @@ native_unbound=00000000-0000-4000-8000-000000000004
 native_peer=00000000-0000-4000-8000-000000000005
 native_controller=00000000-0000-4000-8000-000000000006
 jq -nc --arg lead $native_lead --arg worker $native_worker --arg queen $native_queen --arg unbound $native_unbound --arg peer $native_peer --arg controller $native_controller '
-  {($lead): {sessionId:$lead,name:"Lead renamed",harness:"codex",lead:"Bossman Pro",registeredLead:"Bossman Pro",registration:{state:"candidate"}},
-   ($worker): {sessionId:$worker,name:"Bossman Pro",harness:"codex",parentSessionId:$lead,registration:{state:"ineligible"}},
-   ($queen): {sessionId:$queen,name:"Queen",harness:"codex",lead:"Queen",registeredLead:"Queen",registration:{state:"candidate"}},
-   ($unbound): {sessionId:$unbound,name:"Bossman Pro",harness:"codex",registration:{state:"ineligible"}},
-   ($peer): {sessionId:$peer,name:"Queue peer",harness:"codex",owner:"Bossman Pro",registration:{state:"ineligible"}},
-   ($controller): {sessionId:$controller,name:"Bossman Pro",harness:"codex",owner:"Bossman Pro",parentSessionId:$lead,registration:{state:"ineligible"}}}' >$fake/native-additions.json
+  {($lead): {sessionId:$lead,name:"Lead renamed",harness:"codex",worker:false,lead:"Bossman Pro",registeredLead:"Bossman Pro",registration:{state:"candidate"}},
+   ($worker): {sessionId:$worker,name:"Bossman Pro",harness:"codex",parentSessionId:$lead,worker:true,managingLead:{sessionId:$lead,harness:"codex",registeredLead:"Bossman Pro"},registration:{state:"ineligible"}},
+   ($queen): {sessionId:$queen,name:"Queen",harness:"codex",worker:false,lead:"Queen",registeredLead:"Queen",registration:{state:"candidate"}},
+   ($unbound): {sessionId:$unbound,name:"Bossman Pro",harness:"codex",worker:false,registration:{state:"ineligible"}},
+   ($peer): {sessionId:$peer,name:"Queue peer",harness:"codex",owner:"Bossman Pro",managingLead:{sessionId:$lead,harness:"codex",registeredLead:"Bossman Pro"},registration:{state:"ineligible"}},
+   ($controller): {sessionId:$controller,name:"Bossman Pro",harness:"codex",owner:"Bossman Pro",parentSessionId:$lead,worker:true,managingLead:{sessionId:$lead,harness:"codex",registeredLead:"Bossman Pro"},registration:{state:"ineligible"}}}' >$fake/native-additions.json
 jq -s '.[0] + .[1]' $fake/native-sessions.json $fake/native-additions.json >$fake/native-next.json
 mv $fake/native-next.json $fake/native-sessions.json
 jq -nc --arg peer $native_peer --arg controller $native_controller '{session:$peer,worker:true,spawner:{sessionId:$controller,harness:"codex",name:"Bossman Pro",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
@@ -368,10 +368,200 @@ check "approve-install 'Bossman Pro' absent-package" $native_peer 'npm install a
 report allow "$(approve_native $native_lead $native_peer allowed-package | rg -q '^Approved' && print allow || print deny)" "a native root peer uses the sessionId-first saved controller record"
 check allow $native_peer 'npm install allowed-package'
 report allow "$(approve_native $native_controller $native_peer denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a worker controller cannot approve its own peer by claiming its lead's name"
+
+native_retired=00000000-0000-4000-8000-000000000008
+native_child=00000000-0000-4000-8000-000000000009
+native_unmanaged=00000000-0000-4000-8000-00000000000a
+native_foreign_parent=00000000-0000-4000-8000-00000000000b
+native_foreign_child=00000000-0000-4000-8000-00000000000c
+native_nested=00000000-0000-4000-8000-00000000000d
+jq --arg retired $native_retired --arg child $native_child --arg unmanaged $native_unmanaged --arg foreign_parent $native_foreign_parent --arg foreign_child $native_foreign_child --arg nested $native_nested '
+  . + {
+    ($retired):{sessionId:$retired,name:"Retired lead",harness:"codex",owner:"Bossman Pro",worker:false,registeredLead:null},
+    ($child):{sessionId:$child,name:"Native subagent",harness:"codex",parentSessionId:$retired,worker:true,owner:"Bossman Pro",managingLead:{sessionId:"s-boss",harness:"claude",registeredLead:"Bossman Pro"}},
+    ($unmanaged):{sessionId:$unmanaged,name:"Bossman Pro",harness:"codex",parentSessionId:$retired,worker:true,registeredLead:"Bossman Pro",owner:"Bossman Pro",managingLead:null},
+    ($foreign_parent):{sessionId:$foreign_parent,name:"Bossman Pro",harness:"claude",registeredLead:"Bossman Pro"},
+    ($foreign_child):{sessionId:$foreign_child,name:"Foreign parent unresolved",harness:"codex",parentSessionId:$foreign_parent,worker:true,owner:"Bossman Pro",managingLead:null},
+    ($nested):{sessionId:$nested,name:"Nested native worker",harness:"codex",parentSessionId:$child,worker:true,managingLead:{sessionId:"s-boss",harness:"claude",registeredLead:"Bossman Pro"}}
+  }' $fake/native-sessions.json >$fake/native-next.json
+mv $fake/native-next.json $fake/native-sessions.json
+jq --arg retired $native_retired --arg child $native_child --arg unmanaged $native_unmanaged --arg foreign_child $native_foreign_child --arg nested $native_nested 'reduce [$retired,$child,$unmanaged,$foreign_child,$nested][] as $id (. ; . + {("turn-"+$id):{scope:$id,session:$id}})' \
+  $fake/native-turns.json >$fake/native-turns-next.json
+mv $fake/native-turns-next.json $fake/native-turns.json
+
+check "approve-install 'Native subagent' native-child-package" $native_child 'npm install native-child-package'
+check "no verified managing lead" $native_unmanaged 'npm install unverified-child-package' '' s-boss
+check "no verified managing lead" $native_foreign_child 'npm install cross-parent-package' '' s-boss
+native_child_before=$(<$project/package.json)
+native_child_after=$(jq -c '.dependencies["native-child-package"]="latest"' $project/package.json)
+native_child_patch=$(patch_event $native_child $'*** Begin Patch\n*** Update File: package.json\n@@\n-'"$native_child_before"$'\n+'"$native_child_after"$'\n*** End Patch' | jq --arg turn "turn-$native_child" '.turn_id=$turn')
+report "' native-child-package" "$(decide $manifest_guard "$native_child_patch" s-boss)" "manifest policy gates a native child of a retired nonworker root"
+
+native_classification=$(env $hook_env /bin/bash -c 'source "$1"; find_worker "$2" "" "" codex; printf "%s\t%s\n" "$worker_lead" "$worker_target"' \
+  bash "$repo_root/.claude/hooks/command-rules.sh" "$native_child" 2>&1)
+native_classification_code=$?
+if ((native_classification_code != 0)) || [[ $native_classification != "Bossman Pro"$'\t'"$native_child" ]]; then
+  print -u2 -- "not ok - native child classification lost its own target: $native_classification"
+  ((failures++))
+else
+  print -- "ok - native parent alone preserves child target through a retired nonworker root"
+fi
+
+unmanaged_before=$(<$approvals)
+unmanaged_approval=$(approve_as 3 --harness codex $native_unmanaged unverified-child-package)
+unmanaged_code=$?
+if ((unmanaged_code == 0)) || [[ $unmanaged_approval != *'no verified managing lead'* || "$(<$approvals)" != "$unmanaged_before" ]]; then
+  print -u2 -- "not ok - unknown manager became a free worker or a named grant: $unmanaged_approval"
+  ((failures++))
+else
+  print -- "ok - native worker without a manager refuses the CLI without a receipt"
+fi
+
+report allow "$(approve_as 3 --harness codex $native_child native-child-package | rg -q '^Approved' && print allow || print deny)" "current verified Claude lead can grant a native child after typed handback"
+report allow "$(jq -e --arg child $native_child 'select(.session==$child and .what=="native-child-package") | .harness=="codex" and .bySession=="s-boss" and .byHarness=="Claude Code"' $approvals >/dev/null && print allow || print deny)" "grant retains actual child and current manager namespaces"
+check allow $native_child 'npm install native-child-package'
+check allow $native_nested 'npm install native-child-package'
+
+jq --arg child $native_child 'del(.[$child].worker) | .[$child].registeredLead="Bossman Pro"' $fake/native-sessions.json >$fake/native-next.json
+mv $fake/native-next.json $fake/native-sessions.json
+check "approve-install 'Native subagent' parent-link-only-package" $native_child 'npm install parent-link-only-package'
+report allow "$(approve_native $native_child $native_child parent-link-only-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "exact parent link cannot confer self-approval even without a worker flag"
+
+cp $fake/native-sessions.json $fake/native-worker-before.json
+for manager in 'null' '{}' '{"sessionId":"","harness":"claude","registeredLead":"Bossman Pro"}' '{"sessionId":"s-boss","registeredLead":"Bossman Pro"}'; do
+  jq --arg child $native_child --argjson manager "$manager" '.[$child].managingLead=$manager' \
+    $fake/native-worker-before.json >$fake/native-sessions.json
+  check "no verified managing lead" $native_child 'npm install missing-manager-package' '' s-boss
+done
+cp $fake/native-worker-before.json $fake/native-sessions.json
+jq --arg child $native_child '.[$child].harness="grok"' $fake/native-worker-before.json >$fake/native-sessions.json
+report "own session could not be verified" "$(decide $guard "$(shell_event $native_child 'npm install wrong-namespace-package')" s-boss)" "a same-ID other-harness record cannot stand in for the actual native child"
+jq -nc --arg child $native_child '{session:$child,worker:true,spawner:{sessionId:"s-boss",harness:"claude",name:"Bossman Pro",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+wrong_namespace_before=$(<$approvals)
+wrong_namespace_approval=$(approve_as 3 --harness codex $native_child wrong-namespace-package)
+wrong_namespace_code=$?
+if ((wrong_namespace_code == 0)) || [[ $wrong_namespace_approval != *'could not be resolved'* || "$(<$approvals)" != "$wrong_namespace_before" ]]; then
+  print -u2 -- "not ok - a same-ID other-harness or saved spawner created a native grant: $wrong_namespace_approval"
+  ((failures++))
+else
+  print -- "ok - wrong native namespace refuses CLI before saved-spawner fallback"
+fi
+jq -c --arg child $native_child 'select(.session!=$child)' $fake/.local/state/agents/spawned-sessions.jsonl >$fake/spawns-next.jsonl
+mv $fake/spawns-next.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+mv $fake/native-worker-before.json $fake/native-sessions.json
+
+reject_native_grant() {
+  local target=$1 expected=$2 label=$3 before output code
+  before=$(<$approvals)
+  output=$(approve_as 3 --harness codex $target malformed-native-package)
+  code=$?
+  if ((code == 0)) || [[ $output != *"$expected"* || "$(<$approvals)" != "$before" ]]; then
+    print -u2 -- "not ok - $label: $output"
+    ((failures++))
+  else
+    print -- "ok - $label"
+  fi
+}
+
+cp $fake/native-sessions.json $fake/native-validation-before.json
+for malformed_worker in '"false"' '1' '{}' '[]'; do
+  jq --arg child $native_child --argjson value "$malformed_worker" '.[$child].worker=$value | .[$child].parentSessionId=null' \
+    $fake/native-validation-before.json >$fake/native-sessions.json
+  check "own session could not be verified" $native_child 'npm install malformed-native-package' '' s-boss
+  reject_native_grant $native_child 'could not be resolved' "malformed worker $malformed_worker refuses CLI without a receipt"
+done
+for malformed_parent in 'false' '1' '{}' '[]'; do
+  jq --arg child $native_child --argjson value "$malformed_parent" '.[$child].parentSessionId=$value' \
+    $fake/native-validation-before.json >$fake/native-sessions.json
+  check "own session could not be verified" $native_child 'npm install malformed-native-package' '' s-boss
+  reject_native_grant $native_child 'could not be resolved' "malformed parent $malformed_parent refuses CLI without a receipt"
+done
+for malformed_manager_harness in '"CLAUDE"' '"unsupported"' '1' 'null' '[]'; do
+  jq --arg child $native_child --argjson value "$malformed_manager_harness" '.[$child].managingLead.harness=$value' \
+    $fake/native-validation-before.json >$fake/native-sessions.json
+  check "no verified managing lead" $native_child 'npm install malformed-native-package' '' s-boss
+  reject_native_grant $native_child 'no verified managing lead' "malformed manager harness $malformed_manager_harness refuses CLI without a receipt"
+done
+jq --arg child $native_child '.[$child].worker=null | .[$child].parentSessionId=null' $fake/native-validation-before.json >$fake/native-sessions.json
+check "unverified worker classification" $native_child 'npm install malformed-native-package' '' s-boss
+reject_native_grant $native_child 'unverified worker classification' 'unknown native root classification cannot become an unowned installer'
+
+jq --arg child $native_child '.[$child].worker=null' $fake/native-validation-before.json >$fake/native-sessions.json
+check "parent-link-only-package" $native_child 'npm install parent-link-only-package'
+cp $fake/native-validation-before.json $fake/native-sessions.json
+
+jq --arg child $native_child '.[$child].managingLead={sessionId:"s-queen",harness:"claude",registeredLead:"Queen"}' \
+  $fake/native-validation-before.json >$fake/native-sessions.json
+report allow "$(approve_as 2 --harness codex $native_child conflicting-parent-package | rg -q '^Approved' && print allow || print deny)" "parent worker can receive its own manager's fixture grant"
+check "conflicting managing lead" $native_nested 'npm install conflicting-parent-package'
+reject_native_grant $native_nested 'conflicting managing lead' 'conflicting worker managers refuse CLI without a child receipt'
+
+for stale_manager in '{"sessionId":"s-boss-next","harness":"claude","registeredLead":"Bossman Pro"}' '{"sessionId":"s-boss","harness":"grok","registeredLead":"Bossman Pro"}'; do
+  jq --arg child $native_child --argjson manager "$stale_manager" '.[$child].managingLead=$manager' \
+    $fake/native-validation-before.json >$fake/native-sessions.json
+  check "conflicting managing lead" $native_nested 'npm install conflicting-parent-package'
+  reject_native_grant $native_nested 'conflicting managing lead' 'same-role stale manager identity cannot pass inherited approvals'
+done
+mv $fake/native-validation-before.json $fake/native-sessions.json
+check allow $native_retired 'npm install verified-user-root-package'
+check allow $native_retired 'npm install verified-user-root-package' '' s-boss
+report allow "$(approve_as 7 --harness codex $native_nested above-lead-package | rg -q '^Approved' && print allow || print deny)" "verified lead above the current manager still approves the same-domain child"
+check allow $native_nested 'npm install above-lead-package'
+
+cp $fake/native-sessions.json $fake/native-ancestor-before.json
+for malformed_ancestor in '{"worker":"false","parentSessionId":null}' '{"worker":true,"parentSessionId":17}'; do
+  jq --arg child $native_child --argjson update "$malformed_ancestor" '.[$child] += $update' \
+    $fake/native-ancestor-before.json >$fake/native-sessions.json
+  check "ancestor" $native_nested 'npm install native-child-package'
+  reject_native_grant $native_nested 'ancestor' 'malformed ancestor cannot pass its existing named approval'
+done
+mv $fake/native-ancestor-before.json $fake/native-sessions.json
+
+cp $fake/native-sessions.json $fake/native-endpoint-before.json
+jq --arg lead $native_lead '.[$lead].registeredLead="Queen"' $fake/native-endpoint-before.json >$fake/native-sessions.json
+check "resolved lead conflicts" $native_worker 'npm install endpoint-domain-package'
+reject_native_grant $native_worker 'resolved lead conflicts' 'different verified lead endpoint refuses the child grant'
+jq --arg lead $native_lead '.[$lead].managingLead={sessionId:"s-root",harness:"codex",registeredLead:"Bossman"}' \
+  $fake/native-endpoint-before.json >$fake/native-sessions.json
+report allow "$(approve_as 7 --harness codex $native_worker endpoint-hierarchy-package | rg -q '^Approved' && print allow || print deny)" "lead endpoint may itself report a higher manager without changing the child's manager"
+check allow $native_worker 'npm install endpoint-hierarchy-package'
+mv $fake/native-endpoint-before.json $fake/native-sessions.json
+
+cp $fake/native-sessions.json $fake/native-starter-before.json
+jq --arg worker $native_worker --arg physical_parent $native_queen '.[$worker].parentSessionId=$physical_parent' \
+  $fake/native-starter-before.json >$fake/native-sessions.json
+jq -nc --arg worker $native_worker --arg starter $native_lead '{session:$worker,worker:true,spawner:{sessionId:$starter,harness:"codex",name:"Lead renamed",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+check allow $native_worker 'uv run --with PyYAML python --version'
+report allow "$(approve_as 7 --harness codex $native_worker typed-starter-package | rg -q '^Approved' && print allow || print deny)" "typed starter management takes precedence over physical fork ancestry like the shared provider"
+jq -c --arg worker $native_worker 'select(.session!=$worker)' $fake/.local/state/agents/spawned-sessions.jsonl >$fake/spawns-next.jsonl
+mv $fake/spawns-next.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+mv $fake/native-starter-before.json $fake/native-sessions.json
+
+cp $fake/native-sessions.json $fake/native-self-manager-before.json
+jq --arg child $native_child '.[$child].managingLead={sessionId:$child,harness:"codex",registeredLead:"Bossman Pro"}' \
+  $fake/native-self-manager-before.json >$fake/native-sessions.json
+check "no verified managing lead" $native_child 'npm install self-managed-child-package'
+reject_native_grant $native_child 'no verified managing lead' 'a native child cannot be its own managing lead'
+mv $fake/native-self-manager-before.json $fake/native-sessions.json
+
+cp $fake/.local/state/agents/spawned-sessions.jsonl $fake/native-legacy-spawns-before.jsonl
+jq -nc --arg child $native_child '{session:$child,worker:true,spawner:{sessionId:"s-worker",harness:"claude",name:"Worker one",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+report allow "$(approve_as 3 --harness claude s-worker legacy-parent-domain-package | rg -q '^Approved' && print allow || print deny)" "legacy worker receives its verified lead's fixture grant"
+check allow $native_child 'npm install legacy-parent-domain-package'
+jq -c 'if .session=="s-worker" then .spawner.name="Queen" else . end' $fake/.local/state/agents/spawned-sessions.jsonl >$fake/spawns-next.jsonl
+mv $fake/spawns-next.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+check "legacy parent has a conflicting managing lead" $native_child 'npm install legacy-parent-domain-package'
+reject_native_grant $native_child 'legacy parent has a conflicting managing lead' 'legacy parent role conflict cannot pass its existing grant'
+cp $fake/native-legacy-spawns-before.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+jq -nc --arg child $native_child --arg starter $native_lead '{session:$child,worker:true,spawner:{sessionId:$starter,name:"Lead renamed",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+check "starter harness is unverified" $native_child 'npm install missing-starter-namespace-package'
+reject_native_grant $native_child 'starter harness is unverified' 'missing typed starter namespace refuses rather than returning an owner label'
+mv $fake/native-legacy-spawns-before.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+
 for index in {6..0}; do
   deep_id=00000000-0000-4000-8000-00000000001$index
   deep_parent=${deep_parent:-$native_lead}
-  jq --arg id $deep_id --arg parent $deep_parent '. + {($id): {sessionId:$id,name:"Deep worker",harness:"codex",parentSessionId:$parent,worker:true}}' \
+  jq --arg id $deep_id --arg parent $deep_parent --arg lead $native_lead '. + {($id): {sessionId:$id,name:"Deep worker",harness:"codex",parentSessionId:$parent,worker:true,managingLead:{sessionId:$lead,harness:"codex",registeredLead:"Bossman Pro"}}}' \
     $fake/native-sessions.json >$fake/native-next.json
   mv $fake/native-next.json $fake/native-sessions.json
   jq --arg id $deep_id '. + {("turn-"+$id):{scope:$id,session:$id}}' $fake/native-turns.json >$fake/native-turns-next.json

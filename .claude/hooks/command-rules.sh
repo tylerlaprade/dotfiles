@@ -49,7 +49,7 @@ lead_named() {
 # Sets found_name and found_cwd to the name and folder of the live Claude session ID, or empty.
 session_name() {
   local record line name_field='"name":"(([^"\\]|\\.)*)"' cwd_field='"cwd":"(([^"\\]|\\.)*)"'
-  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_starter_harness='' found_owner='' found_role='' found_known='' found_worker='' found_session=''
+  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_starter_harness='' found_owner='' found_role='' found_known='' found_worker='' found_session='' found_manager='' found_manager_session='' found_manager_harness=''
   for record in "$HOME"/.claude/sessions/*.json; do
     [[ -z ${2:-} && ( -z ${3:-} || ${3:-} == claude ) ]] || break
     [[ -f $record ]] || continue
@@ -71,7 +71,17 @@ session_name() {
   if [[ -z ${2:-} && -n ${3:-} ]]; then
     resolver_args+=(--harness "$3")
   fi
-  native_fields=$("$resolver" "${resolver_args[@]}" | jq -er --arg id "$1" --arg turn "${2:-}" --arg harness "${3:-}" 'select(type == "object" and (.harness | type == "string") and (.sessionId | type == "string" and length > 0) and ($harness == "" or .harness == $harness) and (if $turn == "" then .sessionId == $id else .harness == "codex" and .hookScopeSessionId == $id and .hookTurnId == $turn end)) | {session: .sessionId, name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, starterHarness: .starterHarness, owner: .owner, worker: .worker, role: .registeredLead} | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
+  native_fields=$("$resolver" "${resolver_args[@]}" | jq -er --arg id "$1" --arg turn "${2:-}" --arg harness "${3:-}" '
+    def supported_harness: IN("claude", "codex", "grok", "antigravity", "muse", "opencode");
+    def manager_identity:
+      .managingLead
+      | if type != "object" then null
+        elif (.sessionId | type == "string" and length > 0) and (.harness | supported_harness) and (.registeredLead | type == "string" and length > 0) then .
+        else null end;
+    select(type == "object" and (.harness | supported_harness) and (.sessionId | type == "string" and length > 0) and ($harness == "" or .harness == $harness) and ((.worker | type) == "boolean" or .worker == null) and ((.parentSessionId | type) == "string" or .parentSessionId == null) and (if $turn == "" then .sessionId == $id else .harness == "codex" and .hookScopeSessionId == $id and .hookTurnId == $turn end))
+    | manager_identity as $manager
+    | {session: .sessionId, name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, starterHarness: .starterHarness, owner: .owner, worker: (if .worker == true then true elif .worker == false then "" else "unknown" end), role: .registeredLead, manager: $manager.registeredLead, managerSession: $manager.sessionId, managerHarness: $manager.harness}
+    | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
   [[ -n $native_fields ]] || return 0
   found_known=1
   while IFS=$'\t' read -r field value; do
@@ -86,9 +96,15 @@ session_name() {
       owner) found_owner=$value ;;
       worker) found_worker=$value ;;
       role) found_role=$value ;;
+      manager) found_manager=$value ;;
+      managerSession) found_manager_session=$value ;;
+      managerHarness) found_manager_harness=$value ;;
       *) deny_command "Native session resolution returned an unknown field: $field" ;;
     esac
   done <<<"$native_fields"
+  if [[ -n $found_parent && $found_harness != claude ]]; then
+    found_worker=true
+  fi
 }
 
 # Sets found_spawner and found_spawner_cwd to the name and folder of the session that started ID with spawn-session,
@@ -157,7 +173,7 @@ lead_of_worker() {
 # worker_sessions to the sessions whose approvals count. STARTER is the Claude session whose shell started ID, read
 # from the hook's environment.
 find_worker() {
-  local id=$1 starter=$2 depth parent saved_starter saved_starter_harness native_owner='' expected_harness=${4:-}
+  local id=$1 starter=$2 depth parent saved_starter saved_starter_harness resolution_error native_owner='' native_worker='' native_manager_session='' native_manager_harness='' expected_harness=${4:-}
   worker_lead='' worker_target='' worker_target_name=''
   worker_sessions=() worker_harnesses=()
   if [[ -z $id ]]; then
@@ -177,13 +193,49 @@ find_worker() {
         deny_command "This Codex hook has no exact native turn, so its own session and install authority are unknown."
       fi
     fi
-    if ((depth == 0)) && [[ ${5:-} == hook && -n $expected_harness && $expected_harness != claude && -z $found_known ]]; then
-      deny_command "This $expected_harness agent session ($id) could not be resolved, so its install authority is unknown. Restore its own native session record before installing."
+    if ((depth == 0)) && [[ -n $expected_harness && $expected_harness != claude && -z $found_known ]]; then
+      resolution_error="This $expected_harness agent session ($id) could not be resolved, so its install authority is unknown. Restore its own native session record before installing."
+      [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+      printf '%s\n' "$resolution_error" >&2
+      return 1
+    fi
+    if [[ -n $native_worker && -z $found_known ]]; then
+      resolution_error="This native worker's ancestor ($id) could not be verified, so install authority is unknown. Restore its exact native record before inheriting approvals."
+      [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+      printf '%s\n' "$resolution_error" >&2
+      return 1
     fi
     parent=$found_parent
     saved_starter=$found_starter
     saved_starter_harness=$found_starter_harness
     if [[ -n $found_harness && $found_harness != claude ]]; then
+      if [[ $found_worker == unknown ]]; then
+        resolution_error="This native session ($id) has unverified worker classification, so install authority is unknown. Restore its native parent, starter or verified user-root record before installing."
+        [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+        printf '%s\n' "$resolution_error" >&2
+        return 1
+      fi
+      if [[ $found_worker == true || -n $parent ]]; then
+        found_worker=true
+        if [[ -z $found_manager || ( $found_manager_session == "$id" && $found_manager_harness == "$found_harness" ) ]] || ! is_lead "$found_manager"; then
+          resolution_error="This native worker ($id) has no verified managing lead, so install authority is unknown. Restore its exact native parent or starter and current lead record before installing."
+          [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+          printf '%s\n' "$resolution_error" >&2
+          return 1
+        fi
+        if [[ -n $native_worker && ( $found_manager != "$native_owner" || $found_manager_session != "$native_manager_session" || $found_manager_harness != "$native_manager_harness" ) ]]; then
+          resolution_error="This native worker ($id) has a conflicting managing lead, so install authority is unknown. Reconcile the exact child and parent manager records before inheriting approvals."
+          [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+          printf '%s\n' "$resolution_error" >&2
+          return 1
+        fi
+        if [[ -z $native_worker ]]; then
+          native_owner=$found_manager
+          native_manager_session=$found_manager_session
+          native_manager_harness=$found_manager_harness
+        fi
+        native_worker=1
+      fi
       [[ -n $native_owner ]] || native_owner=$found_owner
       found_spawner='' found_spawner_cwd=''
     else
@@ -196,29 +248,51 @@ find_worker() {
       named_lead=$found_role
     fi
     if [[ -n $named_lead ]]; then
+      if [[ -n $native_worker && ( $named_lead != "$native_owner" || $id != "$native_manager_session" || $found_harness != "$native_manager_harness" ) ]]; then
+        resolution_error="This native worker's resolved lead conflicts with its current manager, so install authority is unknown. Reconcile the exact manager record before approving installs."
+        [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+        printf '%s\n' "$resolution_error" >&2
+        return 1
+      fi
       ((depth == 0)) || worker_lead=${native_owner:-$named_lead}
+      return
+    fi
+    if ((depth == 0)) && [[ -n $found_harness && $found_harness != claude && -z $found_worker && -z $parent ]]; then
       return
     fi
     if [[ -z $found_known && -n $native_owner ]]; then
       worker_lead=$native_owner
       return
     fi
-    worker_sessions+=("$id")
-    worker_harnesses+=("$found_harness")
-    worker_target=$id
-    worker_target_name=$found_name
+    if [[ -z $native_worker || $found_worker == true || -n $parent || -n $found_spawner ]]; then
+      worker_sessions+=("$id")
+      worker_harnesses+=("$found_harness")
+      worker_target=$id
+      worker_target_name=$found_name
+    fi
     if [[ -n $found_spawner ]]; then
       lead_of_worker "$found_name" "$found_cwd" "$found_spawner" "$found_spawner_cwd"
+      if [[ -n $native_worker && $worker_lead != "$native_owner" ]]; then
+        resolution_error="This native worker's legacy parent has a conflicting managing lead, so install authority is unknown. Reconcile the current manager before inheriting approvals."
+        [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+        printf '%s\n' "$resolution_error" >&2
+        return 1
+      fi
       [[ -z $native_owner ]] || worker_lead=$native_owner
       return
     fi
-    if [[ -n $parent ]]; then
-      starter=$parent
-      expected_harness=$found_harness
-    elif [[ -n $saved_starter ]]; then
+    if [[ -n $saved_starter ]]; then
       starter=$saved_starter
       expected_harness=$saved_starter_harness
-      [[ -n $expected_harness ]] || { worker_lead=$native_owner; [[ -n $worker_lead ]] || deny_command "The native worker's starter harness is unverified; restore that exact source before installing."; return; }
+      if [[ -z $expected_harness ]]; then
+        resolution_error="The native worker's starter harness is unverified; restore that exact source before installing."
+        [[ ${5:-} != hook ]] || deny_command "$resolution_error"
+        printf '%s\n' "$resolution_error" >&2
+        return 1
+      fi
+    elif [[ -n $parent ]]; then
+      starter=$parent
+      expected_harness=$found_harness
     else
       ((depth == 0)) && [[ $starter != "$id" ]] || starter=''
     fi
@@ -230,6 +304,10 @@ find_worker() {
       starter=$found_parent
     fi
     if [[ -z $starter ]]; then
+      if [[ -n $native_worker ]]; then
+        worker_lead=$native_owner
+        return
+      fi
       if [[ -n $found_worker && -n $native_owner ]]; then
         worker_lead=$native_owner
         return
