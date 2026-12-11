@@ -198,6 +198,22 @@ class RestartChangedAgentsTest(unittest.TestCase):
         result = self.restart("--leave", "test.sync")
         self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
 
+    def test_an_agent_the_pull_removed_is_left_for_the_link_sweep(self) -> None:
+        self.agent("test.gone", loaded=False)
+        self.agent("test.kept")
+        before = self.commit("agents")
+        (self.repo / "test.gone.plist").unlink()
+        (self.repo / "test.kept.plist").write_bytes(
+            plistlib.dumps({"Label": "test.kept", "ProgramArguments": ["/bin/true"], "StartInterval": 60})
+        )
+        self.commit("remove one agent and change another")
+        result = self.restart("--pulled", str(self.repo), before)
+        self.assertEqual(
+            (result.returncode, self.calls()),
+            (0, [f"bootout {DOMAIN}/test.kept", f"bootstrap {DOMAIN} {self.agents / 'test.kept.plist'}"]),
+            result.stderr,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

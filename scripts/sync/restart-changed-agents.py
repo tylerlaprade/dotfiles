@@ -8,7 +8,8 @@ restarted otherwise. An edit not yet committed waits for its commit. A loaded ag
 program fresh each time, so only its plist matters: it is loaded again when this run's pull changed it. --leave names
 the job running this, the daily sync, which restarting would end; the sync starts again from the pulled script itself.
 An agent in NEVER_RESTARTED is one Tyler would notice restarting, so it is only listed on stdout as waiting for its
-restart, which Bossman tells him about first; what was restarted goes to stderr.
+restart, which Bossman tells him about first; what was restarted goes to stderr. A link whose plist the pull removed is
+left for the sync's sweep of stale links.
 
   restart-changed-agents.py [--pulled REPO BEFORE] [--leave LABEL]   BEFORE is REPO's HEAD before this run's pull
 """
@@ -158,7 +159,7 @@ def main() -> None:
     pulled = set() if options.pulled is None else pulled_files(Path(options.pulled[0]), options.pulled[1])
     failures: list[str] = []
     for plist in sorted(AGENTS.glob("*.plist")):
-        if repo_of(plist.resolve()) is None:
+        if not plist.exists() or repo_of(plist.resolve()) is None:
             continue
         job = cast("dict[str, object]", plistlib.loads(plist.read_bytes()))
         label = str(job["Label"])
