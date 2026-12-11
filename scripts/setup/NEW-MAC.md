@@ -12,8 +12,9 @@ Every Mac gets the same setup: the apps, settings, keyboard remapping and
 dictation Tyler uses at any Mac he sits at. The roles differ only where the
 Macs do:
 
-- `personal` keeps the weekly Messages attachment prune for its small disk,
-  Limbic's consolidation job, and the ChatGPT app.
+- `personal` keeps the weekly Messages attachment prune for its small disk
+  and the ChatGPT app. Limbic's consolidation job stays off until Limbic comes
+  back.
 - `agent` keeps its sound muted, stays awake with the lid closed, and runs
   Bossman Mini and Queenspawn's backup, Monday check-in and social trends jobs.
 
