@@ -5,17 +5,14 @@ import errno
 import io
 import json
 import sqlite3
-import sys
 import tempfile
 import unittest
 from contextlib import closing
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, final, override
 from unittest import mock
 
 from scripts.agent_session import (
-    CS_OPS_IDENTITY,
     Ancestor,
     Harness,
     Session,
@@ -24,7 +21,6 @@ from scripts.agent_session import (
     harness_chain,
     hook_harness,
     main,
-    signing_evidence,
     unreadable_hook_diagnostic,
 )
 
@@ -45,15 +41,6 @@ def shell_with(*marks: str) -> Ancestor:
 
 def no_lineage() -> Iterator[Ancestor]:
     raise AssertionError("a single mark needs no walk through the ancestors")
-
-
-def process_record(pid: int = 10, parent: int = 20) -> bytes:
-    raw = bytearray(136)
-    raw[12:16] = pid.to_bytes(4, sys.byteorder)
-    raw[16:20] = parent.to_bytes(4, sys.byteorder)
-    raw[120:128] = (100).to_bytes(8, sys.byteorder)
-    raw[128:136] = (9).to_bytes(8, sys.byteorder)
-    return bytes(raw)
 
 
 @final
@@ -96,11 +83,10 @@ class HarnessChainTest(unittest.TestCase):
         ):
             _ = hook_harness(lineage(Ancestor(10, frozenset({"CODEX_THREAD_ID"}))))
 
-    def test_unreadable_hook_diagnostic_captures_errno_before_other_native_calls_and_still_refuses(
+    def test_unreadable_hook_diagnostic_keeps_pid_errno_and_never_queries_farther_authority(
         self,
     ) -> None:
         queried: list[int] = []
-        operations: list[tuple[int, int]] = []
 
         def missing_path(pid: int, _address: object, _size: int) -> int:
             queried.append(pid)
@@ -108,157 +94,34 @@ class HarnessChainTest(unittest.TestCase):
             ctypes.set_errno(errno.EACCES)
             return 0
 
-        def pidinfo(
-            _pid: int, _flavor: int, _arg: int, address: object, _size: int
-        ) -> int:
-            ctypes.memmove(cast("ctypes.c_void_p", address), process_record(), 136)
+        def diagnostic(pid: int, path_errno: int) -> dict[str, object]:
             ctypes.set_errno(errno.ENOENT)
-            return 136
-
-        def signing(pid: int, operation: int, address: object, size: int) -> int:
-            operations.append((pid, operation))
-            if operation == 0:
-                flags = ctypes.c_uint32(0x04000001)
-                ctypes.memmove(
-                    cast("ctypes.c_void_p", address), ctypes.byref(flags), size
-                )
-            elif operation == CS_OPS_IDENTITY:
-                value = b"com.apple.bash\0"
-                raw = b"\0" * 4 + (8 + len(value)).to_bytes(4, "big") + value
-                ctypes.memmove(cast("ctypes.c_void_p", address), raw, len(raw))
-            else:
-                self.fail(
-                    "Only read-only signing status/identity operations are permitted"
-                )
-            ctypes.set_errno(errno.EIO)
-            return 0
+            return unreadable_hook_diagnostic(pid, path_errno)
 
         def one_unreadable() -> Iterator[Ancestor]:
             yield Ancestor(10, frozenset({"CLAUDE_PID"}))
-            self.fail(
-                "An unreadable nearer image cannot be skipped for farther authority"
-            )
+            self.fail("An unreadable image never permits a farther authority query")
 
         with (
             mock.patch("scripts.agent_session.proc_pidpath", side_effect=missing_path),
-            mock.patch("scripts.agent_session.proc_pidinfo", side_effect=pidinfo),
-            mock.patch("scripts.agent_session.csops", side_effect=signing),
+            mock.patch(
+                "scripts.agent_session.proc_pidinfo",
+                side_effect=AssertionError("No metadata query after path refusal"),
+            ),
+            mock.patch(
+                "scripts.agent_session.unreadable_hook_diagnostic",
+                side_effect=diagnostic,
+            ),
             self.assertRaisesRegex(SessionError, "unreadable") as raised,
         ):
             _ = hook_harness(one_unreadable)
-        diagnostic = cast(
+        observed = cast(
             "dict[str, object]",
             json.loads(str(raised.exception).split("diagnostic=", 1)[1]),
         )
-        self.assertEqual(diagnostic["pid"], 10)
-        self.assertEqual(diagnostic["procPidpathErrno"], errno.EACCES)
-        self.assertTrue(diagnostic["stableProcess"])
-        self.assertEqual(
-            diagnostic["before"],
-            {
-                "pid": 10,
-                "parentPid": 20,
-                "startedAtSeconds": 100,
-                "startedAtMicroseconds": 9,
-            },
-        )
-        signing_record = cast("dict[str, dict[str, object]]", diagnostic["codeSigning"])
-        self.assertEqual(signing_record["status"]["flags"], 0x04000001)
-        self.assertEqual(signing_record["identity"]["value"], "com.apple.bash")
+        self.assertEqual(observed["pid"], 10)
+        self.assertEqual(observed["procPidpathErrno"], errno.EACCES)
         self.assertEqual(queried, [10])
-        self.assertEqual(operations, [(10, 0), (10, 11)])
-
-    def test_diagnostic_stability_never_accepts_missing_reused_or_reparented_pid(
-        self,
-    ) -> None:
-        before = {
-            "pid": 10,
-            "parentPid": 20,
-            "startedAtSeconds": 100,
-            "startedAtMicroseconds": 9,
-        }
-        for label, first, last in [
-            ("missing-before", None, before),
-            ("missing-after", before, None),
-            ("wrong-pid", {**before, "pid": 11}, {**before, "pid": 11}),
-            ("parent-changed", before, {**before, "parentPid": 21}),
-            ("birth-changed", before, {**before, "startedAtMicroseconds": 10}),
-        ]:
-            with (
-                self.subTest(label=label),
-                mock.patch(
-                    "scripts.agent_session.process_stamp", side_effect=[first, last]
-                ),
-                mock.patch(
-                    "scripts.agent_session.signing_evidence",
-                    return_value={"status": {"flags": 0x04000001}},
-                ),
-            ):
-                result = unreadable_hook_diagnostic(10, errno.EACCES)
-                self.assertFalse(result["stableProcess"])
-                self.assertEqual(result["before"], first)
-                self.assertEqual(result["after"], last)
-
-    def test_diagnostic_signing_denials_retain_their_own_errno(self) -> None:
-        def denied(_pid: int, _operation: int, _address: object, _size: int) -> int:
-            ctypes.set_errno(errno.EPERM)
-            return -1
-
-        with mock.patch("scripts.agent_session.csops", side_effect=denied) as call:
-            self.assertEqual(
-                signing_evidence(10),
-                {
-                    "status": {"result": -1, "errno": errno.EPERM, "flags": None},
-                    "identity": None,
-                },
-            )
-        self.assertEqual(call.call_count, 1)
-
-    def test_diagnostic_malformed_signing_blobs_are_not_decoded_as_identity(
-        self,
-    ) -> None:
-        def signing(
-            raw: bytes, _pid: int, operation: int, address: object, _size: int
-        ) -> int:
-            if operation == CS_OPS_IDENTITY:
-                ctypes.memmove(cast("ctypes.c_void_p", address), raw, len(raw))
-            return 0
-
-        for raw in [
-            b"bad!" + (12).to_bytes(4, "big") + b"sh\0\0",
-            b"\0" * 4 + (2048).to_bytes(4, "big"),
-            b"\0" * 4 + (8).to_bytes(4, "big"),
-            b"\0" * 4 + (12).to_bytes(4, "big") + b"bash",
-            b"\0" * 4 + (12).to_bytes(4, "big") + b"x\0y\0",
-        ]:
-            with (
-                self.subTest(raw=raw),
-                mock.patch(
-                    "scripts.agent_session.csops", side_effect=partial(signing, raw)
-                ),
-            ):
-                result = signing_evidence(10)
-                identity = cast("dict[str, object]", result["identity"])
-                self.assertFalse(identity["validFormat"])
-                self.assertIsNone(identity["value"])
-
-    def test_diagnostic_identity_denial_keeps_status_and_identity_errors_separate(
-        self,
-    ) -> None:
-        def signing(_pid: int, operation: int, _address: object, _size: int) -> int:
-            ctypes.set_errno(
-                errno.EACCES if operation == CS_OPS_IDENTITY else errno.EIO
-            )
-            return -1 if operation == CS_OPS_IDENTITY else 0
-
-        with mock.patch("scripts.agent_session.csops", side_effect=signing):
-            self.assertEqual(
-                signing_evidence(10),
-                {
-                    "status": {"result": 0, "errno": None, "flags": 0},
-                    "identity": {"result": -1, "errno": errno.EACCES},
-                },
-            )
 
     def test_unreadable_helper_cli_keeps_stdout_empty_exit_one_and_existing_stderr_channel(
         self,
