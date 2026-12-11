@@ -51,6 +51,26 @@
 	if command -v cargo-install-update >/dev/null 2>&1; then
 		upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
 	fi
+	session_guard_rebuilt=0
+	if [[ -n "$session_guard_path" ]]; then
+		if session_guard_after=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path"); then
+			[[ "$session_guard_after" == "$session_guard_before" ]] || session_guard_rebuilt=1
+		else
+			failed+=("Session recovery: could not inspect $session_guard_path after updating")
+		fi
+	fi
+	if [[ $session_guard_rebuilt -eq 1 ]]; then
+		# macOS knows a launch agent by its program's signature, and cargo signs each build ad hoc with a new one, so an
+		# unsigned rebuild of session-guard's daemon shows as a newly added background item.
+		echo "--- Session recovery signature: codesign $session_guard_path"
+		session_guard_signed="$session_guard_path.signed"
+		if ! { cp "$session_guard_path" "$session_guard_signed" &&
+			codesign --force --sign "Developer ID Application" --identifier com.tylerlaprade.session-guard \
+				"$session_guard_signed" && mv -f "$session_guard_signed" "$session_guard_path"; }; then
+			rm -f "$session_guard_signed"
+			failed+=("Session recovery: could not sign $session_guard_path with the Developer ID")
+		fi
+	fi
 	upgrade "uv tools" uv tool upgrade --all
 	upgrade "Bun" bun upgrade
 	upgrade "Claude Code" claude update
@@ -61,14 +81,8 @@
 	upgrade "Grok" grok update
 	upgrade "Antigravity" agy update
 	upgrade "OpenCode" opencode upgrade
-	if [[ -n "$session_guard_path" ]]; then
-		if session_guard_after=$(stat -Lf '%d:%i:%m:%z' "$session_guard_path"); then
-			if [[ "$session_guard_after" != "$session_guard_before" ]]; then
-				upgrade "Session recovery" session-guard install-hooks
-			fi
-		else
-			failed+=("Session recovery: could not inspect $session_guard_path after updating")
-		fi
+	if [[ $session_guard_rebuilt -eq 1 ]]; then
+		upgrade "Session recovery" session-guard install-hooks
 	fi
 
 	if [[ ${#failed[@]} -gt 0 ]]; then

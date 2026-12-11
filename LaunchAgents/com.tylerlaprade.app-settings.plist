@@ -4,7 +4,9 @@
   When a session edits the repo's copy of a settings file an app writes for itself, such as Claude Code's
   settings.json, runs sync-app-settings.py live-only, which merges the edit into the app's own copy within seconds.
   The daily sync carries the apps' changes the other way. Its code runs from the snapshot of dotfiles' last commit, and
-  it watches the working tree's files. WatchPaths takes no $HOME, so the paths are spelled out.
+  it watches the working tree's files. WatchPaths takes no $HOME, so the paths are spelled out. Python starts through
+  bash because macOS knows a background item by its program's signature: run directly, each Homebrew Python upgrade
+  would announce this job as newly added.
 -->
 <plist version="1.0">
 <dict>
@@ -12,9 +14,9 @@
 	<string>com.tylerlaprade.app-settings</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/opt/homebrew/bin/python3</string>
-		<string>/Users/tyler/.local/share/dotfiles/current/scripts/sync/sync-app-settings.py</string>
-		<string>--live-only</string>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>exec /opt/homebrew/bin/python3 "$HOME/.local/share/dotfiles/current/scripts/sync/sync-app-settings.py" --live-only</string>
 	</array>
 	<key>WatchPaths</key>
 	<array>

@@ -1,0 +1,37 @@
+# Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
+"""macOS knows a background item by its program's signature, so a launch agent whose program an installer replaces is
+announced as newly added after every upgrade. Each launch agent here starts from a program no installer replaces."""
+
+from __future__ import annotations
+
+import plistlib
+import unittest
+from pathlib import Path
+from typing import cast, final
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+INSTALLED = (
+    "/opt/homebrew/",
+    "/usr/local/",
+    "/.cargo/bin/",
+    "/.local/bin/",
+    "/.bun/bin/",
+    "/.opencode/bin/",
+)
+
+
+@final
+class LaunchAgentTest(unittest.TestCase):
+    def test_no_job_starts_from_a_program_an_installer_replaces(self) -> None:
+        for path in sorted((REPOSITORY / "LaunchAgents").rglob("*.plist")):
+            with self.subTest(path.relative_to(REPOSITORY).as_posix()):
+                job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+                arguments = cast("list[str]", job.get("ProgramArguments", []))
+                program = cast("str", job.get("Program", arguments[0]))
+                self.assertFalse(
+                    any(folder in program for folder in INSTALLED), program
+                )
+
+
+if __name__ == "__main__":
+    _ = unittest.main()

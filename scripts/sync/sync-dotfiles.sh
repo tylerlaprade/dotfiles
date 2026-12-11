@@ -262,7 +262,9 @@ link() {
   local src="$1" dst="$2"
   tracked "$src" || return 0
   if [[ -L "$dst" ]]; then
-    ln -snf "$src" "$dst"
+    local linked
+    linked=$(readlink "$dst")
+    [[ $linked == "$src" ]] || ln -snf "$src" "$dst"
   elif [[ -e "$dst" ]]; then
     local backup
     backup="${dst}.pre-dotfiles-$(date +%Y%m%d%H%M%S)"
