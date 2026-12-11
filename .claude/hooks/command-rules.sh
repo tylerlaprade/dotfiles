@@ -253,9 +253,12 @@ session_of_event() {
 }
 
 native_hook_harness() {
-  local helper=${command_rules_folder%/.claude/hooks}/scripts/agent_session.py
+  local helper rules_source
   event_harness=${hook_harness:-}
   if [[ -z $event_harness ]]; then
+    rules_source=$(readlink -f "${BASH_SOURCE[0]}" 2>&1) || deny_command "The native hook source path could not be resolved, so install and commit authority are unknown.${rules_source:+ Helper diagnostic: $rules_source}"
+    helper=${rules_source%/*}
+    helper=${helper%/.claude/hooks}/scripts/agent_session.py
     event_harness=$(/opt/homebrew/bin/python3 "$helper" --hook-harness 2>&1) || deny_command "The native hook emitter could not be verified, so install and commit authority are unknown.${event_harness:+ Helper diagnostic: $event_harness}"
   fi
   case $event_harness in

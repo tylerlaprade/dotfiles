@@ -510,7 +510,10 @@ check_edit allow s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "
 check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
 
 emitter_fixture=$fake/hook-emitter
-mkdir -p "$emitter_fixture/.claude/hooks" "$emitter_fixture/scripts"
+emitter_linked_hooks=$fake/linked-user/.claude/hooks
+mkdir -p "$emitter_fixture/.claude/hooks" "$emitter_fixture/scripts" "$emitter_linked_hooks"
+cp "$repo_root/.claude/hooks/command-rules.sh" "$emitter_fixture/.claude/hooks/command-rules.sh"
+ln -s "$emitter_fixture/.claude/hooks/command-rules.sh" "$emitter_linked_hooks/command-rules.sh"
 cat >"$emitter_fixture/scripts/agent_session.py" <<'PYTHON'
 import json,sys
 from pathlib import Path
@@ -533,8 +536,8 @@ for emitter_case emitter_stdout emitter_stderr emitter_status emitter_expected i
   jq -nc --arg stdout "$emitter_stdout" --arg stderr "$emitter_stderr" --argjson status "$emitter_status" \
     '{stdout:$stdout,stderr:$stderr,status:$status}' >"$emitter_fixture/scripts/result.json"
   : >"$emitter_fixture/scripts/calls"
-  emitter_output=$(HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; command_rules_folder="$2/.claude/hooks"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
-    bash "$repo_root/.claude/hooks/command-rules.sh" "$emitter_fixture" 2>"$emitter_fixture/stderr")
+  emitter_output=$(HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
+    bash "$emitter_linked_hooks/command-rules.sh" "$emitter_fixture" 2>"$emitter_fixture/stderr")
   emitter_code=$?
   emitter_calls=("${(@f)$(<"$emitter_fixture/scripts/calls")}")
   if ((emitter_code != 0 || ${#emitter_calls} != 1)) || [[ -s "$emitter_fixture/stderr" || -e "$emitter_fixture/unwanted" ]]; then
@@ -578,6 +581,36 @@ for emitter_case emitter_stdout emitter_stderr emitter_status emitter_expected i
   fi
   print -- "ok - emitter $emitter_case preserves denial and safely carries failure text"
 done
+
+jq -nc '{stdout:"claude\n",stderr:"",status:0}' >"$emitter_fixture/scripts/result.json"
+for emitter_source in "$emitter_fixture/.claude/hooks/command-rules.sh" .claude/hooks/command-rules.sh; do
+  emitter_output=$(HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
+    bash "$emitter_source" "$emitter_fixture")
+  if [[ $emitter_output == resolved:claude ]]; then
+    print -- "ok - native helper resolves direct/bootstrap source $emitter_source"
+  else
+    print -u2 -- "not ok - direct/bootstrap source cannot resolve its own helper: $emitter_output"
+    ((failures++))
+  fi
+done
+
+emitter_resolution_failure=$(HOME=$fake /bin/bash -c 'source "$1"; readlink() { printf "resolution unavailable\n"; return 1; }; native_hook_harness; printf "must not reach\n"' \
+  bash "$emitter_linked_hooks/command-rules.sh")
+if print -r -- "$emitter_resolution_failure" | jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("The native hook source path could not be resolved"))' >/dev/null; then
+  print -- "ok - unresolved source denies without a guessed helper or harness"
+else
+  print -u2 -- "not ok - unresolved source was not refused: $emitter_resolution_failure"
+  ((failures++))
+fi
+
+emitter_fixed_harness=$(HOME=$fake /bin/bash -c 'source "$1"; readlink() { printf "must not resolve\n"; exit 9; }; hook_harness=claude; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
+  bash "$emitter_linked_hooks/command-rules.sh")
+if [[ $emitter_fixed_harness == resolved:claude ]]; then
+  print -- "ok - existing fixed native harness starts no source resolver"
+else
+  print -u2 -- "not ok - fixed harness changed: $emitter_fixed_harness"
+  ((failures++))
+fi
 
 if ((failures)); then
   print -u2 -- "$failures failed"
