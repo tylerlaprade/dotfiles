@@ -10,6 +10,9 @@
 # make the run read the wrong lines.
 {
 set -euo pipefail
+# A caller with a bare PATH, such as rex run --shell=none, would get Apple's git, which ignores the config-based hooks
+# (.config/git/*.gitconfig), so a pull of agents or dotfiles would leave its snapshot on the old commit.
+export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 repo=$1
 git -C "$repo" fetch --quiet

@@ -63,6 +63,17 @@ class PullRepoTest(unittest.TestCase):
         self.assertEqual(self.head(self.checkout), self.head(self.author))
         self.assertEqual((self.checkout / "b.txt").read_text(), "in progress\n")
 
+    def test_a_pull_from_a_bare_path_runs_the_repos_config_hooks(self) -> None:
+        fired = self.checkout.parent / "post-merge-fired"
+        self.git(self.checkout, "config", "hook.snapshot.event", "post-merge")
+        self.git(self.checkout, "config", "hook.snapshot.command", f"touch {fired}")
+        self.commit_upstream("a.txt", "upstream\n")
+        bare = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+        result = subprocess.run([str(SCRIPT), str(self.checkout)], capture_output=True, text=True, check=False, env=bare)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(self.head(self.checkout), self.head(self.author))
+        self.assertTrue(fired.exists())
+
     def test_it_waits_on_an_edit_to_a_file_the_pull_changes(self) -> None:
         before = self.head(self.checkout)
         self.commit_upstream("a.txt", "upstream\n")
