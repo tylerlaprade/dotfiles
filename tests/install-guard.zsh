@@ -23,12 +23,13 @@ print -rl -- '{"session":"s-worker","spawner":{"name":"Bossman Pro","cwd":"/x"}}
   '{"session":"s-queens-worker","spawner":{"name":"Queen 2","cwd":"/x"}}' \
   '{"session":"s-review-worker","spawner":{"name":"cw review","cwd":"'$fake'/Code/QueenspawnGames/queen"}}' \
   '{"session":"s-card-worker","spawner":{"name":"Dialog to card","cwd":"'$fake'/Code/agents"}}' \
-  '{"session":"s-social","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
+  '{"session":"s-social","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
+  '{"session":"s-popups","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
 print -r -- '{"session":"s-deputys-worker","spawner":{"name":"Bossman","cwd":"/x"}}' >$fake/.local/state/agents/bossman-deputies/9.spawns.jsonl
 pid=1
 for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro' s-tyler "Tyler's own" s-child 'Child job' \
   s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help' s-review-worker Reviewer s-card-worker 'Card job' \
-  s-social Social; do
+  s-social Social s-popups 'Popup worker'; do
   jq -nc --argjson pid $pid --arg session $session --arg name $name '{pid: $pid, sessionId: $session, name: $name}' >$fake/.claude/sessions/$pid.json
   ((pid++))
 done
@@ -76,7 +77,7 @@ def recovery_process(tool,pid):
     row=json.loads(source.read_text())
     return {'session_id':row['sessionId'],'session_name':row.get('name',''),'directory':str(Path.home()/'project')}
 PYTHON
-jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",worker:false,registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",worker:false,registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",worker:false,registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true,managingLead:{sessionId:"s-boss",harness:"codex",registeredLead:"Bossman Pro"}}}' >$fake/native-sessions.json
+jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",worker:false,registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",worker:false,registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",worker:false,registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true,managingLead:{sessionId:"s-boss",harness:"codex",registeredLead:"Bossman Pro"}},"s-popups":{pid:12,sessionId:"s-popups",name:"Popup worker"}}' >$fake/native-sessions.json
 cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
 #!/bin/sh
 case "$1" in
@@ -272,6 +273,7 @@ report allow "$(approve_as 3 'Worker one' jq | rg -q '^Approved' && print allow 
 report allow "$(approve_as 7 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman, the lead above, approves it too"
 report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
 report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow || print deny)" "Queen 2 approves her own worker"
+report allow "$(approve_as 3 'Popup worker' jq | rg -q '^Approved' && print allow || print deny)" "a Claude worker the resolver lists without a harness is one session, not two"
 report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
 report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no session is named' && print allow || print deny)" "an unknown name is refused"
 check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
@@ -639,6 +641,16 @@ for session in s-boss s-tyler s-worker; do
   check "quits Google Chrome" $session 'killall "Google Chrome"'
   check "quits Google Chrome" $session 'killall Google\ Chrome'
   check "quits Google Chrome" $session 'pkill -x Chrome'
+  check "admin-password dialog" $session 'sfltool dumpbtm'
+  check "admin-password dialog" $session 'sudo sfltool dumpbtm > items.txt'
+  check "matches only a full 40-character SHA" $session 'gh run list --commit 2e9631d'
+  check "matches only a full 40-character SHA" $session 'gh run list --repo tylerlaprade/dotfiles -c 2e9631d --json status'
+  check "matches only a full 40-character SHA" $session 'cd repo && gh run ls --commit=2e9631dbf007'
+  for command in 'gh run list --commit 2e9631dbf00784dd106e2c4bf0b108b65ac92e5b' 'gh run list --commit "$sha"' \
+    'gh run list --commit $(git rev-parse 2e9631d)' 'gh run watch 48941708961' 'echo sfltool dumpbtm' \
+    'log show --last 7d --process backgroundtaskmanagementd'; do
+    check allow $session $command
+  done
   for command in 'git commit -m "Never skip -n or --no-verify"' 'git commit -F msg.txt' 'git push -n origin main' \
     'git push origin main' 'git config diff.external' 'git config --get diff.external' 'git diff --no-ext-diff' \
     'git -C repo commit -m x' 'gpgconf --reload gpg-agent' 'gpg --clearsign' 'pkill -f chrome-headless-shell' \
