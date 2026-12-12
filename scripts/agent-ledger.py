@@ -64,7 +64,9 @@ ISSUE = re.compile(r"([\w.-]+/[\w.-]+)?#\d+")
 REMOTE_PATH = re.compile(r"[\w.-]+:(/|~/)\S*")
 SOURCE_PATTERNS = (URL, CARD, ISSUE, REMOTE_PATH)
 OBSERVATION = re.compile(
-    r"\bre-?checked\b|\bas of\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b", re.IGNORECASE
+    r"\bre-?checked\b|\bas of\b"
+    r"|\b(?:was|were)\b[^.]{0,40}?\bat (?:[01]?\d|2[0-3]):[0-5]\d\b",
+    re.IGNORECASE,
 )
 TITLE_LIMIT = 120
 NOTE_PREVIEW = 160

@@ -946,7 +946,7 @@ class Filing(unittest.TestCase):
             "Rechecked Dec 11: the upstream PR is still open",
             "Re-checked: card still open",
             "Muse bridge was offline at 04:20 Dec 12",
-            "Offline since 4:20",
+            "it was down at 4:20",
             "Still unanswered as of this morning",
         ):
             refused = self.ledger("update", "--as", "Hex", "5", note)
@@ -958,17 +958,15 @@ class Filing(unittest.TestCase):
                 refused.stderr,
             )
         self.assertFalse(self.gh_calls.exists())
-        waits = self.ledger(
-            "update",
-            "--as",
-            "Hex",
-            "--waiting",
-            "--check",
-            "#182",
-            "5",
+        for note in (
             "Waits on Tyler's pick in #182",
-        )
-        self.assertEqual(waits.returncode, 0, waits.stderr)
+            "Waits on the 15:30 UTC watch",
+            "about 12:00 UTC Dec 13 at the earliest",
+        ):
+            waits = self.ledger(
+                "update", "--as", "Hex", "--waiting", "--check", "#182", "5", note
+            )
+            self.assertEqual(waits.returncode, 0, f"{note}: {waits.stderr}")
 
     def test_only_the_owner_records_a_check_and_list_shows_it(self) -> None:
         issue: dict[str, object] = {
