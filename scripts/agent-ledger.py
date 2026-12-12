@@ -10,6 +10,9 @@ owner until Bossman triages it: Bossman either gives it an owner or drops it.
 New work, and a change to waiting or working, names with --check where its
 state can be checked (a URL, a command, a file, a queue card, an issue), so a
 later reader checks that source instead of trusting the note's claims.
+A note says what an item waits on or what changed, never what a check saw,
+because a reader would take it as live; `checked N` records on this Mac that
+the owner ran item N's check and found nothing changed.
 A CI run files no feedback: it prints what it would have filed and fails.
 Feedback is saved on this Mac before sending. List shows pending submissions
 in ~/.local/state/agent-ledger/unfiled. Use retry-feedback to send rejected
@@ -60,8 +63,12 @@ CARD = re.compile(r"card:[a-z0-9-]+")
 ISSUE = re.compile(r"([\w.-]+/[\w.-]+)?#\d+")
 REMOTE_PATH = re.compile(r"[\w.-]+:(/|~/)\S*")
 SOURCE_PATTERNS = (URL, CARD, ISSUE, REMOTE_PATH)
+OBSERVATION = re.compile(
+    r"\bre-?checked\b|\bas of\b|\b(?:[01]?\d|2[0-3]):[0-5]\d\b", re.IGNORECASE
+)
 TITLE_LIMIT = 120
 NOTE_PREVIEW = 160
+ISSUE_FIELDS = "number,title,body,labels,updatedAt,comments,url"
 LIST_OPEN = (
     "issue",
     "list",
@@ -72,11 +79,13 @@ LIST_OPEN = (
     "--limit",
     "1000",
     "--json",
-    "number,title,body,labels,updatedAt,comments,url",
+    ISSUE_FIELDS,
 )
 LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
-UNFILED = Path.home() / ".local" / "state" / "agent-ledger" / "unfiled"
+STATE = Path.home() / ".local" / "state" / "agent-ledger"
+UNFILED = STATE / "unfiled"
+CHECKED = STATE / "checked.json"
 CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
 NATIVE_SESSIONS = Path.home() / ".local/state/agents/codex-relief/sessions.json"
 OWNER_MARKER = "<!-- agent-owner "
@@ -406,6 +415,16 @@ def updated_at(issue: JSON) -> datetime:
     return datetime.fromisoformat(str(issue["updatedAt"]))
 
 
+def last_seen(issue: JSON, checked_times: JSON) -> datetime:
+    checked = checked_times.get(str(issue["number"]))
+    updated = updated_at(issue)
+    return (
+        max(updated, datetime.fromisoformat(checked))
+        if isinstance(checked, str)
+        else updated
+    )
+
+
 def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
     comments = cast("list[JSON]", issue.get("comments", []))
@@ -558,12 +577,24 @@ def assignment_marker(name: str, owner: Session | None) -> str:
     return f"\n\n{OWNER_MARKER}{json.dumps(identity)} -->"
 
 
+def refuse_unfit_note(note: str, number: int) -> None:
+    if note.strip() == "":
+        sys.exit("agent-ledger: the note can't be empty.")
+    observed = OBSERVATION.search(note)
+    if observed is not None:
+        sys.exit(
+            f'agent-ledger: "{observed[0]}" reads as what a check saw. A note says what this '
+            "waits on or what changed, never what a check saw, because a reader would take it "
+            "as live. To record a recheck with nothing changed, run "
+            f"`agent-ledger checked {number}`."
+        )
+
+
 def update(args: Args) -> None:
     session = find_session(args.as_name)
     if args.owner_harness is not None and args.owner_session is None:
         raise LedgerError("--owner-harness requires --owner-session")
-    if args.note.strip() == "":
-        sys.exit("agent-ledger: the note can't be empty.")
+    refuse_unfit_note(args.note, args.number)
     match args.waiting:
         case True:
             what = "an item marked waiting"
@@ -649,11 +680,11 @@ def read_submission(path: Path) -> Submission:
     return cast("Submission", parse_json(path.read_text()))
 
 
-def save_submission(path: Path, submission: Submission) -> None:
+def save_json(path: Path, value: object) -> None:
     with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as file:
         temporary = Path(file.name)
         try:
-            json.dump(submission, file)
+            json.dump(value, file)
             file.flush()
             os.fsync(file.fileno())
             temporary.replace(path)
@@ -700,7 +731,7 @@ def deliver_submission(path: Path, submission: Submission) -> None:
             url = recover_receipt(path)
         else:
             submission["uncertain"] = True
-            save_submission(path, submission)
+            save_json(path, submission)
             try:
                 url = create_feedback(path, submission["payload"])
             except FileNotFoundError:
@@ -712,7 +743,7 @@ def deliver_submission(path: Path, submission: Submission) -> None:
                 raise
     except (LedgerError, OSError, ValueError) as error:
         submission["error"] = str(error)
-        save_submission(path, submission)
+        save_json(path, submission)
         raise LedgerError(
             f"{error}\nFeedback saved in {path}. Run agent-ledger retry-feedback."
         ) from error
@@ -767,7 +798,7 @@ def feedback(args: Args) -> None:
             "uncertain": False,
             "error": "",
         }
-        save_submission(path, submission)
+        save_json(path, submission)
         deliver_submission(path, submission)
 
 
@@ -872,9 +903,54 @@ def owner_roles() -> JSON:
     return read_native_record(result.stdout)
 
 
+def roles_for(session: Session, items: Sequence[JSON]) -> JSON:
+    return (
+        owner_roles()
+        if session.id != ""
+        and any(
+            item.get("owner_session") not in (None, "", session.id) for item in items
+        )
+        else {}
+    )
+
+
+def save_checked(number: int, at: datetime) -> None:
+    CHECKED.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with CHECKED.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        save_json(CHECKED, read_json(CHECKED) | {str(number): at.isoformat()})
+
+
+def mark_checked(args: Args) -> None:
+    session = find_session(args.as_name)
+    issue = cast(
+        "JSON",
+        parse_json(
+            gh(
+                "issue",
+                "view",
+                str(args.number),
+                "--repo",
+                LEDGER,
+                "--json",
+                ISSUE_FIELDS,
+            )
+        ),
+    )
+    item = entry(issue)
+    if not mine(item, session, roles_for(session, [item])):
+        owner = "no owner" if item["owner"] is None else item["owner"]
+        sys.exit(
+            f"agent-ledger: #{args.number} belongs to {owner}, and only its owner records its check."
+        )
+    save_checked(args.number, datetime.now(UTC))
+    print(issue["url"])
+
+
 def list_open(args: Args) -> None:
     show_unfiled()
     issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN)))
+    checked_times = read_json(CHECKED)
     now = datetime.now(UTC)
     wanted = {
         *(
@@ -886,22 +962,14 @@ def list_open(args: Args) -> None:
     }
     stale_before = None if args.stale is None else now - timedelta(days=args.stale)
     items = [
-        entry(issue)
+        entry(issue) | {"checked": checked_times.get(str(issue["number"]))}
         for issue in issues
         if wanted <= set(label_names(issue))
-        and (stale_before is None or updated_at(issue) < stale_before)
+        and (stale_before is None or last_seen(issue, checked_times) < stale_before)
     ]
     if args.mine:
         session = find_session(args.as_name)
-        roles = (
-            owner_roles()
-            if session.id != ""
-            and any(
-                item.get("owner_session") not in (None, "", session.id)
-                for item in items
-            )
-            else {}
-        )
+        roles = roles_for(session, items)
         items = [item for item in items if mine(item, session, roles)]
     if args.json:
         print(json.dumps(items, indent=1))
@@ -951,7 +1019,10 @@ def parser() -> argparse.ArgumentParser:
         "update", parents=[session], help="add a note, and change status or owner"
     )
     command.add_argument("number", type=int)
-    command.add_argument("note", help="what changed; when waiting, what it waits on")
+    command.add_argument(
+        "note",
+        help="what changed; when waiting, what it waits on; never what a check saw (run `checked N` for that)",
+    )
     command.add_argument(
         "--check",
         action="append",
@@ -982,6 +1053,14 @@ def parser() -> argparse.ArgumentParser:
         help="verified native namespace of --owner-session",
     )
     command.set_defaults(run=update, waiting=None)
+
+    command = commands.add_parser(
+        "checked",
+        parents=[session],
+        help="record on this Mac that its owner just ran the item's check and nothing changed, with no note",
+    )
+    command.add_argument("number", type=int)
+    command.set_defaults(run=mark_checked)
 
     command = commands.add_parser(
         "close", parents=[session], help="close as done, or as dropped with --dropped"
@@ -1026,7 +1105,10 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--project", help="only this project's")
     command.add_argument("--feedback", action="store_true", help="only feedback")
     command.add_argument(
-        "--stale", type=float, metavar="DAYS", help="only issues untouched for DAYS"
+        "--stale",
+        type=float,
+        metavar="DAYS",
+        help="only issues neither updated nor checked for DAYS",
     )
     command.add_argument("--json", action="store_true")
     command.set_defaults(run=list_open)

@@ -660,6 +660,7 @@ class Filing(unittest.TestCase):
     gh_calls: Path
     offline: Path
     issues: Path
+    viewed: Path
     payloads: Path
     environ: dict[str, str]
 
@@ -673,6 +674,7 @@ class Filing(unittest.TestCase):
         self.gh_calls = self.home / "gh-calls"
         self.offline = self.home / "offline"
         self.issues = self.home / "issues.json"
+        self.viewed = self.home / "issue.json"
         self.payloads = self.home / "payloads"
         fake_gh = bin_folder / "gh"
         fake_gh.write_text(
@@ -685,7 +687,7 @@ class Filing(unittest.TestCase):
             f'if [ -e {self.home / "lost-response"} ]; then echo "unexpected EOF" >&2; exit 1; fi\n'
             f'if [ -e {self.home / "bad-response"} ]; then echo "{{"; exit 0; fi\n'
             'case "$1" in api) echo \'{"html_url": "https://example.com/1"}\' ;;\n'
-            f'issue) if [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
+            f'issue) if [ "$2" = view ]; then cat {self.viewed}; elif [ -e {self.issues} ]; then cat {self.issues}; else echo "[]"; fi ;; *) echo "[]" ;; esac\n'
         )
         fake_gh.chmod(0o755)
         self.environ = {
@@ -938,6 +940,69 @@ class Filing(unittest.TestCase):
         self.assertTrue(bodies[0].startswith("Check: card:hex-labs\n\nFrom Hex"))
         self.assertEqual(bodies[1], "Check: #182\n\nWaits on #182\n\n— Hex")
         self.assertEqual(bodies[2], "Built the first half\n\n— Hex")
+
+    def test_a_note_that_reports_what_a_check_saw_is_refused(self) -> None:
+        for note in (
+            "Rechecked Dec 11: the upstream PR is still open",
+            "Re-checked: card still open",
+            "Muse bridge was offline at 04:20 Dec 12",
+            "Offline since 4:20",
+            "Still unanswered as of this morning",
+        ):
+            refused = self.ledger("update", "--as", "Hex", "5", note)
+            self.assertNotEqual(refused.returncode, 0, note)
+            self.assertIn(
+                "A note says what this waits on or what changed, never what a check saw, "
+                "because a reader would take it as live. To record a recheck with nothing "
+                "changed, run `agent-ledger checked 5`.",
+                refused.stderr,
+            )
+        self.assertFalse(self.gh_calls.exists())
+        waits = self.ledger(
+            "update",
+            "--as",
+            "Hex",
+            "--waiting",
+            "--check",
+            "#182",
+            "5",
+            "Waits on Tyler's pick in #182",
+        )
+        self.assertEqual(waits.returncode, 0, waits.stderr)
+
+    def test_only_the_owner_records_a_check_and_list_shows_it(self) -> None:
+        issue: dict[str, object] = {
+            "number": 5,
+            "title": "Fix the mic",
+            "body": "Check: #182",
+            "labels": [{"name": "owner:Hex"}, {"name": "waiting"}],
+            "updatedAt": "2026-11-28T12:00:00Z",
+            "comments": [],
+            "url": "https://github.com/tylerlaprade/agents/issues/5",
+        }
+        _ = self.viewed.write_text(json.dumps(issue))
+        _ = self.issues.write_text(json.dumps([issue]))
+        refused = self.ledger("checked", "--as", "Flint", "5")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("#5 belongs to Hex", refused.stderr)
+        recorded = self.ledger("checked", "--as", "Hex", "5")
+        self.assertEqual(recorded.returncode, 0, recorded.stderr)
+        self.assertFalse(self.payloads.exists())
+        self.assertEqual(
+            [call.split()[:2] for call in self.gh_calls.read_text().splitlines()],
+            [["issue", "view"], ["issue", "view"]],
+        )
+        times = cast(
+            "dict[str, str]",
+            decode((self.home / ".local/state/agent-ledger/checked.json").read_text()),
+        )
+        self.assertEqual(list(times), ["5"])
+        listed = cast(
+            "list[dict[str, object]]", decode(self.ledger("list", "--json").stdout)
+        )
+        self.assertEqual(listed[0]["checked"], times["5"])
+        stale = self.ledger("list", "--json", "--stale", "1")
+        self.assertEqual(decode(stale.stdout), [])
 
 
 if __name__ == "__main__":
