@@ -295,8 +295,10 @@
   reads the same file. command-rules.sh also denies every session `git commit
   --no-verify` or `-n`, `git push --no-verify`, a `core.hooksPath`,
   `user.name` or `user.email` override, a `diff.external` change, killing
-  gpg-agent and quitting Google Chrome, and denies a worker turning sound on on
-  the agent Mac.
+  gpg-agent, quitting Google Chrome, `sfltool dumpbtm`, which puts an
+  admin-password dialog in front of Tyler, and `gh run list --commit` with a
+  short SHA, which lists nothing and exits 0. It denies a worker turning sound
+  on on the agent Mac.
 - Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
   a trusted project as project hooks, and runs a command found in both twice
   (Codex hooks docs). The global source is therefore `.codex/hooks/global.json`,
