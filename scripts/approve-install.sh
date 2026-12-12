@@ -33,7 +33,8 @@ resolver=$HOME/.local/share/agents/current/bossman/bin/leads
 native_matches=''
 if [[ -x $resolver ]]; then
   native_records=$("$resolver" sessions)
-  native_matches=$(jq -r --arg target "$target" --arg harness "$target_harness" '.[] | select((.name == $target or .sessionId == $target) and ($harness == "" or .harness == $harness)) | [.sessionId, .name // "", .harness // ""] | @tsv' <<<"$native_records")
+  # The resolver lists each live Claude session from its own ~/.claude/sessions record, which has no harness field.
+  native_matches=$(jq -r --arg target "$target" --arg harness "$target_harness" '.[] | (.harness // "claude") as $own | select((.name == $target or .sessionId == $target) and ($harness == "" or $own == $harness)) | [.sessionId, .name // "", $own] | @tsv' <<<"$native_records")
   [[ -z $native_matches ]] || matches+=("$native_matches")
 fi
 claude_records=("$HOME"/.claude/sessions/*.json)
@@ -55,7 +56,7 @@ if [[ -z $found ]]; then
   found=$target$'\t\t'$target_harness
 fi
 if [[ $found == *$'\n'* ]]; then
-  echo "approve-install: several sessions match $target; pass its full session id and --harness:" >&2
+  echo "approve-install: recorded no grant, since several sessions match $target; pass its full session id and --harness:" >&2
   printf '%s\n' "$found" >&2
   exit 1
 fi

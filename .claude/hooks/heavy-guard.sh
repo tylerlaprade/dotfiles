@@ -64,7 +64,7 @@ fi
 
 command_rules_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go |mas |add-dependency|installer|curl|wget|approve-install|Applications/|Brewfile|install-approvals'
 command_rules_words+='|no-veri|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Uu][Ss][Ee][Rr]\.|[Dd][Ii][Ff][Ff]\.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|gpg|[Kk][Ii][Ll][Ll][Aa][Gg][Ee][Nn][Tt]'
-command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]'
+command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]|sfltool|run[[:space:]]+(list|ls)[^;&|]*[[:space:]]-c'
 if [[ "$command" =~ $command_rules_words ]]; then
   hooks_folder=${BASH_SOURCE[0]%/*}
   for command_rules_file in "$hooks_folder/command-rules.sh" "$hooks_folder/../../.claude/hooks/command-rules.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/command-rules.sh"; do
