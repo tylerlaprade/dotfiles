@@ -1,4 +1,5 @@
 tap "tylerlaprade/tap"
+tap "messense/macos-cross-toolchains"
 # Bash 5: Queenspawn Games scripts set inherit_errexit, which macOS's /bin/bash 3.2 lacks.
 brew "bash"
 brew "bat"
@@ -59,6 +60,9 @@ brew "typescript-language-server"
 brew "uv"
 brew "vscode-langservers-extracted"
 brew "yaml-language-server"
+# Queenspawn cross-compiles the production box's aarch64 server binaries here, since building on the box stalled live matches, and bin/qg-build-dist builds the Linux qg client.
+brew "messense/macos-cross-toolchains/aarch64-unknown-linux-gnu"
+brew "messense/macos-cross-toolchains/x86_64-unknown-linux-gnu"
 cask "alt-tab"
 cask "brave-browser"
 cask "chatgpt"
