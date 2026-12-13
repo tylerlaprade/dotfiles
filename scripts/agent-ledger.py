@@ -11,7 +11,9 @@ New work, and a change to waiting or working, names with --check where its
 state can be checked (a URL, a command, a file, a queue card, an issue), so a
 later reader checks that source instead of trusting the note's claims.
 A check never names the item itself, and a change of owner with no --check
-carries forward the item's latest check that names somewhere else.
+carries forward the item's latest check that names somewhere else. An owner
+handed over by name alone is bound to the first session of exactly that name
+to run checked or update on the item.
 A note says what an item waits on or what changed, never what a check saw,
 because a reader would take it as live; `checked N` records on this Mac that
 the owner ran item N's check and found nothing changed.
@@ -625,6 +627,32 @@ def assignment_marker(name: str, owner: Session | None) -> str:
     return f"\n\n{OWNER_MARKER}{json.dumps(identity)} -->"
 
 
+def unbound_owner(issue: JSON) -> str | None:
+    owner = labeled(label_names(issue), OWNER)
+    ownership = owner_identity(issue, owner)
+    match ownership["state"]:
+        case "legacy":
+            return owner
+        case "unresolved":
+            named_only = "error" not in ownership and ownership.get("id") is None
+            return owner if named_only else None
+        case "verified":
+            return None
+        case other:
+            raise LedgerError(f"unsupported native owner state: {other}")
+
+
+def bind_named_owner(number: int, issue: JSON, session: Session) -> bool:
+    if (
+        session.id == ""
+        or normalized_harness(session.harness) is None
+        or unbound_owner(issue) != session.name
+    ):
+        return False
+    api("POST", f"issues/{number}/comments", {"body": provenance(session, owns=True)})
+    return True
+
+
 def refuse_unfit_note(note: str, number: int) -> None:
     if note.strip() == "":
         sys.exit("agent-ledger: the note can't be empty.")
@@ -679,6 +707,8 @@ def update(args: Args) -> None:
         raise LedgerError(
             "an unowned issue needs --owner NAME before its native owner can be assigned"
         )
+    if not assigning and session.id != "" and target_name == session.name:
+        bind_named_owner(args.number, item_history(args.number), session)
     if assigning and target_name is not None:
         api(
             "POST",
@@ -980,7 +1010,9 @@ def mark_checked(args: Args) -> None:
     session = find_session(args.as_name)
     issue = item_history(args.number)
     item = entry(issue)
-    if not mine(item, session, roles_for(session, [item])):
+    if not bind_named_owner(args.number, issue, session) and not mine(
+        item, session, roles_for(session, [item])
+    ):
         owner = "no owner" if item["owner"] is None else item["owner"]
         sys.exit(
             f"agent-ledger: #{args.number} belongs to {owner}, and only its owner records its check."

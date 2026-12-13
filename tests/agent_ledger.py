@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -49,6 +49,8 @@ class Ledger(Protocol):
     def claim(self, args: argparse.Namespace) -> None: ...
 
     def update(self, args: argparse.Namespace) -> None: ...
+
+    def mark_checked(self, args: argparse.Namespace) -> None: ...
 
     def mine(
         self, item: dict[str, object], session: Session, roles: dict[str, object]
@@ -520,6 +522,91 @@ class NativeOwnershipTest(unittest.TestCase):
             self.assertRaisesRegex(failure, "missing"),
         ):
             ledger.owner_roles()
+
+    def named_only(self) -> dict[str, object]:
+        return {
+            "number": 401,
+            "title": "Task",
+            "html_url": "https://example.com/401",
+            "url": "https://example.com/401",
+            "updatedAt": "2026-12-09T15:00:00Z",
+            "labels": [{"name": "owner:Bossman"}],
+            "body": "",
+            "comments": [
+                {
+                    "body": '\n\n<!-- agent-owner {"kind": "owner", "name": "Bossman", "id": null, "harness": null} -->'
+                }
+            ],
+        }
+
+    def acting(
+        self, issue: dict[str, object], session: Session, arguments: list[str]
+    ) -> list[str]:
+        posted: list[str] = []
+
+        def exchange(
+            method: str, _path: str, data: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            if method == "POST" and data is not None:
+                posted.append(str(data["body"]))
+                cast("list[dict[str, object]]", issue["comments"]).append(
+                    {"body": str(data["body"])}
+                )
+            return issue
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with (
+            mock.patch.object(ledger, "find_session", return_value=session),
+            mock.patch.object(ledger, "item_history", return_value=issue),
+            mock.patch.object(ledger, "api", side_effect=exchange),
+            mock.patch.object(ledger, "owner_roles", return_value={}),
+            mock.patch.object(ledger, "CHECKED", folder / "checked.json"),
+            redirect_stdout(io.StringIO()),
+        ):
+            arguments_parsed = parser().parse_args(arguments)
+            if arguments[0] == "checked":
+                ledger.mark_checked(arguments_parsed)
+            else:
+                ledger.update(arguments_parsed)
+        return posted
+
+    def test_the_first_session_named_as_a_bare_name_owner_binds_itself(
+        self,
+    ) -> None:
+        issue = self.named_only()
+        self.assertEqual(entry(issue)["owner_state"], "unresolved")
+        with self.assertRaises(SystemExit):
+            self.acting(
+                issue, self.session("Queen", "queen-native"), ["checked", "401"]
+            )
+        self.assertEqual(entry(issue)["owner_state"], "unresolved")
+        posted = self.acting(
+            issue, self.session("Bossman", "bossman-native"), ["checked", "401"]
+        )
+        self.assertEqual(len(posted), 1)
+        bound = entry(issue)
+        self.assertEqual(
+            (bound["owner_state"], bound["owner_session"], bound["owner_harness"]),
+            ("verified", "bossman-native", "codex"),
+        )
+
+    def test_a_bound_owner_is_never_rebound_by_another_session_of_that_name(
+        self,
+    ) -> None:
+        issue = self.named_only()
+        self.acting(
+            issue,
+            self.session("Bossman", "first-native"),
+            ["update", "401", "Built the first half"],
+        )
+        self.assertEqual(entry(issue)["owner_session"], "first-native")
+        second = self.session("Bossman", "second-native")
+        with self.assertRaises(SystemExit):
+            self.acting(issue, second, ["checked", "401"])
+        posted = self.acting(issue, second, ["update", "401", "Built the second half"])
+        self.assertEqual(len(posted), 1)
+        self.assertTrue(posted[0].startswith("Built the second half"))
+        self.assertEqual(entry(issue)["owner_session"], "first-native")
 
     def test_claim_barrier_survives_failed_label_patch(self) -> None:
         self.assignment_failure("claim", "PATCH")
