@@ -19,6 +19,19 @@ UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 BRIEF_HOOK = REPOSITORY / ".claude/hooks/brief.sh"
 CLAUDE_PID = "4242"
 HOST_CONFIG_COPY = "|-S studio cp :.claude.json "
+WORKER: dict[str, object] = {
+    "actorKind": "agent",
+    "sessionId": "worker-session",
+    "harness": "claude",
+    "name": "Kid tabs",
+    "registeredLead": None,
+    "worker": True,
+}
+LEAD = WORKER | {"name": "Queen", "registeredLead": "Queen", "worker": None}
+BIG_BOSS = WORKER | {"name": "Big Boss", "worker": None}
+HUMAN: dict[str, object] = {"actorKind": "human", "registeredLead": None}
+UNKNOWN: dict[str, object] = {"actorKind": "unknown", "registeredLead": None}
+type GuardCase = tuple[str, dict[str, object], tuple[str, ...], str | None]
 
 
 @final
@@ -58,8 +71,20 @@ class SpawnSessionTest(unittest.TestCase):
             'case "$1" in\n'
             '  is-lead) [ "$2" = Queen ] ;;\n'
             '  actor) cat "$CALLS.actor" ;;\n'
+            '  identity) case "$2" in\n'
+            '    lead-session) echo \'{"name":"Queen","registeredLead":"Queen"}\' ;;\n'
+            '    big-boss-session) echo \'{"name":"Big Boss","registeredLead":null}\' ;;\n'
+            '    bound-session) echo \'{"name":"Read the brief","registeredLead":"Queen"}\' ;;\n'
+            "    missing-session) echo 'leads: No session missing-session is recorded here' >&2; exit 75 ;;\n"
+            '    *) echo \'{"name":"Kid tabs","registeredLead":null}\' ;;\n'
+            "  esac ;;\n"
             "  *) exit 2 ;;\n"
             "esac\n",
+        )
+        self.install(
+            self.leads.with_name("on-host"),
+            'printf "%s\\n" "$*" >> "$CALLS.on-host"\n'
+            'tool=$2\nshift 2\nexec "${0%/*}/$tool" "$@"\n',
         )
         self.actor({"actorKind": "human", "registeredLead": None})
         self.lockout(0)
@@ -1054,67 +1079,148 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(self.spawns(), [])
         self.assertEqual(self.recorded("leads"), "is-lead Kid tabs\n")
 
-    def test_only_tyler_a_lead_or_his_own_session_may_start_one_under_a_leads_name(
-        self,
-    ) -> None:
+    def assert_only_lead_starters_pass(self, cases: tuple[GuardCase, ...]) -> None:
         self.install_rex(self.bin / "rex")
         self.codex_runtime()
-        worker: dict[str, object] = {
-            "actorKind": "agent",
-            "sessionId": "worker-session",
-            "harness": "claude",
-            "name": "Kid tabs",
-            "registeredLead": None,
-            "worker": True,
-        }
-        lead = worker | {"name": "Queen", "registeredLead": "Queen", "worker": None}
-        big_boss = worker | {"name": "Big Boss", "worker": None}
-        human: dict[str, object] = {"actorKind": "human", "registeredLead": None}
-        unknown: dict[str, object] = {"actorKind": "unknown", "registeredLead": None}
         rex_calls = Path(f"{self.calls}.rex")
-        resume = ("--resume", "lead-session")
-        for harness, caller, name, options, allowed in (
-            ("claude", worker, "Queen", (), False),
-            ("claude", worker, "Big Boss", (), False),
-            ("claude", worker, "Bossman Pro", (), False),
-            ("claude", worker, "Queen", resume, False),
-            ("claude", unknown, "Queen", (), False),
-            ("claude", worker, "Decision queue", (), True),
-            ("claude", lead, "Queen", (), True),
-            ("claude", lead, "Queen", resume, True),
-            ("claude", big_boss, "Bossman Pro", (), True),
-            ("claude", human, "Queen", (), True),
-            ("codex", worker, "Queen", (), False),
-            ("codex", unknown, "Bossman Pro", (), False),
-            ("codex", worker, "Decision queue", (), True),
-            ("codex", lead, "Queen", (), True),
-            ("codex", big_boss, "Queen", (), True),
-            ("codex", human, "Queen", (), True),
-        ):
+        runtime_calls = Path(f"{self.calls}.codex-runtime")
+        for harness, caller, options, refusal in cases:
             with self.subTest(
                 harness=harness,
                 caller=caller.get("name", caller["actorKind"]),
-                name=name,
                 options=options,
             ):
                 self.actor(caller)
                 rex_calls.unlink(missing_ok=True)
-                Path(f"{self.calls}.codex-runtime").unlink(missing_ok=True)
+                runtime_calls.unlink(missing_ok=True)
                 before = len(self.spawns())
-                if harness == "codex":
-                    result = self.run_codex(name, *options)
-                else:
-                    result = self.run_command(
-                        "spawn-session", str(self.folder), "--name", name, *options
-                    )
-                if allowed:
+                result = self.run_command(
+                    "spawn-session", str(self.folder), "--harness", harness, *options
+                )
+                if refusal is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     continue
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(f"{name} is a lead's name", result.stderr)
+                self.assertIn(refusal, result.stderr)
                 self.assertEqual(len(self.spawns()), before)
-                self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+                self.assertFalse(runtime_calls.exists())
                 self.assertFalse(rex_calls.exists())
+
+    def test_only_tyler_a_lead_or_his_own_session_may_start_one_under_a_leads_name(
+        self,
+    ) -> None:
+        def named(name: str) -> tuple[str, ...]:
+            return ("--name", name)
+
+        self.assert_only_lead_starters_pass(
+            (
+                ("claude", WORKER, named("Queen"), "Queen is a lead's name"),
+                ("claude", WORKER, named("Big Boss"), "Big Boss is a lead's name"),
+                (
+                    "claude",
+                    WORKER,
+                    named("Bossman Pro"),
+                    "Bossman Pro is a lead's name",
+                ),
+                (
+                    "claude",
+                    WORKER,
+                    (*named("Queen"), "--resume", "worker-session"),
+                    "Queen is a lead's name",
+                ),
+                ("claude", UNKNOWN, named("Queen"), "Queen is a lead's name"),
+                ("claude", WORKER, named("Decision queue"), None),
+                ("claude", LEAD, named("Queen"), None),
+                ("claude", LEAD, (*named("Queen"), "--resume", "lead-session"), None),
+                ("claude", BIG_BOSS, named("Bossman Pro"), None),
+                ("claude", HUMAN, named("Queen"), None),
+                ("codex", WORKER, named("Queen"), "Queen is a lead's name"),
+                (
+                    "codex",
+                    UNKNOWN,
+                    named("Bossman Pro"),
+                    "Bossman Pro is a lead's name",
+                ),
+                ("codex", WORKER, named("Decision queue"), None),
+                ("codex", LEAD, named("Queen"), None),
+                ("codex", BIG_BOSS, named("Queen"), None),
+                ("codex", HUMAN, named("Queen"), None),
+            )
+        )
+
+    def test_only_tyler_a_lead_or_his_own_session_may_resume_a_leads_session(
+        self,
+    ) -> None:
+        lead_session = "session lead-session is a lead's"
+        unreadable = "leads could not read session missing-session"
+        self.assert_only_lead_starters_pass(
+            (
+                ("claude", WORKER, ("--resume", "lead-session"), lead_session),
+                (
+                    "claude",
+                    WORKER,
+                    ("--resume", "big-boss-session"),
+                    "session big-boss-session is a lead's",
+                ),
+                (
+                    "claude",
+                    WORKER,
+                    ("--resume=lead-session", "--fork-session"),
+                    lead_session,
+                ),
+                (
+                    "claude",
+                    WORKER,
+                    ("--name", "Kid tabs", "--resume", "lead-session"),
+                    lead_session,
+                ),
+                ("claude", WORKER, ("--resume", "missing-session"), unreadable),
+                ("claude", WORKER, ("--continue",), "--continue names no session"),
+                ("claude", WORKER, ("--resume",), "--resume alone names no session"),
+                ("claude", UNKNOWN, ("--resume", "lead-session"), lead_session),
+                ("claude", WORKER, ("--resume", "worker-session"), None),
+                ("claude", LEAD, ("--resume", "lead-session"), None),
+                ("claude", BIG_BOSS, ("--continue",), None),
+                ("claude", HUMAN, ("--resume", "missing-session"), None),
+                ("codex", WORKER, ("--resume", "lead-session"), lead_session),
+                (
+                    "codex",
+                    WORKER,
+                    ("--resume", "bound-session"),
+                    "session bound-session is a lead's",
+                ),
+                ("codex", WORKER, ("--resume", "missing-session"), unreadable),
+                ("codex", WORKER, ("--resume", "worker-session"), None),
+                ("codex", LEAD, ("--resume", "bound-session"), None),
+            )
+        )
+
+    def test_a_resumed_session_is_read_on_its_own_host_in_its_own_harness(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.actor(WORKER)
+        for harness, session, refused in (
+            ("claude", "lead-session", True),
+            ("codex", "worker-session", False),
+        ):
+            with self.subTest(harness=harness):
+                Path(f"{self.calls}.on-host").unlink(missing_ok=True)
+                result = self.run_command(
+                    "spawn-session",
+                    "/remote/work",
+                    "--host",
+                    "studio",
+                    "--harness",
+                    harness,
+                    "--resume",
+                    session,
+                )
+                self.assertEqual(result.returncode, 1 if refused else 0, result.stderr)
+                self.assertEqual(
+                    self.recorded("on-host"),
+                    f"studio leads identity {session} --harness {harness}\n",
+                )
 
     def test_a_callers_own_settings_without_a_brief_are_left_alone(self) -> None:
         for settings in (
@@ -1200,7 +1306,13 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertNotIn("Do the thing", self.recorded("rex"))
         self.assertEqual(
             self.spawns(),
-            [{"session": thread, "worker": True, "spawner": {"name": "Bossman Pro"}}],
+            [
+                {
+                    "session": thread,
+                    "worker": True,
+                    "spawner": {"name": "Bossman Pro", "harness": "claude"},
+                }
+            ],
         )
 
     def run_codex(self, name: str, *options: str) -> subprocess.CompletedProcess[str]:
@@ -1307,7 +1419,10 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("codex resume existing-session", self.recorded("rex"))
         self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
-        self.assertFalse(Path(f"{self.calls}.leads").exists())
+        self.assertEqual(
+            self.recorded("leads"),
+            "identity existing-session --harness codex\nis-lead Kid tabs\n",
+        )
         self.assertEqual(self.spawns(), [])
 
     def test_an_unknown_harness_fails_before_starting_any_session(self) -> None:
