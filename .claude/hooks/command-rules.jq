@@ -4,7 +4,8 @@
 #   run <runner> <item>       a package a runner fetches unless it is already installed
 #   manifest <path>           a shell write to a Brewfile
 #   approval <word>           a call of approve-install
-#   rule <name>               one of Tyler's command rules broken
+#   rule <name>               a command every session is denied: one of Tyler's command rules, or one that misleads
+#                             or interrupts him
 #   sound                     AppleScript that turns sound output on
 #   shell <base64 code>       code a shell runs from a string, which the caller parses in turn
 # $raw is the command's text, for the Brewfile entries a shell write adds.
@@ -342,6 +343,12 @@ def process_rules:
     | (if $literals | any(contains("gpg-agent")) then finding("rule"; "gpg-agent"; "") else empty end),
       (if $literals | any(chrome_name) then finding("rule"; "chrome"; "") else empty end));
 
+def trap_rules:
+  calls | (.[0] | base) as $name | .[1:] as $arguments
+  | if $name == "sfltool" and ($arguments | any(. == "dumpbtm")) then finding("rule"; "sfltool"; "")
+    elif $name == "gh" and ($arguments[0:2] | IN(["run", "list"], ["run", "ls"])) and ($arguments | option_values(["--commit", "-c"]) | any(test("^[0-9a-fA-F]{4,39}$"))) then finding("rule"; "short-sha"; "")
+    else empty end;
+
 def applescripts:
   .. | objects | select(.Cmd?.Type? == "CallExpr") | . as $statement
   | ($statement.Cmd | words | unwrapped) as $words
@@ -365,6 +372,7 @@ def applescript_rules:
     interpreter_approvals,
     git_rules,
     process_rules,
+    trap_rules,
     applescript_rules,
     (nested_code | select(length > 0) | finding("shell"; ""; @base64))
   ]
