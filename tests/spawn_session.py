@@ -52,7 +52,16 @@ class SpawnSessionTest(unittest.TestCase):
         self.state.mkdir(parents=True)
         self.leads = self.home / ".local/share/agents/current/bossman/bin/leads"
         self.leads.parent.mkdir(parents=True)
-        self.install(self.leads, '[ "$1" = is-lead ] || exit 2\n[ "$2" = Queen ]\n')
+        self.install(
+            self.leads,
+            'printf "%s\\n" "$*" >> "$CALLS.leads"\n'
+            'case "$1" in\n'
+            '  is-lead) [ "$2" = Queen ] ;;\n'
+            '  actor) cat "$CALLS.actor" ;;\n'
+            "  *) exit 2 ;;\n"
+            "esac\n",
+        )
+        self.actor({"actorKind": "human", "registeredLead": None})
         self.lockout(0)
         self.claude_trusts(self.home / ".claude.json", {self.root.resolve(): True})
 
@@ -423,6 +432,9 @@ class SpawnSessionTest(unittest.TestCase):
         sessions.mkdir(parents=True, exist_ok=True)
         record = {"pid": pid, "name": name, "cwd": f"/Code/{name}"}
         _ = (sessions / f"{pid}.json").write_text(json.dumps(record))
+
+    def actor(self, record: dict[str, object]) -> None:
+        _ = Path(f"{self.calls}.actor").write_text(json.dumps(record) + "\n")
 
     def spawns(self) -> list[dict[str, object]]:
         spawned = self.state / "spawned-sessions.jsonl"
@@ -1033,14 +1045,76 @@ class SpawnSessionTest(unittest.TestCase):
                     expected["worker"] = True
                 self.assertEqual(self.spawns()[-1], expected)
 
-    def test_a_session_no_lead_started_needs_no_lead_check(self) -> None:
-        self.install(self.leads, "exit 3\n")
+    def test_a_session_no_lead_started_leaves_no_record(self) -> None:
         result = self.run_command(
             "spawn-session", str(self.folder), "--name", "Kid tabs"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.typed_command(), ["claude", "--name", "Kid tabs"])
         self.assertEqual(self.spawns(), [])
+        self.assertEqual(self.recorded("leads"), "is-lead Kid tabs\n")
+
+    def test_only_tyler_a_lead_or_his_own_session_may_start_one_under_a_leads_name(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        worker: dict[str, object] = {
+            "actorKind": "agent",
+            "sessionId": "worker-session",
+            "harness": "claude",
+            "name": "Kid tabs",
+            "registeredLead": None,
+            "worker": True,
+        }
+        lead = worker | {"name": "Queen", "registeredLead": "Queen", "worker": None}
+        big_boss = worker | {"name": "Big Boss", "worker": None}
+        human: dict[str, object] = {"actorKind": "human", "registeredLead": None}
+        unknown: dict[str, object] = {"actorKind": "unknown", "registeredLead": None}
+        rex_calls = Path(f"{self.calls}.rex")
+        resume = ("--resume", "lead-session")
+        for harness, caller, name, options, allowed in (
+            ("claude", worker, "Queen", (), False),
+            ("claude", worker, "Big Boss", (), False),
+            ("claude", worker, "Bossman Pro", (), False),
+            ("claude", worker, "Queen", resume, False),
+            ("claude", unknown, "Queen", (), False),
+            ("claude", worker, "Decision queue", (), True),
+            ("claude", lead, "Queen", (), True),
+            ("claude", lead, "Queen", resume, True),
+            ("claude", big_boss, "Bossman Pro", (), True),
+            ("claude", human, "Queen", (), True),
+            ("codex", worker, "Queen", (), False),
+            ("codex", unknown, "Bossman Pro", (), False),
+            ("codex", worker, "Decision queue", (), True),
+            ("codex", lead, "Queen", (), True),
+            ("codex", big_boss, "Queen", (), True),
+            ("codex", human, "Queen", (), True),
+        ):
+            with self.subTest(
+                harness=harness,
+                caller=caller.get("name", caller["actorKind"]),
+                name=name,
+                options=options,
+            ):
+                self.actor(caller)
+                rex_calls.unlink(missing_ok=True)
+                Path(f"{self.calls}.codex-runtime").unlink(missing_ok=True)
+                before = len(self.spawns())
+                if harness == "codex":
+                    result = self.run_codex(name, *options)
+                else:
+                    result = self.run_command(
+                        "spawn-session", str(self.folder), "--name", name, *options
+                    )
+                if allowed:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{name} is a lead's name", result.stderr)
+                self.assertEqual(len(self.spawns()), before)
+                self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+                self.assertFalse(rex_calls.exists())
 
     def test_a_callers_own_settings_without_a_brief_are_left_alone(self) -> None:
         for settings in (
@@ -1124,11 +1198,98 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertIn(f"|send -b block:1 codex resume {thread}", self.recorded("rex"))
         self.assertNotIn("Do the thing", self.recorded("rex"))
-        self.assertEqual(self.spawns()[0]["session"], thread)
         self.assertEqual(
-            self.spawns()[0]["spawner"],
-            {"sessionId": "", "name": "Bossman Pro", "cwd": ""},
+            self.spawns(),
+            [{"session": thread, "worker": True, "spawner": {"name": "Bossman Pro"}}],
         )
+
+    def run_codex(self, name: str, *options: str) -> subprocess.CompletedProcess[str]:
+        return self.run_command(
+            "spawn-session",
+            str(self.folder),
+            "--harness",
+            "codex",
+            "--name",
+            name,
+            *options,
+        )
+
+    def test_a_codex_spawn_names_its_native_starter_and_whether_it_is_a_worker(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        self.actor(
+            {
+                "actorKind": "agent",
+                "sessionId": "claude-queen",
+                "harness": "claude",
+                "name": "Queen",
+                "cwd": "/Code/Queen",
+                "owner": "Queen",
+                "registeredLead": "Queen",
+            }
+        )
+        thread = "00000000-0000-0000-0000-000000000001"
+        starter = {
+            "sessionId": "claude-queen",
+            "harness": "claude",
+            "name": "Queen",
+            "cwd": "/Code/Queen",
+        }
+        for name, options, worker, spawner in (
+            ("Decision queue", (), True, starter),
+            ("Queen", (), False, starter),
+            ("Big Boss", (), False, starter),
+            ("Bossman Pro", (), False, starter),
+            (
+                "Decision queue",
+                ("--lead", "Bossman Pro"),
+                True,
+                starter | {"name": "Bossman Pro"},
+            ),
+        ):
+            with self.subTest(name=name, options=options):
+                result = self.run_codex(name, *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    self.spawns()[-1],
+                    {"session": thread, "worker": worker, "spawner": spawner},
+                )
+
+    def test_a_codex_session_a_person_starts_without_a_lead_leaves_no_record(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        result = self.run_codex("Decision queue")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--create", self.recorded("codex-runtime"))
+        self.assertEqual(self.spawns(), [])
+        self.assertEqual(self.recorded("leads"), "actor\nis-lead Decision queue\n")
+
+    def test_a_failed_codex_caller_or_lead_check_fails_before_a_thread_starts(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        for leads, message in (
+            (
+                "echo 'no live session runs this' >&2\nexit 4\n",
+                "no live session runs this",
+            ),
+            (
+                '[ "$1" = actor ] && echo \'{"actorKind":"human"}\' && exit 0\nexit 3\n',
+                "leads is-lead exited 3",
+            ),
+        ):
+            with self.subTest(message=message):
+                self.install(self.leads, leads)
+                result = self.run_codex("Decision queue", "--lead", "Queen")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+                self.assertEqual(self.spawns(), [])
 
     def test_resuming_codex_preserves_its_exact_session_and_creates_none(self) -> None:
         self.install_rex(self.bin / "rex")
@@ -1146,6 +1307,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("codex resume existing-session", self.recorded("rex"))
         self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+        self.assertFalse(Path(f"{self.calls}.leads").exists())
         self.assertEqual(self.spawns(), [])
 
     def test_an_unknown_harness_fails_before_starting_any_session(self) -> None:

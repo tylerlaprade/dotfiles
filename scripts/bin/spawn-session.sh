@@ -16,7 +16,14 @@
 # started or resumed under that id a 300,000-token compaction window instead
 # of the shared autoCompactWindow, since every request re-reads the whole
 # context. Claude is the shell's own command there: run from a wrapper, it
-# would keep no transcript. Before a session starts on this Mac,
+# would keep no transcript. A session under such a lead's name has that lead's
+# powers, such as approving installs, so spawn-session gives a session that
+# name (a Claude --name, new or resumed, or a new Codex thread's name) only for
+# Tyler, a lead, or a session Tyler started himself, as `leads actor` reports
+# the caller; a worker, or a caller it cannot identify, is refused before
+# anything starts. A --resume without --name keeps the session's own name,
+# which `leads` can't read for a session that isn't running, so it goes
+# unchecked. Before a session starts on this Mac,
 # claude-offers-seen marks Claude Code's unasked setting offers as answered, so
 # no Enter typed into the session can accept one.
 # Before anything starts, it refuses a folder where Claude Code would stop at
@@ -57,7 +64,10 @@
 # starts with `claude --bg` instead, this prints "background <id>", and
 # session-guard opens its tab once the lockout lifts.
 # Codex creates an idle native thread, attaches its TUI, and receives a tool-originated brief; its saved brief returns
-# as SessionStart context on resume and compaction, without another model wake.
+# as SessionStart context on resume and compaction, without another model wake. A new Codex session's spawn record
+# names the session that started it by id and harness, as `leads actor` finds it from any harness, because the lead
+# registry trusts a Codex session's starter only within its own harness. Like a Claude one, it says whether the
+# session is a worker, and a person who starts one without --lead leaves no record.
 set -euo pipefail
 
 folder=${1:?folder}
@@ -98,8 +108,27 @@ while (( $# > 0 )); do
   esac
 done
 
+classify_worker() {
+  local lead_check=0
+  case $1 in
+    "Big Boss" | Bossman*) ;;
+    *) "$HOME/.local/share/agents/current/bossman/bin/leads" is-lead "$1" || lead_check=$? ;;
+  esac
+  case $lead_check in
+    0) worker=false ;;
+    1) worker=true ;;
+    *) echo "spawn-session: leads is-lead exited $lead_check, so whether this session is a lead or a worker is unknown" >&2; return 1 ;;
+  esac
+}
+
+require_lead_starter() {
+  jq -e '.actorKind == "human" or (.actorKind == "agent" and ((.registeredLead // "") != "" or .worker != true))' <<<"$2" >/dev/null && return
+  echo "spawn-session: $1 is a lead's name, which carries that lead's powers, so only Tyler, a lead or a session Tyler started may start a session under it, and this caller is a worker or could not be identified" >&2
+  return 1
+}
+
 spawn_codex() {
-  local name="" resumed="" model="" option="" value="" created="" session_id="" block="" label="" caller="" caller_name="" caller_cwd=""
+  local name="" resumed="" model="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/queue-relief"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
@@ -129,17 +158,23 @@ spawn_codex() {
     esac
   done
   name=${name:-${folder##*/}}
-  if [[ -n "${CODEX_THREAD_ID:-}" && -z "$lead" ]]; then
-    caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" session "$CODEX_THREAD_ID") || return
-    caller_name=$(jq -r '.lead // .name // ""' <<<"$caller")
-    caller_cwd=$(jq -r '.cwd // ""' <<<"$caller")
-  fi
   if [[ -z "$resumed" ]]; then
+    caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
+    classify_worker "$name"
+    if [[ "$worker" == false ]]; then
+      require_lead_starter "$name" "$caller"
+    fi
+    spawner=$(jq -c --arg lead "$lead" '
+      if .actorKind == "agent" then {sessionId, harness, name: (if $lead == "" then .name // "" else $lead end), cwd: (.cwd // "")}
+      elif $lead == "" then null
+      else {name: $lead} end' <<<"$caller") || return
     created=$("${provider[@]}" --create "$folder" "$name" ${model:+"$model"}) || return
     session_id=$(jq -er '.threadId' <<<"$created") || return
-    mkdir -p "$HOME/.local/state/agents"
-    jq -cn --arg session "$session_id" --arg name "${lead:-$caller_name}" --arg cwd "$caller_cwd" --arg parent "${CODEX_THREAD_ID:-}" \
-      '{session: $session, worker: true, spawner: {sessionId: $parent, name: $name, cwd: $cwd}}' >>"$HOME/.local/state/agents/spawned-sessions.jsonl"
+    if [[ "$spawner" != null ]]; then
+      mkdir -p "$HOME/.local/state/agents"
+      jq -cn --arg session "$session_id" --argjson worker "$worker" --argjson spawner "$spawner" \
+        '{session: $session, worker: $worker, spawner: $spawner}' >>"$HOME/.local/state/agents/spawned-sessions.jsonl"
+    fi
   else
     session_id=$resumed
   fi
@@ -273,18 +308,13 @@ if [[ -n "$brief" && ( -n "$unnamed_resume" || ( -z "$fresh" && -z "$resumed" ) 
   echo "spawn-session: a brief is kept under its session's id, so it needs a new session or --resume <session id>, not ${unnamed_resume:---resume alone}" >&2
   exit 1
 fi
-worker=false
-if [[ -n "$fresh" && -n "$spawner" ]]; then
-  lead_check=0
-  case $session_name in
-    "Big Boss" | Bossman*) ;;
-    *) "$HOME/.local/share/agents/current/bossman/bin/leads" is-lead "$session_name" || lead_check=$? ;;
-  esac
-  case $lead_check in
-    0) ;;
-    1) worker=true ;;
-    *) echo "spawn-session: leads is-lead exited $lead_check, so whether this session is a lead or a worker is unknown" >&2; exit 1 ;;
-  esac
+worker=true
+if [[ -n "$session_name" ]]; then
+  classify_worker "$session_name"
+fi
+if [[ "$worker" == false ]]; then
+  caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || exit 1
+  require_lead_starter "$session_name" "$caller"
 fi
 if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" || -n "$brief" ) ]]; then
   session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
