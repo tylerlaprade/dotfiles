@@ -4,8 +4,10 @@
 # A worker, a session a lead started (spawn-session's record, or a Codex, Grok or claude -p session a lead or worker
 # started), installs, removes or downloads a tool on the Mac, adds a project dependency or edits a Brewfile only with
 # its lead's approval, which approve-install grants for an hour. Every session is denied git commit --no-verify,
-# overriding the git identity, changing diff.external, killing gpg-agent and quitting Google Chrome; a worker on the
-# agent Mac is also denied turning sound output on. shfmt parses the command and command-rules.jq reads its syntax tree.
+# overriding the git identity, changing diff.external, killing gpg-agent, quitting Google Chrome, sfltool dumpbtm (an
+# admin-password dialog in front of Tyler) and gh run list with a short commit SHA (an empty list that looks like no
+# runs); a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
+# command-rules.jq reads its syntax tree.
 
 command_rules_folder=${BASH_SOURCE[0]%/*}
 command_rules_state=$HOME/.local/state/agents
@@ -590,6 +592,8 @@ check_command_rules() {
       diff-external*) deny_command "This changes diff.external, which stays as Tyler set it, with difft. For a raw unified diff, run git diff --no-ext-diff." ;;
       gpg-agent*) deny_command "Run gpgconf --reload gpg-agent to load changed settings: this kills gpg-agent, which signs every session's commits. If signing needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry." ;;
       chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
+      sfltool*) deny_command "sfltool dumpbtm puts an admin-password dialog in front of Tyler. log show --last 7d --process backgroundtaskmanagementd lists the same background item records with no prompt." ;;
+      short-sha*) deny_command "gh run list --commit matches only a full 40-character SHA, so a short one lists nothing and exits 0, as if the commit had no runs. Pass the full SHA, such as --commit \$(git rev-parse <sha>)." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
   done
@@ -668,6 +672,7 @@ check_manifest_edit() {
 
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'
 rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
+rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
 rules_for_workers+='|(npm|pnpm|bun|yarn)[^;&|]*[[:space:]](i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|a|exec|x|dlx|un|uninstall|unlink|remove|rm|r|global)'
 rules_for_workers+='|npx|bunx|uvx|pipx|cargo[^;&|]*[[:space:]](install|binstall|uninstall|add)|pip[0-9.]*[^;&|]*[[:space:]](install|uninstall)|uv[^;&|]*[[:space:]](tool|add|pip|--with|--with-editable|--with-requirements)'
