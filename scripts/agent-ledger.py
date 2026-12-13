@@ -10,6 +10,8 @@ owner until Bossman triages it: Bossman either gives it an owner or drops it.
 New work, and a change to waiting or working, names with --check where its
 state can be checked (a URL, a command, a file, a queue card, an issue), so a
 later reader checks that source instead of trusting the note's claims.
+A check never names the item itself, and a change of owner with no --check
+carries forward the item's latest check that names somewhere else.
 A note says what an item waits on or what changed, never what a check saw,
 because a reader would take it as live; `checked N` records on this Mac that
 the owner ran item N's check and found nothing changed.
@@ -42,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_session import SessionError, current_session, normalized_harness
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
 type JSON = dict[str, object]
 
@@ -362,12 +364,42 @@ def checkable(source: str) -> bool:
     )
 
 
-def check_lines(sources: Sequence[str], what: str) -> str:
+def item_history(number: int) -> JSON:
+    return cast(
+        "JSON",
+        parse_json(
+            gh("issue", "view", str(number), "--repo", LEDGER, "--json", ISSUE_FIELDS)
+        ),
+    )
+
+
+def names_item(source: str, number: int) -> bool:
+    item = re.compile(
+        rf"(?:https?://github\.com/{re.escape(LEDGER)}/issues/|(?:{re.escape(LEDGER)})?#)"
+        rf"{number}(?:[/#?]\S*)?",
+        re.IGNORECASE,
+    )
+    return item.fullmatch(source) is not None
+
+
+def refuse_self_checks(sources: Sequence[str], number: int) -> None:
+    for source in sources:
+        if names_item(source, number):
+            sys.exit(
+                f"agent-ledger: --check {source} names #{number} itself. A check names where the "
+                "item's state lives, never this item, or a reader trusts its notes instead of "
+                "the live source."
+            )
+
+
+def check_lines(sources: Sequence[str], what: str, number: int | None = None) -> str:
     if len(sources) == 0:
         sys.exit(
             f"agent-ledger: {what} needs --check WHERE, so a later reader checks its state there "
             f"instead of trusting the note: {SOURCE_KINDS}."
         )
+    if number is not None:
+        refuse_self_checks(sources, number)
     unchecked = [source for source in sources if not checkable(source)]
     if len(unchecked) > 0:
         sys.exit(
@@ -376,20 +408,33 @@ def check_lines(sources: Sequence[str], what: str) -> str:
     return "\n".join(CHECK + source for source in sources)
 
 
-def latest_check(issue: JSON) -> str | None:
+def checks_newest_first(issue: JSON) -> Iterator[str]:
     texts = [
         str(comment.get("body", ""))
         for comment in reversed(cast("list[JSON]", issue.get("comments", [])))
     ] + [str(issue.get("body", ""))]
-    return next(
+    return (
+        line.removeprefix(CHECK).strip()
+        for text in texts
+        for line in text.splitlines()
+        if line.startswith(CHECK)
+    )
+
+
+def latest_check(issue: JSON) -> str | None:
+    return next(checks_newest_first(issue), None)
+
+
+def carried_checks(number: int) -> list[str]:
+    real = next(
         (
-            line.removeprefix(CHECK).strip()
-            for text in texts
-            for line in text.splitlines()
-            if line.startswith(CHECK)
+            source
+            for source in checks_newest_first(item_history(number))
+            if not names_item(source, number)
         ),
         None,
     )
+    return [real] if real is not None and checkable(real) else []
 
 
 def signed(note: str, session: Session) -> str:
@@ -469,6 +514,7 @@ def claim(args: Args) -> None:
     session = find_session(args.as_name)
     number = args.work.removeprefix("#")
     if number.isdigit():
+        refuse_self_checks(args.check, int(number))
         labels = relabel(
             label_names(api("GET", f"issues/{number}")), owner=session.name
         )
@@ -592,10 +638,7 @@ def refuse_unfit_note(note: str, number: int) -> None:
         )
 
 
-def update(args: Args) -> None:
-    session = find_session(args.as_name)
-    if args.owner_harness is not None and args.owner_session is None:
-        raise LedgerError("--owner-harness requires --owner-session")
+def update_note(args: Args, *, assigning: bool) -> str:
     refuse_unfit_note(args.note, args.number)
     match args.waiting:
         case True:
@@ -604,11 +647,22 @@ def update(args: Args) -> None:
             what = "an item marked working"
         case None:
             what = "a note"
-    note = (
-        f"{check_lines(args.check, what)}\n\n{args.note.strip()}"
-        if args.waiting is not None or len(args.check) > 0
-        else args.note
+    checks = (
+        carried_checks(args.number)
+        if assigning and len(args.check) == 0
+        else args.check
     )
+    if args.waiting is None and len(checks) == 0:
+        return args.note
+    return f"{check_lines(checks, what, args.number)}\n\n{args.note.strip()}"
+
+
+def update(args: Args) -> None:
+    session = find_session(args.as_name)
+    if args.owner_harness is not None and args.owner_session is None:
+        raise LedgerError("--owner-harness requires --owner-session")
+    assigning = args.owner is not None or args.owner_session is not None
+    note = update_note(args, assigning=assigning)
     issue = api("GET", f"issues/{args.number}")
     labels = label_names(issue)
     target_name = args.owner if args.owner is not None else labeled(labels, OWNER)
@@ -621,7 +675,6 @@ def update(args: Args) -> None:
         if args.owner_session is not None
         else None
     )
-    assigning = args.owner is not None or args.owner_session is not None
     if assigning and target_name is None:
         raise LedgerError(
             "an unowned issue needs --owner NAME before its native owner can be assigned"
@@ -925,20 +978,7 @@ def save_checked(number: int, at: datetime) -> None:
 
 def mark_checked(args: Args) -> None:
     session = find_session(args.as_name)
-    issue = cast(
-        "JSON",
-        parse_json(
-            gh(
-                "issue",
-                "view",
-                str(args.number),
-                "--repo",
-                LEDGER,
-                "--json",
-                ISSUE_FIELDS,
-            )
-        ),
-    )
+    issue = item_history(args.number)
     item = entry(issue)
     if not mine(item, session, roles_for(session, [item])):
         owner = "no owner" if item["owner"] is None else item["owner"]
@@ -1013,7 +1053,7 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="WHERE",
-        help=f"where its state can be checked, required for new work: {SOURCE_KINDS}",
+        help=f"where its state can be checked, never this item, required for new work: {SOURCE_KINDS}",
     )
     command.set_defaults(run=claim)
 
@@ -1030,7 +1070,7 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="WHERE",
-        help=f"where its state can be checked, required with --waiting or --working: {SOURCE_KINDS}",
+        help=f"where its state can be checked, never this item, required with --waiting or --working unless --owner carries the latest one forward: {SOURCE_KINDS}",
     )
     status = command.add_mutually_exclusive_group()
     status.add_argument(

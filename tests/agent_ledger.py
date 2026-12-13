@@ -591,6 +591,7 @@ class NativeOwnershipTest(unittest.TestCase):
         with (
             mock.patch.object(ledger, "find_session", return_value=selected),
             mock.patch.object(ledger, "verified_owner", return_value=selected),
+            mock.patch.object(ledger, "item_history", return_value=issue),
             mock.patch.object(ledger, "api", side_effect=exchange),
             self.assertRaisesRegex(failure, "simulated"),
         ):
@@ -967,6 +968,65 @@ class Filing(unittest.TestCase):
                 "update", "--as", "Hex", "--waiting", "--check", "#182", "5", note
             )
             self.assertEqual(waits.returncode, 0, f"{note}: {waits.stderr}")
+
+    def test_a_check_that_names_the_item_itself_is_refused(self) -> None:
+        for source in (
+            "#5",
+            "tylerlaprade/agents#5",
+            "https://github.com/tylerlaprade/agents/issues/5",
+        ):
+            for arguments in (
+                ("update", "--as", "Hex", "--waiting", "--check", source, "5", "Waits"),
+                ("claim", "--as", "Hex", "--check", source, "5"),
+            ):
+                refused = self.ledger(*arguments)
+                self.assertNotEqual(refused.returncode, 0, arguments)
+                self.assertIn(
+                    f"--check {source} names #5 itself. A check names where the item's "
+                    "state lives, never this item",
+                    refused.stderr,
+                )
+        self.assertFalse(self.gh_calls.exists())
+        other = self.ledger(
+            "update", "--as", "Hex", "--waiting", "--check", "#50", "5", "Waits on #50"
+        )
+        self.assertEqual(other.returncode, 0, other.stderr)
+
+    def test_a_new_owner_inherits_the_latest_check_that_names_somewhere_else(
+        self,
+    ) -> None:
+        _ = self.viewed.write_text(
+            json.dumps(
+                {
+                    "number": 5,
+                    "body": "Check: card:hex-labs\n\nFrom Hex",
+                    "comments": [
+                        {"body": "Check: #182\n\nWaits on #182\n\n— Hex"},
+                        {
+                            "body": "Check: https://github.com/tylerlaprade/agents/issues/5"
+                            "\n\nReassigned\n\n— sweep"
+                        },
+                    ],
+                }
+            )
+        )
+        moved = self.ledger(
+            "update",
+            "--as",
+            "Hex",
+            "--owner",
+            "Flint",
+            "--waiting",
+            "5",
+            "Waits on Flint",
+        )
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        bodies = [
+            str(cast("dict[str, object]", decode(line))["body"])
+            for line in self.payloads.read_text().splitlines()
+            if '"body"' in line
+        ]
+        self.assertIn("Check: #182\n\nWaits on Flint\n\n— Hex", bodies)
 
     def test_only_the_owner_records_a_check_and_list_shows_it(self) -> None:
         issue: dict[str, object] = {
