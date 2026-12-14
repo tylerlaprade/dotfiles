@@ -9,7 +9,7 @@
   },
   "SUAutomaticallyUpdate": {
     "type": "bool",
-    "value": false
+    "value": true
   },
   "SUEnableAutomaticChecks": {
     "type": "bool",
