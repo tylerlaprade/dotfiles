@@ -95,6 +95,12 @@
 - When I mark up specific lines of a draft or plan, change only those lines and keep the rest word for word.
 - Keep a visual artifact available until I have reviewed it; do not delete a shared temporary file in the same turn.
 - When a command is piped or wrapped, verify the underlying command's exit status rather than the last helper's status, and check its output too: a command can exit 0 having printed nothing.
+- Every step a session takes re-reads its whole context, so a long session's
+  own digging is its most expensive work. When a job needs many reads or steps
+  whose details you won't need afterward, hand it to a subagent or a helper
+  session with its model and effort named, no stronger than the job needs, and
+  keep the judgment yourself. Delegate where it pays, not by habit: a short
+  lookup costs more to hand off than to do.
 - Scale review and parallel-agent fan-out to the change and the laptop's shared
   CPU. Recheck only what changed; do not launch several cold builds for the same
   proof.
