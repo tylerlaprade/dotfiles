@@ -319,7 +319,11 @@
   gpg-agent, quitting Google Chrome, `sfltool dumpbtm`, which puts an
   admin-password dialog in front of Tyler, and `gh run list --commit` with a
   short SHA, which lists nothing and exits 0. It denies a worker turning sound
-  on on the agent Mac.
+  on on the agent Mac. It denies a lead a backgrounded `gh run watch`, a
+  loop over `gh run list` or `view`, and any Monitor of a run, since the stuck scan
+  reports push failures and the worker that pushed watches its own CI, and it
+  denies any session a Monitor that streams with `tail -f` or `grep
+  --line-buffered`, since each line wakes the session.
 - Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
   a trusted project as project hooks, and runs a command found in both twice
   (Codex hooks docs). The global source is therefore `.codex/hooks/global.json`,

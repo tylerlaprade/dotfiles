@@ -349,6 +349,26 @@ def trap_rules:
     elif $name == "gh" and ($arguments[0:2] | IN(["run", "list"], ["run", "ls"])) and ($arguments | option_values(["--commit", "-c"]) | any(test("^[0-9a-fA-F]{4,39}$"))) then finding("rule"; "short-sha"; "")
     else empty end;
 
+def ci_polls:
+  (.[0] | base) as $name | .[1:] as $arguments
+  | select($name == "gh")
+  | ($arguments | operands(["-R", "--repo"])) as $operands
+  | $operands[0:2] as $subcommand
+  | select($subcommand | IN(["run", "watch"], ["run", "list"], ["run", "ls"], ["run", "view"], ["pr", "checks"]))
+  | $subcommand;
+
+def stream_rules:
+  calls | (.[0] | base) as $name | .[1:] as $arguments
+  | if $name == "tail" and ($arguments | any(test("^-[A-Za-z0-9]*[fF]") or startswith("--follow"))) then finding("rule"; "stream"; "")
+    elif ($name | IN("grep", "egrep", "fgrep", "rg")) and ($arguments | any(. == "--line-buffered")) then finding("rule"; "stream"; "")
+    else empty end;
+
+def ci_rules:
+  (calls | ci_polls | finding("rule"; "ci-call"; "")),
+  (calls | ci_polls | select(. == ["run", "watch"]) | finding("rule"; "ci-watch"; "")),
+  (calls | select((.[0] | base) == "gh" and (.[1:] | any(. == "--watch"))) | finding("rule"; "ci-watch"; "")),
+  (.. | objects | select(.Type? | IN("WhileClause", "ForClause")) | calls | ci_polls | finding("rule"; "ci-watch"; ""));
+
 def applescripts:
   .. | objects | select(.Cmd?.Type? == "CallExpr") | . as $statement
   | ($statement.Cmd | words | unwrapped) as $words
@@ -373,6 +393,8 @@ def applescript_rules:
     git_rules,
     process_rules,
     trap_rules,
+    ci_rules,
+    stream_rules,
     applescript_rules,
     (nested_code | select(length > 0) | finding("shell"; ""; @base64))
   ]

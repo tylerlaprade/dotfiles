@@ -566,6 +566,39 @@ parse_command() {
   done
 }
 
+deny_lead_ci_watch() {
+  local input=$1 kind=$2 background='"run_in_background"[[:space:]]*:[[:space:]]*true' monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  if [[ $input =~ $monitor ]]; then
+    :
+  elif [[ $kind == watch && $input =~ $background ]]; then
+    :
+  else
+    return 0
+  fi
+  session_of_event "$input"
+  native_hook_harness
+  if [[ $event_harness == codex && -n $event_turn ]]; then
+    session_name "$event_session" "$event_turn" codex
+  else
+    session_name "$event_session" '' "$event_harness"
+  fi
+  read_leads
+  named_lead=''
+  if [[ $found_harness == claude && -z $found_worker ]]; then
+    lead_named "$found_name"
+  elif [[ -n $found_role && -z $found_worker ]]; then
+    named_lead=$found_role
+  fi
+  [[ -n $named_lead ]] || return 0
+  deny_command "A lead does not watch CI: the stuck scan reports push failures, and the worker that pushed watches its own CI in the foreground. Each wake-up of a lead re-reads its whole context."
+}
+
+deny_monitor_stream() {
+  local monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  [[ $1 =~ $monitor ]] || return 0
+  deny_command "Each line a Monitor streams wakes this session and re-reads its whole context. Wait on one condition instead: a background Bash command, until <check>; do sleep N; done, ends with one notification, and anything under ten minutes runs in the foreground."
+}
+
 # check_command_rules COMMAND INPUT: the hook's command, still JSON-escaped, and raw event. A command that may break a
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
@@ -576,6 +609,8 @@ check_command_rules() {
     audience=everyone
   elif [[ $command =~ $rules_for_workers ]]; then
     audience=workers
+  elif [[ $command =~ $rules_for_leads ]]; then
+    audience=leads
   fi
   shopt -u nocasematch
   [[ -n $audience ]] || return 0
@@ -594,6 +629,9 @@ check_command_rules() {
       chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
       sfltool*) deny_command "sfltool dumpbtm puts an admin-password dialog in front of Tyler. log show --last 7d --process backgroundtaskmanagementd lists the same background item records with no prompt." ;;
       short-sha*) deny_command "gh run list --commit matches only a full 40-character SHA, so a short one lists nothing and exits 0, as if the commit had no runs. Pass the full SHA, such as --commit \$(git rev-parse <sha>)." ;;
+      ci-watch*) deny_lead_ci_watch "$input" watch ;;
+      ci-call*) deny_lead_ci_watch "$input" call ;;
+      stream*) deny_monitor_stream "$input" ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
   done
@@ -672,7 +710,9 @@ check_manifest_edit() {
 
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'
 rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
+rules_for_everyone+='|tail[^;&|]*[[:space:]]-[[:alnum:]-]*[fF]|line-buffered'
 rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
+rules_for_leads='(^|[^[:alnum:]_.-]|\\n)gh[[:space:]]'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
 rules_for_workers+='|(npm|pnpm|bun|yarn)[^;&|]*[[:space:]](i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|a|exec|x|dlx|un|uninstall|unlink|remove|rm|r|global)'
 rules_for_workers+='|npx|bunx|uvx|pipx|cargo[^;&|]*[[:space:]](install|binstall|uninstall|add)|pip[0-9.]*[^;&|]*[[:space:]](install|uninstall)|uv[^;&|]*[[:space:]](tool|add|pip|--with|--with-editable|--with-requirements)'

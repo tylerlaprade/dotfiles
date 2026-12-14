@@ -660,6 +660,38 @@ for session in s-boss s-tyler s-worker; do
   done
 done
 
+background_event() {
+  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command, run_in_background: true}, session_id: $session, cwd: $cwd}'
+}
+monitor_event() {
+  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Monitor", tool_input: {command: $command, description: "ci", timeout_ms: 300000}, session_id: $session, cwd: $cwd}'
+}
+for session in s-boss s-queen s-root; do
+  for command in 'gh run watch 123 --exit-status' 'gh pr checks 9 --watch' \
+    'until gh run view 123 --json conclusion | grep -q success; do sleep 30; done' \
+    'while true; do gh run list --commit abc -L1; sleep 20; done'; do
+    report "stuck scan reports push failures" "$(decide $guard "$(background_event $session $command)" $session)" "$session background: $command"
+    report "stuck scan reports push failures" "$(decide $guard "$(monitor_event $session $command)" $session)" "$session monitor: $command"
+  done
+  report "stuck scan reports push failures" "$(decide $guard "$(monitor_event $session 'gh run view 123 --json status')" $session)" "$session monitor: one gh run view"
+  report allow "$(decide $guard "$(shell_event $session 'gh run watch 123 --exit-status')" $session)" "$session foreground watch"
+  report allow "$(decide $guard "$(background_event $session 'gh run view 123 --json status')" $session)" "$session background single view"
+  report allow "$(decide $guard "$(monitor_event $session 'cat build.log')" $session)" "$session monitor of a log"
+done
+for session in s-worker s-tyler; do
+  report allow "$(decide $guard "$(background_event $session 'gh run watch 123 --exit-status')" $session)" "$session background watch"
+  report allow "$(decide $guard "$(monitor_event $session 'while true; do gh run list; sleep 20; done')" $session)" "$session monitor"
+done
+
+for session in s-boss s-worker s-tyler; do
+  for command in 'tail -f build.log' 'tail -F app.log | grep --line-buffered ERROR' 'tail -n 5 -f x.log' 'xcrun log stream | grep --line-buffered crash'; do
+    report "Each line a Monitor streams" "$(decide $guard "$(monitor_event $session $command)" $session)" "$session monitor stream: $command"
+    report allow "$(decide $guard "$(background_event $session $command)" $session)" "$session background stream: $command"
+  done
+  report allow "$(decide $guard "$(monitor_event $session 'until grep -q done build.log; do sleep 5; done')" $session)" "$session monitor until-loop"
+  report allow "$(decide $guard "$(monitor_event $session 'tail -n 20 build.log')" $session)" "$session monitor tail without follow"
+done
+
 # The agent Mac stays muted: a worker there may mute but not turn sound on.
 for command in "osascript -e 'set volume without output muted'" "osascript -e 'set volume output muted false'" \
   "osascript -l JavaScript -e 'Application.currentApplication().setVolume(null, {outputMuted: false})'" \
