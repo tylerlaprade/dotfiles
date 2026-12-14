@@ -147,7 +147,7 @@ def program_of(pid: int) -> str | None:
     # A self-update removes the running binary, so only the exec path the kernel saved at launch still names it.
     launched = launch_arguments(pid) if path_errno == errno.ENOENT else None
     ctypes.set_errno(path_errno)
-    return launched[0] if launched is not None and launched[0] else None
+    return launched[0] if launched is not None and launched[0] != "" else None
 
 
 def native_program(program: str) -> Harness | None:
