@@ -44,6 +44,10 @@ class Ledger(Protocol):
 
     def verified_owner(self, session_id: str, name: str, harness: str) -> Session: ...
 
+    def deliver_submission(
+        self, path: Path, submission: dict[str, object], /
+    ) -> None: ...
+
     def owner_roles(self) -> dict[str, object]: ...
 
     def claim(self, args: argparse.Namespace) -> None: ...
@@ -784,6 +788,7 @@ class Filing(unittest.TestCase):
             f'echo "$@" >>{self.gh_calls}\n'
             f'case " $* " in *" --input - "*) cat >>{self.payloads}; echo >>{self.payloads} ;; esac\n'
             f'if [ -e {self.offline} ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi\n'
+            f"if [ -e {self.home / 'stalled'} ]; then exec sleep 30; fi\n"
             f'if [ -e {self.home / "rejected"} ]; then echo \'{{"message": "Validation Failed", "errors": [{{"resource": "Label", "code": "already_exists"}}]}}\'; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi\n'
             f'if [ "$2" = "--paginate" ]; then if [ -f {self.home / "receipt"} ]; then cat {self.home / "receipt"}; fi; exit 0; fi\n'
             f'if [ -e {self.home / "lost-response"} ]; then echo "unexpected EOF" >&2; exit 1; fi\n'
@@ -950,6 +955,28 @@ class Filing(unittest.TestCase):
         listed = self.ledger("list")
         self.assertIn(": Uncertain", listed.stderr)
         self.assertNotIn(": Rejected", listed.stderr)
+
+    def test_a_stalled_create_stops_and_stays_uncertain(self) -> None:
+        (self.home / "stalled").touch()
+        path = self.home / "submission.json"
+        submission: dict[str, object] = {
+            "reporter": "settings sync",
+            "created": "2026-12-14T00:00:00+00:00",
+            "payload": {"title": "Default apps wait", "body": "", "labels": []},
+            "uncertain": False,
+            "error": "",
+        }
+        failure = cast(
+            "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
+        )
+        with (
+            mock.patch.object(ledger, "GH_TIMEOUT_SECONDS", 0.5),
+            mock.patch.dict(os.environ, {"PATH": self.environ["PATH"]}),
+            self.assertRaisesRegex(failure, "no reply from GitHub in 0.5 s"),
+        ):
+            ledger.deliver_submission(path, submission)
+        saved = cast("dict[str, object]", decode(path.read_text()))
+        self.assertTrue(saved["uncertain"])
 
     def test_legacy_note_is_visible_after_a_new_submission_succeeds(self) -> None:
         folder = self.home / ".local/state/agent-ledger/unfiled"

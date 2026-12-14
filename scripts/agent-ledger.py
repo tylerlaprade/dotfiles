@@ -88,6 +88,7 @@ LIST_OPEN = (
     ISSUE_FIELDS,
 )
 LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
+GH_TIMEOUT_SECONDS = 60
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
 STATE = Path.home() / ".local" / "state" / "agent-ledger"
 UNFILED = STATE / "unfiled"
@@ -239,19 +240,26 @@ def one_line(text: str, what: str) -> str:
 
 
 def gh(*args: str, payload: JSON | None = None) -> str:
-    result = subprocess.run(
-        ["gh", *args],
-        input=None if payload is None else json.dumps(payload),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    command = f"gh {' '.join(args[:3])}"
+    try:
+        result = subprocess.run(
+            ["gh", *args],
+            input=None if payload is None else json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GH_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as stalled:
+        raise LedgerError(
+            f"agent-ledger: {command} failed: no reply from GitHub in {GH_TIMEOUT_SECONDS} s"
+        ) from stalled
     if result.returncode != 0:
         reply = result.stdout.strip()
         github_reply = "" if reply == "" else f"\n{reply}"
         status = re.search(r"^gh: .* \(HTTP (\d{3})\)$", result.stderr, re.MULTILINE)
         raise LedgerError(
-            f"agent-ledger: gh {' '.join(args[:3])} failed: {result.stderr.strip()}{github_reply}",
+            f"agent-ledger: {command} failed: {result.stderr.strip()}{github_reply}",
             int(status[1]) if status is not None else None,
         )
     return result.stdout
