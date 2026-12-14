@@ -112,8 +112,6 @@ SWIFT_OPTIONS_WITH_VALUE = {
 }
 FORWARDED = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 UNCATCHABLE = (signal.SIGKILL, signal.SIGSTOP)
-# Dying of one of these makes macOS show a "Python quit unexpectedly" dialog for heavy itself, so a job's crash
-# is reported only in the exit status.
 CRASH_SIGNALS = (
     signal.SIGABRT,
     signal.SIGBUS,
