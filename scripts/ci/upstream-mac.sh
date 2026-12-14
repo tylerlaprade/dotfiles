@@ -35,7 +35,8 @@ look_for_missing_entries() {
         *) continue ;;
       esac
       brew list "$flag" "$name" &>/dev/null </dev/null && continue
-      error=$(brew install "$flag" "$name" 2>&1 </dev/null | grep -E 'Error|error|failed' | tr '\t\n' '  ')
+      # Under GitHub Actions brew words its errors as annotations; without GITHUB_ACTIONS it says what it says on a Mac.
+      error=$(env -u GITHUB_ACTIONS brew install "$flag" "$name" 2>&1 </dev/null | grep -E 'Error|error|failed' | tr '\t\n' '  ')
       printf '%s\t%s\t%s\n' "$kind" "$name" "${error:-brew installed it alone, after install.sh had not}" >>"$found/missing.tsv"
     done <"$file"
   done
