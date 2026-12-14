@@ -1,0 +1,80 @@
+name: Checks
+
+# Proves on every push that dotfiles' own code works: the tests in tests/, the recall skill's suite, lint, and install.sh
+# setting up a fresh Mac for each role with stand-ins for everything it downloads. The tools come from the runner image
+# and Homebrew's bottles, both served by GitHub, and nothing comes from any other host, so a failed check means the
+# pushed code broke. Whether the packages and installers out in the world still install is Upstream's question.
+#
+# These run on Apple-silicon runners although GitHub is often short of them (actions/runner-images#15291): Homebrew
+# bottles nothing for Intel, so an Intel runner would build each tool from its source host. A runner GitHub never
+# provides is rerun by Rerun runner failures, never reported as a failed check.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    # A step that only fetches is named "Get", which is how Rerun runner failures tells a failed fetch from a failed check.
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Get the tools the scripts call, from Homebrew's bottles
+        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
+      - name: Link the shared lint policy where the project configs extend it
+        run: |
+          mkdir -p ../../.config
+          ln -s "$PWD/.config/ruff" ../../.config/ruff
+          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
+      - name: Check every test in tests/
+        timeout-minutes: 25
+        run: scripts/ci/run-tests.sh
+      - name: Check the kid trackpad lock on Apple's Python, which runs it
+        run: /usr/bin/python3 -m unittest tests/kid_trackpad.py
+      - name: Check the recall skill
+        working-directory: .agents/skills/recall
+        run: PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v
+      - name: Check lint
+        run: |
+          ruff check .
+          ruff format --check scripts/kid_trackpad.py tests/kid_trackpad.py scripts/ci tests/ci_rerun.py tests/ci_upstream_report.py
+          pyrefly check
+          (cd .agents/skills/recall && pyrefly check)
+          plutil -lint LaunchAgents/*.plist LaunchAgents/*/*.plist LaunchDaemons/*.plist
+
+  offline-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [agent, personal]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The setup runs the bash its Brewfile installs, and the image has none, so the stand-in brew links this one.
+      - name: Get Homebrew's bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+        run: brew install bash
+      - name: Check install.sh sets up a fresh ${{ matrix.role }} Mac and a second run changes nothing, offline
+        timeout-minutes: 45
+        run: scripts/ci/offline-mac/check.sh ${{ matrix.role }}
+      - name: Keep the snapshots and every call the stand-ins answered
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-mac-${{ matrix.role }}
+          path: ${{ runner.temp }}/offline-mac
+          if-no-files-found: ignore

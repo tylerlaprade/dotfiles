@@ -1,0 +1,28 @@
+name: Rerun runner failures
+
+# Reruns a Checks or Upstream run whose failed jobs all failed outside the checks: GitHub gave a job no runner, a runner
+# lost touch, or a fetch failed. So a red run stays red only when a check failed.
+on:
+  workflow_run:
+    workflows: [Checks, Upstream]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+      - name: Rerun the failed jobs when none of them failed a check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 scripts/ci/rerun-infrastructure.py "$RUN_ID" "$RUN_ATTEMPT"
