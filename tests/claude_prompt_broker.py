@@ -412,9 +412,9 @@ data = sys.stdin.buffer.read()
 with Path(sys.argv[1]).open('wb') as output:
     output.write(data[:len(data)//2])
     output.flush()
+    resume = os.open(root / 'rewrite-release', os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(os.open(root / 'rewrite-ready', os.O_WRONLY | os.O_NONBLOCK), 'w') as signal:
         signal.write(json.dumps({'path': sys.argv[1]}) + '\\n')
-    resume = os.open(root / 'rewrite-release', os.O_RDONLY | os.O_NONBLOCK)
     try:
         readable, _, _ = select.select([resume], [], [], 10)
         if not readable:
