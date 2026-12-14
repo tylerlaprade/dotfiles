@@ -274,6 +274,14 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/pending-notes"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$root\""
           }
         ]
