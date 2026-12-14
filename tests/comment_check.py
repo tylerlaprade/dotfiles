@@ -340,6 +340,23 @@ class CommentCheckTest(unittest.TestCase):
         )
         self.assertEqual(hand.returncode, 0, hand.stderr)
 
+    def test_the_hook_is_wired_into_gitconfig(self) -> None:
+        configured = subprocess.run(
+            [
+                "git",
+                "config",
+                "--file",
+                REPOSITORY / ".gitconfig",
+                "--get-regexp",
+                r"^hook\.comment-check\.",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("hook.comment-check.event commit-msg", configured)
+        self.assertIn("scripts/comment-check.sh", configured)
+
 
 if __name__ == "__main__":
     unittest.main()
