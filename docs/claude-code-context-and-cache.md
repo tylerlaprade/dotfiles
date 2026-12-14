@@ -15,9 +15,9 @@ weekly limit weighs tokens the same way is not known.
 
 ## Settings in use
 
-`autoCompactWindow` is `833000`. Claude Code compacts when the context reaches
+`autoCompactWindow` is `633000`. Claude Code compacts when the context reaches
 the window minus a 20,000-token output reserve and a 13,000-token summary
-reserve, so this window compacts at exactly 800,000 tokens. Both reserves are
+reserve, so this window compacts at exactly 600,000 tokens. Both reserves are
 constants. `CLAUDE_CODE_MAX_OUTPUT_TOKENS` can only shrink the output reserve,
 and only by capping every reply. No setting reads into the summary reserve.
 In practice here, Opus 5.5 seemed to slip past roughly 600k tokens, so the
@@ -25,8 +25,10 @@ threshold sits below the default of about 967k without compacting long tasks
 early. That impression was never measured. On Dec 1, Tyler's corrections of
 the two supervisor sessions across November, counted against the context size
 of the reply each one answered, showed no rise with size: 15.2% under 400k,
-16.7% at 400k to 600k, and 16.4% above 600k (9 of 55). The statusline
-mirrors the same formula.
+16.7% at 400k to 600k, and 16.4% above 600k (9 of 55). On Dec 14 the window
+came down from 833000, because every step re-reads the whole context and
+leads were spending the weekly limit on it: Queen sat at 547k, re-read on
+every wake. The statusline mirrors the same formula.
 
 Workers compact sooner. When a lead starts a worker, a session whose name is
 not Big Boss, a Bossman or a lead in `~/Code/agents/leads.json`,
@@ -44,7 +46,7 @@ in the variable rather than an `autoCompactWindow` passed with `--settings`
 because the statusline reads the variable and the settings files, and never
 sees `--settings`.
 
-`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is `600000`. Idle compaction summarizes a
+`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is `400000`. Idle compaction summarizes a
 session while it waits, before its one-hour cache expires. It fires at 90% of
 the cache lifetime, about 54 minutes after the last request, and only when the
 cache uses the one-hour TTL, is still warm, no newer request exists, the

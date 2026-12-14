@@ -4,7 +4,7 @@
   "env": {
     "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0",
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
-    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "600000",
+    "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "400000",
     "CLAUDE_CODE_IDLE_THRESHOLD_MINUTES": "60",
     "CLAUDE_CODE_IDLE_TOKEN_THRESHOLD": "350000"
   },
@@ -457,7 +457,7 @@
       "effortLevel": "xhigh"
     }
   },
-  "autoCompactWindow": 833000,
+  "autoCompactWindow": 633000,
   "promptSuggestionEnabled": false,
   "showClearContextOnPlanAccept": true,
   "dialogExpiry": "never",
