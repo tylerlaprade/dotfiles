@@ -96,11 +96,15 @@ else
   block=$(jq -er '.initial_windows[0].block_ids[0]' <<<"$created")
   window=$(jq -er '.initial_windows[0].window_id' <<<"$created")
 fi
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
 close_tab() {
+  local status=$? view
   "$rex" window close "$window" >/dev/null 2>&1 || true
-  local view
-  view=$("$rex" session inspect "$session" --json 2>/dev/null) || return 0
-  [[ $(jq '.windows | length' <<<"$view") -ne 0 ]] || "$rex" kill "$session" >/dev/null 2>&1 || true
+  if view=$("$rex" session inspect "$session" --json 2>/dev/null); then
+    [[ $(jq '.windows | length' <<<"$view") -ne 0 ]] || "$rex" kill "$session" >/dev/null 2>&1 || true
+  fi
+  [[ $status != 0 || $finished == yes ]] || exit 1
 }
 trap close_tab EXIT
 trap 'exit 130' INT
@@ -114,9 +118,11 @@ ended=$(<"$waited")
 rm -f "$waited"
 if exit_code=$(jq -er '.exit_code' <<<"$ended" 2>/dev/null); then
   "$rex" capture -b "$block" --trim 2>/dev/null || true
+  finished=yes
   exit "$exit_code"
 elif jq -e 'has("block_id")' <<<"$ended" >/dev/null 2>&1; then
   echo "needs-you: Tyler closed the tab for \"$what\", so it waits for a later run." >&2
+  finished=yes
   exit "$later"
 fi
 echo "needs-you: Rex stopped reporting on the tab for \"$what\": ${ended:-it said nothing}" >&2

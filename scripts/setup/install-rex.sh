@@ -27,9 +27,13 @@ fi
 
 workdir=$(mktemp -d)
 mounted=""
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
 cleanup() {
+  local status=$?
   [[ -z $mounted ]] || hdiutil detach -quiet "$mounted" || true
   rm -rf "$workdir"
+  [[ $status != 0 || $finished == yes ]] || exit 1
 }
 trap cleanup EXIT
 
@@ -44,5 +48,6 @@ if [[ $signature != *"TeamIdentifier=$team"* ]] || ! codesign --verify --deep --
   exit 1
 fi
 ditto "$mounted/Rex.app" "$app"
+finished=yes
 exit
 }

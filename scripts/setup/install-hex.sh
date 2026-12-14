@@ -15,7 +15,14 @@ if [[ ! -d $app ]]; then
   download=$(jq -r '.release.targets["macos-arm64"].url' <<<"$manifest")
   checksum=$(jq -r '.release.targets["macos-arm64"].sha256' <<<"$manifest")
   workdir=$(mktemp -d)
-  trap 'rm -rf "$workdir"' EXIT
+  finished=no
+  # macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+  clean_up() {
+    local status=$?
+    rm -rf "$workdir"
+    [[ $status != 0 || $finished == yes ]] || exit 1
+  }
+  trap clean_up EXIT
   echo "Installing Hex $version..."
   curl -fsSL --retry 3 --retry-all-errors -o "$workdir/Hex.zip" "https://anoma.ly$download"
   downloaded=$(shasum -a 256 "$workdir/Hex.zip")
@@ -32,5 +39,6 @@ if [[ ! -d $app ]]; then
   fi
   ditto "$workdir/Hex.app" "$app"
 fi
+finished=yes
 exit
 }

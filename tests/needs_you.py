@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 NEEDS_YOU = REPOSITORY / "scripts/bin/needs-you.sh"
+REX_PATH = REPOSITORY / "scripts/bin/rex-path.sh"
 APP: dict[str, object] = {"client_id": "client:app", "info": {"kind": "app"}, "connection_state": "connected"}
 TITLE_REPORTER: dict[str, object] = {"client_id": "client:title", "info": {"kind": "other"}, "connection_state": "connected"}
 NEEDS_YOU_SESSION = {"session_id": "session:needs", "label": "Needs you"}
@@ -72,6 +74,7 @@ class NeedsYouTest(unittest.TestCase):
         rex = self.bin / "rex"
         rex.write_text(FAKE_REX)
         rex.chmod(0o755)
+        self.script: Path = NEEDS_YOU
         self.connect(APP)
         self.list_sessions(NEEDS_YOU_SESSION)
         self.tabs_left()
@@ -88,7 +91,7 @@ class NeedsYouTest(unittest.TestCase):
 
     def needs_you(self, *arguments: str, **environment: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["/bin/bash", str(NEEDS_YOU), *arguments],
+            ["/bin/bash", str(self.script), *arguments],
             capture_output=True,
             text=True,
             check=False,
@@ -205,6 +208,21 @@ class NeedsYouTest(unittest.TestCase):
         self.assertEqual(result.returncode, 75)
         self.assertIn('Tyler closed the tab for "Approve sudo: Host name"', result.stderr)
         self.assertIn("kill session:needs", self.calls())
+
+    def test_a_stop_on_an_unset_variable_fails_under_macos_bash_and_still_closes_the_tab(self) -> None:
+        copy = self.folder.parent / "copy"
+        copy.mkdir()
+        shutil.copy2(REX_PATH, copy / REX_PATH.name)
+        trapped = "trap close_tab EXIT\n"
+        text = NEEDS_YOU.read_text()
+        self.assertEqual(text.count(trapped), 1)
+        self.script = copy / NEEDS_YOU.name
+        self.script.write_text(text.replace(trapped, trapped + ': "$an_unset_variable"\n'))
+        self.script.chmod(0o755)
+        result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", "exit 0")
+        self.assertIn("an_unset_variable: unbound variable", result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("window close window:step", self.calls())
 
     def test_with_nowhere_to_show_it_the_step_does_not_run(self) -> None:
         self.connect()

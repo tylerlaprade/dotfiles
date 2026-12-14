@@ -51,7 +51,14 @@ export DOTFILES_SYNC_WRITTEN="$HOME/.local/state/dotfiles-sync/written"
 next_steps=()
 next_steps_file=$(mktemp)
 export DOTFILES_NEXT_STEPS="$next_steps_file"
-trap 'rm -f "$next_steps_file"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -f "$next_steps_file"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 
 if [[ -z ${DOTFILES_PERMISSIONS_CHECKED:-} ]]; then
   "$DOTFILES/scripts/setup/check-permissions.sh" "$DOTFILES/install.sh"
@@ -494,5 +501,6 @@ if [[ ${#failed_steps[@]} -gt 0 ]]; then
   exit 1
 fi
 echo "Done! Restart your shell."
+finished=yes
 exit
 }

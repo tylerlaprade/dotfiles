@@ -63,7 +63,14 @@ fi
 # fills up. The SDK form needs only the SDK that ships inside Xcode.
 echo "→ Building $SCHEME ($CONFIG, iphoneos SDK)"
 build_log=$(mktemp -t ios-install-build)
-trap 'rm -f "$build_log"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -f "$build_log"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 
 if ! xcodebuild \
     -project "$PROJECT" \
@@ -107,3 +114,4 @@ while true; do
 done
 
 echo "✓ Installed $APP_NAME. Tap it on your phone to launch."
+finished=yes

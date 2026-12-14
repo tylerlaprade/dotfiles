@@ -16,7 +16,14 @@ built=$(/usr/libexec/PlistBuddy -c 'Print :SettingsSyncSource' "$app/Contents/In
 [[ $built == "$digest" && -x "$app/Contents/MacOS/DotfilesSettingsSync" ]] && exit 0
 
 staging=$(mktemp -d)
-trap 'rm -rf "$staging"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -rf "$staging"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 bundle="$staging/Dotfiles Settings Sync.app"
 mkdir -p "$bundle/Contents/MacOS"
 plutil -create xml1 "$bundle/Contents/Info.plist"
@@ -39,5 +46,6 @@ mkdir -p "${app%/*}"
 rm -rf "$app"
 cp -R "$bundle" "$app"
 echo "Built $app"
+finished=yes
 exit
 }

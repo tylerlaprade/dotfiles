@@ -37,7 +37,14 @@ fi
 echo "Installing $name"
 mkdir -p "$SHARE" "$BIN" "$ZSH_COMPLETIONS"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -rf "$tmp"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 curl -fsSL --retry 3 --retry-all-errors "https://github.com/$REPO/releases/download/$tag/$name.tar.xz" -o "$tmp/$name.tar.xz"
 tar xJf "$tmp/$name.tar.xz" -C "$SHARE"
 ln -sfn "$name" "$SHARE/current"
@@ -48,5 +55,6 @@ for old in "$SHARE"/helix-*-macos; do
 done
 hx_version=$("$BIN/hx" --version)
 echo "Installed: $hx_version"
+finished=yes
 exit
 }

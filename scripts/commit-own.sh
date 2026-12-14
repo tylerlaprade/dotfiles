@@ -34,7 +34,14 @@ commit_own=$(realpath "$0")
 export COMMIT_TURN_HOLDER=$$
 
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -rf "$scratch"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 export GIT_INDEX_FILE="$scratch/index"
 
 head_before=''
@@ -80,5 +87,6 @@ git diff-tree -r -z "$base_tree" HEAD |
     printf '%s %s\t%s\0' "$mode" "$object" "$path"
   done |
   git update-index -z --index-info
+finished=yes
 exit
 }

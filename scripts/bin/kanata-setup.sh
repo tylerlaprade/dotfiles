@@ -76,7 +76,14 @@ fi
 echo "$kanata_version needs Karabiner driver $driver_version."
 
 workdir=$(mktemp -d)
-trap 'rm -rf "$workdir"' EXIT
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -rf "$workdir"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
 log_start=0
 [[ -f $kanata_log ]] && log_start=$(wc -c <"$kanata_log")
 kanata_restart=0
@@ -161,11 +168,13 @@ elif [[ $kanata_restart -eq 1 ]]; then
   run sudo launchctl kickstart -k "$kanata_service"
 else
   echo "Kanata is already set up."
+  finished=yes
   exit 0
 fi
 
 if [[ $dry_run -eq 1 ]]; then
   echo "Dry run: nothing changed."
+  finished=yes
   exit 0
 fi
 
@@ -181,6 +190,7 @@ for _ in $(seq 60); do
     held=$((held + 1))
     if [[ $held -ge 6 ]]; then
       echo "Kanata is connected to the driver and remapping the keyboard."
+      finished=yes
       exit 0
     fi
   fi
