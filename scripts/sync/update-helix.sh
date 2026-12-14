@@ -45,7 +45,7 @@ clean_up() {
   [[ $status != 0 || $finished == yes ]] || exit 1
 }
 trap clean_up EXIT
-curl -fsSL --retry 3 --retry-all-errors "https://github.com/$REPO/releases/download/$tag/$name.tar.xz" -o "$tmp/$name.tar.xz"
+curl -fsSL --retry 3 --retry-all-errors "https://github.com/$REPO/releases/download/$tag/$name.tar.xz" -o "$tmp/$nmae.tar.xz"
 tar xJf "$tmp/$name.tar.xz" -C "$SHARE"
 ln -sfn "$name" "$SHARE/current"
 ln -sfn "$SHARE/current/hx" "$BIN/hx"
