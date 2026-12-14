@@ -175,6 +175,10 @@
     "type": "bool",
     "value": false
   },
+  "rex.server.hosted-web-client-origin-removed": {
+    "type": "bool",
+    "value": true
+  },
   "rex.server.run-mode": {
     "type": "string",
     "value": "bundled"
@@ -185,8 +189,6 @@
   },
   "rex.server.web-client-origin-patterns": {
     "type": "plist",
-    "value": [
-      "https://rex.superlogical.com"
-    ]
+    "value": []
   }
 }
