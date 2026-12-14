@@ -399,6 +399,7 @@ done
 TYLERBENCH_SKILL="$HOME/Code/tylerbench/skills/tylerbench"
 if [[ -d "$TYLERBENCH_SKILL" ]]; then
   link "$TYLERBENCH_SKILL" "$HOME/.claude/skills/tylerbench"
+  link "$TYLERBENCH_SKILL" "$HOME/.codex/skills/tylerbench"
   link "$TYLERBENCH_SKILL" "$HOME/.agents/skills/tylerbench"
 else
   echo "⚠️  Clone tylerlaprade/tylerbench into ~/Code/tylerbench so agents can write in Tyler's voice."
