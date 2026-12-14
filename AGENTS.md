@@ -333,10 +333,15 @@
 - Never set Ghostty's `window-theme = dark`. With separate light and dark
   terminal themes it recolored the terminal itself, not just the tab bar, and
   Tyler had it removed (2026-11-05).
-- Rex leaves Done and Error quiet. A lead uses a question dialog or the
-  "Needs you" session when a step genuinely waits on Tyler. Both use Rex's
-  Blocked notification. Claude Code and Codex turn off their own local
-  terminal bells. The `com.tylerlaprade.rex-mute-workers` LaunchAgent still
-  runs `scripts/rex-mute-workers.lua` to quiet tabs outside Bosses and
-  "Needs you". It mutes only in connected apps attached to that session.
-  Its log is `~/Library/Logs/rex-mute-workers.log`.
+- Rex's Done sound is on in the Air's Rex app and off in the Pro's, because
+  Tyler sits at the Air and the Pro sits closed in a room where someone may
+  sleep. It is the `done.playsSound` field of `Workspace.programActivityStatusPreferences`
+  in each Mac's `com.superlogical.rex` defaults, a JSON blob the defaults sync
+  does not carry, so set it per Mac. The Air's Rex app also shows the Pro's
+  tabs, so the one Done sound plays for a Pro lead there. Error stays quiet,
+  and Blocked plays for question dialogs and the "Needs you" session. The
+  `com.tylerlaprade.rex-mute-workers` LaunchAgent runs
+  `scripts/rex-mute-workers.lua` to mute every tab outside Bosses and
+  "Needs you" in each connected app, so workers stay quiet. Claude Code and
+  Codex turn off their own local terminal bells. Its log is
+  `~/Library/Logs/rex-mute-workers.log`.
