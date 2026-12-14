@@ -69,7 +69,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Monitor",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
@@ -79,6 +79,15 @@
             "type": "command",
             "command": "~/.claude/hooks/git-autostash-guard.sh"
           },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/heavy-guard.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Monitor",
+        "hooks": [
           {
             "type": "command",
             "command": "~/.claude/hooks/heavy-guard.sh"
