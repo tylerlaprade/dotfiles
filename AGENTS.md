@@ -326,8 +326,12 @@
   --line-buffered`, since each line wakes the session.
 - Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
   a trusted project as project hooks, and runs a command found in both twice
-  (Codex hooks docs). The global source is therefore `.codex/hooks/global.json`,
-  which `sync-dotfiles.sh` links to `~/.codex/hooks.json`; never move it to
+  (Codex hooks docs). Global hooks live in `.agents/hooks/global.json`. Each
+  hook names its event and its Claude and Codex commands. A hook for only
+  one needs a reason. Run `scripts/sync/global_hooks.py --write` to update
+  the hooks in `.claude/settings.json` and `.codex/hooks/global.json`.
+  `sync-dotfiles.sh` checks both files and links the Codex output to
+  `~/.codex/hooks.json`. Never move the Codex output to
   this repo's `.codex/hooks.json`. Keep one format per layer: hooks in both
   `hooks.json` and `config.toml` load together with a startup warning.
 - Never set Ghostty's `window-theme = dark`. With separate light and dark

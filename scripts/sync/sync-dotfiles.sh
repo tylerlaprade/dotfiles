@@ -190,6 +190,7 @@ sync_settings() {
   # formatting-only diffs.
   "$DOTFILES/scripts/sync/format-claude-settings.py" "$DOTFILES/.claude/settings.json"
   reported_step "app settings" "$DOTFILES/scripts/sync/sync-app-settings.py"
+  reported_step "global hooks" "$DOTFILES/scripts/sync/global_hooks.py"
   # Helix languages.toml keeps the Sourcery token out of the repo, so the live file is a copy, which replaces an old
   # link the sync would otherwise write through.
   local helix="$HOME/.config/helix/languages.toml"

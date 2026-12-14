@@ -1,0 +1,291 @@
+{
+  "git-signing": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Bash",
+      "command": "~/.claude/hooks/git-signing-guard.sh",
+      "group": "shared"
+    },
+    "codex": {
+      "matcher": "Bash",
+      "command": "git-signing-guard",
+      "group": "shared"
+    }
+  },
+  "git-autostash": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Bash",
+      "command": "~/.claude/hooks/git-autostash-guard.sh",
+      "group": "shared"
+    },
+    "reason": "The existing guard handles Claude shell requests. Enabling it for Codex would add a new restriction."
+  },
+  "heavy": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Bash",
+      "command": "~/.claude/hooks/heavy-guard.sh",
+      "group": "shared"
+    },
+    "codex": {
+      "matcher": "Bash",
+      "command": "heavy-guard",
+      "group": "shared"
+    }
+  },
+  "monitor": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Monitor",
+      "command": "~/.claude/hooks/heavy-guard.sh"
+    },
+    "reason": "Only Claude exposes Monitor."
+  },
+  "manifest": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Edit|Write",
+      "command": "~/.claude/hooks/manifest-guard.sh",
+      "if": [
+        "Edit(//**/Cargo.toml)",
+        "Write(//**/Cargo.toml)",
+        "Edit(//**/package.json)",
+        "Write(//**/package.json)",
+        "Edit(//**/Package.swift)",
+        "Write(//**/Package.swift)",
+        "Edit(//**/Brewfile*)",
+        "Write(//**/Brewfile*)",
+        "Edit(//**/install-approvals.jsonl)",
+        "Write(//**/install-approvals.jsonl)"
+      ]
+    },
+    "codex": {
+      "matcher": "apply_patch",
+      "command": "manifest-guard"
+    }
+  },
+  "subagent-model": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "Agent|Workflow",
+      "command": "~/.claude/hooks/subagent-model-guard.sh"
+    },
+    "reason": "The guard checks Claude Agent and Workflow model names."
+  },
+  "failed-command": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "mcp__.*(deploy|publish).*",
+      "command": "~/.claude/hooks/failed-command-guard.sh"
+    },
+    "codex": {
+      "matcher": "mcp__.*(deploy|publish).*",
+      "command": "failed-command-guard"
+    }
+  },
+  "dictation": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "AskUserQuestion|ExitPlanMode",
+      "command": "$HOME/.local/share/agents/current/bossman/bin/dictation-wait --everywhere",
+      "timeout": 1800
+    },
+    "reason": "The wait targets Claude question and plan dialogs."
+  },
+  "title": {
+    "event": [
+      "PreToolUse",
+      "SessionEnd",
+      "Stop",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "PostToolBatch",
+      "SubagentStop",
+      "StopFailure"
+    ],
+    "claude": {
+      "command": "/opt/homebrew/bin/claude-title hook",
+      "group": "shared"
+    },
+    "reason": "claude-title reads Claude events."
+  },
+  "activity": {
+    "event": [
+      "PreToolUse",
+      "Stop",
+      "UserPromptSubmit",
+      "PermissionRequest",
+      "PostToolUse",
+      "Interrupt"
+    ],
+    "codex": {
+      "command": "${HOME}/.cargo/bin/session-guard activity",
+      "group": "shared"
+    },
+    "reason": "Codex reports activity directly to session-guard."
+  },
+  "title-SessionStart": {
+    "event": "SessionStart",
+    "claude": {
+      "matcher": "startup|resume|clear",
+      "command": "/opt/homebrew/bin/claude-title hook"
+    },
+    "reason": "claude-title reads Claude events."
+  },
+  "title-Notification": {
+    "event": "Notification",
+    "claude": {
+      "matcher": "permission_prompt",
+      "command": "/opt/homebrew/bin/claude-title hook"
+    },
+    "reason": "claude-title reads Claude events."
+  },
+  "rex": {
+    "event": "SessionStart",
+    "claude": {
+      "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+      "timeout": 5
+    },
+    "codex": {
+      "command": "/bin/sh -c 'rex __internal session-start --agent codex --feature-session-naming=false 2>/dev/null || true'",
+      "timeout": 5,
+      "statusMessage": "Loading Rex terminal context"
+    }
+  },
+  "brief": {
+    "event": "SessionStart",
+    "claude": {
+      "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/brief.sh start",
+      "asyncRewake": true
+    },
+    "codex": {
+      "command": "\"$HOME\"/.local/share/dotfiles/current/.claude/hooks/brief.sh context",
+      "additionalContextLimit": 0
+    }
+  },
+  "register": {
+    "event": "SessionStart",
+    "claude": {
+      "matcher": "startup|resume",
+      "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; exec ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$PPID\""
+    },
+    "codex": {
+      "matcher": "startup|resume",
+      "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+    }
+  },
+  "observe": {
+    "event": "SessionStart",
+    "codex": {
+      "matcher": "startup|resume",
+      "command": "exec \"$HOME\"/.local/share/agents/current/bossman/bin/relief-alerts observe"
+    },
+    "reason": "The relief supervisor observes Codex sessions."
+  },
+  "resume": {
+    "event": "SessionStart",
+    "claude": {
+      "matcher": "resume",
+      "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
+      "asyncRewake": true,
+      "timeout": 604800
+    },
+    "reason": "Claude resumes the rate limit watcher asynchronously."
+  },
+  "limit": {
+    "event": "StopFailure",
+    "claude": {
+      "matcher": "rate_limit",
+      "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
+      "asyncRewake": true,
+      "timeout": 604800
+    },
+    "codex": {
+      "event": "PostModelRequest",
+      "command": "read -r -d '' hook; [[ $hook == *'\"status\":\"failed\"'* && $hook == *'usage limit'* ]] || exit 0; printf '%s' \"$hook\" | \"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume --codex"
+    }
+  },
+  "notes": {
+    "event": "Stop",
+    "claude": {
+      "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/pending-notes"
+    },
+    "reason": "The side notes plugin runs in Claude."
+  },
+  "workspace": {
+    "event": "Stop",
+    "claude": {
+      "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$root\""
+    },
+    "codex": {
+      "command": "[ -f .git ] || exit 0; read -r gitdir < .git; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$PWD\""
+    }
+  },
+  "refresh": {
+    "event": "Stop",
+    "claude": {
+      "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; exec ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$PPID\""
+    },
+    "codex": {
+      "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+    }
+  },
+  "deregister": {
+    "event": "SessionEnd",
+    "claude": {
+      "command": "${HOME}/.cargo/bin/session-guard deregister"
+    },
+    "codex": {
+      "command": "${HOME}/.cargo/bin/session-guard deregister"
+    }
+  },
+  "workspace-end": {
+    "event": "SessionEnd",
+    "claude": {
+      "command": "root=${CLAUDE_PROJECT_DIR:-$PWD}; [ -f \"$root/.git\" ] || exit 0; read -r gitdir < \"$root/.git\"; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh end \"$root\"",
+      "timeout": 60
+    },
+    "reason": "The Claude cleanup uses CLAUDE_PROJECT_DIR. Codex runs workspace handling at Stop only."
+  },
+  "brief-end": {
+    "event": "SessionEnd",
+    "claude": {
+      "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/brief.sh end"
+    },
+    "reason": "Claude starts an asynchronous brief. Codex returns context at startup."
+  },
+  "walkaway": {
+    "event": "UserPromptSubmit",
+    "claude": {
+      "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh claude",
+      "group": "shared"
+    },
+    "codex": {
+      "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex",
+      "group": "shared"
+    }
+  },
+  "broker": {
+    "event": "PermissionRequest",
+    "claude": {
+      "command": "$HOME/.local/bin/claude-prompt-broker",
+      "timeout": 86400,
+      "group": "shared"
+    },
+    "codex": {
+      "command": "\"$HOME\"/.local/share/dotfiles/current/scripts/bin/claude-prompt-broker.sh --harness codex",
+      "timeout": 604800
+    }
+  },
+  "elicitation": {
+    "event": "Notification",
+    "claude": {
+      "matcher": "elicitation_dialog|elicitation_url_dialog",
+      "command": "{ cat; echo; } >> \"$HOME/.local/state/agents/claude-permission-prompts.jsonl\""
+    },
+    "reason": "The prompt log consumes Claude elicitation notifications."
+  }
+}

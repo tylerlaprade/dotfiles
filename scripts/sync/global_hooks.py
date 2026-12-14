@@ -1,0 +1,111 @@
+#!/opt/homebrew/bin/python3
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import cast
+
+from settings_text import patch_json
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ".agents/hooks/global.json"
+OUTPUTS = {"claude": ".claude/settings.json", "codex": ".codex/hooks/global.json"}
+type Record = dict[str, object]
+type Hooks = dict[str, list[Record]]
+
+
+def strings(value: object) -> list[str]:
+    values = cast("list[object]", value) if isinstance(value, list) else [value]
+    if len(values) == 0 or not all(
+        isinstance(item, str) and item.strip() != "" for item in values
+    ):
+        raise ValueError(f"Expected nonempty strings, got {value!r}")
+    return cast("list[str]", values)
+
+
+def handlers(options: Record) -> list[Record]:
+    command = options.get("command")
+    if not isinstance(command, str) or command.strip() == "":
+        raise ValueError("Missing hook command")
+    entry = {"type": "command", **options}
+    if "if" not in entry:
+        return [entry]
+    conditions = strings(entry.pop("if"))
+    return [{"type": "command", "if": condition, **entry} for condition in conditions]
+
+
+def generate(source: dict[str, Record], harness: str) -> Hooks:
+    result: Hooks = {}
+    groups: dict[tuple[str, object, object], list[Record]] = {}
+    for name, rule in source.items():
+        targets = rule.keys() & OUTPUTS.keys()
+        reason = rule.get("reason")
+        if (
+            len(targets) == 0
+            or len(rule.keys() - OUTPUTS.keys() - {"event", "reason"}) > 0
+        ):
+            raise ValueError(f"{name}: invalid hook targets")
+        if len(targets) == 1 and not (isinstance(reason, str) and reason.strip() != ""):
+            raise ValueError(f"{name}: one-sided hook needs a reason")
+        if harness not in targets:
+            continue
+        options = cast("Record", rule[harness]).copy()
+        matcher = options.pop("matcher", None)
+        group = options.pop("group", name)
+        for event in strings(options.pop("event", rule["event"])):
+            key = event, matcher, group
+            if key not in groups:
+                groups[key] = []
+                block: Record = {"matcher": matcher} if matcher is not None else {}
+                block["hooks"] = groups[key]
+                result.setdefault(event, []).append(block)
+            groups[key].extend(handlers(options))
+    return result
+
+
+def changes(root: Path) -> dict[Path, str]:
+    source = cast("dict[str, Record]", json.loads((root / SOURCE).read_text()))
+    edits: dict[Path, str] = {}
+    for harness, relative in OUTPUTS.items():
+        path = root / relative
+        text = path.read_text()
+        settings = cast("Record", json.loads(text))
+        hooks = generate(source, harness)
+        if json.dumps(settings.get("hooks"), sort_keys=True) == json.dumps(
+            hooks, sort_keys=True
+        ):
+            continue
+        updated = patch_json(text, {("hooks",): hooks})
+        if updated is None or json.loads(updated) != {**settings, "hooks": hooks}:
+            raise ValueError(f"Cannot update hooks in {path}")
+        edits[path] = updated
+    return edits
+
+
+class Options(argparse.Namespace):
+    write: bool
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=f"Check global hooks against {SOURCE}")
+    parser.add_argument(
+        "--write", action="store_true", help="Regenerate both repository hook blocks"
+    )
+    args = parser.parse_args(namespace=Options())
+    edits = changes(ROOT)
+    if len(edits) > 0 and not args.write:
+        for path in edits:
+            print(
+                f"{path} differs from {SOURCE}. Reconcile edits before running scripts/sync/global_hooks.py --write",
+                file=sys.stderr,
+            )
+        return 1
+    for path, text in edits.items():
+        path.write_text(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
