@@ -1,0 +1,6 @@
+{
+  "senderURL": {
+    "type": "string",
+    "value": "ws://192.168.1.82:8787/ws"
+  }
+}
