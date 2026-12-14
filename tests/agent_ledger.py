@@ -213,6 +213,20 @@ class Listing(unittest.TestCase):
             "    check: card:opencode-comment",
         )
 
+    def test_an_item_names_who_wrote_its_latest_check(self) -> None:
+        marker = '<!-- agent-owner {"kind": "author", "name": "Flint", "id": "x"} -->'
+        item = entry(
+            self.issue(
+                "owner:Hex",
+                comments=[
+                    "Check: #5\n\nStarted\n\n— Hex",
+                    f"Check: #6\n\nMoved\n\n{marker}",
+                ],
+            )
+        )
+        self.assertEqual(item["check"], "#6")
+        self.assertEqual(item["check_by"], "Flint")
+
     def test_an_item_with_no_source_says_nobody_can_check_it(self) -> None:
         item = entry(self.issue("owner:Hex", comments=["Tyler will look later"]))
         self.assertIsNone(item["check"])

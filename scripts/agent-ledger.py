@@ -410,21 +410,50 @@ def check_lines(sources: Sequence[str], what: str, number: int | None = None) ->
     return "\n".join(CHECK + source for source in sources)
 
 
-def checks_newest_first(issue: JSON) -> Iterator[str]:
-    texts = [
+def texts_newest_first(issue: JSON) -> list[str]:
+    return [
         str(comment.get("body", ""))
         for comment in reversed(cast("list[JSON]", issue.get("comments", [])))
     ] + [str(issue.get("body", ""))]
+
+
+def check_lines_of(text: str) -> Iterator[str]:
     return (
         line.removeprefix(CHECK).strip()
-        for text in texts
         for line in text.splitlines()
         if line.startswith(CHECK)
     )
 
 
+def checks_newest_first(issue: JSON) -> Iterator[str]:
+    return (
+        source for text in texts_newest_first(issue) for source in check_lines_of(text)
+    )
+
+
 def latest_check(issue: JSON) -> str | None:
     return next(checks_newest_first(issue), None)
+
+
+def marker_name(text: str) -> str | None:
+    for line in reversed(text.splitlines()):
+        if line.startswith(OWNER_MARKER) and line.endswith(" -->"):
+            try:
+                marker = parse_json(line[len(OWNER_MARKER) : -4])
+            except ValueError:
+                return None
+            name = (
+                cast("JSON", marker).get("name") if isinstance(marker, dict) else None
+            )
+            return name if isinstance(name, str) else None
+    return None
+
+
+def latest_check_author(issue: JSON) -> str | None:
+    text = next(
+        (text for text in texts_newest_first(issue) if any(check_lines_of(text))), None
+    )
+    return None if text is None else marker_name(text)
 
 
 def carried_checks(number: int) -> list[str]:
@@ -492,6 +521,7 @@ def entry(issue: JSON) -> JSON:
         "updated": issue["updatedAt"],
         "latest": latest.splitlines()[0] if latest != "" else None,
         "check": latest_check(issue),
+        "check_by": latest_check_author(issue),
     }
 
 
