@@ -21,6 +21,7 @@ from scripts.agent_session import (
     harness_chain,
     hook_harness,
     main,
+    program_of,
     unreadable_hook_diagnostic,
 )
 
@@ -82,6 +83,36 @@ class HarnessChainTest(unittest.TestCase):
             self.assertRaisesRegex(SessionError, "unreadable"),
         ):
             _ = hook_harness(lineage(Ancestor(10, frozenset({"CODEX_THREAD_ID"}))))
+
+    def test_a_binary_removed_by_an_update_is_named_by_its_saved_exec_path(
+        self,
+    ) -> None:
+        def removed(_pid: int, _address: object, _size: int) -> int:
+            ctypes.set_errno(errno.ENOENT)
+            return 0
+
+        with (
+            mock.patch("scripts.agent_session.proc_pidpath", side_effect=removed),
+            mock.patch(
+                "scripts.agent_session.launch_arguments",
+                return_value=("/Users/tyler/.local/bin/claude", b""),
+            ),
+        ):
+            self.assertEqual(program_of(10), "/Users/tyler/.local/bin/claude")
+
+    def test_only_a_missing_binary_falls_back_to_the_saved_exec_path(self) -> None:
+        def denied(_pid: int, _address: object, _size: int) -> int:
+            ctypes.set_errno(errno.EACCES)
+            return 0
+
+        with (
+            mock.patch("scripts.agent_session.proc_pidpath", side_effect=denied),
+            mock.patch(
+                "scripts.agent_session.launch_arguments",
+                side_effect=AssertionError("No fallback for a refused path"),
+            ),
+        ):
+            self.assertIsNone(program_of(10))
 
     def test_unreadable_hook_diagnostic_keeps_pid_errno_and_never_queries_farther_authority(
         self,

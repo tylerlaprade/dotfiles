@@ -14,6 +14,7 @@ native process uses its unique session-guard PID/start registration; missing or 
 from __future__ import annotations
 
 import ctypes
+import errno
 import importlib
 import json
 import os
@@ -103,16 +104,24 @@ def unreadable_hook_diagnostic(pid: int, path_errno: int) -> JSON:
     }
 
 
-def environment_names(pid: int) -> frozenset[str] | None:
+def launch_arguments(pid: int) -> tuple[str, bytes] | None:
     request = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(os.sysconf("SC_ARG_MAX"))
     arguments = ctypes.create_string_buffer(size.value)
     if sysctl(request, len(request), arguments, ctypes.byref(size), None, 0) != 0:
         return None
     raw = arguments.raw[: size.value]
+    path, _, rest = raw[4:].partition(b"\0")
+    return path.decode(errors="replace"), raw[:4] + rest
+
+
+def environment_names(pid: int) -> frozenset[str] | None:
+    launched = launch_arguments(pid)
+    if launched is None:
+        return None
+    _path, raw = launched
     count = int.from_bytes(raw[:4], sys.byteorder)
-    _path, _, rest = raw[4:].partition(b"\0")
-    words = rest.lstrip(b"\0").split(b"\0")[count:]
+    words = raw[4:].lstrip(b"\0").split(b"\0")[count:]
     names: set[str] = set()
     for word in words:
         if word == b"":
@@ -132,11 +141,13 @@ def program_of(pid: int) -> str | None:
     buffer = ctypes.create_string_buffer(4096)
     ctypes.set_errno(0)
     length = proc_pidpath(pid, buffer, len(buffer))
-    return (
-        ctypes.string_at(buffer, length).rstrip(b"\0").decode(errors="replace")
-        if length > 0
-        else None
-    )
+    if length > 0:
+        return ctypes.string_at(buffer, length).rstrip(b"\0").decode(errors="replace")
+    path_errno = ctypes.get_errno()
+    # A self-update removes the running binary, so only the exec path the kernel saved at launch still names it.
+    launched = launch_arguments(pid) if path_errno == errno.ENOENT else None
+    ctypes.set_errno(path_errno)
+    return launched[0] if launched is not None and launched[0] else None
 
 
 def native_program(program: str) -> Harness | None:
