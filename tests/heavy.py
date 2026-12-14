@@ -117,6 +117,8 @@ class Heavy(Protocol):
 
     def held_snapshot(self, script: Path, /) -> int | None: ...
 
+    def exit_as(self, status: int, /) -> NoReturn: ...
+
 
 def load_gate() -> Heavy:
     spec = spec_from_file_location("heavy", GATE)
@@ -595,6 +597,17 @@ class Gate(unittest.TestCase):
         ):
             gate.main()
         self.assertEqual(exit_raised.exception.code, 127)
+
+    def test_a_crashed_job_is_an_exit_status_not_a_crash_of_heavy(self) -> None:
+        for crash in (signal.SIGTRAP, signal.SIGABRT, signal.SIGSEGV):
+            with (
+                self.subTest(crash=crash),
+                mock.patch("os.kill") as killed,
+                self.assertRaises(SystemExit) as exit_raised,
+            ):
+                gate.exit_as(-crash)
+            killed.assert_not_called()
+            self.assertEqual(exit_raised.exception.code, 128 + crash)
 
     def test_job_is_recorded_while_it_runs_and_its_status_returned(self) -> None:
         record = self.slots / f"slot-{os.getpid()}"

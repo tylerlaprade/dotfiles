@@ -112,6 +112,17 @@ SWIFT_OPTIONS_WITH_VALUE = {
 }
 FORWARDED = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 UNCATCHABLE = (signal.SIGKILL, signal.SIGSTOP)
+# Dying of one of these makes macOS show a "Python quit unexpectedly" dialog for heavy itself, so a job's crash
+# is reported only in the exit status.
+CRASH_SIGNALS = (
+    signal.SIGABRT,
+    signal.SIGBUS,
+    signal.SIGFPE,
+    signal.SIGILL,
+    signal.SIGSEGV,
+    signal.SIGSYS,
+    signal.SIGTRAP,
+)
 COMMAND_NOT_FOUND = 127
 COMMAND_NOT_EXECUTABLE = 126
 SIGNAL_EXIT_BASE = 128
@@ -379,6 +390,8 @@ def exit_as(status: int) -> NoReturn:
     if status >= 0:
         sys.exit(status)
     signum = signal.Signals(-status)
+    if signum in CRASH_SIGNALS:
+        sys.exit(SIGNAL_EXIT_BASE + signum)
     if signum not in UNCATCHABLE:
         signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
