@@ -154,6 +154,7 @@ end_dialog
 case $answer in
   allow) jq -cn '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}' ;;
   deny\ *) jq -cn --arg message "${answer#deny }" '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: $message}}}' ;;
+  carded) jq -cn '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: "Tyler moved on to other sessions without answering, so this question went to his phone queue as a card. Your lead writes it and will message you his answer. Do not ask it again; carry on with whatever does not depend on it."}}}' ;;
   ask|"") ;;
   *) print -u2 "claude-prompt-broker: unknown answer: $answer"; exit 1 ;;
 esac

@@ -555,6 +555,16 @@ sys.stdout.buffer.write(data)
         self.assertEqual(parse_json(self.released(broker)), expected)
         self.assertIn(f"convert {self.prompt_id()}", self.calls())
 
+    def test_a_leads_carded_ends_the_question_with_the_cards_deny(self) -> None:
+        broker = self.ask()
+        _ = self.held_prompt().write_text("carded\n")
+        output = cast(
+            "dict[str, dict[str, dict[str, str]]]", parse_json(self.released(broker))
+        )
+        decision = output["hookSpecificOutput"]["decision"]
+        self.assertEqual(decision["behavior"], "deny")
+        self.assertIn("phone queue as a card", decision["message"])
+
     def test_a_walk_away_with_no_lead_to_write_the_card_leaves_the_dialog(self) -> None:
         (self.fake / "no-lead").touch()
         broker = self.ask()
