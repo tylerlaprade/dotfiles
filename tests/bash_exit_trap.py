@@ -9,7 +9,6 @@ trap exits 1 when the status is 0 and finished is still no. tests/needs_you.py s
 from __future__ import annotations
 
 import re
-import subprocess
 import unittest
 from pathlib import Path
 from typing import final
@@ -25,17 +24,17 @@ NONZERO = re.compile(r"[1-9]\d*")
 
 
 def bash_scripts() -> list[str]:
-    listed = subprocess.run(
-        ["git", "-C", str(REPOSITORY), "ls-files", "-z"], capture_output=True, text=True, check=True
-    ).stdout.split("\0")
     scripts: list[str] = []
-    for name in listed:
-        path = REPOSITORY / name
-        if name != "" and path.is_file() and not path.is_symlink():
+    for folder, folders, files in REPOSITORY.walk():
+        folders[:] = [name for name in folders if name != ".git"]
+        for name in files:
+            path = folder / name
+            if path.is_symlink():
+                continue
             with path.open("rb") as script:
-                first_line = script.readline().decode(errors="replace").rstrip("\n")
+                first_line = script.readline(64).decode(errors="replace").rstrip("\n")
             if first_line in BASH_SHEBANGS:
-                scripts.append(name)
+                scripts.append(str(path.relative_to(REPOSITORY)))
     return scripts
 
 
