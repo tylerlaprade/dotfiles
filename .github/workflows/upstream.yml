@@ -1,0 +1,82 @@
+name: Upstream
+
+# Asks a question about the outside world, not about dotfiles' code: does a fresh Mac still set up from today's real
+# Homebrew packages, installers and downloads? For each role it sets up a fresh runner for real through bootstrap.sh,
+# runs install.sh again, and runs the tests that drive real third-party programs. upstream-report.py then reports each
+# thing that no longer sets up as an error the first time a run finds it, naming the package or step, quoting what
+# failed and saying whether Checks passed on the same commit, and the run fails only then, so the stuck scan tells
+# Bossman once. A breakage already reported shows as a warning until it clears, and the run stays green.
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: upstream
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [agent, personal]
+    runs-on: macos-26
+    timeout-minutes: 240
+    # bun upgrade asks GitHub's API, which limits the runners' shared addresses. GITHUB_ACCESS_TOKEN is bun's name for a
+    # token, and gh does not read it, so the runner stays signed out of GitHub like a new Mac.
+    env:
+      GITHUB_ACCESS_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get a fresh Mac by removing the runner's Homebrew and Rust
+        run: |
+          uninstaller=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)
+          NONINTERACTIVE=1 /bin/bash -c "$uninstaller"
+          sudo rm -rf /opt/homebrew
+          rm -rf ~/.cargo ~/.rustup
+      - name: Set up a fresh ${{ matrix.role }} Mac from today's downloads, run install.sh again, and run the tests that drive third-party programs
+        timeout-minutes: 200
+        run: scripts/ci/upstream-mac.sh ${{ matrix.role }}
+      - name: Keep what the setup found
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-${{ matrix.role }}
+          path: ${{ runner.temp }}/upstream
+
+  # A setup job fails only when its runner or its first fetch did. The report waits until both succeed, so it never reads
+  # a role it could not look at as a role whose breakages cleared. Rerun runner failures reruns the failed setup job,
+  # and this one after it.
+  report:
+    needs: setup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Get what each role's setup found
+        uses: actions/download-artifact@v7
+        with:
+          pattern: upstream-*
+          path: found
+          merge-multiple: true
+      - name: Report what no longer sets up on a fresh Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/upstream-report.py found "$RUNNER_TEMP/report"
+      - name: Keep the report for the next run to compare against
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-report
+          path: ${{ runner.temp }}/report/report.json

@@ -16,10 +16,10 @@
   only what differs between the Macs, and something specific to one Mac's
   hardware or situation may not belong in the setup at all. On a Mac the table
   does not list, `install.sh` and the daily sync stop and print the line to
-  add. Removing a line from a Brewfile uninstalls nothing. The Clean Mac
-  workflow gives its runner a line ending in `ci`, which marks it as no Mac of
-  Tyler's: every settings sync gives it the repo's settings and carries none
-  of its own into the repo (`threeway.takes_only`).
+  add. Removing a line from a Brewfile uninstalls nothing. The CI checks that
+  set up a fresh Mac give their runner a line ending in `ci`, which marks it as
+  no Mac of Tyler's: every settings sync gives it the repo's settings and
+  carries none of its own into the repo (`threeway.takes_only`).
 - The daily sync runs `scripts/sync/check-app-settings.py`, which files agent
   ledger feedback once for each installed app or `~/.config` folder whose
   settings no sync carries. Carry it, or record in
@@ -94,10 +94,10 @@
   lists what needs Tyler at the end. When he closes a step's tab to mean "not
   now", the step waits for later: `install.sh` goes on and lists it as a
   skipped next step instead of a failure. A second run
-  changes nothing: the Clean Mac workflow sets up a fresh runner from
+  changes nothing: on each push, Checks sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
-  `scripts/setup/setup-state.sh` snapshots, weekly and on each push to the
-  setup. The daily sync links config, merges settings and runs the same
+  `scripts/setup/setup-state.sh` snapshots, and Upstream does the same daily
+  with the real downloads. The daily sync links config, merges settings and runs the same
   upgrades; it installs nothing new. `install.sh`, the daily sync and
   `setup-state.sh` take turns through `scripts/sync/one-run-at-a-time.sh`,
   since `install.sh` ends by loading the daily sync's job, which runs at
@@ -249,6 +249,23 @@
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
+- A red run of Checks, the workflow every push runs, means the pushed code
+  broke, and nothing else turns it red. It takes tools only from the runner
+  image and Homebrew's bottles, both served by GitHub, and runs the tests in
+  `tests/`, lint, and `scripts/ci/offline-mac/check.sh`, which sets up a fresh
+  Mac for each role with no network: `standin.py` stands in for curl, Homebrew,
+  every installer and each program they install, answering only the calls the
+  setup is known to make, and the check fails on any call it has no answer
+  for. When the setup starts making a new call, give `standin.py` the answer
+  the real program gives a fresh Mac. Upstream asks the outside-world question
+  daily: it sets up a fresh Mac for each role from today's real downloads and
+  runs the tests that drive third-party programs (`run-tests.sh
+  --third-party`), and `scripts/ci/upstream-report.py` reports each thing that
+  no longer sets up once, as a failed run whose error names it, quotes what
+  failed and says whether Checks passed on that commit. The stuck scan relays
+  that error to Bossman. Rerun runner failures reruns a run whose only
+  failures were a runner GitHub never gave or lost, or a step named "Get …",
+  which only fetches.
 - Each push of this repo first runs, through `heavy`, the tests that cover what
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and

@@ -2,8 +2,10 @@ extend = "../../.config/ruff/ruff.toml"
 target-version = "py315"
 
 # These run on Apple's /usr/bin/python3 (3.9): macOS Automation and App Data grants are tied to
-# the interpreter path, and Homebrew's changes on every upgrade.
+# the interpreter path, and Homebrew's changes on every upgrade. The offline Mac check's stand-ins
+# run before its Homebrew exists.
 [per-file-target-version]
+"scripts/ci/offline-mac/standin.py" = "py39"
 "scripts/kid_trackpad.py" = "py39"
 "scripts/setup/apply-macos-defaults.py" = "py39"
 "scripts/sync/sync-browser-local-state.py" = "py39"
