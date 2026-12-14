@@ -70,6 +70,7 @@ step() {
       next_steps+=("$skipped")
       ;;
     *)
+      echo "$name failed with exit status $status."
       failed_steps+=("$name: $(printf '%q ' "$@")")
       ;;
   esac
@@ -90,6 +91,7 @@ install_script() {
   if script=$(curl -fsSL "$url"); then
     step "$name" "$@" -c "$script"
   else
+    echo "$name failed: its installer did not download from $url."
     failed_steps+=("$name: curl -fsSL $url")
   fi
 }

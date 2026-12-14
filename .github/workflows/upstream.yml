@@ -1,10 +1,11 @@
 name: Upstream
 
-# Asks a question about the outside world, not about dotfiles' code: does a fresh Mac still set up from today's real
-# Homebrew packages, installers and downloads? For each role it sets up a fresh runner for real through bootstrap.sh,
-# runs install.sh again, and runs the tests that drive real third-party programs. upstream-report.py then reports each
-# thing that no longer sets up as an error the first time a run finds it, naming the package or step, quoting what
-# failed and saying whether Checks passed on the same commit, and the run fails only then, so the stuck scan tells
+# Asks whether a fresh Mac still sets up from today's real Homebrew packages, installers and downloads. For each role it
+# sets up a fresh runner for real through bootstrap.sh, runs install.sh again, and runs the tests that drive real
+# third-party programs. upstream-report.py then reports each thing that no longer sets up as an error the first time a
+# run finds it, naming the package or step and quoting what failed. The evidence decides whose it is: a failed
+# download, checksum or app, or a network or runner failure, changed upstream, and anything else may be dotfiles' own
+# code, which a real setup can expose where Checks' stand-ins cannot. The run fails only then, so the stuck scan tells
 # Bossman once. A breakage already reported shows as a warning until it clears, and the run stays green.
 on:
   schedule:

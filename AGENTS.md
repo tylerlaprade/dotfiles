@@ -261,9 +261,13 @@
   daily: it sets up a fresh Mac for each role from today's real downloads and
   runs the tests that drive third-party programs (`run-tests.sh
   --third-party`), and `scripts/ci/upstream-report.py` reports each thing that
-  no longer sets up once, as a failed run whose error names it, quotes what
-  failed and says whether Checks passed on that commit. The stuck scan relays
-  that error to Bossman. Rerun runner failures reruns a run whose only
+  no longer sets up once, as a failed run whose error names it and quotes
+  what failed. Its evidence says whose it is: a failed download, checksum or
+  app, or a network or runner failure, is upstream; anything else, such as a
+  step of ours failing, a brew error about no download or a second run that
+  changed the setup, is reported as possibly our own code, since a real setup
+  finds bugs the stand-ins cannot. The stuck scan relays that error to
+  Bossman. Rerun runner failures reruns a run whose only
   failures were a runner GitHub never gave or lost, or a step named "Get …",
   which only fetches.
 - Each push of this repo first runs, through `heavy`, the tests that cover what

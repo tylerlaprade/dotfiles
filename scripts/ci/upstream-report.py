@@ -3,9 +3,11 @@
 
 Reports what no longer sets up on a fresh Mac from today's packages, installers and downloads, from what
 upstream-mac.sh found for each role under FOUND/ROLE. Each breakage is a GitHub error annotation the first time a run
-finds it, naming the package or step and quoting what failed, and saying whether Checks passed on the same commit, which
-tells an outside change from dotfiles' own code. A breakage the last report already had shows as a warning, and one
-that cleared as a notice. The run fails only over a new breakage, so the stuck scan reports each one once. The report
+finds it, naming the package or step and quoting what failed. Its own evidence says whose it is: a package or installer
+whose download, checksum or app failed, or a network or runner failure, changed upstream; anything else, such as a step
+of dotfiles' own failing, a brew error about no download, or a second run that changed the setup, is reported as
+possibly dotfiles' own code, because a real setup finds bugs the stand-ins in Checks cannot. A breakage the last report
+already had shows as a warning, and one that cleared as a notice. The run fails only over a new breakage, so the stuck scan reports each one once. The report
 goes to REPORT_FOLDER/report.json. Each run compares against the last scheduled run's report on its branch, never a
 manual one's, since the stuck scan relays only scheduled runs: a manual run that finds a breakage first leaves it new
 for the next scheduled run to report.
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,7 +31,37 @@ FAILED_STEPS = "These steps failed."
 STEP_PREFIX = "  - "
 HOMEBREW_STEP = "Homebrew packages"
 CHANGED_LINES_SHOWN = 5
-LOG_LINES_SHOWN = 3
+LOG_LINES_SHOWN = 4
+STEP_HEADERS = ("Installing ", "--- ")
+UPSTREAM_CAUSES = (
+    (
+        re.compile(r"SHA-?256 mismatch|[Cc]hecksum mismatch", re.IGNORECASE),
+        "its download no longer matches its checksum",
+    ),
+    (
+        re.compile(r"App source .* is not there"),
+        "its download no longer holds the app the cask names",
+    ),
+    (
+        re.compile(r"No space left on device|runner has received a shutdown signal"),
+        "the runner failed",
+    ),
+    (
+        re.compile(
+            r"Could not resolve host|Connection (?:timed out|reset|refused)|Operation timed out|Failed to connect"
+            r"|Network is unreachable|SSL certificate problem|Service Unavailable|Bad Gateway|Gateway Time-?out"
+        ),
+        "the network or the download's host failed",
+    ),
+    (
+        re.compile(
+            r"curl: \(\d+\)|Download failed|Failed to download|did not download|returned error: \d{3}|404 Not Found"
+        ),
+        "its download failed",
+    ),
+)
+MAYBE_OURS = "Possibly dotfiles' own code"
+ERROR_LINE = re.compile(r"[Ee]rror|FAIL|[Ff]ailed")
 RUNS_LOOKED_BACK = 10
 
 type JSON = dict[str, object]
@@ -74,11 +107,44 @@ def failed_steps(log: str) -> list[str]:
     ]
 
 
-def last_lines(log: str) -> str:
-    return " / ".join(
-        [line.strip() for line in log.splitlines() if line.strip() != ""][
-            -LOG_LINES_SHOWN:
-        ]
+def lines_of(log: str) -> list[str]:
+    return [line.strip() for line in log.splitlines() if line.strip() != ""]
+
+
+def last_lines(log: str) -> list[str]:
+    return lines_of(log)[-LOG_LINES_SHOWN:]
+
+
+def error_lines(log: str) -> list[str]:
+    return [line for line in lines_of(log) if ERROR_LINE.search(line) is not None][
+        -LOG_LINES_SHOWN:
+    ]
+
+
+def step_output(log: str, name: str) -> list[str]:
+    lines = lines_of(log)
+    failure = re.compile(rf"{re.escape(name)} failed\b")
+    ends = [
+        index for index, line in enumerate(lines) if failure.match(line) is not None
+    ]
+    if len(ends) == 0:
+        return []
+    output: list[str] = []
+    for line in reversed(lines[: ends[-1]]):
+        if line.startswith(STEP_HEADERS) or " failed with exit status " in line:
+            break
+        output.insert(0, line)
+    return [*output[-LOG_LINES_SHOWN:], lines[ends[-1]]]
+
+
+def upstream_cause(evidence: str) -> str | None:
+    return next(
+        (
+            cause
+            for pattern, cause in UPSTREAM_CAUSES
+            if pattern.search(evidence) is not None
+        ),
+        None,
     )
 
 
@@ -90,6 +156,15 @@ class Breakages:
     def add(self, key: str, message: str, role: str) -> None:
         _ = self.found.setdefault(key, message)
         self.roles.setdefault(key, []).append(role)
+
+    def add_failure(self, key: str, what: str, lines: list[str], role: str) -> None:
+        cause = upstream_cause("\n".join([what, *lines]))
+        output = f" Its output ended: {' / '.join(lines)}" if len(lines) > 0 else ""
+        if cause is None:
+            message = f"{MAYBE_OURS}: {what}, with no failed download, network or runner in its output.{output}"
+        else:
+            message = f"Upstream: {what}: {cause}.{output}"
+        self.add(key, message, role)
 
     def messages(self) -> dict[str, str]:
         return {
@@ -107,12 +182,12 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
     ]
     for kind, name, said in missing:
         what = "cask" if kind == "cask" else "formula"
-        breakages.add(
-            f"{what} {name}",
-            f"Homebrew's {what} {name} no longer installs. brew says: {said.strip()} Its history: {history(kind, name)}",
-            role,
-        )
-    steps: list[str] = []
+        cause = upstream_cause(said)
+        if cause is None:
+            message = f"{MAYBE_OURS}: Homebrew's {what} {name} did not install, and brew names no failed download, network or runner. brew says: {said.strip()}"
+        else:
+            message = f"Upstream: Homebrew's {what} {name} no longer installs: {cause}. brew says: {said.strip()} Its history: {history(kind, name)}"
+        breakages.add(f"{what} {name}", message, role)
     for run in ("first-run", "second-run"):
         log = read(folder, f"{run}.log")
         run_steps = [
@@ -120,29 +195,30 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
             for step in failed_steps(log)
             if len(missing) == 0 or not step.startswith(HOMEBREW_STEP)
         ]
-        steps.extend(step for step in run_steps if step not in steps)
-        if failed(folder, run) and len(run_steps) == 0 and len(missing) == 0:
-            breakages.add(
-                f"{run} of install.sh",
-                f"The {run} of install.sh failed. It ended: {last_lines(log)}",
+        for step in run_steps:
+            name = step.split(":", 1)[0]
+            breakages.add_failure(
+                f"install.sh step {name}",
+                f"install.sh's step {step.strip()} failed",
+                step_output(log, name),
                 role,
             )
-    for step in steps:
-        breakages.add(
-            f"install.sh step {step.split(':', 1)[0]}",
-            f"install.sh's step {step} failed.",
-            role,
-        )
+        if failed(folder, run) and len(failed_steps(log)) == 0:
+            breakages.add_failure(
+                f"{run} of install.sh",
+                f"the {run} of install.sh failed",
+                last_lines(log),
+                role,
+            )
     changed = [
         line
         for line in read(folder, "second-run.diff").splitlines()
         if line[:1] in "+-" and line[:3] not in ("+++", "---")
     ]
     if len(changed) > 0:
-        shown = "; ".join(changed[:CHANGED_LINES_SHOWN])
         breakages.add(
             "second run of install.sh changed the setup",
-            f"A second install.sh run changed what the first set up from today's downloads: {shown}",
+            f"{MAYBE_OURS}: a second install.sh run changed what the first set up: {'; '.join(changed[:CHANGED_LINES_SHOWN])}",
             role,
         )
     if failed(folder, "third-party"):
@@ -152,9 +228,11 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
             for line in log.splitlines()
             if "::error::Failed: " in line
         ]
-        breakages.add(
+        failing = f": {', '.join(tests)}" if len(tests) > 0 else ""
+        breakages.add_failure(
             "tests that drive third-party programs",
-            f"The tests that drive the real third-party programs failed: {', '.join(tests) if len(tests) > 0 else last_lines(log)}",
+            f"the tests that drive the real third-party programs failed{failing}",
+            error_lines(log),
             role,
         )
 
@@ -192,7 +270,7 @@ def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
     return {}
 
 
-def checks_verdict(repository: str, commit: str) -> str:
+def checks_result(repository: str, commit: str) -> str:
     runs = github(
         f"repos/{repository}/actions/workflows/checks.yml/runs?head_sha={commit}&per_page=1"
     )
@@ -200,12 +278,10 @@ def checks_verdict(repository: str, commit: str) -> str:
     conclusion = latest[0].get("conclusion") if len(latest) > 0 else None
     short = commit[:7]
     if conclusion == "success":
-        return f"Checks passed on {short}, so dotfiles' own code is fine and this changed upstream."
+        return f"Checks passed on {short}."
     if conclusion is None:
-        return f"Checks has no result for {short} yet, so this may still be dotfiles' own code."
-    return (
-        f"Checks ended {conclusion} on {short} too, so this may be dotfiles' own code."
-    )
+        return f"Checks has no result for {short} yet."
+    return f"Checks ended {conclusion} on {short}."
 
 
 def escape(text: str, *, in_property: bool = False) -> str:
@@ -233,14 +309,19 @@ def main() -> int:
         look_at_role(breakages, folder)
     current = breakages.messages()
     before = last_report(repository, this_run, branch)
-    verdict = checks_verdict(repository, commit)
+    checks = checks_result(repository, commit)
     new = [key for key in current if key not in before]
-    summary = [f"# Upstream\n\n{verdict}\n"]
+    summary = [f"# Upstream\n\n{checks}\n"]
     for key in new:
-        annotate("error", f"Upstream: {key}", f"{current[key]} {verdict}")
+        whose = (
+            "Upstream"
+            if current[key].startswith("Upstream")
+            else "Maybe dotfiles' code"
+        )
+        annotate("error", f"{whose}: {key}", f"{current[key]} {checks}")
         summary.append(f"- **New:** {current[key]}")
     for key in (key for key in current if key in before):
-        annotate("warning", f"Still broken upstream: {key}", current[key])
+        annotate("warning", f"Still broken: {key}", current[key])
         summary.append(f"- Still broken, reported before: {current[key]}")
     for key in (key for key in before if key not in current):
         annotate("notice", f"Sets up again: {key}", f"No longer broken: {before[key]}")

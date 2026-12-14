@@ -20,12 +20,19 @@ image_home=$RUNNER_TEMP/image-home
 bot=(env GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
   GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com")
 
+# macOS's Bash 3.2 exits 0 when set -eu stops a script on an unset variable and an EXIT trap runs, and the trap sees $?
+# as 0 too, so only reaching the end tells a passed check from one that stopped.
+reached_the_end=no
 finish() {
-  local kept unanswered
+  local status=$? kept unanswered
   for kept in "$state"/*.log "$state"/*.json; do cp "$kept" "$artifacts/"; done
   if [[ -s $state/unanswered.log ]]; then
     unanswered=$(paste -sd ';' "$state/unanswered.log")
     echo "::error title=Offline Mac ($role)::The setup made calls the offline stand-ins have no answer for: $unanswered"
+    exit 1
+  fi
+  if [[ $status -eq 0 && $reached_the_end == no ]]; then
+    echo "::error title=Offline Mac ($role)::check.sh stopped before its end; its last lines above say where."
     exit 1
   fi
 }
@@ -178,6 +185,7 @@ if ! diff -u "$artifacts/before.txt" "$artifacts/after.txt" >"$artifacts/second-
   cat "$artifacts/second-run.diff"
   exit 1
 fi
+reached_the_end=yes
 echo "A second install.sh run on a fresh $role Mac changed nothing, and every call the setup made had an offline answer."
 exit
 }
