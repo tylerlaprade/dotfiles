@@ -22,6 +22,13 @@ INSTALLED = (
 
 @final
 class LaunchAgentTest(unittest.TestCase):
+    def test_daily_sync_catches_up_after_sleep(self) -> None:
+        path = REPOSITORY / "LaunchAgents/com.tylerlaprade.sync-dotfiles.plist"
+        job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+        schedule = cast("dict[str, int]", job["StartCalendarInterval"])
+        self.assertEqual(set(schedule), {"Hour", "Minute"})
+        self.assertNotIn("StartInterval", job)
+
     def test_no_job_starts_from_a_program_an_installer_replaces(self) -> None:
         for path in sorted((REPOSITORY / "LaunchAgents").rglob("*.plist")):
             with self.subTest(path.relative_to(REPOSITORY).as_posix()):
