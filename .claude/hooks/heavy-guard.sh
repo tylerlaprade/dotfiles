@@ -195,7 +195,8 @@ rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
 
 cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
-cargo_help='^[[:space:]]+(--help|-h)([[:space:]]|$|[;&|)])'
+tool_help='^[[:space:]]+(--help|-h)([[:space:]]|$|[;&|)])'
+passes_options_on='(^|/)(open|(npm|pnpm|yarn|bun)[[:space:]].*)$'
 
 heredoc=$'<<-?[[:space:]]*(\\\\?[\'"])?([[:alnum:]_.-]+)'
 newline='\n'
@@ -225,10 +226,8 @@ wrap_code() {
     if [[ "$tool" == *xcodebuild* && "$tail" =~ $xcodebuild_query ]]; then
       continue
     fi
-    if [[ "$tool" == *cargo* ]]; then
-      [[ "$tool" == *install && "$tail" =~ $cargo_listing ]] && continue
-      [[ "$tail" =~ $cargo_help ]] && continue
-    fi
+    [[ "$tool" == *cargo*install && "$tail" =~ $cargo_listing ]] && continue
+    [[ "$tail" =~ $tool_help && ! "$tool" =~ $passes_options_on ]] && continue
     if [[ "$tool" =~ $open_tool ]]; then
       segment=${tail%%[;&|)\`]*}
       segment=${segment%%"$newline"*}
