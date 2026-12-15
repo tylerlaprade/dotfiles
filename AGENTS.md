@@ -205,7 +205,12 @@
   writes each repo file through `threeway.write_json`, or calls
   `threeway.record_written` after writing it another way; a file written
   without either never reaches the other Mac. A failed pull, commit or push goes to the agent
-  ledger, and a file whose commit failed is tried again on the next run.
+  ledger, and a file whose commit failed is tried again on the next run. A run
+  that can't reach GitHub, such as one that starts as a Mac wakes, waits up to
+  a minute for it, then leaves its pulls and pushes to the next run and files
+  nothing. A push that loses to another push (`scripts/sync/push-repo.sh`) is
+  no failure: GitHub already has its commits, or the next run merges the newer
+  ones first.
   Before that commit, `scripts/sync/private-strings.py` checks the lines it
   would add to this public repo for the strings in `dotfiles-private`'s
   `private-strings.txt` and for Hex vocabulary terms this repo does not

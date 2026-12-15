@@ -50,6 +50,16 @@ reported_step() {
   host=$(scutil --get LocalHostName)
   report_once "$name" "The daily sync on $host: $name failed" "${said:-It printed nothing and exited $status.}"
 }
+github_answers() {
+  nc -z -G 5 ssh.github.com 443 2>/dev/null
+}
+github_step() {
+  if github_answers; then
+    reported_step "$@"
+  else
+    echo "This Mac can't reach GitHub, so the $1 waits for the next run."
+  fi
+}
 
 # Each Mac writes its own settings changes into this repo and dotfiles-private and takes the other's, so the daily
 # sync carries both repos between the Macs: each Mac takes a repo's latest before it applies anything from it, and
@@ -128,7 +138,7 @@ carry_repo() {
     pull_repo "$repo" || return 1
     git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD || return 0
   fi
-  git -C "$repo" push --quiet
+  "$DOTFILES/scripts/sync/push-repo.sh" "$repo"
 }
 # A listed file stays listed while it differs from its repo's last commit, so a commit that failed is tried again.
 keep_uncommitted_written() {
@@ -147,7 +157,11 @@ keep_uncommitted_written() {
 # the commit the pull started from.
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   pulled_from=$(git -C "$DOTFILES" rev-parse HEAD)
-  reported_step "dotfiles pull" pull_repo "$DOTFILES"
+  for ((seconds_waited = 0; seconds_waited < 60; seconds_waited += 5)); do
+    github_answers && break
+    sleep 5
+  done
+  github_step "dotfiles pull" pull_repo "$DOTFILES"
   DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh" "$@"
 fi
 
@@ -157,7 +171,7 @@ fi
 # other pulls do.
 reported_step "dotfiles snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" dotfiles
 if [[ $settings_only -eq 0 && -d "$HOME/Code/agents/.git" ]]; then
-  reported_step "agents pull" pull_repo "$HOME/Code/agents"
+  github_step "agents pull" pull_repo "$HOME/Code/agents"
   reported_step "agents snapshot" "$DOTFILES/scripts/bin/repo-snapshot.sh" agents
 fi
 
@@ -181,7 +195,7 @@ fi
 # edits. install.sh runs the macOS settings sync itself.
 sync_settings() {
   if [[ -d "$PRIVATE" ]]; then
-    reported_step "dotfiles-private pull" pull_repo "$PRIVATE"
+    github_step "dotfiles-private pull" pull_repo "$PRIVATE"
   else
     echo "⚠️  Clone tylerlaprade/dotfiles-private into ~/Code/dotfiles-private so Hex's vocabulary syncs."
   fi
@@ -215,9 +229,9 @@ sync_settings() {
 # install.sh's own settings sync runs after this, so the files it writes go with the next daily sync.
 carry_repos() {
   settings_ready || return 0
-  [[ -n "${RUN_BY_INSTALL:-}" ]] || reported_step "dotfiles push" carry_repo "$DOTFILES"
+  [[ -n "${RUN_BY_INSTALL:-}" ]] || github_step "dotfiles push" carry_repo "$DOTFILES"
   if [[ -d "$PRIVATE" ]]; then
-    reported_step "dotfiles-private push" carry_repo "$PRIVATE"
+    github_step "dotfiles-private push" carry_repo "$PRIVATE"
   fi
 }
 on_low_battery() {

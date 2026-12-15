@@ -789,6 +789,7 @@ class Filing(unittest.TestCase):
             f'case " $* " in *" --input - "*) cat >>{self.payloads}; echo >>{self.payloads} ;; esac\n'
             f'if [ -e {self.offline} ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi\n'
             f"if [ -e {self.home / 'stalled'} ]; then exec sleep 30; fi\n"
+            f"if [ -e {self.home / 'no-network'} ]; then printf 'error connecting to api.github.com\\ncheck your internet connection or https://githubstatus.com\\n' >&2; exit 1; fi\n"
             f'if [ -e {self.home / "rejected"} ]; then echo \'{{"message": "Validation Failed", "errors": [{{"resource": "Label", "code": "already_exists"}}]}}\'; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi\n'
             f'if [ "$2" = "--paginate" ]; then if [ -f {self.home / "receipt"} ]; then cat {self.home / "receipt"}; fi; exit 0; fi\n'
             f'if [ -e {self.home / "lost-response"} ]; then echo "unexpected EOF" >&2; exit 1; fi\n'
@@ -955,6 +956,16 @@ class Filing(unittest.TestCase):
         listed = self.ledger("list")
         self.assertIn(": Uncertain", listed.stderr)
         self.assertNotIn(": Rejected", listed.stderr)
+
+    def test_a_report_made_with_no_network_files_once_it_is_back(self) -> None:
+        (self.home / "no-network").touch()
+        self.assertNotEqual(self.report().returncode, 0)
+        waiting = self.ledger("retry-feedback")
+        self.assertIn("error connecting to api.github.com", waiting.stderr)
+        (self.home / "no-network").unlink()
+        filed = self.ledger("retry-feedback")
+        self.assertEqual(filed.returncode, 0, filed.stderr)
+        self.assertEqual(filed.stdout.strip(), "https://example.com/1")
 
     def test_a_stalled_create_stops_and_stays_uncertain(self) -> None:
         (self.home / "stalled").touch()

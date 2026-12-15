@@ -89,6 +89,7 @@ LIST_OPEN = (
 )
 LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
 GH_TIMEOUT_SECONDS = 60
+NO_ADDRESS_FOUND = re.compile(r"^error connecting to \S+$", re.MULTILINE)
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
 STATE = Path.home() / ".local" / "state" / "agent-ledger"
 UNFILED = STATE / "unfiled"
@@ -100,9 +101,12 @@ LEADS = Path.home() / ".local/share/agents/current/bossman/bin/leads"
 
 
 class LedgerError(Exception):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, unsent: bool = False
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.unsent = unsent
 
 
 class Submission(TypedDict):
@@ -261,6 +265,7 @@ def gh(*args: str, payload: JSON | None = None) -> str:
         raise LedgerError(
             f"agent-ledger: {command} failed: {result.stderr.strip()}{github_reply}",
             int(status[1]) if status is not None else None,
+            unsent=NO_ADDRESS_FOUND.search(result.stderr) is not None,
         )
     return result.stdout
 
@@ -861,7 +866,15 @@ def deliver_submission(path: Path, submission: Submission) -> None:
                 submission["uncertain"] = False
                 raise
             except LedgerError as error:
-                if error.status in (400, 401, 403, 404, 410, 422, 429):
+                if error.unsent or error.status in (
+                    400,
+                    401,
+                    403,
+                    404,
+                    410,
+                    422,
+                    429,
+                ):
                     submission["uncertain"] = False
                 raise
     except (LedgerError, OSError, ValueError) as error:
