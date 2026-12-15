@@ -19,6 +19,10 @@
     "type": "bool",
     "value": true
   },
+  "reduceMotion": {
+    "type": "bool",
+    "value": false
+  },
   "sessionChange": {
     "type": "bool",
     "value": false

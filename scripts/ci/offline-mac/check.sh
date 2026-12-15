@@ -159,6 +159,14 @@ run_on_the_fresh_mac() {
   exit 1
 }
 
+restart_universalaccessd_and_let_it_settle() {
+  killall universalaccessd
+  for _ in {1..30}; do
+    [[ $(defaults read com.apple.Accessibility ReduceMotionEnabled) == "$(defaults read com.apple.universalaccess reduceMotion)" ]] && return
+    sleep 1
+  done
+}
+
 sudo mkdir -p "$state/bin" "$fixtures"
 sudo chown -R "$USER" "$state"
 mkdir -p "$artifacts"
@@ -174,6 +182,7 @@ make_fixtures
 make_github
 
 run_on_the_fresh_mac first-run "The first run, from bootstrap.sh," "$repo/bootstrap.sh"
+restart_universalaccessd_and_let_it_settle
 "${fresh_mac[@]}" "$HOME/Code/dotfiles/scripts/setup/setup-state.sh" >"$artifacts/before.txt"
 run_on_the_fresh_mac second-run "The second run of install.sh, from a login shell as in a new terminal," \
   /bin/zsh -l -c "$HOME/Code/dotfiles/install.sh"
