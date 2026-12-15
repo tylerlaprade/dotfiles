@@ -575,6 +575,10 @@ deny_lead_ci_watch() {
   else
     return 0
   fi
+  local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'
+  if [[ $kind == watch && $input =~ $background && $input =~ $subagent ]]; then
+    deny_command "A subagent's background CI watch wakes its parent with an interim report each time it ends. Run the wait in the foreground, up to 10 minutes per call, and report once when CI is done."
+  fi
   session_of_event "$input"
   native_hook_harness
   if [[ $event_harness == codex && -n $event_turn ]]; then

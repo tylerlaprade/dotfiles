@@ -678,6 +678,16 @@ for session in s-boss s-queen s-root; do
   report allow "$(decide $guard "$(background_event $session 'gh run view 123 --json status')" $session)" "$session background single view"
   report allow "$(decide $guard "$(monitor_event $session 'cat build.log')" $session)" "$session monitor of a log"
 done
+subagent_event() {
+  background_event $1 $2 | jq -c --argjson background $3 '.agent_id = "agent-1" | .tool_input.run_in_background = $background'
+}
+for session in s-boss s-worker s-tyler; do
+  for command in 'gh run watch 123 --exit-status' 'gh pr checks 9 --watch' \
+    'until gh run view 123 --json conclusion | grep -q success; do sleep 30; done'; do
+    report "subagent's background CI watch" "$(decide $guard "$(subagent_event $session $command true)" $session)" "$session subagent background: $command"
+    report allow "$(decide $guard "$(subagent_event $session $command false)" $session)" "$session subagent foreground: $command"
+  done
+done
 for session in s-worker s-tyler; do
   report allow "$(decide $guard "$(background_event $session 'gh run watch 123 --exit-status')" $session)" "$session background watch"
   report allow "$(decide $guard "$(monitor_event $session 'while true; do gh run list; sleep 20; done')" $session)" "$session monitor"
