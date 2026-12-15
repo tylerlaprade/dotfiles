@@ -15,8 +15,8 @@ carries forward the item's latest check that names somewhere else. An owner
 handed over by name alone is bound to the first session of exactly that name
 to run checked or update on the item.
 A note says what an item waits on or what changed, never what a check saw,
-because a reader would take it as live; `checked N` records on this Mac that
-the owner ran item N's check and found nothing changed.
+because a reader would take it as live; `checked N` records on this Mac a
+manual check of item N, which `list --stale` counts.
 A CI run files no feedback: it prints what it would have filed and fails.
 Feedback is saved on this Mac before sending. List shows pending submissions
 in ~/.local/state/agent-ledger/unfiled. Use retry-feedback to send rejected
