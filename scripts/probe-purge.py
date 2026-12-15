@@ -34,7 +34,7 @@ PURGED = re.compile(r"^Purged .*$", re.MULTILINE)
 SESSION_DATA = re.compile(
     r"^(tasks|file edit history|debug log) for session [0-9a-f-]+$"
 )
-TRANSCRIPTS = "project transcripts (.jsonl) and memory/"
+TRANSCRIPTS = re.compile(r"^project transcripts \(\.jsonl\)")
 CONNECTOR_FILES = "files saved from connectors"
 PROJECT_ENTRY = re.compile(r'^projects\["(.*)"\]$')
 parse_json: Callable[[str], object] = json.loads
@@ -110,7 +110,7 @@ def is_own_data(folder: Path, kind: str, target: str, reason: str) -> bool:
     claude_home = Path.home() / ".claude"
     entry = PROJECT_ENTRY.match(target)
     match kind:
-        case "dir" if reason == TRANSCRIPTS:
+        case "dir" if TRANSCRIPTS.match(reason) is not None:
             return Path(target) == claude_home / "projects" / project_slug(folder)
         case "dir" if reason == CONNECTOR_FILES:
             return len(projects_under(folder)) == 0
