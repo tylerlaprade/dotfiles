@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 BRIEF_HOOK = REPOSITORY / ".claude/hooks/brief.sh"
 CLAUDE_PID = "4242"
 HOST_CONFIG_COPY = "|-S studio cp :.claude.json "
+HOST_REPOSITORY_LOOKUP = re.compile(r"^\|-S studio cp :/(?:.*/)?\.git ")
 WORKER: dict[str, object] = {
     "actorKind": "agent",
     "sessionId": "worker-session",
@@ -88,7 +90,10 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.actor({"actorKind": "human", "registeredLead": None})
         self.lockout(0)
-        self.claude_trusts(self.home / ".claude.json", {self.root.resolve(): True})
+        self.claude_trusts(
+            self.home / ".claude.json",
+            {self.root.resolve(): True, self.folder.resolve(): True},
+        )
 
     def claude_trusts(self, config: Path, folders: dict[Path, bool]) -> None:
         projects = {
@@ -130,10 +135,18 @@ class SpawnSessionTest(unittest.TestCase):
             '  new) cat "$CALLS.rex-reply"; exit "$(cat "$CALLS.rex-status")" ;;\n'
             '  window) cat "$CALLS.rex-window"; exit "$(cat "$CALLS.rex-status")" ;;\n'
             '  whoami) echo \'{"principal":{"kind":"tailscale"},"account":"tyler"}\' ;;\n'
-            '  cp) if [ "$2" = :.claude.json ]; then cp "$CALLS.host-claude-json" "$3"; fi ;;\n'
+            '  cp) case "$2" in\n'
+            '    :.claude.json) cp "$CALLS.host-claude-json" "$3" ;;\n'
+            "    :*/.git) at=$CALLS.host-files${2#:}\n"
+            '      if [ -d "$at" ]; then echo "Error: ${2#:}: is a directory; copying one needs recursion" >&2; exit 1\n'
+            '      elif [ -f "$at" ]; then cp "$at" "$3"\n'
+            '      else echo "Error: not found: stat ${2#:}: no such file or directory" >&2; exit 1; fi ;;\n'
+            "  esac ;;\n"
             "esac\n",
         )
-        self.claude_trusts(self.host_config(), {Path("/remote"): True})
+        self.claude_trusts(
+            self.host_config(), {Path("/remote"): True, Path("/remote/work"): True}
+        )
         self.rex_sessions()
         Path(f"{self.calls}.rex-reply").write_text(
             '{"session_id":"session:1","initial_windows":[{"block_ids":["block:1"]}]}\n'
@@ -329,7 +342,11 @@ class SpawnSessionTest(unittest.TestCase):
         self.assert_no_ghostty()
 
     def rex_calls(self) -> list[str]:
-        return [call for call in self.recorded("rex").splitlines() if call != ""]
+        return [
+            call
+            for call in self.recorded("rex").splitlines()
+            if call != "" and HOST_REPOSITORY_LOOKUP.match(call) is None
+        ]
 
     def assert_no_ghostty(self) -> None:
         self.assertFalse(Path(f"{self.calls}.osascript").exists())
@@ -579,13 +596,17 @@ class SpawnSessionTest(unittest.TestCase):
         self,
     ) -> None:
         self.install_rex(self.bin / "rex")
+        Path(f"{self.calls}.host-files/remote/work/.git").mkdir(parents=True)
         result = self.run_command(
             "spawn-session", "/remote/work", "--host", "studio", "--name", "Kid tabs"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "block:1@studio\n")
-        whoami, copied, listed, new, *typed = self.recorded("rex").split("\n", 4)
+        whoami, looked_up, copied, listed, new, *typed = self.recorded("rex").split(
+            "\n", 5
+        )
         self.assertEqual(whoami, "|-S studio whoami --json")
+        self.assertRegex(looked_up, HOST_REPOSITORY_LOOKUP)
         self.assertTrue(copied.startswith(HOST_CONFIG_COPY), copied)
         self.assert_copies_removed([copied])
         self.assertEqual(listed, "|-S studio ls --json")
@@ -684,6 +705,7 @@ class SpawnSessionTest(unittest.TestCase):
         self,
     ) -> None:
         self.install_rex(self.bin / "rex")
+        Path(f"{self.calls}.host-files/remote/work/.git").mkdir(parents=True)
         result = self.run_command(
             "spawn-session",
             "/remote/work",
@@ -694,7 +716,7 @@ class SpawnSessionTest(unittest.TestCase):
             "Kid tabs",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        typed = self.recorded("rex").split("\n", 4)[4]
+        typed = self.recorded("rex").split("\n", 5)[5]
         self.assertRegex(
             typed,
             r'^\|-S studio send -b block:1 cd -- /remote/work && workspace=\$\(cw -C /remote/work new Kid\\ tabs --session (?P<owner>[0-9a-f-]{36})\) && cd -- "\$workspace" && claude --name Kid\\ tabs --session-id (?P=owner)\n',
@@ -883,7 +905,13 @@ class SpawnSessionTest(unittest.TestCase):
         calls = rex.read_text().splitlines() if rex.exists() else []
         trust_check = ("|-S studio whoami --json", HOST_CONFIG_COPY)
         self.assertEqual(
-            [call for call in calls if not call.startswith(trust_check)], []
+            [
+                call
+                for call in calls
+                if not call.startswith(trust_check)
+                and HOST_REPOSITORY_LOOKUP.match(call) is None
+            ],
+            [],
         )
         self.assert_copies_removed(calls)
         for helper in ("osascript", "claude", "cw", "guard"):
@@ -924,9 +952,9 @@ class SpawnSessionTest(unittest.TestCase):
         for trusted, options, reason in (
             ({elsewhere.resolve(): True, work: False}, (), untrusted),
             (
-                {work: True},
+                {self.root.resolve(): True},
                 ("--workspace",),
-                f"has not trusted {self.root.resolve()}, where cw makes the session's workspace, or any folder above it",
+                f"has not trusted {work}, the repository cw makes the session's workspace from, so",
             ),
         ):
             with self.subTest(options=options):
@@ -950,6 +978,112 @@ class SpawnSessionTest(unittest.TestCase):
         self.assert_refused_before_anything_starts(
             result,
             f"jq could not read {self.home}/.claude.json (exit 2), so whether Claude Code on this Mac trusts {self.folder} is unknown",
+        )
+
+    def test_trust_above_a_repository_stops_at_its_root(self) -> None:
+        self.install_rex(self.bin / "rex")
+        repository = self.root / "repository"
+        inside = repository / "inside"
+        inside.mkdir(parents=True)
+        (repository / ".git").mkdir()
+        worktree = self.root / "worktree"
+        (worktree / "inside").mkdir(parents=True)
+        main = repository.resolve()
+        (worktree / ".git").write_text(f"gitdir: {main}/.git/worktrees/worktree\n")
+        above, tree = self.root.resolve(), worktree.resolve()
+        for folder, trusted, refusal in (
+            (repository, main, None),
+            (inside, main, None),
+            (inside, inside.resolve(), None),
+            (worktree, main, None),
+            (worktree, tree, None),
+            (worktree / "inside", main, None),
+            (repository, above, f"has not trusted {main}, so"),
+            (
+                inside,
+                above,
+                f"has not trusted {main}/inside or any folder above it in its git repository, {main}, so",
+            ),
+            (
+                worktree,
+                above,
+                f"has not trusted {tree} or its main checkout, {main}, so",
+            ),
+        ):
+            with self.subTest(folder=folder.name, trusted=trusted.name):
+                self.claude_trusts(self.home / ".claude.json", {trusted: True})
+                result = self.run_command(
+                    "spawn-session", str(folder), "--name", "Kid tabs"
+                )
+                if refusal is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (1, ""))
+                    self.assertIn(refusal, result.stderr)
+
+    def test_a_workspace_needs_its_repository_trusted(self) -> None:
+        self.install_rex(self.bin / "rex")
+        workspace = self.root / "work-kid-tabs"
+        workspace.mkdir()
+        self.install_cw(workspace)
+        (self.folder / ".git").mkdir()
+        for trusted, status in ((self.folder, 0), (self.root, 1)):
+            with self.subTest(trusted=trusted.name):
+                self.claude_trusts(
+                    self.home / ".claude.json", {trusted.resolve(): True}
+                )
+                result = self.run_command(
+                    "spawn-session",
+                    str(self.folder),
+                    "--workspace",
+                    "--name",
+                    "Kid tabs",
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_another_hosts_repository_root_is_found_there(self) -> None:
+        self.install_rex(self.bin / "rex")
+        host_files = Path(f"{self.calls}.host-files")
+        (host_files / "remote/work/.git").mkdir(parents=True)
+        (host_files / "remote/tree").mkdir()
+        (host_files / "remote/tree/.git").write_text(
+            "gitdir: /remote/work/.git/worktrees/tree\n"
+        )
+        for folder, trusted, refusal in (
+            ("/remote/work/inside", "/remote/work", None),
+            ("/remote/tree", "/remote/work", None),
+            (
+                "/remote/work",
+                "/remote",
+                "Claude Code on studio has not trusted /remote/work, so",
+            ),
+            (
+                "/remote/tree",
+                "/remote",
+                "Claude Code on studio has not trusted /remote/tree or its main checkout, /remote/work, so",
+            ),
+        ):
+            with self.subTest(folder=folder, trusted=trusted):
+                self.claude_trusts(self.host_config(), {Path(trusted): True})
+                result = self.run_command(
+                    "spawn-session", folder, "--host", "studio", "--name", "Kid tabs"
+                )
+                if refusal is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertEqual((result.returncode, result.stdout), (1, ""))
+                    self.assertIn(refusal, result.stderr)
+        self.install(
+            self.bin / "rex",
+            'case "$3" in whoami) echo \'{"account":"tyler"}\' ;; *) echo "Error: timed out" >&2; exit 1 ;; esac\n',
+        )
+        result = self.run_command(
+            "spawn-session", "/remote/work", "--host", "studio", "--name", "Kid tabs"
+        )
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(
+            "Rex could not tell whether /remote/work on studio is a git repository, so whether Claude Code there trusts /remote/work is unknown: Error: timed out",
+            result.stderr,
         )
 
     def test_the_home_folder_is_refused_though_a_folder_above_it_is_trusted(

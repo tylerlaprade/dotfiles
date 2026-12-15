@@ -32,10 +32,13 @@
 # nobody watches a spawned tab: a session waiting there writes no transcript and
 # takes no messages. Claude Code asks unless ~/.claude.json, on the host the
 # session runs on, records projects["<folder>"].hasTrustDialogAccepted for the
-# folder or a folder above it, and it always asks in the home folder, whose
-# answer holds for one session only. With --workspace the folder checked is the
-# one above <folder>, where cw makes the workspace. On another host Rex copies
-# that host's ~/.claude.json here to read, and <folder> must be a full path.
+# folder or a folder above it. Inside a git repository only folders up to the
+# repository's root count, so trusting ~/Code doesn't cover a repository in it;
+# for a worktree the main checkout's root counts too. It always asks in the
+# home folder, whose answer holds for one session only. With --workspace the
+# folder checked is the main checkout's root, since the workspace cw makes is a
+# worktree of it. On another host Rex copies that host's ~/.claude.json here to
+# read and finds the repository's root there, and <folder> must be a full path.
 # The refusal says on stderr what to do instead. spawn-session never writes
 # trust or answers the prompt: whether to trust a folder is Tyler's decision.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
@@ -254,15 +257,60 @@ else
   start_folder=$(cd "$folder" && pwd -P)
   home_folder=$(cd "$HOME" && pwd -P)
 fi
-trusted_folder=$start_folder
-described_folder=$start_folder
-if [[ -n "$workspace" ]]; then
-  trusted_folder=${start_folder%/*}
-  trusted_folder=${trusted_folder:-/}
-  described_folder="$trusted_folder, where cw makes the session's workspace,"
-elif [[ "$start_folder" == "$home_folder" ]]; then
+if [[ -z "$workspace" && "$start_folder" == "$home_folder" ]]; then
   echo "spawn-session: $folder is the home folder $where, where Claude Code asks whether to trust the folder at every start, since its answer there holds for one session only. The new session would wait on that prompt unseen, writing no transcript and taking no messages. Start it in a project folder instead, such as one in ~/Code." >&2
   exit 1
+fi
+read_git_entry() {
+  local copy said
+  entry=
+  if [[ -z "$host" ]]; then
+    if [[ -d "$1/.git" ]]; then
+      entry=folder
+    elif [[ -f "$1/.git" ]]; then
+      entry=$(<"$1/.git")
+    fi
+    return
+  fi
+  copy=$(mktemp)
+  if said=$(unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp ":${1%/}/.git" "$copy" 2>&1); then
+    entry=$(<"$copy")
+  elif [[ "$said" == *"is a directory"* ]]; then
+    entry=folder
+  fi
+  rm -f "$copy"
+  if [[ -z "$entry" && "$said" != *"not found"* ]]; then
+    echo "spawn-session: Rex could not tell whether $1 $where is a git repository, so whether Claude Code there trusts $folder is unknown: $said" >&2
+    exit 1
+  fi
+}
+trusting_folders=()
+main_checkout=
+checkout=$start_folder
+while :; do
+  trusting_folders+=("$checkout")
+  read_git_entry "$checkout"
+  if [[ "$entry" == "gitdir: "*/.git/worktrees/* ]]; then
+    main_checkout=${entry#gitdir: }
+    main_checkout=${main_checkout%/.git/worktrees/*}
+    trusting_folders+=("$main_checkout")
+  fi
+  [[ -z "$entry" && "$checkout" != / ]] || break
+  checkout=${checkout%/*}
+  checkout=${checkout:-/}
+done
+if [[ -n "$workspace" ]]; then
+  [[ -n "$entry" ]] || checkout=$start_folder
+  trusting_folders=("${main_checkout:-$checkout}")
+  described_folder="${trusting_folders[0]}, the repository cw makes the session's workspace from"
+elif [[ -n "$main_checkout" ]]; then
+  described_folder="$start_folder or its main checkout, $main_checkout"
+elif [[ -z "$entry" ]]; then
+  described_folder="$start_folder or any folder above it"
+elif [[ "$checkout" == "$start_folder" ]]; then
+  described_folder=$start_folder
+else
+  described_folder="$start_folder or any folder above it in its git repository, $checkout"
 fi
 claude_config=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
 config_name=$claude_config
@@ -276,14 +324,13 @@ if [[ -n "$host" ]]; then
   fi
 fi
 trust_check=0
-jq -e --arg folder "$trusted_folder" '.projects as $projects
-  | any($folder | recurse(if . == "/" then empty else sub("/[^/]*$"; "") | if . == "" then "/" else . end end);
-      $projects[.].hasTrustDialogAccepted == true)' "$claude_config" >/dev/null || trust_check=$?
+jq -e '.projects as $projects | any($ARGS.positional[]; $projects[.].hasTrustDialogAccepted == true)' \
+  "$claude_config" --args "${trusting_folders[@]}" >/dev/null || trust_check=$?
 [[ -z "$host" ]] || rm -f "$claude_config"
 case $trust_check in
   0) ;;
   1)
-    echo "spawn-session: Claude Code $where has not trusted $described_folder or any folder above it, so the new session would wait on its prompt asking whether to trust the folder, unseen, writing no transcript and taking no messages. Start it in a folder under one Claude Code trusts, such as ~/Code, or ask Tyler to start Claude Code there once and answer the prompt: whether to trust a folder is Tyler's decision." >&2
+    echo "spawn-session: Claude Code $where has not trusted $described_folder, so the new session would wait on its prompt asking whether to trust the folder, unseen, writing no transcript and taking no messages. Trust in a folder above a git repository, such as ~/Code, doesn't reach into it. Start it in a folder Claude Code trusts, or ask Tyler to start Claude Code there once and answer the prompt: whether to trust a folder is Tyler's decision." >&2
     exit 1
     ;;
   *)
