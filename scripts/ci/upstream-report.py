@@ -138,8 +138,8 @@ def step_output(log: str, name: str) -> list[str]:
         output.append(line)
     output.reverse()
     if name == HOMEBREW_STEP:
-        downloads = [line for line in output if BREW_DOWNLOAD.search(line)]
-        if downloads:
+        downloads = [line for line in output if BREW_DOWNLOAD.search(line) is not None]
+        if len(downloads) > 0:
             return [*downloads, lines[ends[-1]]]
     return [*output[-LOG_LINES_SHOWN:], lines[ends[-1]]]
 
