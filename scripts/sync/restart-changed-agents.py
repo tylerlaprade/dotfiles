@@ -29,7 +29,8 @@ from typing import cast
 
 AGENTS = Path.home() / "Library" / "LaunchAgents"
 SNAPSHOT_SOURCES = {
-    Path.home() / ".local" / "share" / name: Path.home() / "Code" / name for name in ("agents", "dotfiles")
+    Path.home() / ".local" / "share" / name: Path.home() / "Code" / name
+    for name in ("agents", "dotfiles")
 }
 DOMAIN = f"gui/{os.getuid()}"
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
@@ -80,7 +81,9 @@ def named(match: re.Match[str]) -> str:
 
 
 def expanded(text: str) -> str:
-    return TILDE.sub(f"{Path.home()}/", NAMED.sub(named, DEFAULTED.sub(defaulted, text)))
+    return TILDE.sub(
+        f"{Path.home()}/", NAMED.sub(named, DEFAULTED.sub(defaulted, text))
+    )
 
 
 def source_of(path: Path) -> Path:
@@ -94,7 +97,11 @@ def source_of(path: Path) -> Path:
 
 def program_files(job: dict[str, object]) -> set[Path]:
     arguments = job.get("ProgramArguments")
-    words = [str(argument) for argument in cast("list[object]", arguments)] if isinstance(arguments, list) else []
+    words = (
+        [str(argument) for argument in cast("list[object]", arguments)]
+        if isinstance(arguments, list)
+        else []
+    )
     program = job.get("Program")
     if isinstance(program, str):
         words.append(program)
@@ -122,7 +129,9 @@ def written_since(path: Path, started: datetime) -> bool:
 def pulled_files(repo: Path, before: str) -> set[Path]:
     listed = run("git", "-C", str(repo), "diff", "--name-only", "-z", before, "HEAD")
     if listed.returncode != 0:
-        sys.exit(f"restart-changed-agents: git could not list what the pull changed in {repo}: {listed.stderr.strip()}")
+        sys.exit(
+            f"restart-changed-agents: git could not list what the pull changed in {repo}: {listed.stderr.strip()}"
+        )
     top = repo.resolve()
     return {(top / name).resolve() for name in listed.stdout.split("\0") if name != ""}
 
@@ -131,7 +140,9 @@ def started_at(process: int) -> datetime | None:
     shown = run("ps", "-o", "lstart=", "-p", str(process))
     if shown.returncode != 0:
         return None
-    return datetime.strptime(" ".join(shown.stdout.split()), "%a %b %d %H:%M:%S %Y").astimezone()
+    return datetime.strptime(
+        " ".join(shown.stdout.split()), "%a %b %d %H:%M:%S %Y"
+    ).astimezone()
 
 
 def reload(label: str, plist: Path) -> str | None:
@@ -143,12 +154,20 @@ def reload(label: str, plist: Path) -> str | None:
             break
         time.sleep(UNLOAD_POLL_SECONDS)
     loaded = run("launchctl", "bootstrap", DOMAIN, str(plist))
-    return None if loaded.returncode == 0 else f"launchctl bootstrap {DOMAIN} {plist}: {loaded.stderr.strip()}"
+    return (
+        None
+        if loaded.returncode == 0
+        else f"launchctl bootstrap {DOMAIN} {plist}: {loaded.stderr.strip()}"
+    )
 
 
 def restart(label: str) -> str | None:
     restarted = run("launchctl", "kickstart", "-k", f"{DOMAIN}/{label}")
-    return None if restarted.returncode == 0 else f"launchctl kickstart -k {DOMAIN}/{label}: {restarted.stderr.strip()}"
+    return (
+        None
+        if restarted.returncode == 0
+        else f"launchctl kickstart -k {DOMAIN}/{label}: {restarted.stderr.strip()}"
+    )
 
 
 def main() -> None:
@@ -156,7 +175,11 @@ def main() -> None:
     parser.add_argument("--pulled", nargs=2, metavar=("REPO", "BEFORE"))
     parser.add_argument("--leave")
     options = parser.parse_args(namespace=Options())
-    pulled = set() if options.pulled is None else pulled_files(Path(options.pulled[0]), options.pulled[1])
+    pulled = (
+        set()
+        if options.pulled is None
+        else pulled_files(Path(options.pulled[0]), options.pulled[1])
+    )
     failures: list[str] = []
     for plist in sorted(AGENTS.glob("*.plist")):
         if not plist.exists() or repo_of(plist.resolve()) is None:
@@ -171,7 +194,11 @@ def main() -> None:
         if started is None:
             changed = {plist.resolve()} & pulled
         else:
-            changed = {path for path in {plist.resolve(), *program_files(job)} if written_since(path, started)}
+            changed = {
+                path
+                for path in {plist.resolve(), *program_files(job)}
+                if written_since(path, started)
+            }
         noticed = never_restarted(label)
         if len(changed) > 0 and noticed is not None:
             files = ", ".join(sorted(map(str, changed)))
@@ -180,7 +207,9 @@ def main() -> None:
                 if plist.resolve() in changed
                 else f"launchctl kickstart -k {DOMAIN}/{label}"
             )
-            print(f"{label}, {noticed}, runs code older than {files}; once Tyler agrees: {command}")
+            print(
+                f"{label}, {noticed}, runs code older than {files}; once Tyler agrees: {command}"
+            )
             continue
         if plist.resolve() in changed:
             failure = reload(label, plist)
@@ -191,7 +220,10 @@ def main() -> None:
         else:
             continue
         if failure is None:
-            print(f"{label} {verb}: {', '.join(sorted(map(str, changed)))} changed", file=sys.stderr)
+            print(
+                f"{label} {verb}: {', '.join(sorted(map(str, changed)))} changed",
+                file=sys.stderr,
+            )
         else:
             failures.append(failure)
     if len(failures) > 0:

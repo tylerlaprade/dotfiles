@@ -859,7 +859,10 @@ def completed_picture(channel: int, picture: Path) -> bytes:
 
 def chrome_picture(command: list[str], picture: Path) -> bytes:
     with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
     ) as browser:
         messages = browser.stdout
         if messages is None:

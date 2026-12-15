@@ -19,8 +19,21 @@ from pathlib import Path
 SYNC = Path(__file__).absolute().parent.parent / "sync"
 POWER_OPTIONS = {"--adopt", "--dry-run"}
 
-settings = subprocess.run([str(SYNC / "one-run-at-a-time.sh"), str(SYNC / "sync-macos-defaults.py"), *sys.argv[1:]], check=False)
-power = subprocess.run([str(SYNC / "sync-power.py"), *(option for option in sys.argv[1:] if option in POWER_OPTIONS)], check=False)
+settings = subprocess.run(
+    [
+        str(SYNC / "one-run-at-a-time.sh"),
+        str(SYNC / "sync-macos-defaults.py"),
+        *sys.argv[1:],
+    ],
+    check=False,
+)
+power = subprocess.run(
+    [
+        str(SYNC / "sync-power.py"),
+        *(option for option in sys.argv[1:] if option in POWER_OPTIONS),
+    ],
+    check=False,
+)
 if settings.returncode != 0:
     sys.exit(1)
 if power.returncode != 0:

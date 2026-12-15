@@ -42,7 +42,12 @@ type Vocabulary = dict[str, list[str]]
 
 
 def read_live(hex_command: str) -> threeway.JSONObject | None:
-    result = subprocess.run([hex_command, "settings", "list", "--json"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [hex_command, "settings", "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         return None
     reply = threeway.parse_json(result.stdout)
@@ -55,7 +60,11 @@ def read_live(hex_command: str) -> threeway.JSONObject | None:
             continue
         key = setting.get("key")
         value = setting.get("value")
-        if isinstance(key, str) and key not in MACHINE_KEYS and SECRET_RE.search(json.dumps({key: value})) is None:
+        if (
+            isinstance(key, str)
+            and key not in MACHINE_KEYS
+            and SECRET_RE.search(json.dumps({key: value})) is None
+        ):
             live[key] = value
     return live
 
@@ -63,7 +72,12 @@ def read_live(hex_command: str) -> threeway.JSONObject | None:
 def apply(hex_command: str, updates: threeway.JSONObject) -> bool:
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as staged:
         json.dump(updates, staged)
-    result = subprocess.run([hex_command, "settings", "apply", staged.name], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [hex_command, "settings", "apply", staged.name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     Path(staged.name).unlink()
     if result.returncode != 0:
         print(f"hex settings: {result.stderr.strip()}", file=sys.stderr)
@@ -72,7 +86,9 @@ def apply(hex_command: str, updates: threeway.JSONObject) -> bool:
 
 def run_hex(hex_command: str, *arguments: str) -> str | None:
     """Run a hex command, returning why it failed, or None."""
-    result = subprocess.run([hex_command, *arguments], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [hex_command, *arguments], capture_output=True, text=True, check=False
+    )
     if result.returncode == 0:
         return None
     said = result.stderr.strip()
@@ -90,21 +106,30 @@ def vocabulary_from(value: threeway.JSONValue) -> Vocabulary:
 
 
 def read_vocabulary(hex_command: str) -> Vocabulary | None:
-    result = subprocess.run([hex_command, "vocabulary", "list", "--json"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [hex_command, "vocabulary", "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         return None
     reply = threeway.parse_json(result.stdout)
     entries = reply.get("entries") if isinstance(reply, dict) else None
     if not isinstance(entries, list):
         return None
-    return vocabulary_from({
-        entry["term"]: entry.get("sounds_like", [])
-        for entry in entries
-        if isinstance(entry, dict) and isinstance(entry.get("term"), str)
-    })
+    return vocabulary_from(
+        {
+            entry["term"]: entry.get("sounds_like", [])
+            for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("term"), str)
+        }
+    )
 
 
-def write_term(hex_command: str, term: str, spellings: list[str], live_spellings: list[str] | None) -> str | None:
+def write_term(
+    hex_command: str, term: str, spellings: list[str], live_spellings: list[str] | None
+) -> str | None:
     """Make Hex hold the term with exactly these spellings. `add` only ever adds spellings, so dropping one means
     removing the term and adding it again."""
     if live_spellings is not None and not set(live_spellings) <= set(spellings):
@@ -112,7 +137,11 @@ def write_term(hex_command: str, term: str, spellings: list[str], live_spellings
         if refusal is not None:
             return refusal
         live_spellings = None
-    missing = [spelling for spelling in spellings if live_spellings is None or spelling not in live_spellings]
+    missing = [
+        spelling
+        for spelling in spellings
+        if live_spellings is None or spelling not in live_spellings
+    ]
     sounds_like = ["--sounds-like", ",".join(missing)] if len(missing) > 0 else []
     return run_hex(hex_command, "vocabulary", "add", term, *sounds_like)
 
@@ -129,7 +158,13 @@ def sync_vocabulary(hex_command: str, *, seed: bool) -> list[str]:
         threeway.save_base(VOCABULARY_BASE_NAME, threeway.Sides(local, repo))
         return []
     recorded = threeway.load_base(VOCABULARY_BASE_NAME)
-    base = None if recorded is None else threeway.Sides(vocabulary_from(recorded.live), vocabulary_from(recorded.repo))
+    base = (
+        None
+        if recorded is None
+        else threeway.Sides(
+            vocabulary_from(recorded.live), vocabulary_from(recorded.repo)
+        )
+    )
     targets = threeway.merge(base, local, repo)
     updates, removals = threeway.changes(local, targets.live)
     not_landed: list[str] = []
@@ -146,19 +181,31 @@ def sync_vocabulary(hex_command: str, *, seed: bool) -> list[str]:
     if len(updates) > 0 or len(removals) > 0:
         reread = read_vocabulary(hex_command)
         landed = local if reread is None else reread
-        missed = [term for term, spellings in updates.items() if landed.get(term) != spellings]
+        missed = [
+            term for term, spellings in updates.items() if landed.get(term) != spellings
+        ]
         missed += [term for term in removals if term in landed]
-        not_landed += [f"vocabulary term {term}: Hex reads back {landed.get(term, 'nothing')}" for term in missed]
+        not_landed += [
+            f"vocabulary term {term}: Hex reads back {landed.get(term, 'nothing')}"
+            for term in missed
+        ]
         threeway.log_applied(
             "hex-vocabulary",
             "Hex",
-            {term: spellings for term, spellings in updates.items() if term not in missed},
+            {
+                term: spellings
+                for term, spellings in updates.items()
+                if term not in missed
+            },
             [term for term in removals if term not in missed],
         )
     if targets.repo != repo:
         VOCABULARY_PATH.parent.mkdir(parents=True, exist_ok=True)
         threeway.write_json(VOCABULARY_PATH, targets.repo, sort_keys=True)
-    threeway.save_base(VOCABULARY_BASE_NAME, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
+    threeway.save_base(
+        VOCABULARY_BASE_NAME,
+        threeway.Sides(landed, threeway.settled(local, targets.repo, missed)),
+    )
     return not_landed
 
 
@@ -183,12 +230,20 @@ def sync_settings(hex_command: str, *, seed: bool) -> None:
         applied = apply(hex_command, updates)
         reread = read_live(hex_command) if applied else None
         landed = local if reread is None else reread
-        threeway.log_applied("hex-settings", "Hex", {key: value for key, value in updates.items() if landed.get(key) == value})
-    shared = targets.repo | {key: value for key, value in repo.items() if key not in local}
+        threeway.log_applied(
+            "hex-settings",
+            "Hex",
+            {key: value for key, value in updates.items() if landed.get(key) == value},
+        )
+    shared = targets.repo | {
+        key: value for key, value in repo.items() if key not in local
+    }
     if shared != repo:
         threeway.write_json(SETTINGS_PATH, shared, sort_keys=True)
     missed = [key for key, value in updates.items() if landed.get(key) != value]
-    threeway.save_base(BASE_NAME, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
+    threeway.save_base(
+        BASE_NAME, threeway.Sides(landed, threeway.settled(local, targets.repo, missed))
+    )
 
 
 def main() -> None:
@@ -201,7 +256,10 @@ def main() -> None:
     sync_settings(hex_command, seed=options.seed)
     not_landed = sync_vocabulary(hex_command, seed=options.seed)
     if len(not_landed) > 0:
-        print(f"{len(not_landed)} Hex changes did not land; the next run tries each again:", file=sys.stderr)
+        print(
+            f"{len(not_landed)} Hex changes did not land; the next run tries each again:",
+            file=sys.stderr,
+        )
         for line in not_landed:
             print(f"  {line}", file=sys.stderr)
         sys.exit(1)

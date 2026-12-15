@@ -30,7 +30,9 @@ if prefs is None:
     sys.exit(f"{prefs_path}: expected a JSON object")
 
 created = not config_path.exists()
-config: threeway.JSONObject | None = {} if created else threeway.read_json_object(config_path)
+config: threeway.JSONObject | None = (
+    {} if created else threeway.read_json_object(config_path)
+)
 if config is None:
     sys.exit(f"{config_path}: expected a JSON object")
 
@@ -45,7 +47,9 @@ merged_prefs = targets.live
 repo_prefs = {**targets.repo}
 gti_configs = repo_prefs.get("gtiConfigs")
 if isinstance(gti_configs, list):
-    repo_prefs["gtiConfigs"] = [c for c in gti_configs if not is_local_only_gti_config(c)]
+    repo_prefs["gtiConfigs"] = [
+        c for c in gti_configs if not is_local_only_gti_config(c)
+    ]
 
 if prefs != repo_prefs:
     threeway.write_json(prefs_path, repo_prefs)
@@ -53,10 +57,14 @@ if prefs != repo_prefs:
 merged_config = {**local_only, **merged_prefs}
 
 if config != merged_config:
-    threeway.log_applied("graphite", str(config_path), *threeway.changes(local_prefs, merged_prefs))
+    threeway.log_applied(
+        "graphite", str(config_path), *threeway.changes(local_prefs, merged_prefs)
+    )
     config_path.parent.mkdir(parents=True, exist_ok=True)
     threeway.write_json(config_path, merged_config)
     if created and "authToken" not in local_only:
-        print("\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  Graphite preferences adopted. Run 'gt auth' to add your auth token.")
+        print(
+            "\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  Graphite preferences adopted. Run 'gt auth' to add your auth token."
+        )
 
 threeway.save_base("graphite", targets)

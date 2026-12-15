@@ -35,7 +35,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from typing import TextIO
 
-JSONValue = Union[None, bool, int, float, str, list["JSONValue"], dict[str, "JSONValue"]]
+JSONValue = Union[
+    None, bool, int, float, str, list["JSONValue"], dict[str, "JSONValue"]
+]
 JSONObject = dict[str, JSONValue]
 Value = TypeVar("Value")
 
@@ -103,7 +105,11 @@ def load_base(name: str) -> Sides[JSONValue] | None:
         return None
     live = loaded.get("live")
     repo = loaded.get("repo")
-    if set(loaded) == {"live", "repo"} and isinstance(live, dict) and isinstance(repo, dict):
+    if (
+        set(loaded) == {"live", "repo"}
+        and isinstance(live, dict)
+        and isinstance(repo, dict)
+    ):
         return Sides(live, repo)
     return Sides(loaded, loaded)
 
@@ -116,7 +122,9 @@ def save_base(name: str, sides: Sides[Value]) -> None:
 
 @cache
 def machine_role() -> str:
-    return subprocess.run([str(MACHINE_ROLE)], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        [str(MACHINE_ROLE)], stdout=subprocess.PIPE, text=True, check=True
+    ).stdout.strip()
 
 
 def same(first: Mapping[str, Value], second: Mapping[str, Value], key: str) -> bool:
@@ -127,10 +135,17 @@ def same(first: Mapping[str, Value], second: Mapping[str, Value], key: str) -> b
 
 @cache
 def takes_only() -> bool:
-    return subprocess.run([str(MACHINE_ROLE), "--ci"], capture_output=True, check=False).returncode == 0
+    return (
+        subprocess.run(
+            [str(MACHINE_ROLE), "--ci"], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
 
 
-def merge(base: Sides[Value] | None, local: Mapping[str, Value], repo: Mapping[str, Value]) -> Sides[Value]:
+def merge(
+    base: Sides[Value] | None, local: Mapping[str, Value], repo: Mapping[str, Value]
+) -> Sides[Value]:
     """What each side holds after the run, as the module docstring describes."""
     if takes_only():
         return Sides({**local, **repo}, dict(repo))
@@ -156,7 +171,9 @@ def merge(base: Sides[Value] | None, local: Mapping[str, Value], repo: Mapping[s
     return Sides(live, shared)
 
 
-def settled(live: Mapping[str, Value], merged: Mapping[str, Value], failed: Iterable[str]) -> dict[str, Value]:
+def settled(
+    live: Mapping[str, Value], merged: Mapping[str, Value], failed: Iterable[str]
+) -> dict[str, Value]:
     """The merge, less each change that did not land, so the next run tries it again."""
     result = dict(merged)
     for key in failed:
@@ -167,14 +184,22 @@ def settled(live: Mapping[str, Value], merged: Mapping[str, Value], failed: Iter
     return result
 
 
-def changes(local: Mapping[str, Value], merged: Mapping[str, Value]) -> tuple[dict[str, Value], list[str]]:
+def changes(
+    local: Mapping[str, Value], merged: Mapping[str, Value]
+) -> tuple[dict[str, Value], list[str]]:
     """What the live side must take from the merge: (updates, removals)."""
-    updates = {key: value for key, value in merged.items() if key not in local or local[key] != value}
+    updates = {
+        key: value
+        for key, value in merged.items()
+        if key not in local or local[key] != value
+    }
     removals = [key for key in local if key not in merged]
     return updates, removals
 
 
-def log_applied(sync: str, target: str, updates: Mapping[str, object], removals: Iterable[str] = ()) -> None:
+def log_applied(
+    sync: str, target: str, updates: Mapping[str, object], removals: Iterable[str] = ()
+) -> None:
     removed = list(removals)
     if len(updates) == 0 and len(removed) == 0:
         return
@@ -182,6 +207,8 @@ def log_applied(sync: str, target: str, updates: Mapping[str, object], removals:
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
     with LOG_PATH.open("a") as f:
         for key, value in updates.items():
-            f.write(f"{stamp} {sync} {target} {key} = {json.dumps(value, sort_keys=True)}\n")
+            f.write(
+                f"{stamp} {sync} {target} {key} = {json.dumps(value, sort_keys=True)}\n"
+            )
         for key in removed:
             f.write(f"{stamp} {sync} {target} {key} removed\n")

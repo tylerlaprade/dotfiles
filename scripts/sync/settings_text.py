@@ -52,7 +52,12 @@ def tokens(text: str) -> list[tuple[str, int, int]]:
             index += 1
         else:
             end = index
-            while end < len(text) and not text[end].isspace() and text[end] not in PUNCTUATION and text[end] != '"':
+            while (
+                end < len(text)
+                and not text[end].isspace()
+                and text[end] not in PUNCTUATION
+                and text[end] != '"'
+            ):
                 end += 1
             found.append(("literal", index, end))
             index = end
@@ -110,7 +115,11 @@ class JsonParser:
         while self.peek() != "}":
             _, key_start, key_end = self.take("string")
             self.take(":")
-            member = Member(cast("str", json.loads(self.text[key_start:key_end])), key_start, self.value())
+            member = Member(
+                cast("str", json.loads(self.text[key_start:key_end])),
+                key_start,
+                self.value(),
+            )
             if self.peek() == ",":
                 member.comma_end = self.take(",")[2]
             members.append(member)
@@ -124,7 +133,9 @@ def line_start(text: str, index: int) -> int:
 
 def indent_at(text: str, index: int) -> str:
     start = line_start(text, index)
-    return text[start : start + len(text[start:index]) - len(text[start:index].lstrip())]
+    return text[
+        start : start + len(text[start:index]) - len(text[start:index].lstrip())
+    ]
 
 
 def rendered_json(value: object, indent: str) -> str:
@@ -142,7 +153,11 @@ def nested(path: KeyPath, value: object) -> object:
 def edit_json(text: str, path: KeyPath, value: object) -> str | None:
     root = JsonParser(text).value()
     table, depth = root, 0
-    while depth < len(path) - 1 and table.members is not None and path[depth] in table.children:
+    while (
+        depth < len(path) - 1
+        and table.members is not None
+        and path[depth] in table.children
+    ):
         table = table.children[path[depth]].value
         depth += 1
     if table.members is None:
@@ -151,7 +166,11 @@ def edit_json(text: str, path: KeyPath, value: object) -> str | None:
     if member is not None and depth == len(path) - 1:
         if value is MISSING:
             return removed_member(text, table, member)
-        return text[: member.value.start] + rendered_json(value, indent_at(text, member.start)) + text[member.value.end :]
+        return (
+            text[: member.value.start]
+            + rendered_json(value, indent_at(text, member.start))
+            + text[member.value.end :]
+        )
     if value is MISSING:
         return text
     return added_member(text, table, path[depth], nested(path[depth + 1 :], value))
@@ -184,7 +203,11 @@ def removed_member(text: str, table: Node, member: Member) -> str:
     if member is members[-1] and member.comma_end is None and position > 0:
         earlier = members[position - 1]
         if earlier.comma_end is not None:
-            return text[: earlier.comma_end - 1] + text[earlier.comma_end : start] + text[end:]
+            return (
+                text[: earlier.comma_end - 1]
+                + text[earlier.comma_end : start]
+                + text[end:]
+            )
     return text[:start] + text[end:]
 
 
@@ -216,13 +239,19 @@ def rendered_toml(value: object) -> str | None:
         return json.dumps(value)
     if isinstance(value, list):
         parts = [rendered_toml(item) for item in cast("list[object]", value)]
-        return None if None in parts else "[" + ", ".join(cast("list[str]", parts)) + "]"
+        return (
+            None if None in parts else "[" + ", ".join(cast("list[str]", parts)) + "]"
+        )
     if isinstance(value, dict):
         table = cast("dict[str, object]", value)
         parts = [(toml_key(key), rendered_toml(item)) for key, item in table.items()]
         if any(part is None for _, part in parts):
             return None
-        return "{ " + ", ".join(f"{key} = {part}" for key, part in parts) + " }" if len(parts) > 0 else "{}"
+        return (
+            "{ " + ", ".join(f"{key} = {part}" for key, part in parts) + " }"
+            if len(parts) > 0
+            else "{}"
+        )
     return None
 
 
@@ -293,14 +322,20 @@ def toml_entries(lines: list[str]) -> tuple[list[TomlEntry], dict[KeyPath, int]]
             table = None
         elif header is not None:
             parts = [part.strip() for part in header.group(1).split(".")]
-            table = tuple(parts) if all(BARE_KEY.match(part) is not None for part in parts) else None
+            table = (
+                tuple(parts)
+                if all(BARE_KEY.match(part) is not None for part in parts)
+                else None
+            )
             if table is not None:
                 headers[table] = line
         elif key is not None:
             ends = value_end(lines, line, key.end())
             if ends is None:
                 return None
-            entries.append(TomlEntry(table, key.group(2), line, ends[0], key.end(), ends[1]))
+            entries.append(
+                TomlEntry(table, key.group(2), line, ends[0], key.end(), ends[1])
+            )
             line = ends[0]
         line += 1
     return entries, headers
@@ -314,12 +349,16 @@ def edit_toml(text: str, path: KeyPath, value: object) -> str | None:
         return None
     entries, headers = found
     table, key = path[:-1], path[-1]
-    match = next((entry for entry in entries if entry.table == table and entry.key == key), None)
+    match = next(
+        (entry for entry in entries if entry.table == table and entry.key == key), None
+    )
     if match is not None and value is MISSING:
         return "\n".join(lines[: match.first] + lines[match.last + 1 :])
     if match is not None:
         start, end = lines[match.first], lines[match.last]
-        lines[match.first : match.last + 1] = [start[: match.value_start] + f"{rendered}" + end[match.value_stop :]]
+        lines[match.first : match.last + 1] = [
+            start[: match.value_start] + f"{rendered}" + end[match.value_stop :]
+        ]
         return "\n".join(lines)
     if value is MISSING:
         return text

@@ -127,10 +127,14 @@ def browser_running(process_name: str) -> bool:
     return subprocess.run(["pgrep", "-xq", process_name], check=False).returncode == 0
 
 
-def apply_entries(browser: str, config: Browser, updates: threeway.JSONObject, removals: list[str]) -> bool:
+def apply_entries(
+    browser: str, config: Browser, updates: threeway.JSONObject, removals: list[str]
+) -> bool:
     if browser_running(config.process):
-        print(f"\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  {browser}: repo settings differ but {config.process} is running; "
-              "quit it and run sync-dotfiles to apply")
+        print(
+            f"\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  {browser}: repo settings differ but {config.process} is running; "
+            "quit it and run sync-dotfiles to apply"
+        )
         return False
     tree = threeway.read_json_object(config.local_state)
     if tree is None:
@@ -159,7 +163,9 @@ for browser, config in BROWSERS.items():
     try:
         tree = threeway.read_json_object(config.local_state)
     except PermissionError as error:
-        refused.append(f"{browser}: macOS refused to let this process read {config.local_state} ({error.strerror})")
+        refused.append(
+            f"{browser}: macOS refused to let this process read {config.local_state} ({error.strerror})"
+        )
         continue
     if tree is None:
         continue
@@ -173,14 +179,19 @@ for browser, config in BROWSERS.items():
 
     targets = threeway.merge(threeway.load_base(base_name), local_entries, repo)
     updates, removals = threeway.changes(local_entries, targets.live)
-    if (len(updates) > 0 or len(removals) > 0) and not apply_entries(browser, config, updates, removals):
+    if (len(updates) > 0 or len(removals) > 0) and not apply_entries(
+        browser, config, updates, removals
+    ):
         continue
     if targets.repo != repo and (repo_entries is not None or len(targets.repo) > 0):
         write_repo(browser, targets.repo)
     threeway.save_base(base_name, targets)
 
 if len(refused) > 0:
-    print("Browser settings this run could not read; the next run tries again:", file=sys.stderr)
+    print(
+        "Browser settings this run could not read; the next run tries again:",
+        file=sys.stderr,
+    )
     for line in refused:
         print(f"  {line}", file=sys.stderr)
     sys.exit(1)

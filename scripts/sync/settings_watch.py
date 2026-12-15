@@ -54,7 +54,11 @@ def preferences_file(stem: str, home: str) -> str:
 
 def watch_paths(domain_dir: Path, home: str) -> list[str]:
     stems = sorted((file.stem for file in domain_dir.glob("*.json")), key=str.lower)
-    domains = [preferences_file(stem, home) for stem in stems if not stem.startswith("ByHost.") and stem not in LEFT_OUT]
+    domains = [
+        preferences_file(stem, home)
+        for stem in stems
+        if not stem.startswith("ByHost.") and stem not in LEFT_OUT
+    ]
     return domains + [f"{home}/{file}" for file in OTHER_FILES]
 
 
@@ -63,11 +67,17 @@ def agent(template: Path, domain_dir: Path, home: str) -> bytes:
     return plistlib.dumps({**job, "WatchPaths": watch_paths(domain_dir, home)})
 
 
-def install(installed: Path, home: str, template: Path = TEMPLATE, domain_dir: Path = DOMAINS) -> bool:
+def install(
+    installed: Path, home: str, template: Path = TEMPLATE, domain_dir: Path = DOMAINS
+) -> bool:
     """Writes this Mac's copy of the agent when it differs from what the repo's plist and domains make, and says
     whether it wrote. An older sync linked the copy to the repo's plist, so a link is replaced, never written through."""
     wanted = agent(template, domain_dir, home)
-    if not installed.is_symlink() and installed.is_file() and installed.read_bytes() == wanted:
+    if (
+        not installed.is_symlink()
+        and installed.is_file()
+        and installed.read_bytes() == wanted
+    ):
         return False
     installed.unlink(missing_ok=True)
     _ = installed.write_bytes(wanted)
@@ -87,7 +97,9 @@ def reload_if_stale(installed: Path, *, written: bool) -> str | None:
     if printed.returncode != 0 or RUNNING.search(printed.stdout) is not None:
         return None
     copy = cast("dict[str, object]", plistlib.loads(installed.read_bytes()))
-    if not written and cast("list[str]", LOADED.findall(printed.stdout)) == copy.get("WatchPaths"):
+    if not written and cast("list[str]", LOADED.findall(printed.stdout)) == copy.get(
+        "WatchPaths"
+    ):
         return None
     unloaded = run("launchctl", "bootout", f"{domain}/{LABEL}")
     if unloaded.returncode != 0:
@@ -97,4 +109,8 @@ def reload_if_stale(installed: Path, *, written: bool) -> str | None:
             break
         time.sleep(UNLOAD_POLL_SECONDS)
     loaded = run("launchctl", "bootstrap", domain, str(installed))
-    return None if loaded.returncode == 0 else f"launchctl bootstrap {domain} {installed}: {loaded.stderr.strip()}"
+    return (
+        None
+        if loaded.returncode == 0
+        else f"launchctl bootstrap {domain} {installed}: {loaded.stderr.strip()}"
+    )

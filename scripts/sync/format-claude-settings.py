@@ -5,6 +5,7 @@ Claude Code uses Node.js JSON.stringify(obj, null, 2) — standard 2-space
 indented JSON with insertion-order keys. Running this after any edit normalizes
 formatting so TUI setting toggles don't create spurious diffs.
 """
+
 from __future__ import annotations
 
 import json
@@ -15,7 +16,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-type JSONValue = bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
+type JSONValue = (
+    bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
+)
 parse_json: Callable[[str], JSONValue] = json.loads
 
 

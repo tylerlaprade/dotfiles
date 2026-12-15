@@ -45,7 +45,7 @@ def blacklisted_domains() -> list[str]:
 def bundle_identifier(app: Path) -> str | None:
     try:
         info: object = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if not isinstance(info, dict):
         return None
@@ -73,10 +73,16 @@ def app_findings(named: set[str]) -> list[str]:
             continue
         places: list[str] = []
         prefs = HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
-        handled = bundle_id in tracked or any(fnmatch.fnmatchcase(bundle_id, pattern) for pattern in blacklist)
+        handled = bundle_id in tracked or any(
+            fnmatch.fnmatchcase(bundle_id, pattern) for pattern in blacklist
+        )
         if prefs.exists() and not handled:
             places.append(f"~/Library/Preferences/{prefs.name}")
-        places.extend(f"~/Library/Application Support/{folder}" for folder in {bundle_id, name} if (support / folder).is_dir())
+        places.extend(
+            f"~/Library/Application Support/{folder}"
+            for folder in {bundle_id, name}
+            if (support / folder).is_dir()
+        )
         if len(places) > 0:
             findings.append(f"{name} ({bundle_id}): {', '.join(sorted(places))}")
     return findings
@@ -89,7 +95,11 @@ def config_findings(named: set[str]) -> list[str]:
     findings: list[str] = []
     for item in sorted(folder.iterdir()):
         label = f"~/.config/{item.name}"
-        if item.name.startswith(".") or (REPO / ".config" / item.name).exists() or label in named:
+        if (
+            item.name.startswith(".")
+            or (REPO / ".config" / item.name).exists()
+            or label in named
+        ):
             continue
         findings.append(label)
     return findings
@@ -98,8 +108,22 @@ def config_findings(named: set[str]) -> list[str]:
 def report(new: list[str]) -> bool:
     host = socket.gethostname().split(".")[0]
     summary = f"Settings no sync carries on {host}: {len(new)} new"
-    evidence = "\n".join(new) + "\n\nCarry each one, or name it with the reason it stays in scripts/setup/app-settings.conf."
-    command = [str(REPO / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings check", "--project", "dotfiles", "--fit-summary", "--evidence", evidence, summary]
+    evidence = (
+        "\n".join(new)
+        + "\n\nCarry each one, or name it with the reason it stays in scripts/setup/app-settings.conf."
+    )
+    command = [
+        str(REPO / "scripts" / "bin" / "agent-ledger"),
+        "feedback",
+        "--as",
+        "settings check",
+        "--project",
+        "dotfiles",
+        "--fit-summary",
+        "--evidence",
+        evidence,
+        summary,
+    ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"settings check: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
@@ -121,7 +145,11 @@ def main() -> None:
     if dry_run:
         return
     loaded: object = json.loads(REPORTED.read_text()) if REPORTED.exists() else []
-    reported = {item for item in cast("list[object]", loaded) if isinstance(item, str)} if isinstance(loaded, list) else set[str]()
+    reported = (
+        {item for item in cast("list[object]", loaded) if isinstance(item, str)}
+        if isinstance(loaded, list)
+        else set[str]()
+    )
     new = [finding for finding in findings if finding not in reported]
     if len(new) > 0 and report(new):
         REPORTED.parent.mkdir(parents=True, exist_ok=True)

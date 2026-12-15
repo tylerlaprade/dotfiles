@@ -31,7 +31,11 @@ def matcher(term: str) -> re.Pattern[str]:
 
 def git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(repo), *arguments], capture_output=True, text=True, errors="replace", check=False
+        ["git", "-C", str(repo), *arguments],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
     )
 
 
@@ -40,7 +44,9 @@ def already_public(repo: Path, term: str) -> bool:
     if found.returncode not in {0, 1}:
         raise SystemExit(f"git grep in {repo}: {found.stderr.strip()}")
     whole_word = matcher(term)
-    return any(whole_word.search(line) is not None for line in found.stdout.splitlines())
+    return any(
+        whole_word.search(line) is not None for line in found.stdout.splitlines()
+    )
 
 
 def private_strings(repo: Path, private: Path) -> list[str] | None:
@@ -48,18 +54,30 @@ def private_strings(repo: Path, private: Path) -> list[str] | None:
     vocabulary_path = private / "hex" / "vocabulary.json"
     if not listed.is_file() or not vocabulary_path.is_file():
         return None
-    strings = [line.strip() for line in listed.read_text().splitlines() if line.strip() != "" and not line.startswith("#")]
+    strings = [
+        line.strip()
+        for line in listed.read_text().splitlines()
+        if line.strip() != "" and not line.startswith("#")
+    ]
     vocabulary: object = json.loads(vocabulary_path.read_text())
     if not isinstance(vocabulary, dict):
         return None
-    terms = [term for term in cast("dict[object, object]", vocabulary) if isinstance(term, str)]
-    strings += [term for term in terms if term not in strings and not already_public(repo, term)]
+    terms = [
+        term
+        for term in cast("dict[object, object]", vocabulary)
+        if isinstance(term, str)
+    ]
+    strings += [
+        term for term in terms if term not in strings and not already_public(repo, term)
+    ]
     return strings
 
 
 def added_lines(repo: Path, path: str) -> list[tuple[int, str]]:
     if git(repo, "ls-files", "--error-unmatch", "--", path).returncode != 0:
-        return list(enumerate((repo / path).read_text(errors="replace").splitlines(), start=1))
+        return list(
+            enumerate((repo / path).read_text(errors="replace").splitlines(), start=1)
+        )
     diff = git(repo, "diff", "--no-ext-diff", "--no-color", "-U0", "HEAD", "--", path)
     lines: list[tuple[int, str]] = []
     number = 0
@@ -86,7 +104,10 @@ def main() -> None:
             raise SystemExit("usage: private-strings.py REPO PRIVATE PATH...")
     strings = private_strings(repo, private)
     if strings is None:
-        print(f"{private} has no private-strings.txt and hex/vocabulary.json to check against.", file=sys.stderr)
+        print(
+            f"{private} has no private-strings.txt and hex/vocabulary.json to check against.",
+            file=sys.stderr,
+        )
         sys.exit(2)
     matchers = [(string, matcher(string)) for string in strings]
     hits = [

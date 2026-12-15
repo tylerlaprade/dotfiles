@@ -67,7 +67,9 @@ if recorded is None:
     merged = repo_content if repo_content != "" else local_redacted
     targets = threeway.Sides({"text": merged}, {"text": merged})
 else:
-    base = threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
+    base = threeway.Sides(
+        threeway.strings(recorded.live), threeway.strings(recorded.repo)
+    )
     targets = threeway.merge(base, {"text": local_redacted}, {"text": repo_content})
 
 shared = targets.repo.get("text", "")
@@ -77,7 +79,9 @@ if shared not in {"", repo_content}:
 # Always write live file with real token
 live_content = inject(targets.live.get("text", ""), token)
 if live_content != local_content:
-    threeway.log_applied("helix-languages", str(local_path), {"text": "updated from repo"})
+    threeway.log_applied(
+        "helix-languages", str(local_path), {"text": "updated from repo"}
+    )
     write(local_path, live_content)
 
 threeway.save_base("helix-languages", targets)

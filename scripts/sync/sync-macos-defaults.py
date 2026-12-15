@@ -53,8 +53,12 @@ import threeway
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-SUFFIXED_UUID_RE = re.compile(r"^[A-Z]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(-\d+)?$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+SUFFIXED_UUID_RE = re.compile(
+    r"^[A-Z]+-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(-\d+)?$"
+)
 ISO_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 HEX32PLUS_RE = re.compile(r"^[0-9a-fA-F]{32,}$")
@@ -62,15 +66,32 @@ EPOCH_SECONDS_MAX = 4_000_000_000
 # Apple's own clock (CFAbsoluteTime, NSDate's reference date) counts from 2001, so its times since 2015 start here,
 # below where Unix times since 2001 start.
 APPLE_CLOCK_2015 = 441_763_200
-EPOCH_STRING_RE = re.compile(r"^[1-3]\d{9}(\.\d+)?$")  # epoch range 2001-2096, like the numeric check
+EPOCH_STRING_RE = re.compile(r"^[1-3]\d{9}(\.\d+)?$")
 SIZE_STRING_RE = re.compile(r"^\{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}$")
-RECT_STRING_RE = re.compile(r"^\{\{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}, \{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}\}$")
+RECT_STRING_RE = re.compile(
+    r"^\{\{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}, \{-?\d+(\.\d+)?, -?\d+(\.\d+)?\}\}$"
+)
 # Unanchored: catches embedded tokens too ("Bearer eyJ…", JSON-serialized auth blobs)
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ")
 SECRET_KEY_RE = re.compile(r"token|secret|passw|credential|api[_-]?key", re.IGNORECASE)
-ACCOUNT_RECORD_KEYS = {"AccountID", "AccountAlternateDSID", "AccountDescription", "AccountAuthenticationType"}
+ACCOUNT_RECORD_KEYS = {
+    "AccountID",
+    "AccountAlternateDSID",
+    "AccountDescription",
+    "AccountAuthenticationType",
+}
 
-PlistValue = Union[bool, int, float, str, bytes, datetime, plistlib.UID, list["PlistValue"], dict[str, "PlistValue"]]
+PlistValue = Union[
+    bool,
+    int,
+    float,
+    str,
+    bytes,
+    datetime,
+    plistlib.UID,
+    list["PlistValue"],
+    dict[str, "PlistValue"],
+]
 parse_plist: Callable[[bytes], PlistValue] = plistlib.loads
 
 
@@ -113,7 +134,15 @@ class DatetimeEntry(TypedDict):
     value: str
 
 
-Entry = Union[BoolEntry, IntEntry, FloatEntry, StringEntry, PlistEntry, PlistFileEntry, DatetimeEntry]
+Entry = Union[
+    BoolEntry,
+    IntEntry,
+    FloatEntry,
+    StringEntry,
+    PlistEntry,
+    PlistFileEntry,
+    DatetimeEntry,
+]
 Entries = dict[str, Entry]
 NumberKind = Literal["int", "float"]
 
@@ -166,8 +195,12 @@ with CONF_PATH.open() as f:
 
         if " !" in line:
             domain_part = line[: line.index(" !")]
-            pattern_part = line[line.index(" !"):]
-            patterns = [p.strip().lstrip("!") for p in pattern_part.split(" !") if p.strip() != ""]
+            pattern_part = line[line.index(" !") :]
+            patterns = [
+                p.strip().lstrip("!")
+                for p in pattern_part.split(" !")
+                if p.strip() != ""
+            ]
         else:
             domain_part = line
             patterns: list[str] = []
@@ -184,7 +217,9 @@ with CONF_PATH.open() as f:
             key_blacklists.setdefault(domain_part, []).extend(patterns)
 
 # Build domain list
-raw = subprocess.run(["defaults", "domains"], capture_output=True, text=True, check=False)
+raw = subprocess.run(
+    ["defaults", "domains"], capture_output=True, text=True, check=False
+)
 all_domains = [d.strip() for d in raw.stdout.split(",")]
 
 domains_to_export: dict[str, list[str]] = {}
@@ -219,7 +254,9 @@ def installed_bundle_ids() -> set[str]:
                 info = parse_plist((app / "Contents" / "Info.plist").read_bytes())
             except (OSError, ValueError, ExpatError):
                 continue
-            bundle_id = info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+            bundle_id = (
+                info.get("CFBundleIdentifier") if isinstance(info, dict) else None
+            )
             if isinstance(bundle_id, str):
                 found.add(bundle_id)
     return found
@@ -251,6 +288,7 @@ for domain in installed_app_domains:
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def has_bytes(obj: PlistValue) -> bool:
     if isinstance(obj, bytes):
         return True
@@ -271,7 +309,14 @@ def is_churn_scalar(val: PlistValue) -> bool:
     if isinstance(val, str):
         return any(
             pattern.match(val) is not None
-            for pattern in (UUID_RE, SUFFIXED_UUID_RE, ISO_DATETIME_RE, EPOCH_STRING_RE, SIZE_STRING_RE, RECT_STRING_RE)
+            for pattern in (
+                UUID_RE,
+                SUFFIXED_UUID_RE,
+                ISO_DATETIME_RE,
+                EPOCH_STRING_RE,
+                SIZE_STRING_RE,
+                RECT_STRING_RE,
+            )
         )
     return False
 
@@ -339,12 +384,18 @@ def normalize_plist_value(obj: PlistValue) -> threeway.JSONValue:
     return obj
 
 
-def parse_scalar_entry(kind: threeway.JSONValue, value: threeway.JSONValue) -> Entry | None:
+def parse_scalar_entry(
+    kind: threeway.JSONValue, value: threeway.JSONValue
+) -> Entry | None:
     if kind == "bool" and isinstance(value, bool):
         return {"type": "bool", "value": value}
     if kind == "int" and isinstance(value, int) and not isinstance(value, bool):
         return {"type": "int", "value": value}
-    if kind == "float" and isinstance(value, (int, float)) and not isinstance(value, bool):
+    if (
+        kind == "float"
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
         return {"type": "float", "value": value}
     if kind == "string" and isinstance(value, str):
         return {"type": "string", "value": value}
@@ -363,7 +414,11 @@ def parse_entry(raw_entry: threeway.JSONValue) -> Entry:
     if kind == "plist" and isinstance(value, (list, dict)):
         return {"type": "plist", "value": value}
     if kind == "plist-file" and isinstance(file, str):
-        return {"type": "plist-file", "file": file, "sha256": digest if isinstance(digest, str) else ""}
+        return {
+            "type": "plist-file",
+            "file": file,
+            "sha256": digest if isinstance(digest, str) else "",
+        }
     entry = parse_scalar_entry(kind, value)
     if entry is None:
         raise ValueError(f"unrecognized defaults entry: {raw_entry!r}")
@@ -382,13 +437,19 @@ def number_entry(kind: NumberKind, value: float) -> Entry:
     raise ValueError(f"int entry holds {value!r}")
 
 
-def stabilize_number(key: str, kind: NumberKind, value: float, existing: Entries) -> Entry:
+def stabilize_number(
+    key: str, kind: NumberKind, value: float, existing: Entries
+) -> Entry:
     """Preserve prior numeric typing/value when effectively identical."""
     entry = existing.get(key)
     if entry is None or (entry["type"] != "int" and entry["type"] != "float"):
         return number_entry(kind, value)
 
-    old_value = round(entry["value"], 9) if entry["type"] == "float" and isinstance(entry["value"], float) else entry["value"]
+    old_value = (
+        round(entry["value"], 9)
+        if entry["type"] == "float" and isinstance(entry["value"], float)
+        else entry["value"]
+    )
 
     if entry["type"] == kind and old_value == value:
         return number_entry(entry["type"], old_value)
@@ -421,13 +482,15 @@ def stabilize_string(key: str, value: str, existing: Entries) -> str:
 
 def defaults_command(domain: str) -> tuple[list[str], str]:
     if domain.startswith("host:"):
-        return ["defaults", "-currentHost"], domain[len("host:"):]
+        return ["defaults", "-currentHost"], domain[len("host:") :]
     return ["defaults"], domain
 
 
 def read_system_domain(domain: str) -> dict[str, PlistValue] | None:
     command, name = defaults_command(domain)
-    raw = subprocess.run([*command, "export", name, "-"], capture_output=True, check=False)
+    raw = subprocess.run(
+        [*command, "export", name, "-"], capture_output=True, check=False
+    )
     if raw.returncode != 0:
         return None
     try:
@@ -438,7 +501,10 @@ def read_system_domain(domain: str) -> dict[str, PlistValue] | None:
 
 
 def is_untracked(key: str, blacklist: list[str]) -> bool:
-    return any(fnmatch.fnmatch(key, pat) for pat in blacklist) or SECRET_KEY_RE.search(key) is not None
+    return (
+        any(fnmatch.fnmatch(key, pat) for pat in blacklist)
+        or SECRET_KEY_RE.search(key) is not None
+    )
 
 
 def is_uncarried_value(val: PlistValue) -> bool:
@@ -471,7 +537,9 @@ def binary_digest(contents: dict[str, PlistValue]) -> str:
 exported_binaries: dict[str, dict[str, PlistValue]] = {}
 
 
-def export_container(domain: str, key: str, val: list[PlistValue] | dict[str, PlistValue]) -> Entry:
+def export_container(
+    domain: str, key: str, val: list[PlistValue] | dict[str, PlistValue]
+) -> Entry:
     if has_bytes(val):
         file = f"macos-plists/{domain_file_name(domain)}.{key}.plist"
         exported_binaries[file] = {key: val}
@@ -482,7 +550,12 @@ def export_container(domain: str, key: str, val: list[PlistValue] | dict[str, Pl
     return {"type": "plist", "value": normalized}
 
 
-def export_entry(domain: str, key: str, val: float | str | datetime | list[PlistValue] | dict[str, PlistValue], existing: Entries) -> Entry:
+def export_entry(
+    domain: str,
+    key: str,
+    val: float | str | datetime | list[PlistValue] | dict[str, PlistValue],
+    existing: Entries,
+) -> Entry:
     if isinstance(val, (bool, int, float, str)):
         return export_scalar(key, val, existing)
     if isinstance(val, (list, dict)):
@@ -494,7 +567,9 @@ def no_entries() -> Entries:
     return {}
 
 
-def export_domain(domain: str, blacklist: list[str], existing: Entries, recorded: Entries) -> Entries | None:
+def export_domain(
+    domain: str, blacklist: list[str], existing: Entries, recorded: Entries
+) -> Entries | None:
     """The domain's tracked entries, which may be none, or None when this Mac has no such domain.
     `defaults export` prints an empty domain for a missing or unreadable one.
     A key whose value the sync never carries, such as a timestamp or an email address, keeps its entry in recorded,
@@ -530,7 +605,9 @@ def run_defaults(args: list[str]) -> str | None:
     return reason if reason != "" else f"exit status {result.returncode}"
 
 
-def import_plist_value(command: list[str], name: str, key: str, value: threeway.JSONValue) -> str | None:
+def import_plist_value(
+    command: list[str], name: str, key: str, value: threeway.JSONValue
+) -> str | None:
     with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tmp:
         plistlib.dump({key: value}, tmp, fmt=plistlib.FMT_XML)
         tmp_path = Path(tmp.name)
@@ -539,7 +616,12 @@ def import_plist_value(command: list[str], name: str, key: str, value: threeway.
     return refusal
 
 
-DEFAULTS_FLAGS = {"bool": "-bool", "int": "-int", "float": "-float", "string": "-string"}
+DEFAULTS_FLAGS = {
+    "bool": "-bool",
+    "int": "-int",
+    "float": "-float",
+    "string": "-string",
+}
 SHOWN_LENGTH = 80
 
 
@@ -550,15 +632,30 @@ def apply_entry(command: list[str], name: str, key: str, entry: Entry) -> str | 
         return import_plist_value(command, name, key, entry["value"])
     if entry["type"] == "datetime":
         return None
-    if entry["type"] == "bool" or entry["type"] == "int" or entry["type"] == "float" or entry["type"] == "string":
-        value = str(entry["value"]).lower() if entry["type"] == "bool" else str(entry["value"])
-        return run_defaults([*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value])
+    if (
+        entry["type"] == "bool"
+        or entry["type"] == "int"
+        or entry["type"] == "float"
+        or entry["type"] == "string"
+    ):
+        value = (
+            str(entry["value"]).lower()
+            if entry["type"] == "bool"
+            else str(entry["value"])
+        )
+        return run_defaults(
+            [*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value]
+        )
     unexpected(entry)
 
 
 def same_number(entry: BoolEntry | IntEntry | FloatEntry, live: PlistValue) -> bool:
     if isinstance(live, bool) or entry["type"] == "bool":
-        return isinstance(live, bool) and entry["type"] == "bool" and live == entry["value"]
+        return (
+            isinstance(live, bool)
+            and entry["type"] == "bool"
+            and live == entry["value"]
+        )
     if not isinstance(live, (int, float)):
         return False
     if entry["type"] == "int":
@@ -591,8 +688,14 @@ def shown(value: object) -> str:
 def apply_domain(domain: str, entries: Entries, removals: list[str]) -> set[str]:
     """Write entries and remove keys with `defaults`, then read each back. Returns the keys that did not land."""
     command, name = defaults_command(domain)
-    refusals = {key: apply_entry(command, name, key, entry) for key, entry in entries.items() if entry["type"] != "datetime"}
-    removal_refusals = {key: run_defaults([*command, "delete", name, key]) for key in removals}
+    refusals = {
+        key: apply_entry(command, name, key, entry)
+        for key, entry in entries.items()
+        if entry["type"] != "datetime"
+    }
+    removal_refusals = {
+        key: run_defaults([*command, "delete", name, key]) for key in removals
+    }
     exported = read_system_domain(domain)
     live: dict[str, PlistValue] = {} if exported is None else exported
     missed: set[str] = set()
@@ -602,13 +705,17 @@ def apply_domain(domain: str, entries: Entries, removals: list[str]) -> set[str]
             not_landed.append(f"{domain} {key}: defaults refused it: {refusal}")
         elif not reads_back(entry, key, live.get(key)):
             read = "nothing" if key not in live else shown(live[key])
-            not_landed.append(f"{domain} {key}: wrote {shown(displayed_value(entry))}, reads back {read}")
+            not_landed.append(
+                f"{domain} {key}: wrote {shown(displayed_value(entry))}, reads back {read}"
+            )
         else:
             continue
         missed.add(key)
     for key, refusal in removal_refusals.items():
         if refusal is not None:
-            not_landed.append(f"{domain} {key}: defaults refused to remove it: {refusal}")
+            not_landed.append(
+                f"{domain} {key}: defaults refused to remove it: {refusal}"
+            )
         elif key in live:
             not_landed.append(f"{domain} {key}: removed, reads back {shown(live[key])}")
         else:
@@ -662,9 +769,13 @@ def write_domain_file(domain: str, entries: Entries, repo_entries: Entries) -> N
         path = SETUP_DIR / entry["file"]
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("wb") as written:
-            plistlib.dump(exported_binaries[entry["file"]], written, fmt=plistlib.FMT_XML)
+            plistlib.dump(
+                exported_binaries[entry["file"]], written, fmt=plistlib.FMT_XML
+            )
         threeway.record_written(path)
-    threeway.write_json(domain_path(domain), {key: stored(entry) for key, entry in entries.items()})
+    threeway.write_json(
+        domain_path(domain), {key: stored(entry) for key, entry in entries.items()}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -704,12 +815,18 @@ def write_to_system(domain: str, updates: Entries, removals: list[str]) -> set[s
         return set()
     if options.dry_run:
         for key, entry in updates.items():
-            print(f"would write {domain} {key} = {json.dumps(displayed_value(entry), sort_keys=True)}")
+            print(
+                f"would write {domain} {key} = {json.dumps(displayed_value(entry), sort_keys=True)}"
+            )
         for key in removals:
             print(f"would remove {domain} {key}")
         return set()
     missed = apply_domain(domain, updates, removals)
-    landed = {key: entry for key, entry in updates.items() if key not in missed and entry["type"] != "datetime"}
+    landed = {
+        key: entry
+        for key, entry in updates.items()
+        if key not in missed and entry["type"] != "datetime"
+    }
     removed = [key for key in removals if key not in missed]
     if len(landed) > 0 or len(removed) > 0:
         applied_domains.add(domain)
@@ -717,11 +834,15 @@ def write_to_system(domain: str, updates: Entries, removals: list[str]) -> set[s
     return missed
 
 
-def preview_repo(what: str, repo: Mapping[str, object], carried: Mapping[str, object]) -> None:
+def preview_repo(
+    what: str, repo: Mapping[str, object], carried: Mapping[str, object]
+) -> None:
     """Prints what a dry run would carry to the repo."""
     updates, removals = threeway.changes(repo, carried)
     for key, value in updates.items():
-        print(f"would carry {what} {key} = {json.dumps(value, sort_keys=True)} to the repo")
+        print(
+            f"would carry {what} {key} = {json.dumps(value, sort_keys=True)} to the repo"
+        )
     for key in removals:
         print(f"would remove {what} {key} from the repo")
 
@@ -734,9 +855,16 @@ for domain in sorted(domains_to_export):
         if repo_entries is not None:
             missed = write_to_system(domain, repo_entries, [])
             if not options.dry_run:
-                after = export_domain(domain, blacklist, repo_entries, repo_entries) if len(missed) > 0 else None
+                after = (
+                    export_domain(domain, blacklist, repo_entries, repo_entries)
+                    if len(missed) > 0
+                    else None
+                )
                 agreed = threeway.Sides(repo_entries, repo_entries)
-                threeway.save_base(base_name(domain), agreed.landed({} if after is None else after, missed))
+                threeway.save_base(
+                    base_name(domain),
+                    agreed.landed({} if after is None else after, missed),
+                )
         continue
 
     base = load_domain_base(domain)
@@ -811,7 +939,9 @@ def applescript_string(value: str) -> str:
 
 
 def run_osascript(script: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["osascript", "-e", script], capture_output=True, text=True, check=False
+    )
 
 
 def read_login_items_file() -> dict[str, str]:
@@ -830,7 +960,9 @@ def read_login_items_file() -> dict[str, str]:
         if name in LOGIN_ITEMS_SKIP or path in (None, ""):
             continue
         if not isinstance(name, str) or not isinstance(path, str):
-            raise TypeError(f"{LOGIN_ITEMS_PATH}: expected a name and path, found {item!r}")
+            raise TypeError(
+                f"{LOGIN_ITEMS_PATH}: expected a name and path, found {item!r}"
+            )
         tracked[path] = name
     return tracked
 
@@ -849,7 +981,9 @@ def read_live_login_items() -> dict[str, str] | None:
             continue
         if path == "" or not Path(path).exists():
             app = path if path != "" else "(none)"
-            print(f"login item {name}: its app {app} is not on this Mac, so the sync leaves it out")
+            print(
+                f"login item {name}: its app {app} is not on this Mac, so the sync leaves it out"
+            )
             continue
         if name in LOGIN_ITEMS_SKIP or Path(path).name == "Monologue.app":
             continue
@@ -861,7 +995,11 @@ def is_installed(path: str) -> bool:
     return Path(path).expanduser().exists()
 
 
-def keep_uninstalled(local_map: dict[str, str], repo_map: dict[str, str], base: threeway.Sides[str] | None) -> dict[str, str]:
+def keep_uninstalled(
+    local_map: dict[str, str],
+    repo_map: dict[str, str],
+    base: threeway.Sides[str] | None,
+) -> dict[str, str]:
     """An app that is not on this Mac is not a local deletion."""
     local = dict(local_map)
     candidates = dict(repo_map)
@@ -877,7 +1015,9 @@ def keep_uninstalled(local_map: dict[str, str], repo_map: dict[str, str], base: 
 def write_login_items_file(merged: dict[str, str]) -> None:
     items = [
         {"name": name, "path": path}
-        for path, name in sorted(merged.items(), key=lambda item: (item[1].lower(), item[0]))
+        for path, name in sorted(
+            merged.items(), key=lambda item: (item[1].lower(), item[0])
+        )
     ]
     threeway.write_json(LOGIN_ITEMS_PATH, items)
 
@@ -913,7 +1053,9 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> list
     for path in sorted(set(local_map) - set(merged)):
         result = delete_login_item(local_map[path])
         if result.returncode != 0:
-            not_landed.append(f"login item {local_map[path]}: not removed: {result.stderr.strip()}")
+            not_landed.append(
+                f"login item {local_map[path]}: not removed: {result.stderr.strip()}"
+            )
             missed.append(path)
             continue
         removed.append(path)
@@ -937,11 +1079,20 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> list
 def sync_login_items() -> None:
     local_map = read_live_login_items()
     if local_map is None:
-        print("login items: could not read the live list; leaving the repo file alone", file=sys.stderr)
+        print(
+            "login items: could not read the live list; leaving the repo file alone",
+            file=sys.stderr,
+        )
         return
     repo_map = read_login_items_file()
     recorded = None if options.adopt else threeway.load_base(LOGIN_ITEMS_BASE)
-    base = None if recorded is None else threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
+    base = (
+        None
+        if recorded is None
+        else threeway.Sides(
+            threeway.strings(recorded.live), threeway.strings(recorded.repo)
+        )
+    )
     if options.seed:
         threeway.save_base(LOGIN_ITEMS_BASE, threeway.Sides(local_map, repo_map))
         return
@@ -974,14 +1125,23 @@ NOT_CONFIRMED = 3
 def swift_tool(name: str) -> Path | None:
     """The tool built from scripts/setup/<name>.swift, once per version of it, in this Mac's own temporary folder."""
     source = SETUP_DIR / f"{name}.swift"
-    temporary = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True)
+    temporary = subprocess.run(
+        ["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, check=True
+    )
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     tool = Path(temporary.stdout.strip()) / f"dotfiles-{name}-{digest}"
     if tool.exists():
         return tool
-    built = subprocess.run(["swiftc", "-O", "-o", str(tool), str(source)], capture_output=True, text=True, check=False)
+    built = subprocess.run(
+        ["swiftc", "-O", "-o", str(tool), str(source)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if built.returncode != 0:
-        print(f"{name}: could not build its tool: {built.stderr.strip()}", file=sys.stderr)
+        print(
+            f"{name}: could not build its tool: {built.stderr.strip()}", file=sys.stderr
+        )
         return None
     return tool
 
@@ -997,7 +1157,9 @@ def needs_you(label: str, step: str) -> None:
 
 def in_desktop_session() -> bool:
     """LaunchServices takes a default app only from a process in the logged-in desktop session, which launchctl calls Aqua."""
-    result = subprocess.run(["launchctl", "managername"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["launchctl", "managername"], capture_output=True, text=True, check=False
+    )
     return result.stdout.strip() == "Aqua"
 
 
@@ -1009,7 +1171,11 @@ def read_repo_default_apps() -> dict[str, str]:
     repo_raw = threeway.read_json_object(DEFAULT_APPS_PATH)
     if repo_raw is None:
         return {}
-    return {key: app for key, app in threeway.strings(repo_raw).items() if not key.startswith(DERIVED_TYPES)}
+    return {
+        key: app
+        for key, app in threeway.strings(repo_raw).items()
+        if not key.startswith(DERIVED_TYPES)
+    }
 
 
 def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
@@ -1017,7 +1183,9 @@ def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
     tool = swift_tool("default-apps")
     if tool is None:
         return None
-    result = subprocess.run([str(tool), *keys], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [str(tool), *keys], capture_output=True, text=True, check=False
+    )
     if result.returncode != 0:
         print(f"default apps: {result.stderr.strip()}", file=sys.stderr)
         return None
@@ -1029,7 +1197,9 @@ def ask_launch_services(keys: list[str]) -> dict[str, str] | None:
 
 def change_wording(key: str, app: str, now: str | None) -> str:
     kind, _, target = key.partition(" ")
-    what = f"{target} links" if kind == "scheme" else f"{target.rpartition(' ')[0]} files"
+    what = (
+        f"{target} links" if kind == "scheme" else f"{target.rpartition(' ')[0]} files"
+    )
     return f"{what} open with {app} instead of {'no app' if now is None else now}"
 
 
@@ -1040,7 +1210,18 @@ def file_to_ledger(changes: list[str]) -> bool:
         " that Mac's screen for each change, and an answer of Don't Change stays as that Mac's choice."
     )
     summary = f"Default apps on {host} wait for Tyler to confirm: {len(changes)} new"
-    command = [str(REPO_ROOT / "scripts" / "bin" / "agent-ledger"), "feedback", "--as", "settings sync", "--project", "dotfiles", "--fit-summary", "--evidence", evidence, summary]
+    command = [
+        str(REPO_ROOT / "scripts" / "bin" / "agent-ledger"),
+        "feedback",
+        "--as",
+        "settings sync",
+        "--project",
+        "dotfiles",
+        "--fit-summary",
+        "--evidence",
+        evidence,
+        summary,
+    ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"default apps: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
@@ -1052,20 +1233,36 @@ def reported_changes() -> list[str]:
         return []
     with DEFAULT_APPS_REPORTED.open() as f:
         loaded = threeway.load_json(f)
-    return [change for change in loaded if isinstance(change, str)] if isinstance(loaded, list) else []
+    return (
+        [change for change in loaded if isinstance(change, str)]
+        if isinstance(loaded, list)
+        else []
+    )
 
 
-def report_waiting(waiting: list[str], merged: dict[str, str], live: dict[str, str], dismissed: list[str]) -> None:
+def report_waiting(
+    waiting: list[str],
+    merged: dict[str, str],
+    live: dict[str, str],
+    dismissed: list[str],
+) -> None:
     """The changes still waiting reach the person at the Mac as one list, and the ledger once each, so they confirm
     them when they choose instead of in a dialog the sync opens. One they dismissed in macOS's dialog goes to the
     ledger again, since a dismissal is not a decision: a change waits until it lands or its entry leaves
     default-apps.json."""
     changes = [change_wording(key, merged[key], live.get(key)) for key in waiting]
     if len(changes) > 0:
-        needs_you("Default apps", f"Default app changes wait for you to confirm them: {'; '.join(changes)}. When you're ready, run {CONFIRM_DEFAULT_APPS}")
-    offered_again = {change_wording(key, merged[key], live.get(key)) for key in dismissed}
+        needs_you(
+            "Default apps",
+            f"Default app changes wait for you to confirm them: {'; '.join(changes)}. When you're ready, run {CONFIRM_DEFAULT_APPS}",
+        )
+    offered_again = {
+        change_wording(key, merged[key], live.get(key)) for key in dismissed
+    }
     before = reported_changes()
-    reported = [change for change in before if change in changes and change not in offered_again]
+    reported = [
+        change for change in before if change in changes and change not in offered_again
+    ]
     new = [change for change in changes if change not in reported]
     if len(new) > 0 and file_to_ledger(new):
         reported.extend(new)
@@ -1078,7 +1275,9 @@ def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, 
     """Asks macOS for each change in turn, which shows the person at the Mac a dialog, and returns whether each was
     confirmed. Schemes come first, since confirming a new browser or mail app also changes the types that go with it."""
     if not in_desktop_session():
-        not_landed.append(f"default apps: {len(ready)} wait for a terminal in this Mac's desktop session, where macOS can ask about them")
+        not_landed.append(
+            f"default apps: {len(ready)} wait for a terminal in this Mac's desktop session, where macOS can ask about them"
+        )
         return {}
     tool = swift_tool("default-apps")
     if tool is None:
@@ -1089,14 +1288,23 @@ def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, 
         if now is not None and now.get(key) == merged[key].lower():
             answers[key] = True
             continue
-        result = subprocess.run([str(tool), "set", key, merged[key]], capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            [str(tool), "set", key, merged[key]],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if result.returncode == 0:
             answers[key] = True
         elif result.returncode == NOT_CONFIRMED:
-            print(f"default app for {key}: not confirmed, so it waits to be offered again: {result.stderr.strip()}")
+            print(
+                f"default app for {key}: not confirmed, so it waits to be offered again: {result.stderr.strip()}"
+            )
             answers[key] = False
         else:
-            not_landed.append(f"default app for {key}: {merged[key]}: {result.stderr.strip()}")
+            not_landed.append(
+                f"default app for {key}: {merged[key]}: {result.stderr.strip()}"
+            )
     return answers
 
 
@@ -1105,14 +1313,24 @@ def sync_default_apps() -> None:
     because an app claims schemes and types for itself when it installs or first runs."""
     repo_map = read_repo_default_apps()
     recorded = None if options.adopt else threeway.load_base(DEFAULT_APPS_BASE)
-    base = None if recorded is None else threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
+    base = (
+        None
+        if recorded is None
+        else threeway.Sides(
+            threeway.strings(recorded.live), threeway.strings(recorded.repo)
+        )
+    )
     installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
     local_map = ask_launch_services(sorted(repo_map))
     if local_map is None:
         not_landed.append("default apps: LaunchServices could not be read")
         return
     # An app that is not on this Mac is not a local change.
-    absent = {key: app for key, app in repo_map.items() if key not in local_map and app.lower() not in installed}
+    absent = {
+        key: app
+        for key, app in repo_map.items()
+        if key not in local_map and app.lower() not in installed
+    }
     comparable = {**local_map, **absent}
     if options.seed:
         threeway.save_base(DEFAULT_APPS_BASE, threeway.Sides(comparable, repo_map))
@@ -1120,9 +1338,15 @@ def sync_default_apps() -> None:
     targets = threeway.merge(base, comparable, repo_map)
     # Where macOS falls back from an app this Mac lacks, as it does to Mail for mailto, the fallback is no choice of
     # Tyler's, so the repo keeps the app for the Macs that have it.
-    targets.repo.update({key: app for key, app in repo_map.items() if app.lower() not in installed})
+    targets.repo.update(
+        {key: app for key, app in repo_map.items() if app.lower() not in installed}
+    )
     merged = targets.live
-    pending: list[str] = sorted(key for key, app in merged.items() if comparable.get(key, "").lower() != app.lower())
+    pending: list[str] = sorted(
+        key
+        for key, app in merged.items()
+        if comparable.get(key, "").lower() != app.lower()
+    )
     ready: list[str] = [key for key in pending if merged[key].lower() in installed]
 
     if options.dry_run:
@@ -1131,19 +1355,34 @@ def sync_default_apps() -> None:
         preview_repo("default app for", repo_map, targets.repo)
         return
 
-    answers = confirm_default_apps(ready, merged) if options.confirm_default_apps and len(ready) > 0 else {}
+    answers = (
+        confirm_default_apps(ready, merged)
+        if options.confirm_default_apps and len(ready) > 0
+        else {}
+    )
     confirmed = [key for key, answer in answers.items() if answer]
     read_back = ask_launch_services(confirmed) if len(confirmed) > 0 else {}
     after = {} if read_back is None else read_back
-    landed = {key: merged[key] for key in confirmed if after.get(key) == merged[key].lower()}
-    not_landed.extend(f"default app for {key}: {merged[key]} was confirmed, reads back {after.get(key, 'nothing')}" for key in confirmed if key not in landed)
+    landed = {
+        key: merged[key] for key in confirmed if after.get(key) == merged[key].lower()
+    }
+    not_landed.extend(
+        f"default app for {key}: {merged[key]} was confirmed, reads back {after.get(key, 'nothing')}"
+        for key in confirmed
+        if key not in landed
+    )
     threeway.log_applied("default-apps", "LaunchServices", landed)
     dismissed = [key for key, answer in answers.items() if not answer]
-    report_waiting([key for key in ready if key not in landed], merged, comparable, dismissed)
+    report_waiting(
+        [key for key in ready if key not in landed], merged, comparable, dismissed
+    )
 
     if targets.repo != repo_map:
         threeway.write_json(DEFAULT_APPS_PATH, targets.repo, sort_keys=True)
-    threeway.save_base(DEFAULT_APPS_BASE, targets.landed(comparable, [key for key in pending if key not in landed]))
+    threeway.save_base(
+        DEFAULT_APPS_BASE,
+        targets.landed(comparable, [key for key in pending if key not in landed]),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1210,17 +1449,26 @@ def is_on_this_mac(item: threeway.JSONValue) -> bool:
 
 
 def on_this_mac(items: threeway.JSONValue) -> list[threeway.JSONValue]:
-    return [item for item in items if is_on_this_mac(item)] if isinstance(items, list) else []
+    return (
+        [item for item in items if is_on_this_mac(item)]
+        if isinstance(items, list)
+        else []
+    )
 
 
-def with_absent(live_items: threeway.JSONValue, repo_items: threeway.JSONValue) -> list[threeway.JSONValue]:
+def with_absent(
+    live_items: threeway.JSONValue, repo_items: threeway.JSONValue
+) -> list[threeway.JSONValue]:
     """The list with each repo item that is not on this Mac in its place among them, so a change made here keeps the
     other Mac's items in the repo."""
     result = list(live_items) if isinstance(live_items, list) else []
     position = 0
     for item in repo_items if isinstance(repo_items, list) else []:
         path = item_path(item)
-        index = next((index for index, kept in enumerate(result) if item_path(kept) == path), None)
+        index = next(
+            (index for index, kept in enumerate(result) if item_path(kept) == path),
+            None,
+        )
         if index is not None:
             position = index + 1
         elif not is_on_this_mac(item):
@@ -1232,7 +1480,10 @@ def with_absent(live_items: threeway.JSONValue, repo_items: threeway.JSONValue) 
 def dock_tile(item: threeway.JSONValue) -> dict[str, threeway.JSONValue]:
     path = Path(str(item_path(item))).expanduser()
     data: dict[str, threeway.JSONValue] = {
-        "file-data": {"_CFURLString": "file://" + quote(str(path)) + "/", "_CFURLStringType": 15},
+        "file-data": {
+            "_CFURLString": "file://" + quote(str(path)) + "/",
+            "_CFURLStringType": 15,
+        },
         "file-label": path.stem,
     }
     if not isinstance(item, dict):
@@ -1246,7 +1497,9 @@ def apply_dock(updates: threeway.JSONObject) -> list[str]:
     """Write the Dock's lists, then read each back. Returns the lists that did not land."""
     missed: list[str] = []
     for key, items in updates.items():
-        tiles: list[threeway.JSONValue] = [dock_tile(item) for item in items] if isinstance(items, list) else []
+        tiles: list[threeway.JSONValue] = (
+            [dock_tile(item) for item in items] if isinstance(items, list) else []
+        )
         refusal = import_plist_value(["defaults"], "com.apple.dock", key, tiles)
         if refusal is not None:
             not_landed.append(f"the Dock's {key}: defaults refused it: {refusal}")
@@ -1255,28 +1508,41 @@ def apply_dock(updates: threeway.JSONObject) -> list[str]:
     for key, items in updates.items():
         if key not in missed and (after is None or after.get(key) != items):
             read = "nothing" if after is None else shown(after.get(key))
-            not_landed.append(f"the Dock's {key}: wrote {shown(items)}, reads back {read}")
+            not_landed.append(
+                f"the Dock's {key}: wrote {shown(items)}, reads back {read}"
+            )
             missed.append(key)
     subprocess.run(["killall", "Dock"], stderr=subprocess.DEVNULL, check=False)
-    threeway.log_applied("dock", "com.apple.dock", {key: items for key, items in updates.items() if key not in missed})
+    threeway.log_applied(
+        "dock",
+        "com.apple.dock",
+        {key: items for key, items in updates.items() if key not in missed},
+    )
     return missed
 
 
 def sync_dock() -> None:
     live = read_live_dock()
     if live is None:
-        print("dock: could not read the Dock's settings; leaving them alone", file=sys.stderr)
+        print(
+            "dock: could not read the Dock's settings; leaving them alone",
+            file=sys.stderr,
+        )
         return
     repo_raw = threeway.read_json_object(DOCK_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     # An app or folder that is not on this Mac is left out here, lands once it is, and keeps its place in the repo.
-    usable: dict[str, threeway.JSONValue] = {key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo}
+    usable: dict[str, threeway.JSONValue] = {
+        key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo
+    }
     recorded = None if options.adopt else threeway.load_base(DOCK_BASE)
     if options.seed:
         threeway.save_base(DOCK_BASE, threeway.Sides(live, usable))
         return
     targets = threeway.merge(recorded, live, usable)
-    carried: threeway.JSONObject = {key: with_absent(items, repo.get(key)) for key, items in targets.repo.items()}
+    carried: threeway.JSONObject = {
+        key: with_absent(items, repo.get(key)) for key, items in targets.repo.items()
+    }
     updates, _ = threeway.changes(live, targets.live)
 
     if options.dry_run:
@@ -1299,28 +1565,53 @@ NIGHT_SHIFT_PATH = SETUP_DIR / "night-shift.json"
 NIGHT_SHIFT_BASE = "night-shift"
 # night-shift.swift exits with this when Sunset to Sunrise waits for Location Services.
 NIGHT_SHIFT_NEEDS_LOCATION = 3
+
+
 def read_night_shift(tool: Path) -> threeway.JSONObject | None:
-    result = subprocess.run([str(tool), "read"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [str(tool), "read"], capture_output=True, text=True, check=False
+    )
     if result.returncode != 0:
         return None
     loaded = threeway.parse_json(result.stdout)
     return loaded if isinstance(loaded, dict) else None
 
 
-def write_night_shift(tool: Path, local: threeway.JSONObject, wanted: threeway.JSONObject, updates: threeway.JSONObject) -> threeway.JSONObject:
+def write_night_shift(
+    tool: Path,
+    local: threeway.JSONObject,
+    wanted: threeway.JSONObject,
+    updates: threeway.JSONObject,
+) -> threeway.JSONObject:
     """Write Night Shift's settings, then read them back. Returns what this Mac holds after."""
-    written = subprocess.run([str(tool), "write", json.dumps(wanted, sort_keys=True)], capture_output=True, text=True, check=False)
+    written = subprocess.run(
+        [str(tool), "write", json.dumps(wanted, sort_keys=True)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     reread = read_night_shift(tool)
     landed = local if reread is None else reread
     waits_for_location = written.returncode == NIGHT_SHIFT_NEEDS_LOCATION
     if waits_for_location:
-        needs_you("Night Shift", f"{written.stderr.strip()}: turn on Location Services, and System Services' Setting Time Zone in it")
+        needs_you(
+            "Night Shift",
+            f"{written.stderr.strip()}: turn on Location Services, and System Services' Setting Time Zone in it",
+        )
     for key, value in updates.items():
         if landed.get(key) == value or (key == "mode" and waits_for_location):
             continue
-        reason = written.stderr.strip() if written.returncode != 0 else f"reads back {shown(landed.get(key))}"
+        reason = (
+            written.stderr.strip()
+            if written.returncode != 0
+            else f"reads back {shown(landed.get(key))}"
+        )
         not_landed.append(f"Night Shift {key}: wrote {shown(value)}, {reason}")
-    threeway.log_applied("night-shift", "CoreBrightness", {key: value for key, value in updates.items() if landed.get(key) == value})
+    threeway.log_applied(
+        "night-shift",
+        "CoreBrightness",
+        {key: value for key, value in updates.items() if landed.get(key) == value},
+    )
     return landed
 
 
@@ -1330,7 +1621,9 @@ def sync_night_shift() -> None:
         return
     local = read_night_shift(tool)
     if local is None:
-        print("night shift: this Mac did not report it; leaving it alone", file=sys.stderr)
+        print(
+            "night shift: this Mac did not report it; leaving it alone", file=sys.stderr
+        )
         return
     repo_raw = threeway.read_json_object(NIGHT_SHIFT_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
@@ -1347,11 +1640,18 @@ def sync_night_shift() -> None:
         preview_repo("Night Shift", repo, targets.repo)
         return
 
-    landed = write_night_shift(tool, local, targets.live, updates) if len(updates) > 0 else targets.live
+    landed = (
+        write_night_shift(tool, local, targets.live, updates)
+        if len(updates) > 0
+        else targets.live
+    )
     if targets.repo != repo:
         threeway.write_json(NIGHT_SHIFT_PATH, targets.repo, sort_keys=True)
     missed = [key for key, value in updates.items() if landed.get(key) != value]
-    threeway.save_base(NIGHT_SHIFT_BASE, threeway.Sides(landed, threeway.settled(local, targets.repo, missed)))
+    threeway.save_base(
+        NIGHT_SHIFT_BASE,
+        threeway.Sides(landed, threeway.settled(local, targets.repo, missed)),
+    )
 
 
 sync_login_items()
@@ -1360,7 +1660,10 @@ sync_dock()
 sync_night_shift()
 
 if len(not_landed) > 0:
-    print(f"{len(not_landed)} settings did not land; the next run tries each again:", file=sys.stderr)
+    print(
+        f"{len(not_landed)} settings did not land; the next run tries each again:",
+        file=sys.stderr,
+    )
     for line in not_landed:
         print(f"  {line}", file=sys.stderr)
     sys.exit(1)

@@ -18,7 +18,9 @@ from pathlib import Path
 
 import threeway
 
-POWER_SETTINGS_FILE = Path(__file__).absolute().parent.parent / "setup" / "power-settings.conf"
+POWER_SETTINGS_FILE = (
+    Path(__file__).absolute().parent.parent / "setup" / "power-settings.conf"
+)
 EVERY_MAC = "*"
 POWER_SECTIONS = {"Battery Power:": "-b", "AC Power:": "-c"}
 POWER_BASE = "power-settings"
@@ -33,8 +35,12 @@ class Options(argparse.Namespace):
 
 
 def read_power() -> dict[str, str] | None:
-    custom = subprocess.run(["pmset", "-g", "custom"], capture_output=True, text=True, check=False)
-    current = subprocess.run(["pmset", "-g"], capture_output=True, text=True, check=False)
+    custom = subprocess.run(
+        ["pmset", "-g", "custom"], capture_output=True, text=True, check=False
+    )
+    current = subprocess.run(
+        ["pmset", "-g"], capture_output=True, text=True, check=False
+    )
     if custom.returncode != 0 or current.returncode != 0:
         return None
     live: dict[str, str] = {}
@@ -65,10 +71,21 @@ def read_role_settings(role: str) -> dict[str, str]:
 
 def as_root(command: list[str]) -> list[str]:
     with_sudo = ["sudo", *command]
-    if subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode == 0:
+    if (
+        subprocess.run(
+            ["sudo", "-n", "true"], capture_output=True, check=False
+        ).returncode
+        == 0
+    ):
         return with_sudo
-    where = subprocess.run([str(NEEDS_YOU), "--where"], capture_output=True, text=True, check=True).stdout.strip()
-    return with_sudo if where == "nowhere" else [str(NEEDS_YOU), "Approve sudo: power settings", *with_sudo]
+    where = subprocess.run(
+        [str(NEEDS_YOU), "--where"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return (
+        with_sudo
+        if where == "nowhere"
+        else [str(NEEDS_YOU), "Approve sudo: power settings", *with_sudo]
+    )
 
 
 def main() -> None:
@@ -82,10 +99,20 @@ def main() -> None:
     # A setting for a power source this Mac lacks, such as a battery, does not apply here.
     scopes = {"-a"} | {key.split(" ")[0] for key in before}
     role_settings = read_role_settings(threeway.machine_role())
-    wanted = {key: value for key, value in role_settings.items() if key.split(" ")[0] in scopes}
+    wanted = {
+        key: value
+        for key, value in role_settings.items()
+        if key.split(" ")[0] in scopes
+    }
     local = {key: before[key] for key in wanted if key in before}
     recorded = None if options.adopt else threeway.load_base(POWER_BASE)
-    base = None if recorded is None else threeway.Sides(threeway.strings(recorded.live), threeway.strings(recorded.repo))
+    base = (
+        None
+        if recorded is None
+        else threeway.Sides(
+            threeway.strings(recorded.live), threeway.strings(recorded.repo)
+        )
+    )
     targets = threeway.merge(base, local, wanted)
     updates, _ = threeway.changes(local, targets.live)
 
@@ -96,21 +123,42 @@ def main() -> None:
 
     left_for_later = False
     if len(updates) > 0:
-        writes = "; ".join(shlex.join(["pmset", *key.split(" "), value]) for key, value in updates.items())
-        written = subprocess.run(as_root(["/bin/sh", "-c", writes]), capture_output=True, text=True, check=False)
+        writes = "; ".join(
+            shlex.join(["pmset", *key.split(" "), value])
+            for key, value in updates.items()
+        )
+        written = subprocess.run(
+            as_root(["/bin/sh", "-c", writes]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         left_for_later = written.returncode == LATER
     after = read_power() if len(updates) > 0 else before
     after = before if after is None else after
     missed = [key for key, value in updates.items() if after.get(key) != value]
-    threeway.log_applied("power", "pmset", {key: value for key, value in updates.items() if key not in missed})
+    threeway.log_applied(
+        "power",
+        "pmset",
+        {key: value for key, value in updates.items() if key not in missed},
+    )
     threeway.save_base(POWER_BASE, targets.landed(local, missed))
     if len(missed) > 0 and left_for_later:
-        print(f"{len(missed)} power settings wait: you closed the tab that asked for sudo; the next run asks again", file=sys.stderr)
+        print(
+            f"{len(missed)} power settings wait: you closed the tab that asked for sudo; the next run asks again",
+            file=sys.stderr,
+        )
         sys.exit(LATER)
     if len(missed) > 0:
-        print(f"{len(missed)} power settings did not land; the next run tries each again:", file=sys.stderr)
+        print(
+            f"{len(missed)} power settings did not land; the next run tries each again:",
+            file=sys.stderr,
+        )
         for key in missed:
-            print(f"  power setting {key}: wrote {updates[key]}, reads back {after.get(key, 'nothing')}", file=sys.stderr)
+            print(
+                f"  power setting {key}: wrote {updates[key]}, reads back {after.get(key, 'nothing')}",
+                file=sys.stderr,
+            )
         sys.exit(1)
 
 

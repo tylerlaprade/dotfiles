@@ -52,6 +52,7 @@ a job and resume it. When the job stops or continues, heavy says so on stderr,
 naming memory-watch when its record of paused jobs lists the job, so the session
 running it knows a paused job resumes by itself and needn't kill it.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -165,7 +166,10 @@ def is_stopped(pid: int) -> bool:
     """Whether the kernel has the process stopped, as memory-watch's SIGSTOP leaves it."""
     info = ctypes.create_string_buffer(PROC_BSDINFO_SIZE)
     filled = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info, PROC_BSDINFO_SIZE)
-    return filled == PROC_BSDINFO_SIZE and int.from_bytes(info.raw[4:8], "little") == STOPPED
+    return (
+        filled == PROC_BSDINFO_SIZE
+        and int.from_bytes(info.raw[4:8], "little") == STOPPED
+    )
 
 
 def try_lock(descriptor: int, kind: int) -> bool:
@@ -224,7 +228,11 @@ def running_records() -> list[JSON]:
 
 
 def running_jobs(*, alone_only: bool = False) -> str:
-    return "; ".join(described(record) for record in running_records() if not alone_only or record.get("alone") is True)
+    return "; ".join(
+        described(record)
+        for record in running_records()
+        if not alone_only or record.get("alone") is True
+    )
 
 
 def stopped_jobs() -> str:
@@ -238,13 +246,19 @@ def stopped_jobs() -> str:
 def settling_job() -> str:
     """The newest running job, while it has run less than SETTLE_SECONDS, or nothing."""
     newest = max(
-        (record for record in running_records() if isinstance(record.get("started"), str)),
+        (
+            record
+            for record in running_records()
+            if isinstance(record.get("started"), str)
+        ),
         key=lambda record: str(record.get("started")),
         default=None,
     )
     if newest is None:
         return ""
-    age = (datetime.now(UTC) - datetime.fromisoformat(str(newest.get("started")))).total_seconds()
+    age = (
+        datetime.now(UTC) - datetime.fromisoformat(str(newest.get("started")))
+    ).total_seconds()
     return described(newest) if age < SETTLE_SECONDS else ""
 
 
@@ -270,7 +284,12 @@ def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
         joining = SLOTS / f"{JOINING_PREFIX}{os.getpid()}"
         mark = os.open(joining, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
         fcntl.lockf(mark, fcntl.LOCK_EX)
-        os.write(mark, json.dumps(job_record(command) | ({"forTyler": True} if for_tyler else {})).encode())
+        os.write(
+            mark,
+            json.dumps(
+                job_record(command) | ({"forTyler": True} if for_tyler else {})
+            ).encode(),
+        )
         joining.rename(place_in_line(ticket))
     finally:
         os.close(line)
@@ -311,7 +330,8 @@ def goes_first(other: int, ticket: int, *, for_tyler: bool) -> bool:
 
 def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
     return sum(
-        goes_first(other, ticket, for_tyler=for_tyler) and still_in_line(place_in_line(other))
+        goes_first(other, ticket, for_tyler=for_tyler)
+        and still_in_line(place_in_line(other))
         for other in tickets_in_line()
         if other != ticket
     )
@@ -341,7 +361,11 @@ def wait_for_quiet(within: float | None) -> int | None:
             return None
         if not said:
             said = True
-            print(f"heavy: waiting for a moment with no heavy job running, while jobs that arrive start as usual: {running_jobs()}", file=sys.stderr, flush=True)
+            print(
+                f"heavy: waiting for a moment with no heavy job running, while jobs that arrive start as usual: {running_jobs()}",
+                file=sys.stderr,
+                flush=True,
+            )
         time.sleep(POLL_SECONDS)
     return gate
 
@@ -360,20 +384,32 @@ def wait_in_line(ticket: int, *, for_tyler: bool) -> int:
         ahead = jobs_ahead(ticket, for_tyler=for_tyler)
         critical = ahead == 0 and memory_pressure() == CRITICAL_PRESSURE
         stopped = stopped_jobs() if ahead == 0 and not critical else ""
-        settling = settling_job() if ahead == 0 and not critical and stopped == "" and not for_tyler else ""
+        settling = (
+            settling_job()
+            if ahead == 0 and not critical and stopped == "" and not for_tyler
+            else ""
+        )
         if ahead > 0:
             say_once("line", f"waiting behind {ahead} earlier job(s)")
         elif critical:
-            say_once("pressure", "waiting while the kernel reports critical memory pressure")
+            say_once(
+                "pressure", "waiting while the kernel reports critical memory pressure"
+            )
         elif stopped != "":
             say_once("stopped", f"waiting while a heavy job is stopped: {stopped}")
         elif settling != "":
-            say_once("settling", f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first")
+            say_once(
+                "settling",
+                f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first",
+            )
         elif try_lock(gate, fcntl.LOCK_SH):
             return gate
         else:
             holder = running_jobs(alone_only=True)
-            say_once("alone", f"waiting for {holder if holder != '' else 'a job'}, which runs alone, to finish")
+            say_once(
+                "alone",
+                f"waiting for {holder if holder != '' else 'a job'}, which runs alone, to finish",
+            )
         time.sleep(POLL_SECONDS)
 
 
@@ -414,12 +450,16 @@ def paused_by_memory_watch(group: int) -> bool:
         return False
     paused = record.get("paused")
     entries = cast("list[JSON]", paused) if isinstance(paused, list) else []
-    return any(cast("JSON", entry.get("job", {})).get("group") == group for entry in entries)
+    return any(
+        cast("JSON", entry.get("job", {})).get("group") == group for entry in entries
+    )
 
 
 def told_changes(pid: int, *, stopped: bool) -> bool:
     """Says on stderr each time the job stops or continues, and returns whether it is stopped now."""
-    while (seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)) is not None:
+    while (
+        seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)
+    ) is not None:
         at = datetime.now().astimezone().strftime("%H:%M")
         match seen.si_code:
             case os.CLD_STOPPED if not stopped:
@@ -435,7 +475,9 @@ def told_changes(pid: int, *, stopped: bool) -> bool:
             case os.CLD_STOPPED | os.CLD_CONTINUED:
                 continue
             case other:
-                raise ValueError(f"waitid reported si_code {other} for a stop or continue")
+                raise ValueError(
+                    f"waitid reported si_code {other} for a stop or continue"
+                )
     return stopped
 
 
@@ -443,7 +485,12 @@ def wait_for_exit(pid: int) -> None:
     """Waits until the job exits, without reaping it, so its record never names a pid the system reused. The kernel
     sends heavy SIGCHLD once the job has stopped, and posts NOTE_SIGNAL when it is sent SIGCONT."""
     watched = [
-        select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT | NOTE_SIGNAL),
+        select.kevent(
+            pid,
+            select.KQ_FILTER_PROC,
+            select.KQ_EV_ADD,
+            select.KQ_NOTE_EXIT | NOTE_SIGNAL,
+        ),
         select.kevent(signal.SIGCHLD, select.KQ_FILTER_SIGNAL, select.KQ_EV_ADD),
     ]
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
@@ -451,7 +498,11 @@ def wait_for_exit(pid: int) -> None:
         stopped = told_changes(pid, stopped=False)
         while True:
             events = queue.control(None, len(watched))
-            if any(event.filter == select.KQ_FILTER_PROC and event.fflags & select.KQ_NOTE_EXIT for event in events):
+            if any(
+                event.filter == select.KQ_FILTER_PROC
+                and event.fflags & select.KQ_NOTE_EXIT
+                for event in events
+            ):
                 return
             stopped = told_changes(pid, stopped=stopped)
 
@@ -467,7 +518,9 @@ def leave_pending(command: list[str]) -> str:
     pending = {
         "command": command,
         "folder": str(Path.cwd()),
-        "environment": {name: value for name, value in os.environ.items() if name != PENDING_SINCE},
+        "environment": {
+            name: value for name, value in os.environ.items() if name != PENDING_SINCE
+        },
         "since": since,
     }
     mark.write_text(json.dumps(pending))
@@ -478,7 +531,11 @@ def start_pending_alone() -> None:
     """Starts the job that waits to run alone, when no heavy job runs and none waits. The mark is claimed by renaming
     it, so two jobs that end together start it once."""
     mark = SLOTS / PENDING_MARK
-    if not mark.exists() or len(running_records()) > 0 or any(still_in_line(place_in_line(ticket)) for ticket in tickets_in_line()):
+    if (
+        not mark.exists()
+        or len(running_records()) > 0
+        or any(still_in_line(place_in_line(ticket)) for ticket in tickets_in_line())
+    ):
         return
     claimed = SLOTS / f"alone-claimed-{os.getpid()}.json"
     try:
@@ -493,13 +550,26 @@ def start_pending_alone() -> None:
     command = pending.get("command")
     environment = pending.get("environment")
     since = pending.get("since")
-    if isinstance(command, list) and isinstance(environment, dict) and isinstance(since, str):
+    if (
+        isinstance(command, list)
+        and isinstance(environment, dict)
+        and isinstance(since, str)
+    ):
         words = [str(word) for word in cast("list[object]", command)]
-        carried = {name: str(value) for name, value in cast("dict[str, object]", environment).items()}
+        carried = {
+            name: str(value)
+            for name, value in cast("dict[str, object]", environment).items()
+        }
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a") as log:
             subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), "--alone", "--pending", *words],
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--alone",
+                    "--pending",
+                    *words,
+                ],
                 cwd=str(pending.get("folder", Path.home())),
                 env={**carried, PENDING_SINCE: since},
                 stdin=subprocess.DEVNULL,
@@ -511,7 +581,15 @@ def start_pending_alone() -> None:
 
 
 def record_alone(command: list[str], status: int) -> None:
-    (SLOTS / LAST_ALONE).write_text(json.dumps({"command": shlex.join(command), "ran": datetime.now(UTC).isoformat(), "status": status}))
+    (SLOTS / LAST_ALONE).write_text(
+        json.dumps(
+            {
+                "command": shlex.join(command),
+                "ran": datetime.now(UTC).isoformat(),
+                "status": status,
+            }
+        )
+    )
 
 
 def last_alone() -> str:
@@ -544,7 +622,12 @@ def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> 
 
     for signum in FORWARDED:
         signal.signal(signum, forward_to_job)
-    record = {"gate": os.getpid(), "group": job.pid, "alone": alone, **job_record(command)}
+    record = {
+        "gate": os.getpid(),
+        "group": job.pid,
+        "alone": alone,
+        **job_record(command),
+    }
     if for_tyler:
         record["waitedOnByTyler"] = True
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
