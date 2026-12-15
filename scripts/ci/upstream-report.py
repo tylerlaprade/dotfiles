@@ -32,6 +32,7 @@ STEP_PREFIX = "  - "
 HOMEBREW_STEP = "Homebrew packages"
 CHANGED_LINES_SHOWN = 5
 LOG_LINES_SHOWN = 4
+BREW_DOWNLOAD = re.compile(r"Download failed on (Cask|Formula) '([^']+)'")
 STEP_HEADERS = ("Installing ", "--- ")
 UPSTREAM_CAUSES = (
     (
@@ -130,10 +131,16 @@ def step_output(log: str, name: str) -> list[str]:
     if len(ends) == 0:
         return []
     output: list[str] = []
+    headers = ("Applying Brewfile", "--- ") if name == HOMEBREW_STEP else STEP_HEADERS
     for line in reversed(lines[: ends[-1]]):
-        if line.startswith(STEP_HEADERS) or " failed with exit status " in line:
+        if line.startswith(headers) or " failed with exit status " in line:
             break
-        output.insert(0, line)
+        output.append(line)
+    output.reverse()
+    if name == HOMEBREW_STEP:
+        downloads = [line for line in output if BREW_DOWNLOAD.search(line)]
+        if downloads:
+            return [*downloads, lines[ends[-1]]]
     return [*output[-LOG_LINES_SHOWN:], lines[ends[-1]]]
 
 
@@ -173,6 +180,25 @@ class Breakages:
         }
 
 
+def setup_changes(folder: Path, downloads: list[str]) -> list[str]:
+    changed = [
+        line
+        for line in read(folder, "second-run.diff").splitlines()
+        if line[:1] in "+-" and line[:3] not in ("+++", "---")
+    ]
+    recovered: set[str] = set()
+    for line in downloads:
+        match = BREW_DOWNLOAD.search(line)
+        if match is None:
+            continue
+        kind, name = match.groups()
+        if f"+{name}" in changed:
+            recovered.add(f"+{name}")
+            if kind == "Cask":
+                recovered.add(f"+{name}.app")
+    return [line for line in changed if line.casefold() not in recovered]
+
+
 def look_at_role(breakages: Breakages, folder: Path) -> None:
     role = folder.name
     missing = [
@@ -188,6 +214,7 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
         else:
             message = f"Upstream: Homebrew's {what} {name} no longer installs: {cause}. brew says: {said.strip()} Its history: {history(kind, name)}"
         breakages.add(f"{what} {name}", message, role)
+    first_brew_output: list[str] = []
     for run in ("first-run", "second-run"):
         log = read(folder, f"{run}.log")
         run_steps = [
@@ -197,10 +224,13 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
         ]
         for step in run_steps:
             name = step.split(":", 1)[0]
+            output = step_output(log, name)
+            if run == "first-run" and name == HOMEBREW_STEP:
+                first_brew_output = output
             breakages.add_failure(
                 f"install.sh step {name}",
                 f"install.sh's step {step.strip()} failed",
-                step_output(log, name),
+                output,
                 role,
             )
         if failed(folder, run) and len(failed_steps(log)) == 0:
@@ -210,11 +240,7 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
                 last_lines(log),
                 role,
             )
-    changed = [
-        line
-        for line in read(folder, "second-run.diff").splitlines()
-        if line[:1] in "+-" and line[:3] not in ("+++", "---")
-    ]
+    changed = setup_changes(folder, first_brew_output)
     if len(changed) > 0:
         breakages.add(
             "second run of install.sh changed the setup",

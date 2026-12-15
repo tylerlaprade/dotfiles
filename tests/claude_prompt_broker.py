@@ -165,6 +165,8 @@ class BrokerTest(unittest.TestCase):
         output, _ = broker.communicate(timeout=DEADLINE_SECONDS)
         self.assertEqual(broker.returncode, 0)
         self.assertEqual(list(self.held.iterdir()), [])
+        if (self.fake / "opened.json").exists():
+            self.assertIn(f"close {self.prompt_id()}", self.closing_calls())
         return output
 
     def test_a_dialog_answered_by_hand_ends_the_hold_without_a_decision(self) -> None:
@@ -538,7 +540,6 @@ sys.stdout.buffer.write(data)
         self.assertIsNone(broker.poll())
         append(self.transcript, tool_result("toolu_asked"))
         self.assertEqual(self.released(broker), "")
-        self.assertIn(f"close {self.prompt_id()}", self.closing_calls())
 
     def test_a_question_walked_away_from_ends_with_the_cards_deny(self) -> None:
         (self.fake / "no-lead").touch()

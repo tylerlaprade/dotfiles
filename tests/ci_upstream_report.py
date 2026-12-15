@@ -142,6 +142,31 @@ class UpstreamReportTest(unittest.TestCase):
             )
         )
 
+    def test_recovered_download_keeps_the_error_and_only_unrelated_drift(self) -> None:
+        error = "::error::Download failed on Cask 'chatgpt' with message: Download failed: https://example.com/app.zip"
+        log = (
+            f"Applying Brewfile...\n{error}\n"
+            "Installing another app means you agree\nlicense\nterms\nInstalling chatgpt has failed!\nbrew bundle failed!\n"
+            "Homebrew packages failed with exit status 1.\n"
+        ) + self.failed_steps("Homebrew packages: apply-brewfile.sh")
+        self.role(
+            "agent",
+            {
+                "first-run.log": log,
+                "first-run.status": "1",
+                "second-run.status": "0",
+                "second-run.diff": "+chatgpt\n+ChatGPT.app\n+Other.app\n-old\n",
+            },
+        )
+        code, _, breakages = self.report()
+        self.assertEqual(code, 1)
+        message = breakages["install.sh step Homebrew packages"]
+        self.assertTrue(message.startswith("Upstream:"))
+        self.assertIn(error, message)
+        drift = breakages["second run of install.sh changed the setup"]
+        self.assertIn("+Other.app; -old", drift)
+        self.assertNotIn("chatgpt", drift.casefold())
+
     def test_an_installer_that_did_not_download_is_upstream_with_curls_words(
         self,
     ) -> None:
