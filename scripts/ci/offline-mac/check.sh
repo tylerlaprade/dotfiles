@@ -87,8 +87,8 @@ make_fixtures() {
 
   make_app "$fixtures/rex-image/Rex.app" com.superlogical.rex AG92C3PT77 "Helpers/Rex CLI.app/Contents/MacOS/rex"
   hdiutil create -quiet -srcfolder "$fixtures/rex-image" -volname Rex "$fixtures/Rex.dmg"
-  printf '<rss><channel>\n<item>\n<sparkle:version>1</sparkle:version>\n<enclosure url="%s" type="application/octet-stream"/>\n</item>\n</channel></rss>\n' \
-    "$rex_feed/Rex-1.dmg" >"$fixtures/appcast.xml"
+  printf '<rss><channel>\n<item>\n<sparkle:version>1</sparkle:version>\n<enclosure url="%s" type="application/octet-stream"/>\n<sparkle:deltas>\n<enclosure url="%s" sparkle:deltaFrom="0"/>\n</sparkle:deltas>\n</item>\n</channel></rss>\n' \
+    "$rex_feed/Rex-1.dmg" "$rex_feed/Rex1-0.delta" >"$fixtures/appcast.xml"
   serve file "$rex_feed/appcast.xml" "$fixtures/appcast.xml"
   serve file "$rex_feed/Rex-1.dmg" "$fixtures/Rex.dmg"
 

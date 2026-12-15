@@ -14,9 +14,11 @@ feed=https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml
 
 appcast=$(curl -fsSL "$feed")
 download=$(awk '
-  /<item>/ { build = ""; url = "" }
+  /<item>/ { build = ""; url = ""; in_deltas = 0 }
+  /<sparkle:deltas>/ { in_deltas = 1 }
+  /<\/sparkle:deltas>/ { in_deltas = 0 }
   /<sparkle:version>/ { gsub(/.*<sparkle:version>|<\/sparkle:version>.*/, ""); build = $0 }
-  /<enclosure / { sub(/.*url="/, ""); sub(/".*/, ""); url = $0 }
+  /<enclosure / && !in_deltas { sub(/.*url="/, ""); sub(/".*/, ""); url = $0 }
   /<\/item>/ && build + 0 > newest { newest = build + 0; latest = url }
   END { print latest }
 ' <<<"$appcast")
