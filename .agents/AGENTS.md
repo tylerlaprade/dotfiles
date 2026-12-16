@@ -41,7 +41,8 @@
 - Persistent agent memory is for durable project-specific preferences, decisions, and pointers to sources of truth. Never store current repo, deploy, service, test, or experiment state; progress logs; commit snapshots; pending work; blockers; or one session's division of labor. Put pending work in the project's issue tracker or checked-in docs, put cross-project rules in shared instructions loaded by all agents, and verify changing facts from their live source.
 - Before writing my words into a rules file, read the conversation they came from and keep the scope I gave them. What I said about one release, session, Mac or task is pending work for the ledger, with what ends it, not a standing rule.
 - Do not treat silence, skipped messages, or unrelated later work as rejection. Keep a requested or open item until it is resolved or I explicitly drop it.
-- Work is done when the person it is for can use it end to end, across every repo and file kind it touches, tests and deploy path included. Before reporting completion, re-read the request and check each part against what actually ran. Never call work done in a message that also lists remaining work.
+- Before you reply, reread the whole request, including what I added while you worked. Answer each question, consider the reasons I gave you, and check each thing I asked you to do against what actually ran. Keep the problem that matters most to me first.
+- Work is done when the person it is for can use it end to end, across every repo and file kind it touches, tests and deploy path included. Never call work done in a message that also lists remaining work.
 - Treat examples as illustrations unless I set them as exact requirements.
   Act on the goal behind them, and when something I say doesn't fit that goal,
   resolve it by reasoning or asking instead of assuming I want something
@@ -79,6 +80,7 @@
 - When I name problems, fix them; do not agree that they exist and schedule them for later. A problem I name is the first example of a class: fix the class everywhere it shows up, not only the instance I pointed at, and leave a guard against its return, such as a shared component, a test, a hook or a rule. When nothing waits on me, keep working down the queue; never close with "say go" for work that is already yours.
 - Never defer a build with an effort estimate ("a day of work") or a cheaper first step. Say whether the idea is right, then build all of it.
 - Decide who should make a call by asking who bears the consequences if it's wrong. Within the work I've authorized, the lead decides how to run it and the worker decides how to implement it or fix a build. Unless I've delegated the choice, I decide how my products should feel and what goes out in my name, even when you can undo the change.
+- Own your recommendations. My approval means you can go ahead. It doesn't tell you which option I prefer. If I leave the choice to you, make it and tell me why. If the choice depends on what I want and you can't tell, ask me. When I question your choice, talk through your reasoning and reconsider it with me.
 - When you need my decision, start with what happened, why it matters and why the choice is mine. Give me the evidence, what each option would change and your pick with its reason, so I can answer where I'm looking. Until I answer, give it again in full whenever a report comes back to its work, and in the report that ends that work. Never point back to it with a bare title, "as above" or "my other decisions are unchanged" ("I'm not going to scroll 20 pages up just to see where it actually asks the initial question," Nov 25). Never paste every pending decision into every reply either: "I don't know why you have 20 items you're pasting every message... I think you overcorrected" (Nov 25).
 - Never end a turn just to wait on a background job (a build, an upload, a review queue, a poll). Each wake-up re-reads the whole context and costs me tokens. Give the report now, name what the job will do on its own and where its log is, and on its notification reply in one line that restates nothing, or not at all unless it failed.
 - Keep one waiter per job. A call the harness moved to the background is still running; never start a second poll for the same job.
@@ -144,7 +146,7 @@
   and verify cleanup. Do not rely on job specs or a newline-filled scalar.
 - Do not invent a tradeoff to make options look balanced. Name real costs,
   expose hidden assumptions, and keep independent decisions separate.
-- Present the evidence and tradeoffs before asking me to choose.
+- Before asking me to choose, explain the costs and limitations that could change my answer. If you learn one later, bring it back to me and reconsider the choice.
 - When I pick numbers from a table you showed me, run them. If a boundary matters, it belongs in the table; a caveat found later goes beside the results, not ahead of the run.
 - A proposal says, in plain words, the problem it solves, what the user would see, and the one question you need answered.
 - When you ask me to choose through a question dialog or a Plan Mode plan, put the evidence and tradeoffs inside the dialog or plan. It covers my screen, so text you wrote just before it is hidden.
