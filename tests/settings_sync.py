@@ -619,6 +619,20 @@ class TwoMacsTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(self.laptop.get_live(DOMAIN)["blob"], {"data": b"host"})
 
+    def test_hex_starts_only_through_its_launch_agent(self) -> None:
+        self.host.set_login_items("Rex", "Hex")
+        self.host.sync()
+        self.assertEqual(self.host.repo_login_items(), ["Rex"])
+        self.laptop.set_repo_login_items("Rex", "Hex")
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Rex"])
+        job = cast("dict[str, object]", plistlib.loads((REPOSITORY / "LaunchAgents/com.tylerlaprade.hex.plist").read_bytes()))
+        self.assertTrue(job["RunAtLoad"])
+        self.assertEqual(
+            job["ProgramArguments"],
+            ["/usr/bin/open", "-g", "-a", "/Applications/Hex.app", "--env", "HEX_RETAIN_DICTATION_AUDIO=5", "--args", "app", "--hidden"],
+        )
+
     def test_a_login_item_whose_app_is_gone_is_left_out(self) -> None:
         (self.laptop.live / "login-items").write_text(f"{self.laptop.app('Rex')}\n{self.laptop.apps / 'Gone.app'}")
         said = self.laptop.sync()

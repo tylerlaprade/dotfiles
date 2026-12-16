@@ -153,8 +153,9 @@ make the new Mac the personal one instead, swap the two roles in
   `opencode.jsonc` and `service.json`, which holds
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - **His.** Open AltTab, Homerow, Hex, Monologue and Avec once. Each asks for
-  its own permissions, Hex for the microphone and Accessibility, and starts
-  at login after that.
+  its own permissions, Hex for the microphone and Accessibility. Leave Hex's
+  Launch at Login off. Its launch agent starts it with a rolling backup of
+  five recordings. The other apps start at login themselves.
 - **His.** Sign OpenCode in to its three providers with `opencode auth login`:
   Claude Agent, OpenAI and xAI (SuperGrok). Hex's rewrite runs through them.
 - **His.** Allow the Karabiner driver in Login Items & Extensions > Driver

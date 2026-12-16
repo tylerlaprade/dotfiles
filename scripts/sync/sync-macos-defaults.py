@@ -916,7 +916,7 @@ if len(applied_domains) > 0 and not options.dry_run:
 # Apps that register their own login item (SMAppService). A SharedFileList
 # entry beside that registration opens the app twice, and System Events lists
 # the registration itself, so deleting that entry turns launch at login off.
-LOGIN_ITEMS_SKIP = {"Monologue"}
+LOGIN_ITEMS_SKIP = {"Hex", "Monologue"}
 
 LOGIN_ITEMS_READ = """
 set output to ""
@@ -985,7 +985,7 @@ def read_live_login_items() -> dict[str, str] | None:
                 f"login item {name}: its app {app} is not on this Mac, so the sync leaves it out"
             )
             continue
-        if name in LOGIN_ITEMS_SKIP or Path(path).name == "Monologue.app":
+        if name in LOGIN_ITEMS_SKIP or Path(path).name.removesuffix(".app") in LOGIN_ITEMS_SKIP:
             continue
         tracked[path] = name
     return tracked
