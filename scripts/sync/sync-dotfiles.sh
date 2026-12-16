@@ -255,6 +255,7 @@ fi
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
+  github_step "recovery update check" "$SNAPSHOT/scripts/sync/check-recovery-updates.py"
 fi
 settings_read_at=$(date +%s)
 
