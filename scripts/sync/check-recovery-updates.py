@@ -57,6 +57,12 @@ class Finding(NamedTuple):
     fingerprint: str
 
 
+class Check(NamedTuple):
+    name: str
+    observe: Callable[[], list[Finding]]
+    release_tool: str = ""
+
+
 def command(*args: str) -> str:
     result = subprocess.run(
         args, capture_output=True, text=True, timeout=15, check=True
@@ -262,12 +268,13 @@ def rex_updates(observed: str, feed: str) -> list[Finding]:
     return release_findings("Rex", f"build {observed}", version(observed), releases)
 
 
-def collect() -> tuple[list[Finding], list[str]]:
+def collect() -> tuple[list[Finding], set[str], list[str]]:
     findings: list[Finding] = []
+    releases_observed: set[str] = set()
     errors: list[str] = []
-    for name, observe in checks():
+    for check in checks():
         try:
-            findings.extend(observe())
+            findings.extend(check.observe())
         except (
             OSError,
             ValueError,
@@ -275,21 +282,24 @@ def collect() -> tuple[list[Finding], list[str]]:
             KeyError,
             subprocess.SubprocessError,
         ) as error:
-            errors.append(f"{name}: {error}")
-    return findings, errors
+            errors.append(f"{check.name}: {error}")
+        else:
+            if check.release_tool != "":
+                releases_observed.add(check.release_tool)
+    return findings, releases_observed, errors
 
 
-def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
+def checks() -> list[Check]:
     hex_info = bundle("Hex")
     rex_info = bundle("Rex")
     claude_path = Path.home() / ".local/bin/claude"
-    result: list[tuple[str, Callable[[], list[Finding]]]] = []
+    result: list[Check] = []
     if len(hex_info) > 0:
         hex_version = str(hex_info["CFBundleShortVersionString"])
         print(f"Hex {hex_version}")
         result.extend(
             (
-                (
+                Check(
                     "Hex issue",
                     lambda: [
                         watched_issue(
@@ -300,7 +310,7 @@ def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
                         )
                     ],
                 ),
-                ("Hex releases", lambda: hex_updates(hex_version)),
+                Check("Hex releases", lambda: hex_updates(hex_version), "Hex"),
             )
         )
     if claude_path.exists():
@@ -308,7 +318,7 @@ def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
         print(f"Claude Code {claude}")
         result.extend(
             (
-                (
+                Check(
                     "Claude draft issue",
                     lambda: [
                         watched_issue(
@@ -319,7 +329,7 @@ def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
                         )
                     ],
                 ),
-                (
+                Check(
                     "Claude releases",
                     lambda: release_findings(
                         "Claude Code",
@@ -327,6 +337,7 @@ def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
                         version(claude),
                         github_releases(CLAUDE_REPO),
                     ),
+                    "Claude Code",
                 ),
             )
         )
@@ -334,7 +345,9 @@ def checks() -> list[tuple[str, Callable[[], list[Finding]]]]:
         rex_build = str(rex_info["CFBundleVersion"])
         rex_feed = str(rex_info["SUFeedURL"])
         print(f"Rex build {rex_build}")
-        result.append(("Rex releases", lambda: rex_updates(rex_build, rex_feed)))
+        result.append(
+            Check("Rex releases", lambda: rex_updates(rex_build, rex_feed), "Rex")
+        )
     return result
 
 
@@ -365,7 +378,7 @@ def run(*, dry_run: bool) -> int:
     if not dry_run and state.get("checked") == today:
         return 0
     reported = as_dict(state.get("reported", {}))
-    findings, errors = collect()
+    findings, releases_observed, errors = collect()
     new = [
         finding
         for finding in findings
@@ -381,6 +394,12 @@ def run(*, dry_run: bool) -> int:
         if len(new) > 0:
             report(new)
             reported.update({finding.key: finding.fingerprint for finding in new})
+        applicable = {finding.key for finding in findings}
+        reported = {
+            key: fingerprint
+            for key, fingerprint in reported.items()
+            if key.partition("/")[0] not in releases_observed or key in applicable
+        }
         STATE.parent.mkdir(parents=True, exist_ok=True)
         pending = STATE.with_suffix(".tmp")
         pending.write_text(

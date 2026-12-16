@@ -3,9 +3,10 @@ from __future__ import annotations
 import runpy
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,13 +28,20 @@ class RecoveryUpdatesTest(unittest.TestCase):
             state = Path(folder) / "state.json"
             with patch.dict(globals_, {"STATE": state}), patch("builtins.print"):
                 with patch.dict(
-                    globals_, {"collect": lambda: ([first], []), "report": self.fail}
+                    globals_,
+                    {"collect": lambda: ([first], set(), []), "report": self.fail},
                 ):
                     self.assertEqual(run(dry_run=True), 0)
                     self.assertFalse(state.exists())
                 with patch.dict(
                     globals_,
-                    {"collect": lambda: ([first], ["feed temporarily unavailable"])},
+                    {
+                        "collect": lambda: (
+                            [first],
+                            set(),
+                            ["feed temporarily unavailable"],
+                        )
+                    },
                 ):
                     published: list[object] = []
                     with patch.dict(globals_, {"report": published.extend}):
@@ -44,7 +52,7 @@ class RecoveryUpdatesTest(unittest.TestCase):
                     with patch.dict(
                         globals_,
                         {
-                            "collect": lambda: ([changed], []),
+                            "collect": lambda: ([changed], set(), []),
                             "report": published.extend,
                         },
                     ):
@@ -52,6 +60,83 @@ class RecoveryUpdatesTest(unittest.TestCase):
                         self.assertEqual(published, [first, changed])
                 with patch.dict(globals_, {"collect": self.fail, "report": self.fail}):
                     self.assertEqual(run(dry_run=False), 0)
+
+    def test_a_release_regression_returns_once_after_a_confirmed_fix(self) -> None:
+        namespace: dict[str, object] = runpy.run_path(str(SCRIPT))
+        function = cast("FunctionType", namespace["run"])
+        globals_: dict[str, object] = function.__globals__
+        run = cast("Callable[..., int]", function)
+        check = cast("Callable[..., object]", namespace["Check"])
+        finding = cast("Callable[..., object]", namespace["Finding"])
+        release = cast("Callable[..., object]", namespace["Release"])
+        match = cast("Callable[..., list[object]]", namespace["release_findings"])
+        issue = finding("anthropics/claude-code/issues/107169", "Draft loss", "open")
+        hex_risk = finding("Hex/audio", "Audio loss", "audio")
+        fix = release(
+            (2429,),
+            "build 2429",
+            "https://example.test/rex-release",
+            ["Rex no longer crashes when a tailnet host fails to connect."],
+        )
+        risk = match("Rex", "build 2338", (2338,), [fix])
+        self.assertEqual(len(risk), 1)
+
+        def unavailable() -> list[object]:
+            raise OSError("feed temporarily unavailable")
+
+        published: list[list[object]] = []
+        observations = [
+            (2338, False, False, 0, 1),
+            (2338, False, False, 0, 1),
+            (2429, True, False, 1, 1),
+            (2338, False, False, 0, 1),
+            (2429, False, True, 1, 1),
+            (2338, True, False, 1, 1),
+            (2338, False, False, 0, 2),
+            (2338, False, False, 0, 2),
+        ]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("builtins.print"),
+            patch.dict(globals_, {"report": published.append}),
+        ):
+            state = Path(folder) / "state.json"
+            with patch.dict(globals_, {"STATE": state}):
+                for day, (
+                    build,
+                    missing_releases,
+                    missing_hex,
+                    result,
+                    total,
+                ) in enumerate(observations):
+                    releases = match("Rex", f"build {build}", (build,), [fix])
+                    checks = [
+                        check(
+                            "Rex releases",
+                            unavailable
+                            if missing_releases
+                            else lambda releases=releases: releases,
+                            "Rex",
+                        ),
+                        check(
+                            "Hex releases",
+                            unavailable if missing_hex else lambda: [hex_risk],
+                            "Hex",
+                        ),
+                        check("Claude draft issue", lambda: [issue]),
+                    ]
+                    now = datetime(2026, 12, 16, 12, tzinfo=UTC) + timedelta(days=day)
+                    clock = Mock(now=Mock(return_value=now))
+                    with (
+                        self.subTest(day=day),
+                        patch.dict(
+                            globals_,
+                            {"checks": lambda checks=checks: checks, "datetime": clock},
+                        ),
+                    ):
+                        self.assertEqual(run(dry_run=False), result)
+                        self.assertEqual(len(published), total)
+        self.assertEqual(published, [[*risk, hex_risk, issue], risk])
 
     def test_rex_builds_follow_feed_and_macos_version(self) -> None:
         namespace: dict[str, object] = runpy.run_path(str(SCRIPT))
