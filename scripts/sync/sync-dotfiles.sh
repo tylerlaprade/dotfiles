@@ -219,7 +219,9 @@ sync_settings() {
   # people.
   reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
   if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
-    reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py"
+    local macos_args=()
+    [[ $settings_only -eq 1 ]] && macos_args+=(--watch-run)
+    reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py" "${macos_args[@]}"
     reported_step "settings watch" "$DOTFILES/scripts/sync/sync-settings-watch.py"
     # Browser-wide Chromium settings (Memory Saver etc.) live in Local State, which neither Brave Sync nor the defaults
     # snapshot covers.

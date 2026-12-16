@@ -38,7 +38,7 @@ if command == "export":
 elif command == "write":
     _, _, key, kind, value = arguments
     if key in os.environ.get("REFUSE_WRITES", "").split():
-        sys.exit("Could not write domain " + arguments[1] + "; exiting")
+        sys.exit(f"2026-12-16 17:16:28.840 defaults[{{os.getpid()}}:420473] Could not write domain {{arguments[1]}}; exiting")
     readers = {{"-bool": lambda text: text == "true", "-int": int, "-float": float, "-string": str}}
     if key not in os.environ.get("DROP_WRITES", "").split():
         values[key] = readers[kind](value)
@@ -499,6 +499,28 @@ class NewMacTest(SettingsTest):
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "light", "size": "18"})
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_identical_defaults_refusals_have_identical_ledger_evidence(self) -> None:
+        first = self.host.failing_sync(REFUSE_WRITES="theme")
+        second = self.host.failing_sync(REFUSE_WRITES="theme")
+        self.assertEqual(first, second)
+        self.assertNotIn("defaults[", first)
+
+    def test_watcher_defers_a_refused_write_until_the_daily_run(self) -> None:
+        first = self.host.failing_sync("--watch-run", REFUSE_WRITES="theme")
+        self.host.set_repo(DOMAIN, theme="dark", size="20")
+        self.assertEqual(self.host.failing_sync("--watch-run"), first)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "light", "size": "20"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "20"})
+
+    def test_watcher_attempts_and_reports_a_new_refusal(self) -> None:
+        first = self.host.failing_sync("--watch-run", REFUSE_WRITES="theme")
+        self.host.set_repo(DOMAIN, theme="gray", size="20")
+        changed = self.host.failing_sync("--watch-run", REFUSE_WRITES="size")
+        self.assertNotEqual(first, changed)
+        self.assertIn(f"{DOMAIN} size: defaults refused it:", changed)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "gray", "size": "18"})
 
     def test_a_value_adopt_could_not_write_is_retried(self) -> None:
         self.host.failing_sync("--adopt", DROP_WRITES="size")

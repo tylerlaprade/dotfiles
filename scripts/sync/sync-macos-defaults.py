@@ -12,8 +12,7 @@ both changed a key the newer change wins. A domain written as host:<name> in
 the config is per-host (defaults -currentHost).
 
 Every change written to this Mac is read back. A change that did not land is
-listed, stays out of the recorded state so the next run tries it again, and
-makes the script exit 1.
+listed, stays pending for retry, and makes the script exit 1.
 
 Called by sync-dotfiles.sh (LaunchAgent: at login and daily).
   --adopt    fresh machine: write every repo value to the system, record that
@@ -156,6 +155,7 @@ class Options(argparse.Namespace):
     seed: bool = False
     dry_run: bool = False
     confirm_default_apps: bool = False
+    watch_run: bool = False
 
 
 SCRIPT_DIR = Path(__file__).absolute().parent
@@ -165,6 +165,7 @@ parser.add_argument("--adopt", action="store_true")
 parser.add_argument("--seed", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
 parser.add_argument("--confirm-default-apps", action="store_true")
+parser.add_argument("--watch-run", action="store_true")
 options = parser.parse_args(namespace=Options())
 
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -593,6 +594,24 @@ def export_domain(
 
 
 not_landed: list[str] = []
+DEFAULTS_DIAGNOSTIC_PREFIX = re.compile(
+    r"(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ defaults\[\d+:\d+\][ \t]*"
+)
+REFUSED_WRITES = threeway.base_path("refused-defaults-writes")
+
+
+def previous_refusals() -> dict[str, str]:
+    if not options.watch_run or options.adopt or options.seed or options.dry_run:
+        return {}
+    try:
+        recorded = threeway.read_json_object(REFUSED_WRITES)
+        return {} if recorded is None else threeway.strings(recorded)
+    except ValueError:
+        return {}
+
+
+prior_refusals = previous_refusals()
+current_refusals: dict[str, str] = {}
 
 
 def run_defaults(args: list[str]) -> str | None:
@@ -601,7 +620,7 @@ def run_defaults(args: list[str]) -> str | None:
     result = subprocess.run(args, capture_output=True, text=True, check=False)
     if result.returncode == 0:
         return None
-    reason = result.stderr.strip()
+    reason = DEFAULTS_DIAGNOSTIC_PREFIX.sub("", result.stderr).strip()
     return reason if reason != "" else f"exit status {result.returncode}"
 
 
@@ -685,11 +704,26 @@ def shown(value: object) -> str:
     return text if len(text) <= SHOWN_LENGTH else text[: SHOWN_LENGTH - 3] + "..."
 
 
-def apply_domain(domain: str, entries: Entries, removals: list[str]) -> set[str]:
+def write_default(
+    command: list[str], name: str, key: str, entry: Entry, before: Entry | None
+) -> str | None:
+    operation = json.dumps([command, name, key, before, entry], sort_keys=True)
+    fingerprint = hashlib.sha256(operation.encode()).hexdigest()
+    refusal = prior_refusals.get(fingerprint)
+    if refusal is None:
+        refusal = apply_entry(command, name, key, entry)
+    if refusal is not None:
+        current_refusals[fingerprint] = refusal
+    return refusal
+
+
+def apply_domain(
+    domain: str, entries: Entries, removals: list[str], before: Entries
+) -> set[str]:
     """Write entries and remove keys with `defaults`, then read each back. Returns the keys that did not land."""
     command, name = defaults_command(domain)
     refusals = {
-        key: apply_entry(command, name, key, entry)
+        key: write_default(command, name, key, entry, before.get(key))
         for key, entry in entries.items()
         if entry["type"] != "datetime"
     }
@@ -809,7 +843,9 @@ def displayed(entries: Entries) -> dict[str, object]:
     return {key: displayed_value(entry) for key, entry in entries.items()}
 
 
-def write_to_system(domain: str, updates: Entries, removals: list[str]) -> set[str]:
+def write_to_system(
+    domain: str, updates: Entries, removals: list[str], before: Entries
+) -> set[str]:
     """Returns the keys that did not land."""
     if len(updates) == 0 and len(removals) == 0:
         return set()
@@ -821,7 +857,7 @@ def write_to_system(domain: str, updates: Entries, removals: list[str]) -> set[s
         for key in removals:
             print(f"would remove {domain} {key}")
         return set()
-    missed = apply_domain(domain, updates, removals)
+    missed = apply_domain(domain, updates, removals, before)
     landed = {
         key: entry
         for key, entry in updates.items()
@@ -853,7 +889,7 @@ for domain in sorted(domains_to_export):
 
     if options.adopt:
         if repo_entries is not None:
-            missed = write_to_system(domain, repo_entries, [])
+            missed = write_to_system(domain, repo_entries, [], {})
             if not options.dry_run:
                 after = (
                     export_domain(domain, blacklist, repo_entries, repo_entries)
@@ -883,7 +919,7 @@ for domain in sorted(domains_to_export):
 
     targets = threeway.merge(base, local_entries, repo)
     updates, removals = threeway.changes(local_entries, targets.live)
-    missed = write_to_system(domain, updates, removals)
+    missed = write_to_system(domain, updates, removals, local_entries)
     if options.dry_run:
         preview_repo(domain, displayed(repo), displayed(targets.repo))
         continue
@@ -896,6 +932,15 @@ for domain in sorted(domains_to_export):
     if targets.repo != repo and (repo_entries is not None or len(targets.repo) > 0):
         write_domain_file(domain, targets.repo, repo)
     threeway.save_base(base_name(domain), landed)
+
+if not options.dry_run and not options.seed and not options.adopt:
+    if len(current_refusals) == 0:
+        REFUSED_WRITES.unlink(missing_ok=True)
+    elif current_refusals != prior_refusals:
+        REFUSED_WRITES.parent.mkdir(parents=True, exist_ok=True)
+        pending = REFUSED_WRITES.with_suffix(".tmp")
+        pending.write_text(json.dumps(current_refusals) + "\n")
+        pending.replace(REFUSED_WRITES)
 
 # Restart affected services if we applied anything
 if len(applied_domains) > 0 and not options.dry_run:
@@ -1661,7 +1706,7 @@ sync_night_shift()
 
 if len(not_landed) > 0:
     print(
-        f"{len(not_landed)} settings did not land; the next run tries each again:",
+        f"{len(not_landed)} settings did not land and remain pending:",
         file=sys.stderr,
     )
     for line in not_landed:
