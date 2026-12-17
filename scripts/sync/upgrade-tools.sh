@@ -43,8 +43,9 @@
 		brew_upgrade=("$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages"
 			brew upgrade --yes --no-quit)
 		if [[ -x "$HOME/Applications/Dotfiles Settings Sync.app/Contents/MacOS/DotfilesSettingsSync" ]]; then
-			brew_upgrade=("$DOTFILES/scripts/sync/run-in-settings-sync-app.sh" exec /usr/bin/env "PATH=$PATH" NONINTERACTIVE=1
-				"${brew_upgrade[@]}")
+			upgrade "Settings sync app" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/setup/install-settings-sync.sh"
+			launcher=("$DOTFILES/scripts/sync/run-in-settings-sync-app.sh" exec /usr/bin/env "PATH=$PATH" NONINTERACTIVE=1)
+			brew_upgrade=("${launcher[@]}" "HEAVY_PENDING_LAUNCHER=$(printf '%q ' "${launcher[@]}")" "${brew_upgrade[@]}")
 		fi
 		"${brew_upgrade[@]}" 2>&1
 		case $? in

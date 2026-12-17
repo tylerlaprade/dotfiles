@@ -37,6 +37,11 @@ exec "$@"
         )
         self.executable(self.fixture / "scripts/sync/trust-brew-taps.sh", "exit 0\n")
         self.executable(
+            self.fixture / "scripts/setup/install-settings-sync.sh",
+            """printf 'install-settings-sync\\n' >> "$HOME/calls"
+""",
+        )
+        self.executable(
             self.fixture / "scripts/sync/run-in-settings-sync-app.sh",
             """printf 'app %s\\n' "$*" >> "$HOME/calls"
 [[ ${1-} == exec ]] || exit 97
@@ -162,12 +167,18 @@ exit 0
         self.install_app()
         heavy = self.fixture / "scripts/bin/heavy"
         keep = self.fixture / SHELL_GUARD
+        launcher = (
+            f"{self.fixture}/scripts/sync/run-in-settings-sync-app.sh exec /usr/bin/env "
+            f"PATH={self.bin}:/usr/bin:/bin NONINTERACTIVE=1"
+        )
         self.assertEqual(
             self.upgrade(),
             [
                 "brew update --quiet",
+                "install-settings-sync",
                 (
                     f"app exec /usr/bin/env PATH={self.bin}:/usr/bin:/bin NONINTERACTIVE=1 "
+                    f"HEAVY_PENDING_LAUNCHER={launcher}  "
                     f"{heavy} --alone --pending {keep} Homebrew packages "
                     "brew upgrade --yes --no-quit"
                 ),

@@ -430,6 +430,45 @@ class Gate(unittest.TestCase):
         )
         self.assertFalse((self.slots / "alone-pending.json").exists())
 
+    def test_a_pending_job_keeps_the_launcher_it_was_asked_to_start_behind(
+        self,
+    ) -> None:
+        self.hold_lock(self.slots / "gate", shared=True)
+        with mock.patch.dict(
+            os.environ, {"HEAVY_PENDING_LAUNCHER": "/usr/bin/env A=1 'B=two words'"}
+        ):
+            self.assertEqual(self.run_main("--alone", "--pending", "true")[0], 75)
+        pending = self.pending()
+        self.assertEqual(pending["launcher"], ["/usr/bin/env", "A=1", "B=two words"])
+        self.assertNotIn(
+            "HEAVY_PENDING_LAUNCHER", cast("dict[str, str]", pending["environment"])
+        )
+
+    def test_the_pending_job_starts_behind_its_launcher_and_hands_it_on(self) -> None:
+        self.mark_pending(["brew", "upgrade"])
+        marked = cast(
+            "dict[str, object]",
+            json.loads((self.slots / "alone-pending.json").read_text()),
+        )
+        marked["launcher"] = ["/usr/bin/env", "A=1"]
+        (self.slots / "alone-pending.json").write_text(json.dumps(marked))
+        with (
+            mock.patch("subprocess.Popen") as started,
+            mock.patch.object(gate, "LOG", self.slots / "heavy.log"),
+        ):
+            gate.start_pending_alone()
+        arguments = cast("list[str]", started.call_args.args[0])
+        self.assertEqual(
+            [arguments[0], arguments[1], arguments[2], arguments[3]],
+            [
+                "/usr/bin/env",
+                "A=1",
+                "HEAVY_PENDING_LAUNCHER=/usr/bin/env A=1",
+                "HEAVY_PENDING_SINCE=2026-12-04T09:00:00+00:00",
+            ],
+        )
+        self.assertEqual(arguments[-4:], ["--alone", "--pending", "brew", "upgrade"])
+
     def test_a_job_that_ends_beside_another_or_with_one_waiting_leaves_the_pending_job(
         self,
     ) -> None:

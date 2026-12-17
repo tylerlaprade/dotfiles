@@ -32,6 +32,11 @@ a pending mark, says so and exits 75, and the next heavy job to end with no
 other running and none waiting starts it in the background, logging to
 ~/Library/Logs/heavy.log. Each run alone records when it ran and how it ended.
 
+When HEAVY_PENDING_LAUNCHER holds a command, the pending mark keeps it and the
+later start runs behind it, as `LAUNCHER VAR=value... heavy --alone --pending
+COMMAND`, so a launcher such as `env` that hands the job to another program
+still hands over the one that starts later.
+
 With --for-tyler, for a job Tyler waits on, the job goes ahead of every other
 waiter, behind only earlier jobs Tyler waits on, and does not wait for the
 newest job to settle. Its record says Tyler waits on it, so memory-watch never
@@ -134,6 +139,7 @@ PENDING = 75
 PENDING_MARK = "alone-pending.json"
 LAST_ALONE = "alone-last.json"
 PENDING_SINCE = "HEAVY_PENDING_SINCE"
+PENDING_LAUNCHER = "HEAVY_PENDING_LAUNCHER"
 LOG = Path("~/Library/Logs/heavy.log").expanduser()
 
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -519,8 +525,11 @@ def leave_pending(command: list[str]) -> str:
         "command": command,
         "folder": str(Path.cwd()),
         "environment": {
-            name: value for name, value in os.environ.items() if name != PENDING_SINCE
+            name: value
+            for name, value in os.environ.items()
+            if name not in {PENDING_SINCE, PENDING_LAUNCHER}
         },
+        "launcher": shlex.split(os.environ.get(PENDING_LAUNCHER, "")),
         "since": since,
     }
     mark.write_text(json.dumps(pending))
@@ -560,10 +569,21 @@ def start_pending_alone() -> None:
             name: str(value)
             for name, value in cast("dict[str, object]", environment).items()
         }
+        launcher = pending.get("launcher")
+        prefix = (
+            [
+                *(str(word) for word in cast("list[object]", launcher)),
+                f"{PENDING_LAUNCHER}={shlex.join(str(word) for word in cast('list[object]', launcher))}",
+                f"{PENDING_SINCE}={since}",
+            ]
+            if isinstance(launcher, list) and len(cast("list[object]", launcher)) > 0
+            else []
+        )
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a") as log:
             subprocess.Popen(
                 [
+                    *prefix,
                     sys.executable,
                     str(Path(__file__).resolve()),
                     "--alone",

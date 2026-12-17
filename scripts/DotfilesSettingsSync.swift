@@ -15,7 +15,7 @@ enum SettingsSyncError: Error {
 enum DotfilesSettingsSync {
     static let browsers = [
         ("Brave Browser", "Library/Application Support/BraveSoftware/Brave-Browser/Local State"),
-        ("Google Chrome", "Library/Application Support/Google/Chrome/Local State"),
+        ("Google Chrome", "Library/Application Support/Google/Chrome/Local State")
     ]
     static let refusedStatus: Int32 = 77
 
