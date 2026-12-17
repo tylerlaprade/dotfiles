@@ -201,6 +201,8 @@
   },
   "rex.server.web-client-origin-patterns": {
     "type": "plist",
-    "value": []
+    "value": [
+      "https://rex.superlogical.com"
+    ]
   }
 }
