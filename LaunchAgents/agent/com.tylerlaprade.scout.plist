@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/Users/tyler/.local/share/dotfiles/current/scripts/bin:/Users/tyler/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.scout</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/tyler/.local/share/agents/current/scout/run.py</string>
+	</array>
+	<key>StandardErrorPath</key>
+	<string>/Users/tyler/Library/Logs/scout.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/tyler/Library/Logs/scout.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>6</integer>
+		<key>Minute</key>
+		<integer>35</integer>
+	</dict>
+</dict>
+</plist>
