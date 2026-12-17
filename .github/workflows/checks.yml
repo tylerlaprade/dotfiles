@@ -11,14 +11,16 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_ENV_HINTS: 1
     steps:
       - name: Get the code
         uses: actions/checkout@v7
-      - name: Get the tools lint and the recall skill call, from Homebrew's bottles
-        run: brew install python ruff pyrefly
+      - name: Get the latest Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+          check-latest: true
+      - name: Get the linters
+        run: python3 -m pip install ruff pyrefly
       - name: Link the shared lint policy where the project configs extend it
         run: |
           mkdir -p ../../.config
@@ -32,7 +34,7 @@ jobs:
           (cd .agents/skills/recall && pyrefly check)
       - name: Check the recall skill
         working-directory: .agents/skills/recall
-        run: PYTHONPATH=scripts "$(brew --prefix)/bin/python3" -m unittest discover tests -v
+        run: PYTHONPATH=scripts python3 -m unittest discover tests -v
 
   start-macs:
     runs-on: ubuntu-latest
