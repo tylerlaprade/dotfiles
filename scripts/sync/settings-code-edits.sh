@@ -11,7 +11,7 @@ set -euo pipefail
 
 git -C "$1" diff --name-only HEAD -- 'scripts/sync/sync-*' scripts/sync/threeway.py scripts/sync/settings_text.py \
   scripts/sync/global_hooks.py scripts/sync/settings_watch.py \
-  scripts/sync/browser-settings.sh \
+  scripts/sync/browser-settings.sh scripts/sync/run-in-settings-sync-app.sh \
   scripts/sync/merge-settings.py \
   'scripts/setup/*.swift' 'scripts/setup/*.conf' scripts/bin/machine-role.sh scripts/commit-own.sh
 exit

@@ -40,8 +40,13 @@
 	if command -v brew >/dev/null 2>&1; then
 		upgrade "Homebrew trust" env DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
 		echo "--- Homebrew packages: brew upgrade --yes --no-quit"
-		"$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages" \
-			brew upgrade --yes --no-quit 2>&1
+		brew_upgrade=("$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages"
+			brew upgrade --yes --no-quit)
+		if [[ -x "$HOME/Applications/Dotfiles Settings Sync.app/Contents/MacOS/DotfilesSettingsSync" ]]; then
+			brew_upgrade=("$DOTFILES/scripts/sync/run-in-settings-sync-app.sh" exec /usr/bin/env "PATH=$PATH" NONINTERACTIVE=1
+				"${brew_upgrade[@]}")
+		fi
+		"${brew_upgrade[@]}" 2>&1
 		case $? in
 		0 | 75) ;;
 		*) failed+=("Homebrew packages: brew upgrade --yes --no-quit") ;;

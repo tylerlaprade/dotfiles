@@ -38,17 +38,8 @@ enum DotfilesSettingsSync {
             + "Files & Folders, under Dotfiles Settings Sync, turn on \(browsers).\n"
     }
 
-    static func runSync() throws -> Int32 {
-        let blocked = refused()
-        guard blocked.isEmpty else {
-            FileHandle.standardError.write(Data(refusalMessage(blocked).utf8))
-            return refusedStatus
-        }
-        guard let script = Bundle.main.object(forInfoDictionaryKey: "SettingsSyncScript") as? String else {
-            throw SettingsSyncError.missingScript
-        }
-        let python = "/usr/bin/python3"
-        var arguments = [python, script].map { value in value.withCString { strdup($0) } }
+    static func spawnAndWait(_ command: [String]) throws -> Int32 {
+        var arguments = command.map { value in value.withCString { strdup($0) } }
         arguments.append(nil)
         var environment = ProcessInfo.processInfo.environment.map { key, value in
             "\(key)=\(value)".withCString { strdup($0) }
@@ -59,7 +50,7 @@ enum DotfilesSettingsSync {
             environment.forEach { free($0) }
         }
         var child: pid_t = 0
-        let spawned = posix_spawn(&child, python, nil, nil, &arguments, &environment)
+        let spawned = posix_spawnp(&child, command[0], nil, nil, &arguments, &environment)
         guard spawned == 0 else {
             throw SettingsSyncError.processFailure(spawned)
         }
@@ -72,6 +63,18 @@ enum DotfilesSettingsSync {
         // Darwin's wait-status macros are not available in Swift.
         let signal = waited & 0x7f
         return signal == 0 ? (waited >> 8) & 0xff : 128 + signal
+    }
+
+    static func runSync() throws -> Int32 {
+        let blocked = refused()
+        guard blocked.isEmpty else {
+            FileHandle.standardError.write(Data(refusalMessage(blocked).utf8))
+            return refusedStatus
+        }
+        guard let script = Bundle.main.object(forInfoDictionaryKey: "SettingsSyncScript") as? String else {
+            throw SettingsSyncError.missingScript
+        }
+        return try spawnAndWait(["/usr/bin/python3", script])
     }
 
     // Tries each browser's Local State until macOS allows it, for up to half an hour, while Tyler turns on the
@@ -90,13 +93,19 @@ enum DotfilesSettingsSync {
     // `open -W` does not pass on the app's exit status, so each mode writes it to the file named last.
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        guard arguments.count == 2 else {
-            FileHandle.standardError.write(Data("Usage: DotfilesSettingsSync run|check|authorize STATUS_FILE\n".utf8))
+        guard arguments.count >= 2 else {
+            FileHandle.standardError.write(
+                Data("Usage: DotfilesSettingsSync run|check|authorize STATUS_FILE | exec STATUS_FILE COMMAND...\n".utf8))
             exit(2)
         }
         let code: Int32
         do {
             switch arguments[0] {
+            case "exec":
+                guard arguments.count >= 3 else {
+                    throw SettingsSyncError.invalidArguments
+                }
+                code = try spawnAndWait(Array(arguments.dropFirst(2)))
             case "run":
                 code = try runSync()
             case "check":

@@ -21,6 +21,7 @@ class UpgradeToolsTest(unittest.TestCase):
         self.bin = self.home / ".cargo/bin"
         self.bin.mkdir(parents=True)
         self.calls = self.home / "calls"
+        self.brew_upgrade_status = self.home / "brew-upgrade-status"
         self.fixture = self.home / "fixture"
         for script in (UPGRADER, SHELL_GUARD):
             copy = self.fixture / script
@@ -29,7 +30,23 @@ class UpgradeToolsTest(unittest.TestCase):
         (self.fixture / "scripts/bin").mkdir()
         self.executable(
             self.fixture / "scripts/bin/heavy",
-            'exec "$@"\n',
+            """[[ ${1-} == --alone ]] && shift
+[[ ${1-} == --pending ]] && shift
+exec "$@"
+""",
+        )
+        self.executable(self.fixture / "scripts/sync/trust-brew-taps.sh", "exit 0\n")
+        self.executable(
+            self.fixture / "scripts/sync/run-in-settings-sync-app.sh",
+            """printf 'app %s\\n' "$*" >> "$HOME/calls"
+[[ ${1-} == exec ]] || exit 97
+shift
+exec "$@"
+""",
+        )
+        self.app = (
+            self.home
+            / "Applications/Dotfiles Settings Sync.app/Contents/MacOS/DotfilesSettingsSync"
         )
         self.shell_env = self.home / "bash-env"
         self.shell_env.write_text(
@@ -78,9 +95,9 @@ echo "$6: replacing existing signature" >&2
         path.write_text("#!/bin/bash\n" + body)
         path.chmod(0o755)
 
-    def upgrade(self) -> list[str]:
+    def run_upgrade(self) -> subprocess.CompletedProcess[str]:
         self.calls.write_text("")
-        run = subprocess.run(
+        return subprocess.run(
             ["/bin/bash", str(self.fixture / UPGRADER)],
             env={"HOME": str(self.home), "BASH_ENV": str(self.shell_env)},
             capture_output=True,
@@ -88,9 +105,26 @@ echo "$6: replacing existing signature" >&2
             check=False,
             timeout=10,
         )
+
+    def upgrade(self) -> list[str]:
+        run = self.run_upgrade()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stderr, "")
         return self.calls.read_text().splitlines()
+
+    def install_brew(self) -> None:
+        self.executable(
+            self.bin / "brew",
+            """printf 'brew %s\\n' "$*" >> "$HOME/calls"
+[[ ${1-} == upgrade ]] && exit "$(cat "$HOME/brew-upgrade-status")"
+exit 0
+""",
+        )
+        self.brew_upgrade_status.write_text("0")
+
+    def install_app(self) -> None:
+        self.app.parent.mkdir(parents=True)
+        self.executable(self.app, "exit 0\n")
 
     def test_git_upgrade_rebuilds_installed_tools_and_refreshes_signed_session_guard(
         self,
@@ -120,3 +154,55 @@ echo "$6: replacing existing signature" >&2
             (unchanged.st_ino, unchanged.st_mtime_ns, unchanged.st_size),
             (signed.st_ino, signed.st_mtime_ns, signed.st_size),
         )
+
+    def test_homebrew_upgrade_runs_inside_the_settings_sync_app_through_heavy(
+        self,
+    ) -> None:
+        self.install_brew()
+        self.install_app()
+        heavy = self.fixture / "scripts/bin/heavy"
+        keep = self.fixture / SHELL_GUARD
+        self.assertEqual(
+            self.upgrade(),
+            [
+                "brew update --quiet",
+                (
+                    f"app exec /usr/bin/env PATH={self.bin}:/usr/bin:/bin NONINTERACTIVE=1 "
+                    f"{heavy} --alone --pending {keep} Homebrew packages "
+                    "brew upgrade --yes --no-quit"
+                ),
+                "brew upgrade --yes --no-quit",
+                "cargo install-update --all --git",
+            ],
+        )
+
+    def test_homebrew_upgrade_without_the_app_runs_directly(self) -> None:
+        self.install_brew()
+        self.assertEqual(
+            self.upgrade(),
+            [
+                "brew update --quiet",
+                "brew upgrade --yes --no-quit",
+                "cargo install-update --all --git",
+            ],
+        )
+
+    def test_failed_homebrew_upgrade_in_the_app_reaches_the_failure_report(
+        self,
+    ) -> None:
+        self.install_brew()
+        self.install_app()
+        self.brew_upgrade_status.write_text("3")
+        run = self.run_upgrade()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(
+            "  Homebrew packages: brew upgrade --yes --no-quit", run.stderr.splitlines()
+        )
+
+    def test_pending_homebrew_upgrade_in_the_app_is_not_a_failure(self) -> None:
+        self.install_brew()
+        self.install_app()
+        self.brew_upgrade_status.write_text("75")
+        run = self.run_upgrade()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stderr, "")

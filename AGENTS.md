@@ -59,8 +59,11 @@
   browser settings sync reads Brave's and Chrome's Local State, so it runs
   inside `Dotfiles Settings Sync.app` (`scripts/DotfilesSettingsSync.swift`,
   built and signed by `scripts/setup/install-settings-sync.sh`, opened by
-  `scripts/sync/browser-settings.sh`), which holds those two switches on
-  purpose; install.sh asks Tyler for them through needs-you when they are off.
+  `scripts/sync/browser-settings.sh`, through `run-in-settings-sync-app.sh`),
+  which holds those two switches on purpose; install.sh asks Tyler for them
+  through needs-you when they are off. The sync's `brew upgrade` runs inside
+  the same app (`run-in-settings-sync-app.sh exec`), through heavy, so macOS's
+  App Management notice names the app and not Homebrew's Python.
 - `sfltool dumpbtm` opens a macOS password dialog on Tyler's screen every time
   it runs, even with its output redirected. On 2026-11-06 he saw them repeat
   during a login item investigation and asked who was spamming them. Read login
