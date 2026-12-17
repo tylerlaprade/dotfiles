@@ -291,7 +291,8 @@
   reaches the stuck scan as a run that checked nothing, not as broken code.
   Never give a workflow `on: push` or `schedule` for jobs that need a Mac
   runner: a failed run notifies the user who triggered it.
-- Each push of this repo first runs, through `heavy`, the tests that cover what
+- Each push of this repo, and of agents through its own `.config/git/agents.gitconfig`,
+  first runs, through `heavy`, the tests that cover what
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
   refuses the push when one fails, printing the test's output. A test covers a
@@ -305,6 +306,9 @@
   "scripts/**/*.sh"`, and covers every script the glob matches. A push of code
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
+  In agents a push that changes any code besides tests runs every test (about
+  2.5 minutes under `heavy`), since its libraries and tools reach one another
+  through imports and path loads a name search can't follow exactly.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex-screenshot <block>`
   from a real pane, in light and dark, at the size Tyler sees.

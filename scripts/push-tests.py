@@ -1,8 +1,9 @@
 #!/opt/homebrew/bin/python3
 """Usage: push-tests REMOTE URL < git's pre-push ref lines
-       push-tests --run FOLDER TEST...
+       push-tests --run REPOSITORY FOLDER TEST...
 
-Git's pre-push hook for ~/Code/dotfiles (hook.push-tests in .config/git/dotfiles.gitconfig). Before a push goes out,
+Git's pre-push hook for ~/Code/dotfiles and ~/Code/agents (hook.push-tests in .config/git/dotfiles.gitconfig and
+agents.gitconfig). Before a push goes out,
 it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
 instead of as a red CI run.
 
@@ -15,13 +16,15 @@ what it checks from another file. A data file is named only where a test reads i
 repository itself, its path joined to the test's repository root (REPOSITORY or parents[1] in Python, repo_root or
 ${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real layout, so a data path or basename
 written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
-covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data.
+covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data. In agents, every library
+and tool reaches the others through imports and path loads that a name search cannot follow exactly, so a push that
+changes any code besides tests runs every test, and a push of tests, data or prose runs only what covers it.
 
 The tests run in the pushed commit's snapshot, which repo-snapshot.sh extracts as each commit lands, under a shared
 lock on its .in-use file so that a newer commit's snapshot never prunes it mid-run. So they test exactly what is
 pushed, and other sessions' uncommitted edits play no part. When that snapshot is missing, they run in the working
-tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given in
-FOLDER; the hook runs that inside one heavy job, so the tests wait their turn instead of crowding the Mac.
+tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given, of
+REPOSITORY, in FOLDER; the hook runs that inside one heavy job, so the tests wait their turn instead of crowding the Mac.
 """
 
 from __future__ import annotations
@@ -35,7 +38,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
 HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
 PYTHON = "/opt/homebrew/bin/python3"
 COMMANDS = PurePosixPath("scripts/bin")
@@ -57,12 +59,14 @@ LINK_MODE = "120000"
 class Suite:
     folder: PurePosixPath
     pattern: str
+    discovered: bool = False
+    python_path: str | None = None
 
     def holds(self, path: PurePosixPath) -> bool:
         return path.parent == self.folder / "tests" and path.match(self.pattern)
 
     def command(self, test: PurePosixPath) -> list[str]:
-        if self.folder != ROOT:
+        if self.discovered:
             return [
                 PYTHON,
                 "-m",
@@ -83,15 +87,41 @@ class Suite:
             for name, value in os.environ.items()
             if not name.startswith("GIT_")
         }
-        imports = {} if self.folder == ROOT else {"PYTHONPATH": "scripts"}
+        imports = {} if self.python_path is None else {"PYTHONPATH": self.python_path}
         return {**outside_git, "PYTHONDONTWRITEBYTECODE": "1", **imports}
 
 
-SUITES = (
-    Suite(ROOT, "*.py"),
-    Suite(ROOT, "*.zsh"),
-    Suite(PurePosixPath(".agents/skills/recall"), "test_*.py"),
+@dataclass(frozen=True)
+class Repository:
+    name: str
+    suites: tuple[Suite, ...]
+    every_test_on_code: bool
+
+    @property
+    def snapshots(self) -> Path:
+        return Path.home() / ".local" / "share" / self.name
+
+
+DOTFILES = Repository(
+    "dotfiles",
+    (
+        Suite(ROOT, "*.py"),
+        Suite(ROOT, "*.zsh"),
+        Suite(
+            PurePosixPath(".agents/skills/recall"),
+            "test_*.py",
+            discovered=True,
+            python_path="scripts",
+        ),
+    ),
+    every_test_on_code=False,
 )
+AGENTS = Repository(
+    "agents",
+    (Suite(ROOT, "test_*.py", discovered=True),),
+    every_test_on_code=True,
+)
+REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 
 
 @dataclass(frozen=True)
@@ -114,15 +144,15 @@ def git(*arguments: str) -> str:
     ).stdout
 
 
-def suite_of(test: PurePosixPath) -> Suite:
-    for suite in SUITES:
+def suite_of(repository: Repository, test: PurePosixPath) -> Suite:
+    for suite in repository.suites:
         if suite.holds(test):
             return suite
     raise ValueError(f"{test} is in no test suite")
 
 
-def is_test(path: PurePosixPath) -> bool:
-    return any(suite.holds(path) for suite in SUITES)
+def is_test(repository: Repository, path: PurePosixPath) -> bool:
+    return any(suite.holds(path) for suite in repository.suites)
 
 
 def tracked_files(commit: str) -> list[TrackedFile]:
@@ -176,12 +206,15 @@ def short_names(path: PurePosixPath, mode: str) -> set[str]:
 
 
 def names_by_file(
-    files: list[TrackedFile], texts: dict[str, str], changed: set[PurePosixPath]
+    repository: Repository,
+    files: list[TrackedFile],
+    texts: dict[str, str],
+    changed: set[PurePosixPath],
 ) -> dict[PurePosixPath, set[str]]:
     modes = {file.path: file.mode for file in files}
     names: dict[PurePosixPath, set[str]] = {}
     for file in files:
-        if is_test(file.path):
+        if is_test(repository, file.path):
             continue
         if file.mode == LINK_MODE:
             target = PurePosixPath(
@@ -204,9 +237,14 @@ def names_by_file(
 
 
 def names_it(
-    test: TestSource, path: PurePosixPath, names: set[str], *, code: bool
+    repository: Repository,
+    test: TestSource,
+    path: PurePosixPath,
+    names: set[str],
+    *,
+    code: bool,
 ) -> bool:
-    folder = suite_of(test.path).folder
+    folder = suite_of(repository, test.path).folder
     paths = {path, path.relative_to(folder)} if path.is_relative_to(folder) else {path}
     if code and any(
         written.full_match(glob) for written in paths for glob in test.globs
@@ -220,35 +258,41 @@ def names_it(
     return any(re.search(pattern, test.text) is not None for pattern in patterns)
 
 
-def covering_tests(commit: str, changed: set[PurePosixPath]) -> list[PurePosixPath]:
+def covering_tests(
+    repository: Repository, commit: str, changed: set[PurePosixPath]
+) -> list[PurePosixPath]:
     files = tracked_files(commit)
     modes = {file.path: file.mode for file in files}
     tests = {
         file.path: file.blob
         for file in files
-        if is_test(file.path) and file.mode != LINK_MODE
+        if is_test(repository, file.path) and file.mode != LINK_MODE
     }
     links = [file.blob for file in files if file.mode == LINK_MODE]
     texts = blob_texts([*tests.values(), *links])
-    names = names_by_file(files, texts, changed)
+    names = names_by_file(repository, files, texts, changed)
     sources = [
         TestSource(test, texts[blob], tuple(REPOSITORY_GLOB.findall(texts[blob])))
         for test, blob in tests.items()
     ]
     covered = {path for path in changed if path in tests}
+    if repository.every_test_on_code and any(
+        is_code(path, modes.get(path, "")) for path in changed - covered
+    ):
+        return sorted(tests)
     for path in changed - covered:
         short = names.get(path, set())
         code = is_code(path, modes.get(path, ""))
         covered |= {
             source.path
             for source in sources
-            if names_it(source, path, short, code=code)
+            if names_it(repository, source, path, short, code=code)
         }
     return sorted(covered)
 
 
-def snapshot_lock(commit: str) -> int | None:
-    snapshot = SNAPSHOTS / commit
+def snapshot_lock(repository: Repository, commit: str) -> int | None:
+    snapshot = repository.snapshots / commit
     try:
         descriptor = os.open(snapshot / ".in-use", os.O_RDONLY)
     except FileNotFoundError:
@@ -275,10 +319,10 @@ def say(*lines: str) -> None:
     print(*lines, sep="\n", file=sys.stderr)
 
 
-def run_tests(folder: Path, tests: list[PurePosixPath]) -> int:
+def run_tests(repository: Repository, folder: Path, tests: list[PurePosixPath]) -> int:
     failed: list[str] = []
     for test in tests:
-        suite = suite_of(test)
+        suite = suite_of(repository, test)
         started = time.monotonic()
         result = subprocess.run(
             suite.command(test.relative_to(suite.folder)),
@@ -305,7 +349,7 @@ def run_tests(folder: Path, tests: list[PurePosixPath]) -> int:
     say(
         f"push-tests: the push is refused because {', '.join(failed)} failed. Fix the failure and push again."
     )
-    if not folder.is_relative_to(SNAPSHOTS):
+    if not folder.is_relative_to(repository.snapshots):
         uncommitted = uncommitted_files(folder)
         if len(uncommitted) > 0:
             say(
@@ -315,14 +359,14 @@ def run_tests(folder: Path, tests: list[PurePosixPath]) -> int:
     return 1
 
 
-def check_push(commit: str, repository: Path) -> int:
-    lock = snapshot_lock(commit)
+def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
+    lock = snapshot_lock(repository, commit)
     try:
-        tests = covering_tests(commit, changed_files(commit))
+        tests = covering_tests(repository, commit, changed_files(commit))
         if len(tests) == 0:
             say(f"push-tests: no test covers what {commit[:8]} changes")
             return 0
-        folder = repository if lock is None else SNAPSHOTS / commit
+        folder = working_tree if lock is None else repository.snapshots / commit
         where = (
             "the working tree, since it has no snapshot"
             if lock is None
@@ -332,7 +376,8 @@ def check_push(commit: str, repository: Path) -> int:
             f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in {where}"
         )
         return subprocess.run(
-            [HEAVY, __file__, "--run", folder, *map(str, tests)], check=False
+            [HEAVY, __file__, "--run", repository.name, folder, *map(str, tests)],
+            check=False,
         ).returncode
     finally:
         if lock is not None:
@@ -342,13 +387,18 @@ def check_push(commit: str, repository: Path) -> int:
 def main() -> int:
     if sys.argv[1:2] == ["--run"]:
         return run_tests(
-            Path(sys.argv[2]), [PurePosixPath(test) for test in sys.argv[3:]]
+            REPOSITORIES[sys.argv[2]],
+            Path(sys.argv[3]),
+            [PurePosixPath(test) for test in sys.argv[4:]],
         )
-    repository = Path(git("rev-parse", "--show-toplevel").strip())
+    working_tree = Path(git("rev-parse", "--show-toplevel").strip())
+    repository = REPOSITORIES.get(working_tree.name, DOTFILES)
     pushed = dict.fromkeys(
         line.split()[1] for line in sys.stdin if line.split()[1] != NO_COMMIT
     )
-    return max((check_push(commit, repository) for commit in pushed), default=0)
+    return max(
+        (check_push(repository, commit, working_tree) for commit in pushed), default=0
+    )
 
 
 if __name__ == "__main__":

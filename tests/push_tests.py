@@ -52,8 +52,17 @@ CONFIG = """[user]
 """
 
 
-@final
-class PushTestsTest(unittest.TestCase):
+class ScratchPush(unittest.TestCase):
+    repository_name = "work"
+    snapshot_name = "dotfiles"
+    hook: Path
+    home: Path
+    config: Path
+    heavy_log: Path
+    origin: Path
+    work: Path
+    env: dict[str, str]
+
     @override
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -71,7 +80,7 @@ class PushTestsTest(unittest.TestCase):
         _ = self.config.write_text(CONFIG)
         self.heavy_log = root / "heavy.log"
         self.origin = root / "origin.git"
-        self.work = root / "work"
+        self.work = root / self.repository_name
         outside_git = {
             name: value
             for name, value in os.environ.items()
@@ -123,18 +132,6 @@ class PushTestsTest(unittest.TestCase):
                 f'[hook "push-tests"]\n\tevent = pre-push\n\tcommand = {self.hook}\n'
             )
 
-    def start_widget(self) -> None:
-        (self.work / "scripts" / "bin").mkdir(parents=True)
-        (self.work / "scripts" / "bin" / "widget").symlink_to("../widget.sh")
-        self.start(
-            {
-                "scripts/widget.sh": WIDGET,
-                "tests/widget.py": WIDGET_TEST,
-                "config/settings.json": "{}\n",
-                "docs/notes.md": "Notes\n",
-            }
-        )
-
     def push(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", "push", "origin", "master"],
@@ -146,7 +143,7 @@ class PushTestsTest(unittest.TestCase):
         )
 
     def snapshot(self, commit: str) -> None:
-        snapshot = self.home / ".local" / "share" / "dotfiles" / commit
+        snapshot = self.home / ".local" / "share" / self.snapshot_name / commit
         snapshot.mkdir(parents=True)
         archive = subprocess.run(
             ["git", "archive", commit],
@@ -174,6 +171,21 @@ class PushTestsTest(unittest.TestCase):
             text=True,
         )
         return heads.stdout.strip() == commit
+
+
+@final
+class PushTestsTest(ScratchPush):
+    def start_widget(self) -> None:
+        (self.work / "scripts" / "bin").mkdir(parents=True)
+        (self.work / "scripts" / "bin" / "widget").symlink_to("../widget.sh")
+        self.start(
+            {
+                "scripts/widget.sh": WIDGET,
+                "tests/widget.py": WIDGET_TEST,
+                "config/settings.json": "{}\n",
+                "docs/notes.md": "Notes\n",
+            }
+        )
 
     def test_a_push_whose_covering_test_fails_is_refused_with_the_tests_output(
         self,
@@ -327,6 +339,118 @@ class PushTestsTest(unittest.TestCase):
             f"push-tests: no test covers what {commit[:8]} changes", pushed.stderr
         )
         self.assertEqual(self.heavy_runs(), [])
+
+
+LIBRARY = "VALUE = 1\n"
+BROKEN_LIBRARY = "VALUE = 2\n"
+LIBRARY_TEST = """import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import {module}
+
+
+class LibraryTest(unittest.TestCase):
+    def test_value(self) -> None:
+        self.assertEqual({module}.VALUE, 1)
+"""
+GITCONFIG = REPOSITORY / ".config" / "git" / "agents.gitconfig"
+
+
+@final
+class AgentsPushTestsTest(ScratchPush):
+    repository_name = "agents"
+    snapshot_name = "agents"
+
+    def start_library(self) -> None:
+        self.start(
+            {
+                "lib/shared.py": LIBRARY,
+                "lib/other.py": LIBRARY,
+                "tests/test_shared.py": LIBRARY_TEST.format(module="shared"),
+                "tests/test_other.py": LIBRARY_TEST.format(module="other"),
+                "AGENTS.md": "Notes\n",
+            }
+        )
+
+    def test_a_library_change_that_breaks_a_test_is_refused_naming_the_test(
+        self,
+    ) -> None:
+        self.start_library()
+        commit = self.commit({"lib/shared.py": BROKEN_LIBRARY})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("push-tests: tests/test_shared.py FAILED", pushed.stderr)
+        self.assertIn(
+            "the push is refused because tests/test_shared.py failed", pushed.stderr
+        )
+        self.assertFalse(self.remote_has(commit))
+
+    def test_a_library_change_that_breaks_no_test_is_let_through_running_every_test(
+        self,
+    ) -> None:
+        self.start_library()
+        commit = self.commit({"lib/shared.py": LIBRARY + "OTHER = 2\n"})
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
+        self.assertIn("push-tests: tests/test_other.py passed in", pushed.stderr)
+        self.assertTrue(self.remote_has(commit))
+
+    def test_a_push_of_prose_runs_no_test(self) -> None:
+        self.start_library()
+        commit = self.commit({"AGENTS.md": "More notes\n"})
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn(
+            f"push-tests: no test covers what {commit[:8]} changes", pushed.stderr
+        )
+        self.assertEqual(self.heavy_runs(), [])
+
+    def test_a_changed_test_runs_only_itself(self) -> None:
+        self.start_library()
+        _ = self.commit(
+            {"tests/test_shared.py": LIBRARY_TEST.format(module="shared") + "\n"}
+        )
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
+        self.assertNotIn("tests/test_other.py", pushed.stderr)
+
+
+@final
+class AgentsHookTest(unittest.TestCase):
+    def test_agents_runs_push_tests_before_each_push(self) -> None:
+        def configured(name: str) -> list[str]:
+            return subprocess.run(
+                ["git", "config", "--file", str(GITCONFIG), "--get-all", name],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.split("\n")[:-1]
+
+        self.assertEqual(configured("hook.push-tests.event"), ["pre-push"])
+        self.assertEqual(
+            configured("hook.push-tests.command"),
+            ["~/.local/share/dotfiles/current/scripts/push-tests.py"],
+        )
+
+    def test_the_global_config_includes_it_for_agents(self) -> None:
+        included = subprocess.run(
+            [
+                "git",
+                "config",
+                "--file",
+                str(REPOSITORY / ".gitconfig"),
+                "--get",
+                "includeif.gitdir:~/Code/agents/.path",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        self.assertEqual(included, "~/Code/dotfiles/.config/git/agents.gitconfig")
 
 
 if __name__ == "__main__":
