@@ -171,6 +171,10 @@
     "type": "bool",
     "value": true
   },
+  "rex.developer-mode-enabled": {
+    "type": "bool",
+    "value": true
+  },
   "rex.server.automatic-restart-enabled": {
     "type": "bool",
     "value": true
@@ -188,6 +192,10 @@
     "value": "bundled"
   },
   "rex.server.tailnet-enabled": {
+    "type": "bool",
+    "value": true
+  },
+  "rex.server.tailnet-outbound": {
     "type": "bool",
     "value": true
   },
