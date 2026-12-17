@@ -109,12 +109,13 @@ def run_on(host: str, arguments: list[str]) -> Ran:
     session = str(sessions[0].get("session_id"))
     server = parse_object(rex(host, "server", "status", "--json"), f"rex server status on {host}")
     windows = any(listener.get("transport") == "named_pipe" for listener in objects(server.get("listeners")))
-    command = ["py.exe", "-3", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
+    command = ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
     block = {
         "flavor": SHELL_BLOCK,
         "label": "recall",
         "options": {
             "command": [*command, *arguments],
+            "env": {"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"} if windows else {},
             "shell": "none" if windows else "",
             "exit": {"on_completion": False},
         },

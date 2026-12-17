@@ -73,9 +73,9 @@ using full-text search with BM25 ranking.
 
 ## Windows and other Rex hosts
 
-On Windows, install Python 3.14 or newer with the Python launcher and put
+On Windows, install Python Install Manager and Python 3.14 or newer and put
 the skill in `$HOME\.agents\skills\recall`. Run it in PowerShell with
-`py.exe -3 -X utf8 "$HOME\.agents\skills\recall\scripts\recall.py" "query"`.
+`pymanager.exe exec '-V:>=3.14' -X utf8 "$HOME\.agents\skills\recall\scripts\recall.py" "query"`.
 Use the same launcher for `read_session.py`.
 
 `--host Windows` searches the Rex host named Windows in addition to the

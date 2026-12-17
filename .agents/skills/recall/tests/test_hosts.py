@@ -42,6 +42,7 @@ elif words == ["server", "status", "--json"]:
 elif words[:2] == ["api", "call"] and "session.new_block" in words:
     block = json.loads(words[-1])
     (state / f"{host}.shell").write_text(block["options"].get("shell", ""))
+    (state / f"{host}.env").write_text(json.dumps(block["options"].get("env", {})))
     (state / f"{host}.command").write_text(json.dumps(block["options"]["command"]))
     print(json.dumps({"block_id": "block:1"}))
 elif words[:1] == ["wait"]:
@@ -179,10 +180,11 @@ class Hosts(unittest.TestCase):
         out, err, code = self.run_main(query, "--host", "gaming", "--project", project)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.command_sent_to("gaming"), [
-            "py.exe", "-3", "-X", "utf8", ".agents/skills/recall/scripts/recall.py",
+            "pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", ".agents/skills/recall/scripts/recall.py",
             query, "--project", project, "--limit", "10", "--json",
         ])
         self.assertEqual((self.config.parent / "gaming.shell").read_text(), "none")
+        self.assertEqual((self.config.parent / "gaming.env").read_text(), json.dumps({"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"}))
         self.assertIn("A & B [codex on Desktop]", out)
         self.assertIn(project, out)
         self.assertIn("café", out)

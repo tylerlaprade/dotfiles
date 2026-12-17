@@ -12,7 +12,7 @@ search at once. See [CHANGELOG.md](CHANGELOG.md) for the full divergence.
 On macOS this skill lives in `.agents/skills/recall`, symlinked into
 `~/.claude/skills/` by `scripts/sync/sync-dotfiles.sh`. On Windows, install
 the skill under `%USERPROFILE%\.agents\skills\recall` and use the Python
-launcher as shown in [SKILL.md](SKILL.md).
+Install Manager as shown in [SKILL.md](SKILL.md).
 
 Do not run `npx skills add arjunkmrm/recall`. It defaults to project scope,
 which deletes `.agents/skills/recall` and replaces it with upstream.
