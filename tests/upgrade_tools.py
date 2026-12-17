@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import override
+
+REPO = Path(__file__).resolve().parents[1]
+UPGRADER = Path("scripts/sync/upgrade-tools.sh")
+SHELL_GUARD = Path("scripts/setup/keep-shell-files.sh")
+
+
+class UpgradeToolsTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.bin = self.home / ".cargo/bin"
+        self.bin.mkdir(parents=True)
+        self.calls = self.home / "calls"
+        self.fixture = self.home / "fixture"
+        for script in (UPGRADER, SHELL_GUARD):
+            copy = self.fixture / script
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / script, copy)
+        (self.fixture / "scripts/bin").mkdir()
+        self.executable(
+            self.fixture / "scripts/bin/heavy",
+            'exec "$@"\n',
+        )
+        self.shell_env = self.home / "bash-env"
+        self.shell_env.write_text(
+            """export() {
+    case ${1-} in
+        PATH=*) builtin export PATH="$HOME/.cargo/bin:/usr/bin:/bin" ;;
+        *) builtin export "$@" ;;
+    esac
+}
+"""
+        )
+        self.executable(self.bin / "cargo-install-update", "exit 90\n")
+        self.executable(
+            self.bin / "cargo",
+            """printf 'cargo %s\\n' "$*" >> "$HOME/calls"
+[[ $# -eq 3 && $1 == install-update && $2 == --all && $3 == --git ]] || exit 91
+[[ -f "$HOME/rebuild" ]] || exit 0
+test -x "$HOME/.cargo/bin/session-guard" && test -x "$HOME/.cargo/bin/cw" || exit 92
+printf '\\nrebuilt=1\\n' >> "$HOME/.cargo/bin/session-guard"
+printf '\\nrebuilt=1\\n' >> "$HOME/.cargo/bin/cw"
+""",
+        )
+        self.session_guard = self.bin / "session-guard"
+        self.executable(
+            self.session_guard,
+            """printf 'session-guard %s\\n' "$*" >> "$HOME/calls"
+[[ $# -eq 1 && $1 == install-hooks ]] || exit 93
+/usr/bin/grep -qx 'signed=1' "$0"
+""",
+        )
+        self.cw = self.bin / "cw"
+        self.executable(self.cw, "exit 94\n")
+        self.executable(
+            self.bin / "codesign",
+            """printf 'codesign %s\\n' "$*" >> "$HOME/calls"
+[[ $# -eq 6 && $1 == --force && $2 == --sign && $3 == 'Developer ID Application' &&
+    $4 == --identifier && $5 == com.tylerlaprade.session-guard &&
+    $6 == "$HOME/.cargo/bin/session-guard.signed" ]] || exit 95
+/usr/bin/grep -qx 'rebuilt=1' "$6" || exit 96
+printf 'signed=1\\n' >> "$6"
+""",
+        )
+
+    def executable(self, path: Path, body: str) -> None:
+        path.write_text("#!/bin/bash\n" + body)
+        path.chmod(0o755)
+
+    def upgrade(self) -> list[str]:
+        self.calls.write_text("")
+        run = subprocess.run(
+            ["/bin/bash", str(self.fixture / UPGRADER)],
+            env={"HOME": str(self.home), "BASH_ENV": str(self.shell_env)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return self.calls.read_text().splitlines()
+
+    def test_git_upgrade_rebuilds_installed_tools_and_refreshes_signed_session_guard(
+        self,
+    ) -> None:
+        rebuild = self.home / "rebuild"
+        rebuild.touch()
+        self.assertEqual(
+            self.upgrade(),
+            [
+                "cargo install-update --all --git",
+                (
+                    "codesign --force --sign Developer ID Application "
+                    f"--identifier com.tylerlaprade.session-guard {self.session_guard}.signed"
+                ),
+                "session-guard install-hooks",
+            ],
+        )
+        self.assertIn("rebuilt=1\n", self.cw.read_text())
+        self.assertTrue(self.session_guard.read_text().endswith("signed=1\n"))
+        self.assertFalse(self.session_guard.with_suffix(".signed").exists())
+
+        rebuild.unlink()
+        signed = self.session_guard.stat()
+        self.assertEqual(self.upgrade(), ["cargo install-update --all --git"])
+        unchanged = self.session_guard.stat()
+        self.assertEqual(
+            (unchanged.st_ino, unchanged.st_mtime_ns, unchanged.st_size),
+            (signed.st_ino, signed.st_mtime_ns, signed.st_size),
+        )

@@ -168,3 +168,35 @@ make the new Mac the personal one instead, swap the two roles in
   --confirm-default-apps` makes them, with a macOS dialog for each.
 - **Automatic.** `install.sh` walks through Accessibility for `python3`
   (`/usr/bin/python3`), which the kid trackpad lock runs on.
+
+## Session Guard and cw updates
+
+`install.sh` uses `cargo install --git` for the first install of each tool
+when Cargo's installed list lacks it. The daily `com.tylerlaprade.sync-dotfiles`
+job runs `scripts/sync/upgrade-tools.sh`. It updates existing Cargo Git
+installs with `cargo install-update --all --git`, using their recorded sources.
+Routine updates of Session Guard and cw through that job require no new
+approval from Tyler.
+
+Before reporting an update as blocked, check these on the affected Mac:
+
+1. Run `cargo install --list` and `command -v cargo-install-update`. Check that
+   each tool has a `git+https://github.com/tylerlaprade/...` source and that the
+   updater is available. A tool listed with a local filesystem source, such as
+   a cw development build, is outside the Git updater's inventory. An absent
+   tool belongs to first-time setup.
+2. In `~/Library/Logs/sync-dotfiles.log`, find the latest full sync and its
+   `Cargo crates` section. Check whether Cargo skipped the tool, found it
+   current, rebuilt it, or reported a fetch or build error. If the section is
+   missing, check whether the daily job reached the upgrade step with
+   `launchctl print "gui/$(id -u)/com.tylerlaprade.sync-dotfiles"` and the log.
+3. After a Session Guard rebuild, look for `Session recovery signature` and
+   `Session recovery: session-guard install-hooks`. The daily job signs the
+   rebuilt executable with the Developer ID Application identity before
+   refreshing the hooks. `install-hooks` also reloads the recovery daemon
+   when it is already running. An unchanged executable skips both steps.
+   Check for signing or hook errors separately from Cargo errors. Use
+   `codesign -dv --verbose=4 "$(command -v session-guard)"` to inspect the
+   installed signature and `session-guard status` to check whether recovery
+   is running. Setup step 6 verifies the signing identity when bringing up
+   another Mac.
