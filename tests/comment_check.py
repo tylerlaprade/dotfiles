@@ -308,6 +308,19 @@ class CommentCheckTest(unittest.TestCase):
         self.stage("a.py", "# why\nx = [\n    1,\n    2,\n]\n")
         self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
 
+    def test_a_trailing_comment_ruff_leaves_after_a_lone_closing_paren_passes(
+        self,
+    ) -> None:
+        self.commit_base(
+            "a.py",
+            'EPOCH_STRING_RE = re.compile(r"^[1-3]\\d{9}(\\.\\d+)?$")  # epoch range 2001-2096, like the numeric check\n',
+        )
+        self.stage(
+            "a.py",
+            'EPOCH_STRING_RE = re.compile(\n    r"^[1-3]\\d{9}(\\.\\d+)?$"\n)  # epoch range 2001-2096, like the numeric check\n',
+        )
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
+
     def test_one_new_word_in_a_trimmed_line_is_refused(self) -> None:
         self.commit_base(
             "a.rs", "fn a() {}\n/// Opens the door, because history.\nfn b() {}\n"
