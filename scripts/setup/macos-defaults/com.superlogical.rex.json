@@ -53,7 +53,7 @@
   },
   "Workspace.launchKeyboardLayoutID": {
     "type": "string",
-    "value": "com.apple.keylayout.UnicodeHexInput"
+    "value": "com.apple.keylayout.US"
   },
   "Workspace.lightThemeID": {
     "type": "string",
