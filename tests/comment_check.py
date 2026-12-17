@@ -321,6 +321,18 @@ class CommentCheckTest(unittest.TestCase):
         )
         self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
 
+    def test_a_trimmed_leading_clause_leaves_the_next_word_capitalized_and_passes(
+        self,
+    ) -> None:
+        self.commit_base(
+            "a.rs",
+            "fn a() {}\n/// Because history, mint this browser's own session.\nfn b() {}\n",
+        )
+        self.stage(
+            "a.rs", "fn a() {}\n/// Mint this browser's own session.\nfn b() {}\n"
+        )
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
+
     def test_one_new_word_in_a_trimmed_line_is_refused(self) -> None:
         self.commit_base(
             "a.rs", "fn a() {}\n/// Opens the door, because history.\nfn b() {}\n"

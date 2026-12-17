@@ -644,7 +644,7 @@ class Findings:
 
 
 def comment_words(text: str) -> list[str]:
-    return COMMENT_WORD.findall(text)
+    return COMMENT_WORD.findall(text.casefold())
 
 
 def consume_words(pool: list[str], words: list[str]) -> bool:
