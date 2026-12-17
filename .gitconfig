@@ -33,3 +33,5 @@
 	path = ~/Code/dotfiles/.config/git/agents.gitconfig
 [includeIf "gitdir:~/Code/dotfiles/"]
 	path = ~/Code/dotfiles/.config/git/dotfiles.gitconfig
+[includeIf "gitdir:~/Code/session-guard/"]
+	path = ~/Code/dotfiles/.config/git/session-guard.gitconfig

@@ -27,7 +27,7 @@ class TrailerModule(Protocol):
     LEADS: Path
     current_session: Callable[[], Session | None]
 
-    def add_trailers(self, message_file: str) -> None: ...
+    def add_trailers(self, message_file: str, *, names: bool = True) -> None: ...
 
 
 def trailer_module() -> TrailerModule:
@@ -40,7 +40,8 @@ def trailer_module() -> TrailerModule:
     return cast("TrailerModule", module)
 
 
-HOOK = Path(__file__).resolve().parents[1] / "scripts" / "agent-trailers.sh"
+REPOSITORY = Path(__file__).resolve().parents[1]
+HOOK = REPOSITORY / "scripts" / "agent-trailers.sh"
 MARKS = frozenset(harness.mark for harness in Harness)
 CLAUDE_PID = "4100"
 RECORD = {
@@ -101,7 +102,7 @@ class AgentTrailersTest(unittest.TestCase):
         self.leads.chmod(0o755)
 
     def run_hook(
-        self, *marks: tuple[str, str], raw: bool = False
+        self, *marks: tuple[str, str], raw: bool = False, names: bool = True
     ) -> subprocess.CompletedProcess[str]:
         environ = {
             name: value for name, value in os.environ.items() if name not in MARKS
@@ -130,7 +131,7 @@ class AgentTrailersTest(unittest.TestCase):
             redirect_stdout(output),
             redirect_stderr(error),
         ):
-            module.add_trailers(str(self.message))
+            module.add_trailers(str(self.message), names=names)
         return subprocess.CompletedProcess(
             [str(HOOK), str(self.message)], 0, output.getvalue(), error.getvalue()
         )
@@ -147,6 +148,45 @@ class AgentTrailersTest(unittest.TestCase):
         self.assertEqual(self.run_hook(("CLAUDE_PID", CLAUDE_PID)).returncode, 0)
         self.assertEqual(
             self.message.read_text(), f"Fix the thing\n\n{CLAUDE_TRAILERS}"
+        )
+
+    def test_a_public_repository_gets_the_session_id_and_no_names(self) -> None:
+        self.write_leads("echo Bossman Pro")
+        self.assertEqual(
+            self.run_hook(("CLAUDE_PID", CLAUDE_PID), names=False).returncode, 0
+        )
+        self.assertEqual(
+            self.message.read_text(),
+            "Fix the thing\n\nAgent-Session-Id: b627\nAgent-Harness: Claude Code\n",
+        )
+
+    def test_session_guard_asks_for_no_names_and_checks_for_leaks(self) -> None:
+        shared = (REPOSITORY / ".gitconfig").read_text()
+        self.assertIn(
+            '[includeIf "gitdir:~/Code/session-guard/"]\n'
+            "\tpath = ~/Code/dotfiles/.config/git/session-guard.gitconfig\n",
+            shared,
+        )
+        configured = subprocess.run(
+            [
+                "git",
+                "config",
+                "--file",
+                REPOSITORY / ".config/git/session-guard.gitconfig",
+                "--list",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        self.assertEqual(
+            configured,
+            [
+                "hook.agent-trailers.command=~/.local/share/dotfiles/current/scripts/agent-trailers.sh --without-names",
+                "hook.leak-check.event=pre-commit",
+                "hook.leak-check.event=commit-msg",
+                "hook.leak-check.command=~/.local/share/agents/current/bossman/bin/leak-check",
+            ],
         )
 
     def test_every_verified_harness_mark_reaches_the_trailers(self) -> None:

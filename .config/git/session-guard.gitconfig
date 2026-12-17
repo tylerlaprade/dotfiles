@@ -1,0 +1,6 @@
+[hook "agent-trailers"]
+	command = ~/.local/share/dotfiles/current/scripts/agent-trailers.sh --without-names
+[hook "leak-check"]
+	event = pre-commit
+	event = commit-msg
+	command = ~/.local/share/agents/current/bossman/bin/leak-check

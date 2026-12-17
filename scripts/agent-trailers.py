@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/python3
-"""Usage: agent-trailers MESSAGE_FILE [SOURCE [COMMIT]]
+"""Usage: agent-trailers [--without-names] MESSAGE_FILE [SOURCE [COMMIT]]
 
 Git's prepare-commit-msg hook for every repository, run through agent-trailers.sh (hook.agent-trailers in
 .gitconfig). Every commit is in Tyler's name, so a commit an agent makes says which session made it in its trailers:
@@ -7,6 +7,9 @@ the session's name, its id, the lead it works for (~/Code/agents/lib/leads.py), 
 harness's session started is that session's lead, and its harness. What can't be read is
 written as unknown with the reason, and the commit goes ahead. A trailer already there with the same value is not
 added again, so amending keeps one copy, and amending another session's commit adds the amender's beside it.
+
+With --without-names, which a public repository's own Git config sets, the commit carries only the session's id and
+harness, since the session's and the lead's names come from Tyler's private setup.
 """
 
 from __future__ import annotations
@@ -63,26 +66,32 @@ def lead_of(session: Session) -> str:
     )
 
 
-def trailers() -> dict[str, str]:
+def trailers(*, names: bool) -> dict[str, str]:
     try:
         session = current_session()
     except SessionError as error:
-        return {"Agent-Harness": f"unknown ({error})"}
+        return {"Agent-Harness": f"unknown ({error})" if names else "unknown"}
     if session is None:
         return {}
+    identity = {
+        "Agent-Session-Id": session.id
+        if session.id != ""
+        else f"unknown ({session.harness} supplied no session id)",
+        "Agent-Harness": session.harness,
+    }
+    if not names:
+        return identity
     return {
         "Agent-Session": session.name
         if session.name != ""
         else f"unknown ({session.harness} supplied no session name)",
-        "Agent-Session-Id": session.id
-        if session.id != ""
-        else f"unknown ({session.harness} supplied no session id)",
+        "Agent-Session-Id": identity["Agent-Session-Id"],
         "Agent-Lead": lead_of(session),
-        "Agent-Harness": session.harness,
+        "Agent-Harness": identity["Agent-Harness"],
     }
 
 
-def add_trailers(message_file: str) -> None:
+def add_trailers(message_file: str, *, names: bool = True) -> None:
     parsed = subprocess.run(
         ["git", "interpret-trailers", "--parse", message_file],
         capture_output=True,
@@ -97,7 +106,7 @@ def add_trailers(message_file: str) -> None:
     }
     known = [
         f"--trailer={key}: {value}"
-        for key, value in trailers().items()
+        for key, value in trailers(names=names).items()
         if value != "" and (key.casefold(), value) not in existing
     ]
     if known == []:
@@ -118,6 +127,9 @@ def add_trailers(message_file: str) -> None:
 
 def main() -> int:
     match sys.argv[1:]:
+        case ["--without-names", message_file, *_]:
+            add_trailers(message_file, names=False)
+            return 0
         case [message_file, *_]:
             add_trailers(message_file)
             return 0
