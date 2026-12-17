@@ -1,15 +1,6 @@
 name: Upstream
 
-# Asks whether a fresh Mac still sets up from today's real Homebrew packages, installers and downloads. For each role it
-# sets up a fresh runner for real through bootstrap.sh, runs install.sh again, and runs the tests that drive real
-# third-party programs. upstream-report.py then reports each thing that no longer sets up as an error the first time a
-# run finds it, naming the package or step and quoting what failed. The evidence decides whose it is: a failed
-# download, checksum or app, or a network or runner failure, changed upstream, and anything else may be dotfiles' own
-# code, which a real setup can expose where Checks' stand-ins cannot. The run fails only then, so the stuck scan tells
-# Bossman once. A breakage already reported shows as a warning until it clears, and the run stays green.
 on:
-  schedule:
-    - cron: '17 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,8 +19,6 @@ jobs:
         role: [agent, personal]
     runs-on: macos-26
     timeout-minutes: 240
-    # bun upgrade asks GitHub's API, which limits the runners' shared addresses. GITHUB_ACCESS_TOKEN is bun's name for a
-    # token, and gh does not read it, so the runner stays signed out of GitHub like a new Mac.
     env:
       GITHUB_ACCESS_TOKEN: ${{ github.token }}
     steps:
@@ -53,9 +42,6 @@ jobs:
           name: upstream-${{ matrix.role }}
           path: ${{ runner.temp }}/upstream
 
-  # A setup job fails only when its runner or its first fetch did. The report waits until both succeed, so it never reads
-  # a role it could not look at as a role whose breakages cleared. Rerun runner failures reruns the failed setup job,
-  # and this one after it.
   report:
     needs: setup
     runs-on: ubuntu-latest

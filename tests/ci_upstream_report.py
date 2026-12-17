@@ -62,8 +62,10 @@ class UpstreamReportTest(unittest.TestCase):
         }
         self.answer(last_report={}, checks="success")
 
-    def answer(self, last_report: dict[str, str], checks: str) -> None:
-        runs = f"repos/{REPOSITORY}/actions/workflows/upstream.yml/runs?event=schedule&branch=master&status=completed&per_page=10"
+    def answer(
+        self, last_report: dict[str, str], checks: str, macs: str = "success"
+    ) -> None:
+        runs = f"repos/{REPOSITORY}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch=master&status=completed&per_page=10"
         answers = {
             runs: {"workflow_runs": [{"id": 300}, {"id": 200}]},
             f"repos/{REPOSITORY}/actions/runs/200/artifacts": {
@@ -72,6 +74,18 @@ class UpstreamReportTest(unittest.TestCase):
             "download 200": {"breakages": last_report},
             f"repos/{REPOSITORY}/actions/workflows/checks.yml/runs?head_sha={COMMIT}&per_page=1": {
                 "workflow_runs": [{"conclusion": checks}]
+            },
+            f"repos/{REPOSITORY}/actions/workflows/checks-macs.yml/runs?per_page=10": {
+                "workflow_runs": [
+                    {
+                        "display_title": "Checks on Macs for 9999999",
+                        "conclusion": "failure",
+                    },
+                    {
+                        "display_title": f"Checks on Macs for {COMMIT}",
+                        "conclusion": macs,
+                    },
+                ]
             },
         }
         _ = (self.state / "answers.json").write_text(json.dumps(answers))
@@ -212,6 +226,12 @@ class UpstreamReportTest(unittest.TestCase):
                 "Upstream: the first-run of install.sh failed: the runner failed."
             )
         )
+        self.assertTrue(annotations[0].endswith("Checks ended failure on 0123456."))
+
+    def test_checks_on_macs_failing_on_the_commit_shows_in_the_result(self) -> None:
+        self.role("agent", {"first-run.log": "x\n", "first-run.status": "1\n"})
+        self.answer(last_report={}, checks="success", macs="failure")
+        _, annotations, _ = self.report()
         self.assertTrue(annotations[0].endswith("Checks ended failure on 0123456."))
 
     def test_a_step_of_ours_failing_is_possibly_our_code_even_when_checks_passed(

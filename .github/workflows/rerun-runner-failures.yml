@@ -1,10 +1,8 @@
 name: Rerun runner failures
 
-# Reruns a Checks or Upstream run whose failed jobs all failed outside the checks: GitHub gave a job no runner, a runner
-# lost touch, or a fetch failed. So a red run stays red only when a check failed.
 on:
   workflow_run:
-    workflows: [Checks, Upstream]
+    workflows: [Checks on Macs, Upstream]
     types: [completed]
 
 permissions:

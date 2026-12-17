@@ -94,7 +94,7 @@
   lists what needs Tyler at the end. When he closes a step's tab to mean "not
   now", the step waits for later: `install.sh` goes on and lists it as a
   skipped next step instead of a failure. A second run
-  changes nothing: on each push, Checks sets up a fresh runner from
+  changes nothing: on each push, Checks on Macs sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, and Upstream does the same daily
   with the real downloads. The daily sync links config, merges settings and runs the same
@@ -256,16 +256,22 @@
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
-- A red run of Checks, the workflow every push runs, means the pushed code
-  broke, and nothing else turns it red. It takes tools only from the runner
-  image and Homebrew's bottles, both served by GitHub, and runs the tests in
-  `tests/`, lint, and `scripts/ci/offline-mac/check.sh`, which sets up a fresh
+- A red run of Checks, the workflow every push runs, or of Checks on Macs
+  means the pushed code broke, and nothing else turns it red. Checks runs on
+  Ubuntu: lint and the recall skill's tests, with tools from Homebrew's
+  bottles. It then starts Checks on Macs for the pushed commit with the
+  workflow's own `GITHUB_TOKEN`, so that run's actor is github-actions[bot]
+  and GitHub sends Tyler no failed-run notice for it; the stuck scan reports
+  it to an agent instead, for the commit it checked. Checks on Macs runs the
+  tests in `tests/` (most need macOS), the property list lint, and
+  `scripts/ci/offline-mac/check.sh`, which sets up a fresh
   Mac for each role with no network: `standin.py` stands in for curl, Homebrew,
   every installer and each program they install, answering only the calls the
   setup is known to make, and the check fails on any call it has no answer
   for. When the setup starts making a new call, give `standin.py` the answer
   the real program gives a fresh Mac. Upstream asks the outside-world question
-  daily: it sets up a fresh Mac for each role from today's real downloads and
+  daily: Upstream schedule, a small Ubuntu job, starts Upstream the same way.
+  It sets up a fresh Mac for each role from today's real downloads and
   runs the tests that drive third-party programs (`run-tests.sh
   --third-party`), and `scripts/ci/upstream-report.py` reports each thing that
   no longer sets up once, as a failed run whose error names it and quotes
@@ -276,7 +282,10 @@
   finds bugs the stand-ins cannot. The stuck scan relays that error to
   Bossman. Rerun runner failures reruns a run whose only
   failures were a runner GitHub never gave or lost, or a step named "Get …",
-  which only fetches.
+  which only fetches. A run that still has no runner after its last attempt
+  reaches the stuck scan as a run that checked nothing, not as broken code.
+  Never give a workflow `on: push` or `schedule` for jobs that need a Mac
+  runner: a failed run notifies the user who triggered it.
 - Each push of this repo first runs, through `heavy`, the tests that cover what
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and

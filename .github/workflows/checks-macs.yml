@@ -1,0 +1,69 @@
+name: Checks on Macs
+run-name: Checks on Macs for ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to check
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Get the tools the scripts call, from Homebrew's bottles
+        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
+      - name: Link the shared lint policy where the project configs extend it
+        run: |
+          mkdir -p ../../.config
+          ln -s "$PWD/.config/ruff" ../../.config/ruff
+          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
+      - name: Check every test in tests/
+        timeout-minutes: 25
+        run: scripts/ci/run-tests.sh
+      - name: Check the kid trackpad lock on Apple's Python, which runs it
+        run: /usr/bin/python3 -m unittest tests/kid_trackpad.py
+      - name: Check the property lists
+        run: plutil -lint LaunchAgents/*.plist LaunchAgents/*/*.plist LaunchDaemons/*.plist
+
+  offline-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [agent, personal]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Get Homebrew's bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+        run: brew install bash
+      - name: Check install.sh sets up a fresh ${{ matrix.role }} Mac and a second run changes nothing, offline
+        timeout-minutes: 45
+        run: scripts/ci/offline-mac/check.sh ${{ matrix.role }}
+      - name: Keep the snapshots and every call the stand-ins answered
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-mac-${{ matrix.role }}
+          path: ${{ runner.temp }}/offline-mac
+          if-no-files-found: ignore

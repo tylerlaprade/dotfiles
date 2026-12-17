@@ -63,6 +63,8 @@ UPSTREAM_CAUSES = (
 )
 MAYBE_OURS = "Possibly dotfiles' own code"
 ERROR_LINE = re.compile(r"[Ee]rror|FAIL|[Ff]ailed")
+MACS_TITLE = "Checks on Macs for "
+CHECKS_WORKFLOWS = 2
 RUNS_LOOKED_BACK = 10
 
 type JSON = dict[str, object]
@@ -265,7 +267,7 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
 
 def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
     runs = github(
-        f"repos/{repository}/actions/workflows/upstream.yml/runs?event=schedule&branch={branch}&status=completed&per_page={RUNS_LOOKED_BACK}"
+        f"repos/{repository}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch={branch}&status=completed&per_page={RUNS_LOOKED_BACK}"
     )
     for run in cast("list[JSON]", runs["workflow_runs"]):
         run_id = str(run["id"])
@@ -296,12 +298,32 @@ def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
     return {}
 
 
-def checks_result(repository: str, commit: str) -> str:
-    runs = github(
-        f"repos/{repository}/actions/workflows/checks.yml/runs?head_sha={commit}&per_page=1"
+def checks_conclusion(repository: str, commit: str) -> str | None:
+    lint = cast(
+        "list[JSON]",
+        github(
+            f"repos/{repository}/actions/workflows/checks.yml/runs?head_sha={commit}&per_page=1"
+        )["workflow_runs"],
     )
-    latest = cast("list[JSON]", runs["workflow_runs"])
-    conclusion = latest[0].get("conclusion") if len(latest) > 0 else None
+    macs = cast(
+        "list[JSON]",
+        github(
+            f"repos/{repository}/actions/workflows/checks-macs.yml/runs?per_page={RUNS_LOOKED_BACK}"
+        )["workflow_runs"],
+    )
+    on_macs = [
+        run for run in macs if run.get("display_title") == f"{MACS_TITLE}{commit}"
+    ]
+    runs = lint[:1] + on_macs[:1]
+    conclusions = [run.get("conclusion") for run in runs]
+    if len(runs) < CHECKS_WORKFLOWS or None in conclusions:
+        return None
+    unpassed = [conclusion for conclusion in conclusions if conclusion != "success"]
+    return str(unpassed[0]) if len(unpassed) > 0 else "success"
+
+
+def checks_result(repository: str, commit: str) -> str:
+    conclusion = checks_conclusion(repository, commit)
     short = commit[:7]
     if conclusion == "success":
         return f"Checks passed on {short}."
