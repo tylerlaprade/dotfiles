@@ -284,6 +284,66 @@ class CommentCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("b.py:3", result.stderr)
 
+    def commit_base(self, path: str, content: str) -> None:
+        self.stage(path, content)
+        self.git("commit", "--quiet", "-m", "base")
+
+    def test_a_doc_line_with_a_clause_removed_passes(self) -> None:
+        self.commit_base(
+            "a.rs", "fn a() {}\n/// Opens the door, because history.\nfn b() {}\n"
+        )
+        self.stage("a.rs", "fn a() {}\n/// Opens the door.\nfn b() {}\n")
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
+
+    def test_a_trimmed_paragraph_that_re_wraps_passes(self) -> None:
+        self.commit_base(
+            "a.rs",
+            "fn a() {}\n/// Opens the door and\n/// shuts it. This was added in 2019\n/// after a bug report.\nfn b() {}\n",
+        )
+        self.stage("a.rs", "fn a() {}\n/// Opens the door and shuts it.\nfn b() {}\n")
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
+
+    def test_a_trailing_comment_moved_to_its_own_line_passes(self) -> None:
+        self.commit_base("a.py", "x = [1, 2]  # why\n")
+        self.stage("a.py", "# why\nx = [\n    1,\n    2,\n]\n")
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 0)
+
+    def test_one_new_word_in_a_trimmed_line_is_refused(self) -> None:
+        self.commit_base(
+            "a.rs", "fn a() {}\n/// Opens the door, because history.\nfn b() {}\n"
+        )
+        self.stage("a.rs", "fn a() {}\n/// Opens the big door.\nfn b() {}\n")
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.rs:2", result.stderr)
+
+    def test_a_changed_word_is_refused(self) -> None:
+        self.commit_base("a.rs", "fn a() {}\n/// Opens the door.\nfn b() {}\n")
+        self.stage("a.rs", "fn a() {}\n/// Opens the gate.\nfn b() {}\n")
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 1)
+
+    def test_reordered_words_are_refused(self) -> None:
+        self.commit_base("a.rs", "fn a() {}\n/// Opens the door.\nfn b() {}\n")
+        self.stage("a.rs", "fn a() {}\n/// The door opens.\nfn b() {}\n")
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 1)
+
+    def test_a_removed_word_cannot_be_used_twice(self) -> None:
+        self.commit_base("a.rs", "fn a() {}\n/// Opens the door.\nfn b() {}\n")
+        self.stage(
+            "a.rs",
+            "fn a() {}\n/// Opens the door.\n/// Opens the door.\nfn b() {}\n",
+        )
+        self.assertEqual(self.run_hook(AGENT_MESSAGE).returncode, 1)
+
+    def test_a_new_comment_in_a_hunk_that_removes_an_unrelated_comment_is_refused(
+        self,
+    ) -> None:
+        self.commit_base("a.py", "x = 1\n# old reason\ny = 2\n")
+        self.stage("a.py", "x = 1\n# fresh note\ny = 2\n")
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.py:2", result.stderr)
+
     def test_a_removed_comment_passes(self) -> None:
         self.stage("a.py", "x = 1\n# old\n")
         self.git("commit", "--quiet", "-m", "base")

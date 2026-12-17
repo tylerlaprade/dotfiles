@@ -262,7 +262,8 @@ SUPPRESSION = re.compile(
     re.IGNORECASE,
 )
 DIRECTIVE = re.compile(r"shellcheck\s|swiftlint:|type:|vim?:|coding[:=]")
-HUNK = re.compile(r"@@ -\S+ \+(\d+)")
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
+COMMENT_WORD = re.compile(r"\w+(?:['-]\w+)*")
 
 
 class Scanner:
@@ -531,9 +532,18 @@ def git(*arguments: str, stdin: bytes | None = None) -> bytes:
 
 
 @dataclass
+class Hunk:
+    path: str
+    old_path: str | None
+    removed: list[int]
+    added: list[int]
+
+
+@dataclass
 class StagedChange:
     added: dict[str, list[int]]
     removed: set[str]
+    hunks: list[Hunk]
 
 
 def staged_change() -> StagedChange:
@@ -548,32 +558,46 @@ def staged_change() -> StagedChange:
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ).decode(errors="replace")
-    change = StagedChange({}, set())
+    change = StagedChange({}, set(), [])
     path: str | None = None
+    old_path: str | None = None
     in_hunk = False
     new_line = 0
+    old_line = 0
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
             in_hunk = False
         elif in_hunk and line.startswith("+"):
             if path is not None:
                 change.added.setdefault(path, []).append(new_line)
+                change.hunks[-1].added.append(new_line)
             new_line += 1
         elif in_hunk and line.startswith("-"):
             change.removed.add(line[1:].strip())
+            change.hunks[-1].removed.append(old_line)
+            old_line += 1
+        elif not in_hunk and line.startswith("--- "):
+            old_path = None if line == "--- /dev/null" else line[6:].split("\t")[0]
         elif not in_hunk and line.startswith("+++ "):
             path = None if line == "+++ /dev/null" else line[6:].split("\t")[0]
         elif (hunk := HUNK.match(line)) is not None:
             in_hunk = True
-            new_line = int(hunk.group(1))
+            old_line = int(hunk.group(1))
+            new_line = int(hunk.group(2))
+            if path is not None:
+                change.hunks.append(Hunk(path, old_path, [], []))
+            else:
+                change.hunks.append(Hunk("", old_path, [], []))
     return change
 
 
-def staged_texts(paths: list[str]) -> dict[str, str]:
+def staged_texts(paths: list[str], revision: str = "") -> dict[str, str]:
     if paths == []:
         return {}
     raw = git(
-        "cat-file", "--batch", stdin="".join(f":{path}\n" for path in paths).encode()
+        "cat-file",
+        "--batch",
+        stdin="".join(f"{revision}:{path}\n" for path in paths).encode(),
     )
     texts: dict[str, str] = {}
     cursor = 0
@@ -619,11 +643,85 @@ class Findings:
     warned: list[str]
 
 
+def comment_words(text: str) -> list[str]:
+    return COMMENT_WORD.findall(text)
+
+
+def consume_words(pool: list[str], words: list[str]) -> bool:
+    taken: list[int] = []
+    cursor = 0
+    for word in words:
+        try:
+            cursor = pool.index(word, cursor) + 1
+        except ValueError:
+            return False
+        taken.append(cursor - 1)
+    for at in reversed(taken):
+        del pool[at]
+    return True
+
+
+def runs_of(lines: list[int]) -> list[list[int]]:
+    runs: list[list[int]] = []
+    for line in sorted(lines):
+        if runs != [] and runs[-1][-1] == line - 1:
+            runs[-1].append(line)
+        else:
+            runs.append([line])
+    return runs
+
+
+def removed_comment_words(hunks: list[Hunk]) -> list[list[str]]:
+    old_paths = sorted({hunk.old_path for hunk in hunks if hunk.old_path is not None})
+    old_texts = staged_texts(old_paths, "HEAD")
+    pools: list[list[str]] = []
+    for hunk in hunks:
+        text = None if hunk.old_path is None else old_texts.get(hunk.old_path)
+        syntax = (
+            None
+            if text is None or hunk.old_path is None
+            else syntax_of(hunk.old_path, text)
+        )
+        removed = set(hunk.removed)
+        pools.append(
+            []
+            if text is None or syntax is None
+            else [
+                word
+                for comment in comments_in(text, syntax)
+                if comment.line in removed
+                for word in comment_words(comment.text)
+            ]
+        )
+    return pools
+
+
+def trimmed_lines(
+    change: StagedChange, flagged: dict[str, dict[int, str]]
+) -> set[tuple[str, int]]:
+    hunks = [
+        hunk
+        for hunk in change.hunks
+        if hunk.removed != []
+        and any(line in flagged.get(hunk.path, {}) for line in hunk.added)
+    ]
+    passed: set[tuple[str, int]] = set()
+    for hunk, pool in zip(hunks, removed_comment_words(hunks), strict=True):
+        texts = flagged[hunk.path]
+        for run in runs_of([line for line in hunk.added if line in texts]):
+            words = [word for line in run for word in comment_words(texts[line])]
+            if pool != [] and consume_words(pool, words):
+                passed.update((hunk.path, line) for line in run)
+    return passed
+
+
 def check(change: StagedChange) -> Findings:
     findings = Findings([], [])
     wanted = [path for path in change.added if path_is_candidate(path)]
     texts = staged_texts(wanted)
     skipped = attribute_excluded(list(texts))
+    reports: dict[tuple[str, int], str] = {}
+    flagged: dict[str, dict[int, str]] = {}
     for path, text in texts.items():
         syntax = syntax_of(path, text)
         if syntax is None or path in skipped or is_generated(text):
@@ -639,7 +737,10 @@ def check(change: StagedChange) -> Findings:
             if kind == "suppression":
                 findings.warned.append(report)
             elif kind is None and source not in change.removed:
-                findings.refused.append(report)
+                reports[(path, comment.line)] = report
+                flagged.setdefault(path, {})[comment.line] = comment.text
+    passed = trimmed_lines(change, flagged)
+    findings.refused = [report for key, report in reports.items() if key not in passed]
     return findings
 
 
