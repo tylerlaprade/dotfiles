@@ -43,6 +43,10 @@ class SharedWithTheIndexer(unittest.TestCase):
     def test_one_definition_of_message_text(self) -> None:
         self.assertIs(read_session.turn_message, recall.turn_message)
 
+    def test_windows_source_paths(self) -> None:
+        self.assertEqual(read_session.detect_format(r"C:\Users\Tyler\.grok\sessions\old\data.jsonl"), "grok")
+        self.assertEqual(read_session.detect_format(r"C:\Users\Tyler\antigravity-cli\logs\data.jsonl"), "antigravity")
+
     def test_markers_are_applied_per_source_as_the_indexer_does(self) -> None:
         self.assertEqual(read_session.SKIP_MARKERS["codex"], recall.CODEX_SKIP_MARKERS)
         self.assertEqual(read_session.SKIP_MARKERS["grok"], recall.GROK_SKIP_MARKERS)

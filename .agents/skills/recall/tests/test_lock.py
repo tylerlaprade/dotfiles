@@ -7,7 +7,6 @@ once. The lock stops that, and must never turn a slow run into a hung one.
 """
 from __future__ import annotations
 
-import fcntl
 import io
 import sqlite3
 import sys
@@ -18,6 +17,7 @@ import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, override
+from unittest import mock
 
 import recall
 from support import Corpus, claude_entry, index, pointed_at
@@ -28,17 +28,24 @@ if TYPE_CHECKING:
 
 @contextmanager
 def lock_held_elsewhere(lock_path: str) -> Generator[None]:
-    """Hold the lock the way another session would.
-
-    flock belongs to the open file description rather than the process, so a
-    second handle on the same file contends with the first even from here.
-    """
-    with Path(lock_path).open("a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    with Path(lock_path).open("ab") as handle:
+        handle.seek(0)
+        recall.try_index_lock(handle.fileno())
         yield
 
 
 class LockBehavior(unittest.TestCase):
+    def test_windows_lock_contention_enters_the_same_retry_path(self) -> None:
+        locking = mock.Mock(side_effect=PermissionError)
+        runtime = mock.Mock(LK_NBLCK=2, locking=locking)
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.object(recall, "msvcrt", runtime, create=True),
+            self.assertRaises(BlockingIOError),
+        ):
+            recall.try_index_lock(12)
+        locking.assert_called_once_with(12, 2, 1)
+
     _tmp: tempfile.TemporaryDirectory[str]
     tmp: Path
     corpus: Corpus

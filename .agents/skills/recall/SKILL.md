@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.13.0"
+  version: "0.14.0"
   license: MIT
 ---
 
@@ -71,13 +71,17 @@ using full-text search with BM25 ranking.
 ~/.claude/skills/recall/scripts/recall.py "buffer" --host all
 ```
 
-## Other Macs
+## Windows and other Rex hosts
 
-`--host` searches another Mac in that Mac's own index: recall runs there in a
-terminal block Rex opens with no window, and only the results come back. Each
-Mac's results come in their own section, and each source tag names its Mac.
-The `File:` path of such a result is on that Mac, so `read_session.py` reads
-it only there.
+On Windows, install Python 3.14 or newer with the Python launcher and put
+the skill in `$HOME\.agents\skills\recall`. Run it in PowerShell with
+`py.exe -3 -X utf8 "$HOME\.agents\skills\recall\scripts\recall.py" "query"`.
+Use the same launcher for `read_session.py`.
+
+`--host Windows` searches the Rex host named Windows in addition to the
+local index. Rex runs Recall directly on each host in a terminal block
+without a window. Only the results come back. Each result names its host.
+Run `read_session.py` on that host to open the transcript.
 
 ## Tool Calls
 
@@ -124,7 +128,7 @@ to show:
   empty. A caller that cannot read the index must report "unknown", never
   "nothing exists".
 - `4` — degraded: some session files could not be read while indexing, or
-  a Mac named with `--host` could not be searched, so whatever came back —
+  a machine named with `--host` could not be searched, so whatever came back —
   results or their absence — was drawn from a partial index. A caller that gets a 4 must not conclude "nothing exists" either.
   The skipped files are named on stderr, ten at most, then a count of the
   rest.
@@ -176,7 +180,7 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 
 ## Notes
 
-- Index is stored at `~/.recall.db` (SQLite FTS5, auto-migrated from `~/.claude/recall.db`), created readable only by you, with `~/.recall.db.lock` serializing index updates across concurrent sessions
+- Index is stored at `~/.recall.db` (SQLite FTS5, auto-migrated from `~/.claude/recall.db`), with `~/.recall.db.lock` serializing index updates across concurrent sessions. On Windows the index inherits the user profile's file permissions.
 - Indexes `~/.claude/projects/` (Claude Code), `~/.codex/sessions/` (Codex, its compressed `.jsonl.zst` rollouts included),
   `~/.grok/sessions/**/chat_history.jsonl` (Grok),
   `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
@@ -185,7 +189,7 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 - First run indexes all sessions; after that only the bytes a session has added are read, except for Grok, which rewrites its whole history file on every save, and OpenCode, whose sessions are database rows re-read whenever one changes
 - The first run after a parser change, such as the one that added tool calls, reads every session still on disk once more, about a minute for the Air's history; a session whose transcript is gone keeps what was indexed before
 - Omit the query to list recent sessions instead of searching
-- The scripts run under Homebrew's `/opt/homebrew/bin/python3` (3.13 or newer) through their shebang; if it is missing, the shell reports a bad interpreter and `brew install python` fixes it
+- On macOS the scripts run under Homebrew's `/opt/homebrew/bin/python3` (3.14 or newer) through their shebang. If it is missing, `brew install python` fixes it.
 - Run tests with `PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v` from the skill root
 - User and assistant messages are indexed, and each tool call as a row of its own; tool results, thinking blocks, state snapshots, and synthetic harness context are skipped
 - Results show a `[claude]`, `[codex]`, `[grok]`, `[antigravity]`, `[muse]`, or `[opencode]` tag to indicate the source, and an excerpt from a tool call starts with `[tool]`

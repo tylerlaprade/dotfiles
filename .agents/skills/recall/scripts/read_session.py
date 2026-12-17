@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Share the indexer's idea of what counts as text and what is harness noise,
@@ -28,6 +27,7 @@ from recall import (
     open_transcript,
     opencode_messages,
     parse_json,
+    session_path,
     split_opencode_path,
     transcript_exists,
     turn_message,
@@ -123,10 +123,10 @@ def detect_format_from_entry(entry: JSONObject) -> str | None:
 
 def detect_format(path: str) -> str:
     """Detect the harness that wrote a session file."""
-    path_obj = Path(path)
-    if path_obj.name == "chat_history.jsonl" or "/.grok/sessions/" in str(path_obj):
+    path_obj = session_path(path)
+    if path_obj.name == "chat_history.jsonl" or "/.grok/sessions/" in path_obj.as_posix():
         return "grok"
-    if path_obj.name == "transcript.jsonl" or "/antigravity-cli/" in str(path_obj):
+    if path_obj.name == "transcript.jsonl" or "/antigravity-cli/" in path_obj.as_posix():
         return "antigravity"
     for entry in iter_json_objects(path):
         fmt = detect_format_from_entry(entry)

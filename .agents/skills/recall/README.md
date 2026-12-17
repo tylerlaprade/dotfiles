@@ -9,9 +9,10 @@ search at once. See [CHANGELOG.md](CHANGELOG.md) for the full divergence.
 
 ## Install
 
-It lives in this dotfiles repo at `.agents/skills/recall`, symlinked into
-`~/.claude/skills/` by `scripts/sync/sync-dotfiles.sh`. There is nothing to
-install.
+On macOS this skill lives in `.agents/skills/recall`, symlinked into
+`~/.claude/skills/` by `scripts/sync/sync-dotfiles.sh`. On Windows, install
+the skill under `%USERPROFILE%\.agents\skills\recall` and use the Python
+launcher as shown in [SKILL.md](SKILL.md).
 
 Do not run `npx skills add arjunkmrm/recall`. It defaults to project scope,
 which deletes `.agents/skills/recall` and replaces it with upstream.
@@ -37,7 +38,7 @@ Then use `/recall` in any of those agents, or ask "find a past session where we 
          highlighted excerpts
 ```
 
-- Indexes user/assistant messages into a SQLite FTS5 database at `~/.recall.db`, created readable only by you
+- Indexes user/assistant messages into a SQLite FTS5 database at `~/.recall.db`, with mode 0600 on macOS and the home directory's inherited permissions on Windows
 - Indexes each tool call as a row of its own: the tool's name and a short form of its input, such as a command, a path, or a message and its recipient. Search them with the rest, alone with `--tools-only`, or leave them out with `--no-tools`
 - Skips tool results (except a one-line note when a call was denied or failed), thinking, synthetic harness context, and image blocks
 - Results ranked by BM25 with a slight recency bias (recent sessions get up to a 20% boost, decaying with a 30-day half-life)
@@ -45,7 +46,7 @@ Then use `/recall` in any of those agents, or ask "find a past session where we 
 - Muse Code history comes from `~/.local/share/muse/sessions/YYYY/MM/DD/<session-id>/session.jsonl`. It keeps native prompts, committed assistant messages, and tool-call inputs, excluding repeated snapshots, output deltas, and tool-result text.
 - Hyphenated search terms are split into quoted words, because FTS5 reads a bare `-` as NOT
 - Run it with no query at all to list recent sessions by date instead of searching
-- No dependencies — Python 3.13+ stdlib only, run by Homebrew's `/opt/homebrew/bin/python3`. POSIX only, since it uses `fcntl` for locking
+- Requires Python 3.14 or newer with standard library zstd and SQLite FTS5 support. The index uses `fcntl` on macOS and `msvcrt` on Windows.
 
 ### Reading only what is new
 

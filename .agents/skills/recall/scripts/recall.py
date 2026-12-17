@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import math
@@ -15,15 +14,20 @@ import sqlite3
 import sys
 import time
 from compression import zstd
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from enum import StrEnum
 from itertools import groupby
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
 
 from hosts import ALL_HOSTS, HostError, hosts_named, objects, parse_object, run_on
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
@@ -52,8 +56,6 @@ COMPRESSED = ".zst"
 # What the index holds for each session whose transcript is gone, one file a session. It lives on this Mac, beside
 # nothing that deletes transcripts, so it outlives the index too.
 GONE_DIR = Path.home() / ".local" / "share" / "recall" / "gone"
-# Relative to the home folder, where a Rex block on another Mac starts.
-REMOTE_RECALL = ".claude/skills/recall/scripts/recall.py"
 
 
 # Stop waiting for the indexer after this long and search the index as it stands.
@@ -151,6 +153,16 @@ def sql_count(conn: sqlite3.Connection, sql: str) -> int:
     return sql_int(row[0]) if row is not None else 0
 
 
+def try_index_lock(fd: int) -> None:
+    if sys.platform == "win32":
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except PermissionError as error:
+            raise BlockingIOError from error
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 @contextmanager
 def index_lock() -> Generator[bool]:
     """Hold an exclusive lock while the index is updated.
@@ -163,11 +175,12 @@ def index_lock() -> Generator[bool]:
     and yields False, so one stalled run leaves every other session searching a
     slightly stale index rather than hanging.
     """
-    with DB_LOCK_PATH.open("a", encoding="utf-8") as lock_file:
+    with DB_LOCK_PATH.open("ab") as lock_file:
+        lock_file.seek(0)
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
         while True:
             try:
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try_index_lock(lock_file.fileno())
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
@@ -1461,10 +1474,15 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
     return True
 
 
+def session_path(path: str) -> PurePath:
+    windows = PureWindowsPath(path)
+    return windows if windows.drive != "" else PurePath(path)
+
+
 def gone_file_name(session_id: str, source: str, project: str, timestamp: int) -> str:
     date = format_timestamp(timestamp).replace("unknown", "undated")
-    project_name = Path(project).name if project != "" else "no-project"
-    return re.sub(r"[^\w.@-]+", "-", f"{date}_{source}_{project_name}_{session_id}") + ".md"
+    name = session_path(project).name if project != "" else "no-project"
+    return re.sub(r"[^\w.@-]+", "-", f"{date}_{source}_{name}_{session_id}") + ".md"
 
 
 def gone_session_text(conn: sqlite3.Connection, row: Sequence[SqlValue]) -> str:
@@ -1508,7 +1526,7 @@ def save_gone_sessions(conn: sqlite3.Connection, on_disk: set[str]) -> int:
         try:
             GONE_DIR.mkdir(parents=True, exist_ok=True)
             partial = GONE_DIR / f".{name}.partial"
-            partial.write_text(gone_session_text(conn, row))
+            partial.write_text(gone_session_text(conn, row), encoding="utf-8")
             partial.rename(GONE_DIR / name)
         finally:
             os.umask(old_umask)
@@ -1865,43 +1883,41 @@ def parse_arguments() -> Arguments:
     tool_rows.add_argument("--tools-only", dest="tools", action="store_const", const=ToolRows.ONLY, help="Search only tool calls")
     parser.set_defaults(tools=ToolRows.INCLUDE)
     parser.add_argument("--reindex", action="store_true", help="Force full rebuild of the index")
-    parser.add_argument("--host", action="append", metavar="HOST", help=f"Also search the Mac a Rex host names (rex hosts lists them), in that Mac's own index; repeat for more, or give {ALL_HOSTS} for every Rex host")
-    parser.add_argument("--json", action="store_true", help="Print this Mac's results as one line of JSON, the form --host reads back")
+    parser.add_argument("--host", action="append", metavar="HOST", help=f"Also search a Rex host in its own index (rex hosts lists them); repeat for more, or give {ALL_HOSTS} for every Rex host")
+    parser.add_argument("--json", action="store_true", help="Print local results as one line of JSON, the form --host reads back")
     args = parser.parse_args(namespace=Arguments())
     if args.json and args.host is not None:
         parser.error("--json reports this Mac only, so it takes no --host")
     return args
 
 
-def open_index(*, reindex: bool) -> tuple[sqlite3.Connection, IndexRun]:
+@contextmanager
+def open_index(*, reindex: bool) -> Generator[tuple[sqlite3.Connection, IndexRun]]:
     """Open the index and bring it up to date, unless another run holds the lock.
 
     Index updates write to shared SQLite and FTS5 state. Serialize that phase,
     then release the lock so WAL-backed searches can run concurrently.
     """
-    with index_lock() as have_lock:
-        migrate_db_location()
-        # The index holds the text of every conversation, so keep it readable
-        # only by its owner. The umask covers the -wal and -shm files too.
-        old_umask = os.umask(0o077)
-        try:
-            conn = sqlite3.connect(str(DB_PATH))
-        finally:
-            os.umask(old_umask)
-        DB_PATH.chmod(0o600)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-
-        # Creating and migrating write to the database, so they need the lock
-        # as much as indexing does. Without it a run that gave up waiting would
-        # try DDL against a database the holder still has open, and die where
-        # it was supposed to fall back to searching.
-        if not have_lock:
-            return conn, IndexRun(0, [])
-        create_schema(conn)
-        migrate_schema(conn)
-        migrate_message_columns(conn)
-        return conn, index_sessions(conn, force=reindex)
+    with ExitStack() as resources:
+        with index_lock() as have_lock:
+            migrate_db_location()
+            old_umask = os.umask(0o077)
+            try:
+                conn = sqlite3.connect(str(DB_PATH))
+                resources.callback(conn.close)
+            finally:
+                os.umask(old_umask)
+            DB_PATH.chmod(0o600)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            if have_lock:
+                create_schema(conn)
+                migrate_schema(conn)
+                migrate_message_columns(conn)
+                run = index_sessions(conn, force=reindex)
+            else:
+                run = IndexRun(0, [])
+        yield conn, run
 
 
 class Shown(NamedTuple):
@@ -1928,13 +1944,14 @@ def this_mac() -> str:
 def search_here(args: Arguments) -> Listing:
     t0 = time.time()
     try:
-        conn, run = open_index(reindex=args.reindex)
+        with open_index(reindex=args.reindex) as (conn, run):
+            return search_index(args, conn, run, time.time() - t0)
     except (sqlite3.Error, OSError) as e:
         print(f"Cannot use the index at {DB_PATH}: {e}", file=sys.stderr)
         return Listing(this_mac(), "Found", 0, 0, [], "", EXIT_BROKEN_INDEX)
-    # Counted from before the lock, so the number covers time spent waiting too.
-    index_time = time.time() - t0
 
+
+def search_index(args: Arguments, conn: sqlite3.Connection, run: IndexRun, index_time: float) -> Listing:
     if run.indexed > 0:
         print(f"Indexed {run.indexed} sessions in {index_time:.1f}s", file=sys.stderr)
     if run.saved_gone > 0:
@@ -1957,16 +1974,13 @@ def search_here(args: Arguments) -> Listing:
         nothing_found = "No sessions in the time window"
         header_verb = "Listed"
 
-    try:
-        if len(results) == 0:
-            exit_code = EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS
-            return Listing(this_mac(), header_verb, 0, 0, [], nothing_found, exit_code)
-        # Counting an FTS5 table walks the whole index, so pay for it outside the
-        # lock and only once we know there is a header to print.
-        total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
-        total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
-    finally:
-        conn.close()
+    if len(results) == 0:
+        exit_code = EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS
+        return Listing(this_mac(), header_verb, 0, 0, [], nothing_found, exit_code)
+    # Counting an FTS5 table walks the whole index, so pay for it outside the
+    # lock and only once we know there is a header to print.
+    total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
+    total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
     shown = [Shown(result, result.file_path != "" and not transcript_exists(result.file_path)) for result in results]
     exit_code = EXIT_DEGRADED_INDEX if degraded else 0
     return Listing(this_mac(), header_verb, total_sessions, total_messages, shown, nothing_found, exit_code)
@@ -1985,7 +1999,7 @@ def print_listing(listing: Listing, *, labeled: bool) -> None:
     for i, (result, transcript_gone) in enumerate(listing.shown, 1):
         date = format_timestamp(result.timestamp)
         src_tag = f"[{result.source}{where}]" if result.source != "" else ""
-        proj_name = Path(result.project).name if result.project != "" else "unknown"
+        proj_name = session_path(result.project).name if result.project != "" else "unknown"
         print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
         if result.project != "":
             print(f"    {result.project}")
@@ -2067,7 +2081,7 @@ def remote_arguments(args: Arguments) -> list[str]:
 
 
 def search_on(host: str, args: Arguments) -> Listing:
-    ran = run_on(host, [REMOTE_RECALL, *remote_arguments(args)])
+    ran = run_on(host, remote_arguments(args))
     lines = ran.shown.strip().splitlines()
     answered_in_json = ran.exit_code != EXIT_BROKEN_INDEX
     for line in lines[:-1] if answered_in_json else lines:

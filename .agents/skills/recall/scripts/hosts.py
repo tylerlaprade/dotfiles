@@ -1,4 +1,4 @@
-"""Run recall on another Mac through Rex, so its sessions are searched in its own index.
+"""Run recall through Rex, so each host searches its own index.
 
 The command runs in a terminal block on the host that no window shows, in the host's first Rex session, as
 ~/Code/agents/bossman/bin/on-host does, and the block closes once its output has been read. Transcripts stay where
@@ -16,6 +16,8 @@ from typing import NamedTuple, cast
 SHELL_BLOCK = "com.superlogical.terminal.shell"
 REX_LOCATION = ("REX_SESSION", "REX_BLOCK")
 ALL_HOSTS = "all"
+REMOTE_RECALL = ".claude/skills/recall/scripts/recall.py"
+WINDOWS_RECALL = ".agents/skills/recall/scripts/recall.py"
 
 type JSONObject = dict[str, object]
 
@@ -29,13 +31,22 @@ class Ran(NamedTuple):
     shown: str
 
 
-def rex(host: str | None, *arguments: str, check: bool = True) -> str:
+def rex_binary() -> str:
     binary = shutil.which("rex")
-    if binary is None:
-        raise HostError("Rex is not installed")
-    command = [binary, *(() if host is None else ("-S", host)), *arguments]
+    if binary is not None:
+        return binary
+    locator = shutil.which("rex-path")
+    if locator is not None:
+        found = subprocess.run([locator], capture_output=True, text=True, check=False)
+        if found.returncode == 0 and found.stdout.strip() != "":
+            return found.stdout.strip()
+    raise HostError("Rex is not installed")
+
+
+def rex(host: str | None, *arguments: str, check: bool = True) -> str:
+    command = [rex_binary(), *(() if host is None else ("-S", host)), *arguments]
     environment = {name: value for name, value in os.environ.items() if name not in REX_LOCATION}
-    done = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
+    done = subprocess.run(command, env=environment, capture_output=True, encoding="utf-8", check=False)
     if check and done.returncode != 0:
         where = "" if host is None else f" on {host}"
         said = done.stderr.strip() if done.stderr.strip() != "" else done.stdout.strip()
@@ -90,16 +101,23 @@ def hosts_named(names: list[str]) -> list[str]:
     return hosts
 
 
-def run_on(host: str, command: list[str]) -> Ran:
+def run_on(host: str, arguments: list[str]) -> Ran:
     listing = parse_object(rex(host, "session", "ls", "--json"), f"rex session ls on {host}")
     sessions = objects(listing.get("sessions"))
     if sessions == []:
         raise HostError(f"{host} has no Rex session to run recall in")
     session = str(sessions[0].get("session_id"))
+    server = parse_object(rex(host, "server", "status", "--json"), f"rex server status on {host}")
+    windows = any(listener.get("transport") == "named_pipe" for listener in objects(server.get("listeners")))
+    command = ["py.exe", "-3", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
     block = {
         "flavor": SHELL_BLOCK,
         "label": "recall",
-        "options": {"command": command, "exit": {"on_completion": False}},
+        "options": {
+            "command": [*command, *arguments],
+            "shell": "none" if windows else "",
+            "exit": {"on_completion": False},
+        },
     }
     created = rex(host, "api", "call", "-s", session, "session.new_block", json.dumps(block))
     block_id = str(parse_object(created, f"the new block on {host}").get("block_id"))
