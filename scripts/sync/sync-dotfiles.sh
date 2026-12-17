@@ -22,34 +22,7 @@ ROLE=$("$DOTFILES/scripts/bin/machine-role.sh") || exit 1
 settings_only=0
 [[ ${1:-} == --settings-only ]] && settings_only=1
 
-# Nobody reads this job's log, so a step that fails here goes to the agent ledger as feedback, once for each new
-# failure: the record of what it said is cleared when the step next succeeds.
-reported="$HOME/.local/state/dotfiles-sync/reported"
-report_once() {
-  local name=$1 summary=$2 evidence=$3 fingerprint
-  fingerprint=$(shasum -a 256 <<<"$evidence")
-  [[ -f "$reported/$name" && $(<"$reported/$name") == "$fingerprint" ]] && return 0
-  if "$DOTFILES/scripts/bin/agent-ledger" feedback --as "daily sync" --project dotfiles --fit-summary --evidence "$evidence" "$summary"; then
-    mkdir -p "$reported"
-    printf '%s\n' "$fingerprint" >"$reported/$name"
-  fi
-}
-reported_step() {
-  local name=$1 errors status said host
-  shift
-  errors=$(mktemp)
-  "$@" 2>"$errors"
-  status=$?
-  said=$(<"$errors")
-  rm -f "$errors"
-  [[ -n $said ]] && printf '%s\n' "$said" >&2
-  if [[ $status -eq 0 ]]; then
-    rm -f "$reported/$name"
-    return 0
-  fi
-  host=$(scutil --get LocalHostName)
-  report_once "$name" "The daily sync on $host: $name failed" "${said:-It printed nothing and exited $status.}"
-}
+source "$DOTFILES/scripts/sync/report-once.sh"
 github_answers() {
   nc -z -G 5 ssh.github.com 443 2>/dev/null
 }
@@ -84,7 +57,7 @@ pull_repo() {
   on_default_branch "$repo" || return 1
   waiting=$("$DOTFILES/scripts/sync/pull-repo.sh" "$repo") || return 1
   if [[ -z $waiting ]]; then
-    rm -f "$reported/$name"
+    report_cleared "$name"
     return 0
   fi
   echo "${repo##*/} was not pulled: uncommitted edits are in files the pull changes: ${waiting//$'\n'/, }"
@@ -119,7 +92,7 @@ carry_repo() {
     hits=$("$DOTFILES/scripts/sync/private-strings.py" "$repo" "$PRIVATE" "${changed[@]}")
     checked=$?
     case $checked in
-      0) rm -f "$reported/dotfiles private strings" ;;
+      0) report_cleared "dotfiles private strings" ;;
       1)
         for path in "${changed[@]}"; do
           [[ $'\n'$hits == *$'\n'"$path:"* ]] || clean+=("$path")
@@ -183,7 +156,7 @@ settings_ready() {
   [[ -z $settings_wait ]]
 }
 if settings_ready; then
-  rm -f "$reported/settings wait"
+  report_cleared "settings wait"
 else
   echo "The settings syncs wait: their code has uncommitted edits: ${settings_wait//$'\n'/, }"
   host=$(scutil --get LocalHostName)
@@ -529,7 +502,7 @@ if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
     report_once "launch agents waiting on Tyler" "The daily sync on $host left launch agents on old code until Tyler agrees to restart them" \
       "$waiting_agents"$'\n\n'"Tyler would notice each of these restarting, so the sync leaves them running. Tell him what each restart does, and run its command once he agrees."
   else
-    rm -f "$reported/launch agents waiting on Tyler"
+    report_cleared "launch agents waiting on Tyler"
   fi
 fi
 

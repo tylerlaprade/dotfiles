@@ -124,7 +124,8 @@
 - The settings sync reads back every change it writes. One that did not land
   is listed, stays pending for retry, and fails the run. The settings watcher
   leaves an identical refused macOS defaults write for the daily run to retry.
-  The daily sync files each new failure to the agent ledger.
+  The daily sync keeps one open agent ledger report for each step that fails on
+  each Mac, and adds changed words to it as a note.
 - A script that files to the agent ledger passes `agent-ledger feedback
   --fit-summary`, because the ledger refuses a summary over 120 characters
   and a script cannot rewrite one: the flag cuts the summary to fit and
