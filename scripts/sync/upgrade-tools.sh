@@ -66,7 +66,7 @@
 		session_guard_signed="$session_guard_path.signed"
 		if ! { cp "$session_guard_path" "$session_guard_signed" &&
 			codesign --force --sign "Developer ID Application" --identifier com.tylerlaprade.session-guard \
-				"$session_guard_signed" && mv -f "$session_guard_signed" "$session_guard_path"; }; then
+				"$session_guard_signed" 2>&1 && mv -f "$session_guard_signed" "$session_guard_path"; }; then
 			rm -f "$session_guard_signed"
 			failed+=("Session recovery: could not sign $session_guard_path with the Developer ID")
 		fi

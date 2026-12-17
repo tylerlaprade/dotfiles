@@ -70,6 +70,7 @@ printf '\\nrebuilt=1\\n' >> "$HOME/.cargo/bin/cw"
     $6 == "$HOME/.cargo/bin/session-guard.signed" ]] || exit 95
 /usr/bin/grep -qx 'rebuilt=1' "$6" || exit 96
 printf 'signed=1\\n' >> "$6"
+echo "$6: replacing existing signature" >&2
 """,
         )
 
@@ -88,6 +89,7 @@ printf 'signed=1\\n' >> "$6"
             timeout=10,
         )
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stderr, "")
         return self.calls.read_text().splitlines()
 
     def test_git_upgrade_rebuilds_installed_tools_and_refreshes_signed_session_guard(
