@@ -35,6 +35,9 @@ jobs:
         run: scripts/ci/run-tests.sh
       - name: Check the kid trackpad lock on Apple's Python, which runs it
         run: /usr/bin/python3 -m unittest tests/kid_trackpad.py
+      - name: Check the recall skill
+        working-directory: .agents/skills/recall
+        run: PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v
       - name: Check the property lists
         run: plutil -lint LaunchAgents/*.plist LaunchAgents/*/*.plist LaunchDaemons/*.plist
 
