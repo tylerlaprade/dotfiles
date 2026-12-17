@@ -258,12 +258,11 @@
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
 - A red run of Checks, the workflow every push runs, or of Checks on Macs
   means the pushed code broke, and nothing else turns it red. Checks runs on
-  Ubuntu: lint and the recall skill's tests, with tools from Homebrew's
-  bottles. It then starts Checks on Macs for the pushed commit with the
+  Ubuntu: lint, with pyrefly told the code is macOS's. It then starts Checks on Macs for the pushed commit with the
   workflow's own `GITHUB_TOKEN`, so that run's actor is github-actions[bot]
   and GitHub sends Tyler no failed-run notice for it; the stuck scan reports
   it to an agent instead, for the commit it checked. Checks on Macs runs the
-  tests in `tests/` (most need macOS), the property list lint, and
+  tests in `tests/` (many need macOS), the recall skill's tests, the property list lint, and
   `scripts/ci/offline-mac/check.sh`, which sets up a fresh
   Mac for each role with no network: `standin.py` stands in for curl, Homebrew,
   every installer and each program they install, answering only the calls the
