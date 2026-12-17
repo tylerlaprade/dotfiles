@@ -63,8 +63,7 @@ UPSTREAM_CAUSES = (
 )
 MAYBE_OURS = "Possibly dotfiles' own code"
 ERROR_LINE = re.compile(r"[Ee]rror|FAIL|[Ff]ailed")
-MACS_TITLE = "Checks on Macs for "
-CHECKS_WORKFLOWS = 2
+CHECKS_TITLE = "Checks of a commit "
 RUNS_LOOKED_BACK = 10
 
 type JSON = dict[str, object]
@@ -299,27 +298,20 @@ def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
 
 
 def checks_conclusion(repository: str, commit: str) -> str | None:
-    lint = cast(
+    runs = cast(
         "list[JSON]",
         github(
-            f"repos/{repository}/actions/workflows/checks.yml/runs?head_sha={commit}&per_page=1"
+            f"repos/{repository}/actions/workflows/checks-commit.yml/runs?per_page={RUNS_LOOKED_BACK}"
         )["workflow_runs"],
     )
-    macs = cast(
-        "list[JSON]",
-        github(
-            f"repos/{repository}/actions/workflows/checks-macs.yml/runs?per_page={RUNS_LOOKED_BACK}"
-        )["workflow_runs"],
-    )
-    on_macs = [
-        run for run in macs if run.get("display_title") == f"{MACS_TITLE}{commit}"
+    of_commit = [
+        run for run in runs if run.get("display_title") == f"{CHECKS_TITLE}{commit}"
     ]
-    runs = lint[:1] + on_macs[:1]
-    conclusions = [run.get("conclusion") for run in runs]
-    if len(runs) < CHECKS_WORKFLOWS or None in conclusions:
-        return None
-    unpassed = [conclusion for conclusion in conclusions if conclusion != "success"]
-    return str(unpassed[0]) if len(unpassed) > 0 else "success"
+    return (
+        None
+        if len(of_commit) == 0
+        else cast("str | None", of_commit[0].get("conclusion"))
+    )
 
 
 def checks_result(repository: str, commit: str) -> str:

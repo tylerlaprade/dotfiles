@@ -8,40 +8,26 @@ permissions:
   contents: read
 
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Get the code
-        uses: actions/checkout@v7
-      - name: Get the latest Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-          check-latest: true
-      - name: Get the linters
-        run: python3 -m pip install ruff pyrefly
-      - name: Link the shared lint policy where the project configs extend it
-        run: |
-          mkdir -p ../../.config
-          ln -s "$PWD/.config/ruff" ../../.config/ruff
-          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
-      - name: Check lint
-        run: |
-          ruff check .
-          ruff format --check scripts/kid_trackpad.py tests/kid_trackpad.py scripts/ci tests/ci_rerun.py tests/ci_upstream_report.py
-          pyrefly check
-          (cd .agents/skills/recall && pyrefly check)
-  start-macs:
+  start:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
       contents: read
     steps:
-      - name: Start Checks on Macs for this commit
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+      - name: Cancel the runs of Checks of a commit still waiting for a runner that this commit replaces
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
-        run: gh workflow run checks-macs.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
+        run: python3 scripts/ci/cancel-superseded.py checks-commit.yml "$BRANCH" "$SHA"
+      - name: Start Checks of a commit for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+        run: gh workflow run checks-commit.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"

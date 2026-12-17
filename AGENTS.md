@@ -97,7 +97,7 @@
   lists what needs Tyler at the end. When he closes a step's tab to mean "not
   now", the step waits for later: `install.sh` goes on and lists it as a
   skipped next step instead of a failure. A second run
-  changes nothing: on each push, Checks on Macs sets up a fresh runner from
+  changes nothing: on each push, Checks of a commit sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, and Upstream does the same daily
   with the real downloads. The daily sync links config, merges settings and runs the same
@@ -259,13 +259,16 @@
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
-- A red run of Checks, the workflow every push runs, or of Checks on Macs
-  means the pushed code broke, and nothing else turns it red. Checks runs on
-  Ubuntu: lint, with pyrefly told the code is macOS's. It then starts Checks on Macs for the pushed commit with the
-  workflow's own `GITHUB_TOKEN`, so that run's actor is github-actions[bot]
-  and GitHub sends Tyler no failed-run notice for it; the stuck scan reports
-  it to an agent instead, for the commit it checked. Checks on Macs runs the
-  tests in `tests/` (many need macOS), the recall skill's tests, the property list lint, and
+- A red run of Checks of a commit means the pushed code broke, and nothing
+  else turns it red. Each push runs Checks, whose one job starts Checks of a
+  commit for the pushed commit with the workflow's own `GITHUB_TOKEN`: that
+  run's actor is github-actions[bot], so GitHub sends Tyler no failed-run
+  notice for it, and the stuck scan reports its failure to an agent for the
+  commit it checked. Before it starts, `scripts/ci/cancel-superseded.py`
+  cancels an older run of Checks of a commit whose Mac jobs still wait for a
+  runner, never one with a job running or failed. Checks of a commit runs lint
+  on Ubuntu, with pyrefly told the code is macOS's, the tests in `tests/` (many
+  need macOS), the recall skill's tests, the property list lint, and
   `scripts/ci/offline-mac/check.sh`, which sets up a fresh
   Mac for each role with no network: `standin.py` stands in for curl, Homebrew,
   every installer and each program they install, answering only the calls the

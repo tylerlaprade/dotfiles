@@ -2,7 +2,7 @@ name: Rerun runner failures
 
 on:
   workflow_run:
-    workflows: [Checks on Macs, Upstream]
+    workflows: [Checks of a commit, Upstream]
     types: [completed]
 
 permissions:

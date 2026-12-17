@@ -1,5 +1,5 @@
-name: Checks on Macs
-run-name: Checks on Macs for ${{ inputs.sha }}
+name: Checks of a commit
+run-name: Checks of a commit ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -12,6 +12,33 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Get the latest Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+          check-latest: true
+      - name: Get the linters
+        run: python3 -m pip install ruff pyrefly
+      - name: Link the shared lint policy where the project configs extend it
+        run: |
+          mkdir -p ../../.config
+          ln -s "$PWD/.config/ruff" ../../.config/ruff
+          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
+      - name: Check lint
+        run: |
+          ruff check .
+          ruff format --check scripts/kid_trackpad.py tests/kid_trackpad.py scripts/ci tests/ci_rerun.py tests/ci_upstream_report.py tests/ci_cancel_superseded.py
+          pyrefly check
+          (cd .agents/skills/recall && pyrefly check)
+
   scripts:
     runs-on: macos-26
     timeout-minutes: 60
