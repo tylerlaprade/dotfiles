@@ -18,7 +18,9 @@ ${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real lay
 written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
 covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data. In agents, every library
 and tool reaches the others through imports and path loads that a name search cannot follow exactly, so a push that
-changes any code besides tests runs every test, and a push of tests, data or prose runs only what covers it.
+changes any code besides tests runs every test, three at a time, and a push of tests, data or prose runs only what
+covers it. A push whose remote branch has commits the push lacks is refused before any test runs, from the remote
+commit git hands the hook.
 
 The tests run in the pushed commit's snapshot, which repo-snapshot.sh extracts as each commit lands, under a shared
 lock on its .in-use file so that a newer commit's snapshot never prunes it mid-run. So they test exactly what is
@@ -35,7 +37,9 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
@@ -96,6 +100,7 @@ class Repository:
     name: str
     suites: tuple[Suite, ...]
     every_test_on_code: bool
+    workers: int
 
     @property
     def snapshots(self) -> Path:
@@ -115,11 +120,13 @@ DOTFILES = Repository(
         ),
     ),
     every_test_on_code=False,
+    workers=1,
 )
 AGENTS = Repository(
     "agents",
     (Suite(ROOT, "test_*.py", discovered=True),),
     every_test_on_code=True,
+    workers=3,
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 
@@ -319,31 +326,42 @@ def say(*lines: str) -> None:
     print(*lines, sep="\n", file=sys.stderr)
 
 
+def run_test(
+    repository: Repository, folder: Path, test: PurePosixPath
+) -> tuple[bool, list[str]]:
+    suite = suite_of(repository, test)
+    started = time.monotonic()
+    result = subprocess.run(
+        suite.command(test.relative_to(suite.folder)),
+        cwd=folder / suite.folder,
+        env=suite.environment(),
+        check=False,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    took = time.monotonic() - started
+    if result.returncode == 0:
+        return True, [f"push-tests: {test} passed in {took:.1f}s"]
+    return False, [
+        result.stdout.rstrip("\n"),
+        f"push-tests: {test} FAILED in {took:.1f}s (exit {result.returncode})",
+    ]
+
+
 def run_tests(repository: Repository, folder: Path, tests: list[PurePosixPath]) -> int:
     failed: list[str] = []
-    for test in tests:
-        suite = suite_of(repository, test)
-        started = time.monotonic()
-        result = subprocess.run(
-            suite.command(test.relative_to(suite.folder)),
-            cwd=folder / suite.folder,
-            env=suite.environment(),
-            check=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        )
-        took = time.monotonic() - started
-        if result.returncode == 0:
-            say(f"push-tests: {test} passed in {took:.1f}s")
-        else:
-            failed.append(str(test))
-            say(
-                result.stdout.rstrip("\n"),
-                f"push-tests: {test} FAILED in {took:.1f}s (exit {result.returncode})",
-            )
+    largest_first = sorted(
+        tests, key=lambda test: (folder / test).stat().st_size, reverse=True
+    )
+    with ThreadPoolExecutor(max_workers=repository.workers) as pool:
+        outcomes = pool.map(partial(run_test, repository, folder), largest_first)
+        for test, (passed, lines) in zip(largest_first, outcomes, strict=True):
+            say(*lines)
+            if not passed:
+                failed.append(str(test))
     if len(failed) == 0:
         return 0
     say(
@@ -384,6 +402,18 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
             os.close(lock)
 
 
+def is_behind(commit: str, remote_commit: str) -> bool:
+    return (
+        remote_commit != NO_COMMIT
+        and subprocess.run(
+            ["git", "merge-base", "--is-ancestor", remote_commit, commit],
+            check=False,
+            capture_output=True,
+        ).returncode
+        != 0
+    )
+
+
 def main() -> int:
     if sys.argv[1:2] == ["--run"]:
         return run_tests(
@@ -393,9 +423,14 @@ def main() -> int:
         )
     working_tree = Path(git("rev-parse", "--show-toplevel").strip())
     repository = REPOSITORIES.get(working_tree.name, DOTFILES)
-    pushed = dict.fromkeys(
-        line.split()[1] for line in sys.stdin if line.split()[1] != NO_COMMIT
-    )
+    refs = [line.split() for line in sys.stdin]
+    pushed = dict.fromkeys(ref[1] for ref in refs if ref[1] != NO_COMMIT)
+    for ref in refs:
+        if ref[1] != NO_COMMIT and is_behind(ref[1], ref[3]):
+            say(
+                f"push-tests: the remote's {ref[2]} has commits this push lacks, so GitHub would reject it. Pull first, then push again; no test ran."
+            )
+            return 1
     return max(
         (check_push(repository, commit, working_tree) for commit in pushed), default=0
     )

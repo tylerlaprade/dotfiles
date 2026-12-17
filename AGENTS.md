@@ -307,8 +307,10 @@
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
   In agents a push that changes any code besides tests runs every test (about
-  2.5 minutes under `heavy`), since its libraries and tools reach one another
+  45 seconds under `heavy`, three at a time), since its libraries and tools reach one another
   through imports and path loads a name search can't follow exactly.
+  A push whose remote branch has commits it lacks is refused before any test
+  runs, with a note to pull first.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex-screenshot <block>`
   from a real pane, in light and dark, at the size Tyler sees.

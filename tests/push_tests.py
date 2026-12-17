@@ -202,6 +202,28 @@ class PushTestsTest(ScratchPush):
         self.assertFalse(self.remote_has(commit))
         self.assertEqual(len(self.heavy_runs()), 1)
 
+    def test_a_push_the_remote_has_moved_past_is_refused_before_any_test_runs(
+        self,
+    ) -> None:
+        self.start_widget()
+        other = self.home.parent / "other"
+        _ = subprocess.run(
+            ["git", "clone", "--quiet", self.origin, other], env=self.env, check=True
+        )
+        _ = (other / "docs" / "notes.md").write_text("Theirs\n")
+        for arguments in (
+            ["add", "--all"],
+            ["commit", "--quiet", "--message", "theirs"],
+            ["push", "--quiet", "origin", "master"],
+        ):
+            _ = subprocess.run(["git", *arguments], cwd=other, env=self.env, check=True)
+        commit = self.commit({"scripts/widget.sh": BROKEN_WIDGET})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("Pull first, then push again; no test ran.", pushed.stderr)
+        self.assertEqual(self.heavy_runs(), [])
+        self.assertFalse(self.remote_has(commit))
+
     def test_a_push_no_test_names_runs_nothing(self) -> None:
         self.start_widget()
         commit = self.commit(
