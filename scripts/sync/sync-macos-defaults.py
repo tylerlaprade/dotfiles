@@ -1143,6 +1143,14 @@ def sync_login_items() -> None:
         return
     comparable = keep_uninstalled(local_map, repo_map, base)
     targets = threeway.merge(base, comparable, repo_map)
+    if threeway.machine_role() == "agent":
+        for path in targets.live.keys() | targets.repo.keys() | repo_map.keys():
+            if Path(path).name == "Discord.app":
+                targets.live.pop(path, None)
+                if path in repo_map:
+                    targets.repo[path] = repo_map[path]
+                else:
+                    targets.repo.pop(path, None)
 
     if options.dry_run:
         preview_login_items(local_map, targets.live)

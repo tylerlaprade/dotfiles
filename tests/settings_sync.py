@@ -641,6 +641,26 @@ class TwoMacsTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(self.laptop.get_live(DOMAIN)["blob"], {"data": b"host"})
 
+    def test_discord_login_belongs_to_the_personal_mac(self) -> None:
+        self.laptop.set_login_items("Discord", "Rex")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Rex"])
+        self.host.set_login_items("Discord", "Chrome", "Rex")
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Chrome", "Discord", "Rex"])
+        self.laptop.set_login_items("Chrome", "Rex")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.set_login_items("Discord", "Chrome", "Rex")
+        self.host.sync()
+        self.assertEqual(self.host.repo_login_items(), ["Chrome", "Rex"])
+        self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
+
     def test_hex_starts_only_through_its_launch_agent(self) -> None:
         self.host.set_login_items("Rex", "Hex")
         self.host.sync()
