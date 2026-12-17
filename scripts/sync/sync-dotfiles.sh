@@ -258,6 +258,7 @@ fi
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
   github_step "recovery update check" "$SNAPSHOT/scripts/sync/check-recovery-updates.py"
+  reported_step "Xcode components" "$DOTFILES/scripts/sync/check-xcode-components.sh"
 fi
 settings_read_at=$(date +%s)
 
