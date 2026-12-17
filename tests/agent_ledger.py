@@ -1081,6 +1081,33 @@ class Filing(unittest.TestCase):
         self.assertEqual(bodies[1], "Check: #182\n\nWaits on #182\n\n— Hex")
         self.assertEqual(bodies[2], "Built the first half\n\n— Hex")
 
+    def test_a_check_into_one_commits_snapshot_is_written_through_current(
+        self,
+    ) -> None:
+        snapshots = self.home / ".local/share/agents"
+        for folder in ("a" * 40, "current"):
+            program = snapshots / folder / "bossman/bin/last-messages"
+            program.parent.mkdir(parents=True)
+            program.touch()
+        tool = "bossman/bin/last-messages Queen"
+        cases = {
+            f"`{snapshots}/{'a' * 40}/{tool}`": f"`{snapshots}/current/{tool}`",
+            f"air:~/.local/share/dotfiles/{'b' * 40}/Brewfile": (
+                "air:~/.local/share/dotfiles/current/Brewfile"
+            ),
+        }
+        for number, (named, written) in enumerate(cases.items()):
+            waited = self.ledger(
+                "update", "--as", "Hex", "--waiting", "--check", named, "5", "Waits"
+            )
+            self.assertEqual(waited.returncode, 0, waited.stderr)
+            bodies = [
+                str(cast("dict[str, object]", decode(line))["body"])
+                for line in self.payloads.read_text().splitlines()
+                if '"body"' in line
+            ]
+            self.assertEqual(bodies[number], f"Check: {written}\n\nWaits\n\n— Hex")
+
     def test_a_note_that_reports_what_a_check_saw_is_refused(self) -> None:
         for note in (
             "Rechecked Dec 11: the upstream PR is still open",

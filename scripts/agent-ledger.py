@@ -67,6 +67,7 @@ CARD = re.compile(r"card:[a-z0-9-]+")
 ISSUE = re.compile(r"([\w.-]+/[\w.-]+)?#\d+")
 REMOTE_PATH = re.compile(r"[\w.-]+:(/|~/)\S*")
 SOURCE_PATTERNS = (URL, CARD, ISSUE, REMOTE_PATH)
+SNAPSHOT = re.compile(r"(/\.local/share/(?:agents|dotfiles)/)[0-9a-f]{40}\b")
 OBSERVATION = re.compile(
     r"\bre-?checked\b|\bas of\b"
     r"|\b(?:was|were)\b[^.]{0,40}?\bat (?:[01]?\d|2[0-3]):[0-5]\d\b",
@@ -407,7 +408,10 @@ def refuse_self_checks(sources: Sequence[str], number: int) -> None:
             )
 
 
-def check_lines(sources: Sequence[str], what: str, number: int | None = None) -> str:
+def check_lines(named: Sequence[str], what: str, number: int | None = None) -> str:
+    """The note's Check lines. A path into one commit's snapshot of agents or dotfiles is written through the current
+    link, because a snapshot is deleted soon after the next commits."""
+    sources = [SNAPSHOT.sub(r"\1current", source) for source in named]
     if len(sources) == 0:
         sys.exit(
             f"agent-ledger: {what} needs --check WHERE, so a later reader checks its state there "
