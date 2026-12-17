@@ -15,7 +15,9 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 repo=$1
-git -C "$repo" fetch --quiet
+transport="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-transport.gitconfig"
+git_remote=(git -C "$repo" -c "include.path=$transport")
+"${git_remote[@]}" fetch --quiet
 git -C "$repo" merge-base --is-ancestor '@{upstream}' HEAD && exit 0
 # Upstream commits can change no file at all, as a merge that settled both Macs' change to one setting back to the
 # value the two sides last shared does; the checkout still takes them, or its own commits could never be pushed.

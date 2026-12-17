@@ -8,8 +8,10 @@
 set -euo pipefail
 
 repo=$1
-git -C "$repo" push --quiet && exit 0
-git -C "$repo" fetch --quiet
+transport="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-transport.gitconfig"
+git_remote=(git -C "$repo" -c "include.path=$transport")
+"${git_remote[@]}" push --quiet && exit 0
+"${git_remote[@]}" fetch --quiet
 counts=$(git -C "$repo" rev-list --left-right --count '@{upstream}...HEAD')
 read -r newer unpushed <<<"$counts"
 if ((unpushed == 0)); then

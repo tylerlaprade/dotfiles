@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import tempfile
@@ -10,7 +11,8 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/push-repo.sh"
+REPOSITORY = Path(__file__).resolve().parents[1]
+SCRIPT = REPOSITORY / "scripts/sync/push-repo.sh"
 
 
 @final
@@ -119,6 +121,38 @@ class PushRepoTest(unittest.TestCase):
         result = self.push()
         self.assertEqual(result.returncode, 1)
         self.assertIn("push-tests: a test failed", result.stderr)
+
+    def test_sync_ssh_has_connection_and_idle_channel_deadlines(self) -> None:
+        transport = REPOSITORY / "scripts/sync/git-transport.gitconfig"
+        self.assertTrue(transport.is_file())
+        self.commit(self.checkout, "pending")
+        self.git(self.checkout, "remote", "set-url", "origin", "ssh://git@127.0.0.1:1/unreachable")
+        for script, attempted_transfers in (
+            (SCRIPT, ("git-receive-pack", "git-upload-pack")),
+            (SCRIPT.with_name("pull-repo.sh"), ("git-upload-pack",)),
+        ):
+            with self.subTest(script=script.name):
+                result = subprocess.run(
+                    [str(script), str(self.checkout)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**os.environ, "GIT_TRACE": "1"},
+                    timeout=15,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                for transfer in attempted_transfers:
+                    self.assertTrue(
+                        any(
+                            transfer in line
+                            and "BatchMode=yes" in line
+                            and "ConnectTimeout=10" in line
+                            and "ChannelTimeout=session=15m" in line
+                            for line in result.stderr.splitlines()
+                        ),
+                        result.stderr,
+                    )
+        self.assertEqual(self.git(self.checkout, "log", "-1", "--format=%s"), "pending")
 
     def test_an_upstream_that_cannot_be_read_fails(self) -> None:
         self.commit(self.checkout, "synced")
