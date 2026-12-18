@@ -8,8 +8,8 @@ Agent-Harness trailer.
 
 A repository is public when its origin is on github.com and `gh api repos/OWNER/REPO` does not say it is private, so a
 repository with no GitHub origin is never checked, and one whose visibility cannot be read is checked. The strings are
-the ones private-strings.py finds, read from $PRIVATE_STRINGS_FOLDER, which is ~/Code/dotfiles-private. The refusal
-names each file and line, or the commit message and its line, and never prints the string.
+the ones private-strings.py finds, read from $PRIVATE_STRINGS_FOLDER, which is ~/Code/dotfiles-private. The trailers hooks add (Agent-*, Co-Authored-By, Claude-Session) are not
+scanned. The refusal names each file and line, or the commit message and its line, and never prints the string.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ ORIGIN = re.compile(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$")
 FINDER = Path(__file__).resolve().parent / "sync" / "private-strings.py"
 DEFAULT_PRIVATE_FOLDER = Path.home() / "Code" / "dotfiles-private"
 MESSAGE_NAME = "commit message"
+UNSCANNED_PREFIXES = ("#", "Agent-", "Co-Authored-By:", "Claude-Session:")
 ARGUMENT_COUNT = 2
 
 
@@ -74,7 +75,7 @@ def message_lines(message_file: Path) -> list[tuple[str, int, str]]:
         for number, line in enumerate(
             message_file.read_text(errors="replace").splitlines(), start=1
         )
-        if not line.startswith("#")
+        if not line.startswith(UNSCANNED_PREFIXES)
     ]
 
 

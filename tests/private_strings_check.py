@@ -104,6 +104,14 @@ class PrivateStringsCheckTest(unittest.TestCase):
         self.stage("notes.txt", "Quillon\n")
         self.assertEqual(self.run_hook(f"Add notes{AGENT_TRAILERS}").returncode, 1)
 
+    def test_the_trailers_agents_add_are_not_scanned(self) -> None:
+        (self.private / "private-strings.txt").write_text("Test\n")
+        self.stage("notes.txt", "fine\n")
+        result = self.run_hook(
+            f"Add notes{AGENT_TRAILERS}Co-Authored-By: Test <noreply@example.com>\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
     def test_an_agent_commit_with_no_private_string_is_allowed(self) -> None:
         self.stage("notes.txt", "fine\n")
         result = self.run_hook(f"Add notes{AGENT_TRAILERS}")
