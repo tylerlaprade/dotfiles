@@ -40,6 +40,8 @@ def git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def already_public(repo: Path, term: str) -> bool:
+    if git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode != 0:
+        return False
     found = git(repo, "grep", "-I", "-i", "-F", "-h", "-e", term, "HEAD", "--")
     if found.returncode not in {0, 1}:
         raise SystemExit(f"git grep in {repo}: {found.stderr.strip()}")
