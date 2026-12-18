@@ -634,7 +634,8 @@ check_command_rules() {
   session_of_event "$input"
   starter_of_event
   local starter=$event_starter
-  raw=$(jq -j . <<<"\"$command\"")
+  raw=$command
+  [[ $command != *\\* ]] || raw=$(jq -j . <<<"\"$command\"")
   parse_command "$raw"
   for line in "${findings[@]}"; do
     [[ $line == rule$'\t'* ]] || continue
