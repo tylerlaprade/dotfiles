@@ -411,15 +411,17 @@ print -r -- $'import shutil, pathlib\nshutil.rmtree(pathlib.Path.home() / ".clau
 print -r -- $'rm -rf /tmp/scratch-output\nls ~/.claude/projects | head' > "$store_scripts/harmless.sh"
 
 check_store() {
-  local expected="$1" cwd="$2" command="$3" got event
+  local expected="$1" cwd="$2" command="$3" home=${4:-$HOME} got event
   for event in \
     "$(jq -nc --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:"s-mine",cwd:$d}')" \
     "$(jq -n --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:"s-mine",workspaceRoot:$d}')"; do
-    got="$(print -r -- "$event" | "$hook")"
+    got="$(print -r -- "$event" | HOME="$home" "$hook")"
     reason_fits "$got" || { print -u2 -- "not ok - a reason too long for Grok: $got: $command"; (( failures++ )); return; }
     case $expected in
       allow) [[ -z "$got" ]] && continue ;;
       deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'Leave '*'agents never delete session history or backups'*'give him the command to run after ! or in his terminal'* ]] && continue ;;
+      project) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'to the Trash with trash instead of rm -r'*'give him the command to run after ! or in his terminal'* ]] && continue ;;
+      history) [[ "$got" == *'"permissionDecision":"deny"'* && ( "$got" == *'so it is working history, not a probe'* || "$got" == *'only a probe started in a temporary folder may be deleted'* ) ]] && continue ;;
       bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"Delete only a probe's own session, one id per command, not several at once"*'or in his terminal'* ]] && continue ;;
       *) print -u2 -- "unknown expectation $expected"; exit 2 ;;
     esac
@@ -508,13 +510,42 @@ check_store bulk "$code" 'opencode session list | while read s; do opencode sess
 check_store bulk "$code" 'codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66262 01a242b3-0c02-7992-a6e5-e8d944f66263 01a242b3-0c02-7992-a6e5-e8d944f66264'
 check_store deny "$code" 'rm -rf ~/.claude/projects/-Users-tyler-Code-QueenspawnGames-conway-newcomer-long-branch-name/01a242b3-0c02-7992-a6e5-e8d944f66262.jsonl'
 
-check_store allow "$code" 'codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66262 2>&1 | tail -1'
-check_store allow "$code" $'thread=$(git log -1 --format=\'%(trailers:key=Agent-Session-Id,valueonly)\'); codex delete --force "$thread"'
-check_store allow "$code" 'grok sessions delete 0e1c2d3a-0000-4000-8000-000000000000'
+probe_home=$(mktemp -d)
+trap 'rm -rf "$heavy_fixture_home" "$amend_root" "$store_scripts" "$probe_home"' EXIT
+probe_id=01a242b3-0c02-7992-a6e5-e8d944f66262
+working_id=01a242b3-0c02-7992-a6e5-e8d944f66299
+grok_probe_id=0e1c2d3a-0000-4000-8000-000000000000
+grok_working_id=0e1c2d3a-0000-4000-8000-000000000099
+mkdir -p "$probe_home/.codex/sessions/2026/12/18" "$probe_home/.grok/sessions"
+print -r -- '{"type":"session_meta","payload":{"cwd":"/private/tmp/claude-502/s/1/scratchpad/probe"}}' >"$probe_home/.codex/sessions/2026/12/18/rollout-2026-12-18T00-00-00-$probe_id.jsonl"
+print -r -- '{"type":"session_meta","payload":{"cwd":"/Users/tyler/Code/agents"}}' >"$probe_home/.codex/sessions/2026/12/18/rollout-2026-12-18T00-00-01-$working_id.jsonl"
+sqlite3 "$probe_home/.grok/sessions/session_search.sqlite" "create table session_docs (session_id text primary key, cwd text not null); insert into session_docs values ('$grok_probe_id', '/private/tmp/claude-502/s/1/scratchpad/probe-grok'), ('$grok_working_id', '/Users/tyler/Code/dotfiles')"
+
+check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1" "$probe_home"
+check_store allow "$code" "grok sessions delete $grok_probe_id" "$probe_home"
+check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1; grok sessions delete $grok_probe_id 2>&1 | tail -1" "$probe_home"
+check_store history "$code" "codex delete --force $working_id" "$probe_home"
+check_store history "$code" "grok sessions delete $grok_working_id" "$probe_home"
+check_store history "$code" "codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66000" "$probe_home"
+check_store history "$code" "grok sessions delete 0e1c2d3a-0000-4000-8000-000000000001" "$probe_home"
+check_store history "$code" 'codex delete --force "$thread"' "$probe_home"
+check_store history "$code" 'codex delete --force my-session-name' "$probe_home"
+check_store allow "$code" 'codex delete --help'
+check_store project "$code" 'rm -rf ~/Code/agents'
+check_store project "$code" 'rm -r ~/Code/agents/'
+check_store project "$code" 'rm -fr "$HOME/Code/dotfiles"'
+check_store project "$code" 'cd ~/Code && rm -rf agents'
+check_store project "$code" 'rm -Rf ~/Code/*'
+check_store project "$code" 'rm --recursive --force ~/Code/old-project'
+check_store project "$code" 'sudo rm -rf ~/Code/agents'
+check_store project "$code" "bash -c 'rm -rf ~/Code/agents'"
+check_store allow "$code" 'trash ~/Code/old-project'
+check_store allow "$code" 'rm -rf ~/Code/agents/node_modules'
+check_store allow "$code" 'rm ~/Code/notes.txt'
+check_store allow "$code" 'rm -rf ~/Code-archive/old'
 check_store allow "$code" 'opencode session delete ses_dbd4cc9ebffe39Rc0w2X5kHz'
 check_store allow "$code" 'agy conversations clean --yes 9377721c-de15-45f3-83df-95dd22c5d19a'
 check_store allow "$code" 'agy conversations clean --dry-run --older-than 30d'
-check_store allow "$code" 'codex delete --force 01a1 2>&1 | tail -1; grok sessions delete 01a2 2>&1 | tail -1'
 check_store allow "$code" 'probe-purge /private/tmp/claude-502/s/1/scratchpad/probe'
 check_store allow "$code" 'rm -rf /tmp/scratch'
 check_store allow "$code" 'rm -f ~/Downloads/x.zip'

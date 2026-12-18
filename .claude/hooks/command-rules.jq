@@ -320,6 +320,22 @@ def writes_diff_external:
 
 def chrome_name: gsub("\\\\"; "") | ascii_downcase | . == "chrome" or . == "google chrome" or (startswith("google chrome") and (startswith("google chrome for testing") | not));
 
+def before_separator: (index("--") // length) as $end | .[:$end];
+
+def after_separator: (index("--")) as $at | if $at == null then [] else .[$at + 1:] end;
+
+def discards_work($git):
+  $git.rest as $rest
+  | ($rest | before_separator) as $options
+  | if $git.subcommand == "stash" then ($rest[0] // "") | IN("list", "show") | not
+    elif $git.subcommand == "reset" then $options | any(IN("--hard", "--merge"))
+    elif $git.subcommand == "checkout" then
+      (($rest | after_separator | length) > 0) or ($options | any(. == "." or IN("-f", "--force") or test("^-[A-Za-z]*f[A-Za-z]*$")))
+    elif $git.subcommand == "switch" then $options | any(IN("-f", "--force", "--discard-changes"))
+    elif $git.subcommand == "restore" then ($options | any(IN("--staged", "-S"))) and ($options | any(IN("--worktree", "-W")) | not) | not
+    elif $git.subcommand == "clean" then $options | any(IN("--dry-run") or test("^-[A-Za-z]*n[A-Za-z]*$")) | not
+    else false end;
+
 def git_rules:
   calls | select((.[0] | base) == "git") | .[1:] | git_parts as $git
   | ([range($git.global | length) as $at | select($git.global[$at] | IN("-c", "--config-env")) | $git.global[$at + 1] // empty]
@@ -329,7 +345,8 @@ def git_rules:
     (if ($git.subcommand | IN("commit", "push")) and ($settings | any(test("^core\\.hookspath"; "i"))) then finding("rule"; "no-verify"; "") else empty end),
     (if $git.subcommand == "commit" and ($git.rest | skips_hooks) then finding("rule"; "no-verify"; "") else empty end),
     (if $git.subcommand == "push" and ($git.rest | (index("--") // length) as $end | .[:$end] | any(test("^--no-veri(f|fy)?$"))) then finding("rule"; "no-verify"; "") else empty end),
-    (if $git.subcommand == "config" and ($git.rest | writes_diff_external) then finding("rule"; "diff-external"; "") else empty end);
+    (if $git.subcommand == "config" and ($git.rest | writes_diff_external) then finding("rule"; "diff-external"; "") else empty end),
+    (if discards_work($git) then finding("rule"; "discard"; "") else empty end);
 
 def process_rules:
   (calls | (.[0] | base) as $name | .[1:] as $arguments

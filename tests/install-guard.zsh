@@ -645,11 +645,30 @@ for session in s-boss s-tyler s-worker; do
   check "Run review-tab" $session 'rex -S studio window move --to Review --focus'
   check "Run review-tab" $session 'rex new Review'
   check "Run review-tab" $session 'rex --autostart=false session new Review'
+  check "erase another session's uncommitted edits" $session 'git stash'
+  check "erase another session's uncommitted edits" $session 'git stash push -u'
+  check "erase another session's uncommitted edits" $session 'git stash pop'
+  check "erase another session's uncommitted edits" $session 'git -C r stash'
+  check "erase another session's uncommitted edits" $session 'git -C r reset --hard'
+  check "erase another session's uncommitted edits" $session 'git reset --hard HEAD~1'
+  check "erase another session's uncommitted edits" $session 'git checkout -- a.txt'
+  check "erase another session's uncommitted edits" $session 'git checkout .'
+  check "erase another session's uncommitted edits" $session 'git checkout main -- a.txt'
+  check "erase another session's uncommitted edits" $session 'git -C r clean -fd'
+  check "erase another session's uncommitted edits" $session 'git clean -fdx'
+  check "erase another session's uncommitted edits" $session 'git restore a.txt'
+  check "erase another session's uncommitted edits" $session 'git restore --staged --worktree a.txt'
+  check "erase another session's uncommitted edits" $session 'git switch -f main'
+  check "erase another session's uncommitted edits" $session 'cd r && git restore a.txt'
+  check "erase another session's uncommitted edits" $session 'git -C r checkout -f'
   check "admin-password dialog" $session 'sfltool dumpbtm'
   check "admin-password dialog" $session 'sudo sfltool dumpbtm > items.txt'
   check "matches only a full 40-character SHA" $session 'gh run list --commit 2e9631d'
   check "matches only a full 40-character SHA" $session 'gh run list --repo tylerlaprade/dotfiles -c 2e9631d --json status'
   check "matches only a full 40-character SHA" $session 'cd repo && gh run ls --commit=2e9631dbf007'
+  for command in 'git stash list' 'git stash show -p' 'git -C r restore --staged a.txt' 'git clean -n' 'git clean -nd' 'git reset --soft HEAD~1' 'git reset a.txt' 'git status' 'git -C r diff' 'git checkout main' 'git log --oneline -- a.txt'; do
+    check allow $session $command
+  done
   for command in 'gh run list --commit 2e9631dbf00784dd106e2c4bf0b108b65ac92e5b' 'gh run list --commit "$sha"' \
     'gh run list --commit $(git rev-parse 2e9631d)' 'echo sfltool dumpbtm' \
     'log show --last 7d --process backgroundtaskmanagementd'; do

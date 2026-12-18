@@ -66,6 +66,9 @@ check_session_stores() {
   local command_name=$'^[\'"`({$\\\\]*(.*/)?([^/]*)$'
   local inner_command=$'[$][(]([^)]*)(.*)$|`([^`]*)(.*)$'
   local cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  local session_id_shape='^[0-9a-fA-F-]{36}$'
+  local meta_folder='"cwd":"([^"]*)"'
+  local recursive_option='^(-[[:alnum:]]*[rR][[:alnum:]]*|--recursive)$'
   local base=$PWD
   [[ $input =~ $cwd_field ]] && base=${BASH_REMATCH[2]}
   local -a assigned_names=()
@@ -88,7 +91,46 @@ check_session_stores() {
     exit 0
   }
 
-  # Sets shown to TEXT, cut to WIDTH characters.
+  check_project_folder() {
+    local target=${1//[\"\']/}
+    [[ -z $target || $target == -* ]] && return
+    locate "$target" "$base"
+    if [[ $folder == "$HOME/Code" && -n $pattern ]] || [[ -z $pattern && $folder == "$HOME"/Code/* && ${folder#"$HOME"/Code/} != */* ]]; then
+      shorten "${folder/#"$HOME"/\~}${pattern:+/$pattern}" 50
+      deny_deletion "Move $shown to the Trash with trash instead of rm -r: a project folder deleted with rm can't be undone."
+    fi
+  }
+
+  session_started_in() {
+    local file first_line=''
+    session_folder=
+    case $1 in
+      codex)
+        for file in "$HOME"/.codex/sessions/*/*/*/rollout-*-"$2".jsonl "$HOME"/.codex/archived_sessions/rollout-*-"$2".jsonl; do
+          [[ -f $file ]] || continue
+          IFS= read -r first_line <"$file"
+          [[ $first_line =~ $meta_folder ]] && session_folder=${BASH_REMATCH[1]}
+          return
+        done
+        ;;
+      grok)
+        session_folder=$(sqlite3 -readonly "$HOME/.grok/sessions/session_search.sqlite" "select cwd from session_docs where session_id = '$2'" 2>/dev/null)
+        ;;
+    esac
+  }
+
+  check_probe_session() {
+    local id=${2//[\"\']/}
+    session_folder=
+    [[ $id =~ $session_id_shape ]] && session_started_in "$1" "$id"
+    [[ $session_folder =~ $temporary_folder ]] && return
+    if [[ -n $session_folder ]]; then
+      shorten "${session_folder/#"$HOME"/\~}" 30
+      deny_deletion "Leave $1 ${id:0:8} alone: it started in $shown, so it is working history, not a probe."
+    fi
+    deny_deletion "Leave $1 ${id:0:8} alone: only a probe started in a temporary folder may be deleted, by its literal id."
+  }
+
   shorten() {
     shown=$1
     ((${#shown} <= $2)) || shown="${shown:0:$2-1}…"
@@ -205,7 +247,7 @@ check_session_stores() {
   # Denies when the deletion command at WORDS[FIRST] removes several sessions at once: more than one id, a filter,
   # a wildcard, or a loop or xargs around it.
   check_session_deletion() {
-    local first=$1 fed=$2 ids=0 filtered='' word k
+    local first=$1 fed=$2 ids=0 filtered='' word k last_id=''
     local -a deletion_arguments=("${words[@]:first}")
     [[ " ${deletion_arguments[*]} " == *" --dry-run "* || " ${deletion_arguments[*]} " == *" --help "* || " ${deletion_arguments[*]} " == *" -h "* ]] && return
     for ((k = 0; k < ${#deletion_arguments[@]}; k++)); do
@@ -218,6 +260,7 @@ check_session_stores() {
         filtered=1
       elif [[ $word != -* ]]; then
         ((ids++))
+        last_id=$word
         [[ $word == *[*?]* || $word =~ $substitution ]] && filtered=1
       fi
     done
@@ -226,6 +269,7 @@ check_session_stores() {
       shorten "$name ${deletion_arguments[*]}" 40
       deny_deletion "Delete only a probe's own session, one id per command, not several at once ($shown)."
     fi
+    [[ $name == codex || $name == grok ]] && ((ids == 1)) && check_probe_session "$name" "$last_id"
   }
 
   # Checks a line of code for shell commands it runs (os.system("…"), ["rm", "-rf", …]).
@@ -282,7 +326,7 @@ check_session_stores() {
   # Checks one shell line: each command in it that deletes, changes folder, assigns, or runs a temporary script.
   check_line() {
     local depth=$2 piece word name i targets fed file mover assigned tail skip_next span quoted_rest assignment_value
-    local after_wrapper inner
+    local after_wrapper inner recursive
     local -a words arguments looped
     split_commands "$1"
     for piece in "${pieces[@]}"; do
@@ -434,6 +478,12 @@ check_session_stores() {
         continue
       fi
       [[ -n $fed ]] && deny_if_naming_a_store "$whole_text"
+      recursive=
+      if [[ $name == rm ]]; then
+        for word in "${arguments[@]}"; do
+          [[ $word =~ $recursive_option ]] && recursive=1
+        done
+      fi
       skip_next=''
       for word in "${arguments[@]}"; do
         if [[ -n $skip_next ]]; then
@@ -444,6 +494,7 @@ check_session_stores() {
         [[ $word =~ $redirection ]] && continue
         [[ $word == '{}' || $word == '{}'* ]] && word=.
         check_target "$word"
+        [[ -n $recursive ]] && check_project_folder "$word"
       done
     done
   }
