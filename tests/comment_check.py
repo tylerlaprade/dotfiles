@@ -71,7 +71,7 @@ ALLOWED = {
     ),
     "rust char quote": (
         "a.rs",
-        "let quote = '\"';\nlet lifetime: &'static str = \"x\";\n",
+        "let quote = '\"';\nlet lifetime: &'static str = \"http://example.com\";\n",
     ),
     "rust raw string": ("a.rs", 'let a = r#"// not # a comment"#;\n'),
     "rust url": ("a.rs", 'let a = "http://example.com";\n'),
@@ -87,7 +87,10 @@ ALLOWED = {
         "a.go",
         'package main\nvar a = "http://example.com"\nvar b = `// raw`\n',
     ),
-    "go quote rune": ("a.go", "package main\nvar a = '\"'\n"),
+    "go quote rune": (
+        "a.go",
+        'package main\nvar a, b = \'"\', "http://example.com"\n',
+    ),
     "css url": ("a.css", "a { background: url(http://example.com/x.png) }\n"),
     "html link": ("a.html", '<a href="http://example.com">x</a>\n<p>it\'s</p>\n'),
     "shell hash in double quotes": ("a.sh", 'echo "a # b"\n'),
@@ -168,10 +171,14 @@ class CommentCheckTest(unittest.TestCase):
         )
 
     def stage(self, path: str, content: str) -> None:
-        target = self.repository / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-        self.git("add", "--", path)
+        self.stage_each({path: content})
+
+    def stage_each(self, files: dict[str, str]) -> None:
+        for path, content in files.items():
+            target = self.repository / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        self.git("add", "--", *files)
 
     def run_hook(self, message: str) -> subprocess.CompletedProcess[str]:
         message_file = self.repository / ".git" / "COMMIT_EDITMSG"
@@ -188,13 +195,15 @@ class CommentCheckTest(unittest.TestCase):
     def test_every_language_refuses_an_added_comment_and_names_its_file_and_line(
         self,
     ) -> None:
-        for name, (path, content, line) in REFUSED.items():
+        self.stage_each(
+            {f"{name}/{path}": content for name, (path, content, _) in REFUSED.items()}
+        )
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        _, _, refused = result.stderr.partition("comments are out")
+        for name, (path, _, line) in REFUSED.items():
             with self.subTest(name):
-                self.stage(path, content)
-                result = self.run_hook(AGENT_MESSAGE)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(f"  {path}:{line}: ", result.stderr)
-                self.git("rm", "--cached", "--quiet", "--", path)
+                self.assertIn(f"  {name}/{path}:{line}: ", refused)
 
     def test_the_refusal_says_comments_are_out_and_where_the_reason_goes(self) -> None:
         self.stage("a.py", "x = 1\n# why\n")
@@ -232,23 +241,26 @@ class CommentCheckTest(unittest.TestCase):
         self.assertNotIn("a.py:2", result.stderr)
 
     def test_every_allowed_form_passes_without_a_warning(self) -> None:
-        for name, (path, content) in ALLOWED.items():
+        self.stage_each(
+            {f"{name}/{path}": content for name, (path, content) in ALLOWED.items()}
+        )
+        result = self.run_hook(AGENT_MESSAGE)
+        for name, (path, _) in ALLOWED.items():
             with self.subTest(name):
-                self.stage(path, content)
-                result = self.run_hook(AGENT_MESSAGE)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stderr, "")
-                self.git("rm", "--cached", "--quiet", "--", path)
+                self.assertNotIn(f"  {name}/{path}:", result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0)
 
     def test_a_suppression_directive_passes_with_a_warning(self) -> None:
-        for name, (path, content) in WARNED.items():
+        self.stage_each(
+            {f"{name}/{path}": content for name, (path, content) in WARNED.items()}
+        )
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, _, warned = result.stderr.partition("warning")
+        for name, (path, _) in WARNED.items():
             with self.subTest(name):
-                self.stage(path, content)
-                result = self.run_hook(AGENT_MESSAGE)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("warning", result.stderr)
-                self.assertIn(f"{path}:", result.stderr)
-                self.git("rm", "--cached", "--quiet", "--", path)
+                self.assertIn(f"  {name}/{path}:", warned)
 
     def test_a_commit_a_person_makes_is_never_checked(self) -> None:
         self.stage("a.py", "x = 1\n# why\n")
