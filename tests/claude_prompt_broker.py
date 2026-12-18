@@ -33,8 +33,13 @@ case "$1" in
 esac
 """
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
-SETTLE_SECONDS = 2.5
 DEADLINE_SECONDS = 10.0
+LOOP = "while kill -0 $PPID 2>/dev/null && "
+QUICK_POLLS = {
+    "read -r -t 1 answer": "read -r -t 0.05 answer",
+    "zselect -t 100": "zselect -t 5",
+    LOOP: f"while print -n . >> $FAKE/polls && {LOOP.removeprefix('while ')}",
+}
 ALLOW = {
     "hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
@@ -42,6 +47,15 @@ ALLOW = {
     }
 }
 parse_json: Callable[[str], object] = json.loads
+
+
+def quick_broker() -> str:
+    source = BROKER.read_text()
+    for slow, quick in QUICK_POLLS.items():
+        if slow not in source:
+            raise ValueError(f"the broker no longer has {slow!r}")
+        source = source.replace(slow, quick)
+    return source
 
 
 def tool_use(
@@ -99,6 +113,9 @@ class BrokerTest(unittest.TestCase):
         )
         tools.mkdir(parents=True)
         self.tools = tools
+        self.broker = root / "broker.sh"
+        self.broker.write_text(quick_broker())
+        self.broker.chmod(0o755)
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
         (tools / "leads").write_text(
             '#!/bin/sh\nif [ "$1" = hook-session ]; then\n'
@@ -130,7 +147,7 @@ class BrokerTest(unittest.TestCase):
 
     def hold(self, agent: str | None = None) -> subprocess.Popen[str]:
         broker = subprocess.Popen(
-            [BROKER],
+            [self.broker],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=self.environment,
@@ -141,6 +158,17 @@ class BrokerTest(unittest.TestCase):
         cast("IO[str]", broker.stdin).close()
         self.held_prompt()
         return broker
+
+    def polls(self) -> int:
+        return (self.fake / "polls").stat().st_size
+
+    def stays_held(self, broker: subprocess.Popen[str]) -> None:
+        enough = self.polls() + 2
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while self.polls() < enough and broker.poll() is None:
+            self.assertLess(time.monotonic(), deadline, "the broker stopped polling")
+            time.sleep(0.01)
+        self.assertIsNone(broker.poll())
 
     def end(self, broker: subprocess.Popen[str]) -> None:
         if broker.poll() is None:
@@ -177,7 +205,7 @@ class BrokerTest(unittest.TestCase):
 
     def native_hold(self) -> subprocess.Popen[str]:
         broker = subprocess.Popen(
-            [BROKER, "--harness", "codex"],
+            [self.broker, "--harness", "codex"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=self.environment,
@@ -347,8 +375,7 @@ class BrokerTest(unittest.TestCase):
         append(agent, tool_use("toolu_held", HELD_COMMAND))
         broker = self.hold("a1b2")
         append(self.transcript, tool_result("toolu_held"))
-        time.sleep(SETTLE_SECONDS)
-        self.assertIsNone(broker.poll())
+        self.stays_held(broker)
         append(agent, tool_result("toolu_held"))
         self.assertEqual(self.released(broker), "")
 
@@ -365,8 +392,7 @@ class BrokerTest(unittest.TestCase):
             tool_use("toolu_other", OTHER_COMMAND),
             tool_result("toolu_other"),
         )
-        time.sleep(SETTLE_SECONDS)
-        self.assertIsNone(broker.poll())
+        self.stays_held(broker)
         _ = self.held_prompt().write_text("allow\n")
         self.assertEqual(parse_json(self.released(broker)), ALLOW)
 
@@ -486,7 +512,7 @@ sys.stdout.buffer.write(data)
         request = self.state / "request.json"
         _ = request.write_text(self.request())
         claude = subprocess.Popen(
-            ["/bin/sh", "-c", '"$0" < "$1" > /dev/null & wait', BROKER, request],
+            ["/bin/sh", "-c", '"$0" < "$1" > /dev/null & wait', self.broker, request],
             env=self.environment,
         )
         broker = int(self.held_prompt().stem.rpartition("-")[2])
@@ -501,7 +527,7 @@ sys.stdout.buffer.write(data)
 
     def ask(self) -> subprocess.Popen[str]:
         broker = subprocess.Popen(
-            [BROKER],
+            [self.broker],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=self.environment,
@@ -536,8 +562,7 @@ sys.stdout.buffer.write(data)
         (self.fake / "no-lead").touch()
         append(self.transcript, tool_use("toolu_asked", QUESTION, "AskUserQuestion"))
         broker = self.ask()
-        time.sleep(SETTLE_SECONDS)
-        self.assertIsNone(broker.poll())
+        self.stays_held(broker)
         append(self.transcript, tool_result("toolu_asked"))
         self.assertEqual(self.released(broker), "")
 
@@ -570,15 +595,13 @@ sys.stdout.buffer.write(data)
         (self.fake / "no-lead").touch()
         broker = self.ask()
         self.walk_away()
-        time.sleep(SETTLE_SECONDS)
-        self.assertIsNone(broker.poll())
+        self.stays_held(broker)
 
     def test_a_leads_ask_on_a_question_ends_only_the_hold(self) -> None:
         _ = (self.fake / "convert").write_text(CARD_MESSAGE)
         broker = self.ask()
         _ = self.held_prompt().write_text("ask\n")
-        time.sleep(SETTLE_SECONDS)
-        self.assertIsNone(broker.poll())
+        self.stays_held(broker)
         self.assertEqual(self.holding(), [])
         self.walk_away()
         decision = cast(

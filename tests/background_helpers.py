@@ -116,6 +116,14 @@ class BackgroundHelpersTest(unittest.TestCase):
         target.write_text(source)
         target.chmod(0o755)
 
+    def give_up_sooner(self, name: str, command: str, limit: int) -> None:
+        source = (self.bin / name).read_text()
+        match = re.search(rf"timeout (\d+) {re.escape(command)}", source)
+        if match is None:
+            raise ValueError(f"{name} no longer puts a deadline on {command}")
+        self.assertLess(int(match.group(1)), limit)
+        self.install(name, source.replace(match.group(0), f"timeout 0.2 {command}"))
+
     def run_helper(
         self, name: str, *arguments: str
     ) -> subprocess.CompletedProcess[str]:
@@ -203,6 +211,8 @@ class BackgroundHelpersTest(unittest.TestCase):
         (self.root / "scripts/keychain-unlocked.py").write_text(
             "import time\ntime.sleep(30)\n"
         )
+        for name in ("gh-background", "claude-usage"):
+            self.give_up_sooner(name, '"$homebrew_python"', 5)
         self.assertEqual(self.run_helper("gh-background", "api", "user").returncode, 12)
         result = self.run_helper("claude-usage")
         self.assertEqual(result.returncode, 1)
@@ -231,14 +241,8 @@ class BackgroundHelpersTest(unittest.TestCase):
 
     def test_unresponsive_credential_read_stops(self) -> None:
         self.environment["FAKE_SECURITY_DELAY"] = "30"
-        result = subprocess.run(
-            [str(self.bin / "claude-usage")],
-            env=self.environment,
-            text=True,
-            capture_output=True,
-            timeout=12,
-            check=False,
-        )
+        self.give_up_sooner("claude-usage", "security", 10)
+        result = self.run_helper("claude-usage")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(usage_report(result.stdout)["error"], "keychain unavailable")
         self.assertIn(
