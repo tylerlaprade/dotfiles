@@ -114,6 +114,13 @@ check_session_stores() {
         done
         ;;
       grok)
+        for file in "$HOME"/.grok/sessions/*/"$2"; do
+          [[ -d $file ]] || continue
+          file=${file%/*}
+          file=${file##*/}
+          printf -v session_folder '%b' "${file//%/\\x}"
+          return
+        done
         session_folder=$(sqlite3 -readonly "$HOME/.grok/sessions/session_search.sqlite" "select cwd from session_docs where session_id = '$2'" 2>/dev/null)
         ;;
     esac

@@ -521,6 +521,11 @@ print -r -- '{"type":"session_meta","payload":{"cwd":"/private/tmp/claude-502/s/
 print -r -- '{"type":"session_meta","payload":{"cwd":"/Users/tyler/Code/agents"}}' >"$probe_home/.codex/sessions/2026/12/18/rollout-2026-12-18T00-00-01-$working_id.jsonl"
 sqlite3 "$probe_home/.grok/sessions/session_search.sqlite" "create table session_docs (session_id text primary key, cwd text not null); insert into session_docs values ('$grok_probe_id', '/private/tmp/claude-502/s/1/scratchpad/probe-grok'), ('$grok_working_id', '/Users/tyler/Code/dotfiles')"
 
+grok_folder_probe_id=0e1c2d3a-0000-4000-8000-000000000010
+grok_folder_working_id=0e1c2d3a-0000-4000-8000-000000000011
+mkdir -p "$probe_home/.grok/sessions/%2Fprivate%2Ftmp%2Fclaude-502%2Fs%2F1%2Fscratchpad%2Fprobe-grok/$grok_folder_probe_id" "$probe_home/.grok/sessions/%2FUsers%2Ftyler%2FCode%2Fagents/$grok_folder_working_id"
+check_store allow "$code" "grok sessions delete $grok_folder_probe_id" "$probe_home"
+check_store history "$code" "grok sessions delete $grok_folder_working_id" "$probe_home"
 check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1" "$probe_home"
 check_store allow "$code" "grok sessions delete $grok_probe_id" "$probe_home"
 check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1; grok sessions delete $grok_probe_id 2>&1 | tail -1" "$probe_home"
