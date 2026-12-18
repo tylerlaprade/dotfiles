@@ -26,11 +26,13 @@ print -rl -- '{"session":"s-worker","spawner":{"name":"Bossman Pro","cwd":"/x"}}
   '{"session":"s-social","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
   '{"session":"s-popups","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
 print -r -- '{"session":"s-deputys-worker","spawner":{"name":"Bossman","cwd":"/x"}}' >$fake/.local/state/agents/bossman-deputies/9.spawns.jsonl
+typeset -A pid_of
 pid=1
 for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro' s-tyler "Tyler's own" s-child 'Child job' \
   s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help' s-review-worker Reviewer s-card-worker 'Card job' \
   s-social Social s-popups 'Popup worker'; do
   jq -nc --argjson pid $pid --arg session $session --arg name $name '{pid: $pid, sessionId: $session, name: $name}' >$fake/.claude/sessions/$pid.json
+  pid_of[$session]=$pid
   ((pid++))
 done
 : >$fake/notes/project/s-boss/started/s-child.1a2b3c
@@ -92,23 +94,44 @@ esac
 SCRIPT
 chmod +x $fake/.local/share/agents/current/bossman/bin/leads
 
-shell_event() {
-  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command}, session_id: $session, cwd: $cwd} + (if $session|startswith("00000000-") then {turn_id:("turn-"+$session)} else {} end)'
+json_strings() {
+  reply=("${@//\\/\\\\}")
+  reply=("${reply[@]//\"/\\\"}")
+  reply=("${reply[@]//$'\n'/\\n}")
+  reply=("${reply[@]//$'\t'/\\t}")
+  reply=("\"${^reply[@]}\"")
 }
+
+tool_event() {
+  json_strings "$1" "$3" "$project"
+  print -r -- '{"hook_event_name":"PreToolUse","tool_name":'$reply[1]',"tool_input":'$2',"session_id":'$reply[2]',"cwd":'$reply[3]${4:-}'}'
+}
+
+shell_event() {
+  local turn=''
+  [[ $1 != 00000000-* ]] || turn=',"turn_id":"turn-'$1'"'
+  json_strings "$2"
+  tool_event Bash '{"command":'$reply[1]'}' $1 $turn
+}
+
+denial_opening='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"'
+denial_closing='"}}'
 
 # decide HOOK EVENT SESSION_ENV HOST: the hook's decision for the event, run as a session whose environment names
 # SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
 decide() {
-  local out native_pid harness=${5:-claude}
+  local out reason harness=${5:-claude}
   local -a inherited_native
   [[ -z ${6:-} ]] || inherited_native=(GROK_SESSION_ID=$6)
   [[ "$2" != *'"turn_id"'* ]] || harness=codex
-  native_pid=$(jq -r --arg id "$3" 'select(.sessionId==$id) | .pid' $fake/.claude/sessions/*.json)
-  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env $inherited_native CLAUDE_PID=$native_pid HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
+  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env $inherited_native CLAUDE_PID=${pid_of[$3]:-} HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
+  reason=${${out#$denial_opening}%$denial_closing}
   if [[ -z $out ]]; then
     print allow
+  elif [[ $out == "$denial_opening$reason$denial_closing" && $reason != *[\"\\[:cntrl:]]* ]]; then
+    print -r -- "deny: $reason"
   else
-    print -r -- $out | jq -r '.hookSpecificOutput.permissionDecision + ": " + .hookSpecificOutput.permissionDecisionReason'
+    print -r -- "not one valid denial: $out"
   fi
 }
 
@@ -136,6 +159,15 @@ check() {
   report $1 $got "$2: $3"
 }
 
+check_denial() {
+  local session=$1 command=$2 got expected
+  shift 2
+  got=$(decide $guard "$(shell_event $session $command)" $session)
+  for expected; do
+    report $expected $got "$session: $command"
+  done
+}
+
 approve_as() {
   local caller_pid=$1
   shift
@@ -147,9 +179,12 @@ approve_as() {
 }
 
 edit_event() {
-  jq -nc --arg session "$1" --arg tool "$2" --arg path "$3" --arg old "$4" --arg new "$5" --arg cwd $project \
-    '{hook_event_name: "PreToolUse", tool_name: $tool, session_id: $session, cwd: $cwd,
-      tool_input: (if $tool == "Write" then {file_path: $path, content: $new} else {file_path: $path, old_string: $old, new_string: $new} end)}'
+  json_strings "$3" "$4" "$5"
+  if [[ $2 == Write ]]; then
+    tool_event Write '{"file_path":'$reply[1]',"content":'$reply[3]'}' "$1"
+  else
+    tool_event "$2" '{"file_path":'$reply[1]',"old_string":'$reply[2]',"new_string":'$reply[3]'}' "$1"
+  fi
 }
 check_edit() {
   local got
@@ -157,7 +192,8 @@ check_edit() {
   report $1 $got "$2: $3 ${4:t}: ${6//$'\n'/ }"
 }
 patch_event() {
-  jq -nc --arg session $1 --arg patch $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "apply_patch", session_id: $session, cwd: $cwd, tool_input: {command: $patch}}'
+  json_strings "$2"
+  tool_event apply_patch '{"command":'$reply[1]'}' $1
 }
 
 # Each kind of install, removal, download and new dependency, with the item a lead approves for it.
@@ -211,8 +247,7 @@ for command item in $installs; do
   check allow s-boss $command
   check allow s-tyler $command
   check allow s-queen $command
-  check "approve-install 'Worker one' $item" s-worker $command
-  check "Bossman Pro to approve it" s-worker $command
+  check_denial s-worker $command "approve-install 'Worker one' $item" "Bossman Pro to approve it"
 done
 check "approve-install 'Worker one' jq" c-codex 'brew install jq' '' s-worker
 check "Ask Worker one" c-codex 'brew install jq' '' s-worker
@@ -685,10 +720,12 @@ for session in s-boss s-tyler s-worker; do
 done
 
 background_event() {
-  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $command, run_in_background: true}, session_id: $session, cwd: $cwd}'
+  json_strings "$2"
+  tool_event Bash '{"command":'$reply[1]',"run_in_background":'${3:-true}'}' $1 ${4:-}
 }
 monitor_event() {
-  jq -nc --arg session $1 --arg command $2 --arg cwd $project '{hook_event_name: "PreToolUse", tool_name: "Monitor", tool_input: {command: $command, description: "ci", timeout_ms: 300000}, session_id: $session, cwd: $cwd}'
+  json_strings "$2"
+  tool_event Monitor '{"command":'$reply[1]',"description":"ci","timeout_ms":300000}' $1
 }
 for session in s-boss s-queen s-root; do
   for command in 'gh run watch 123 --exit-status' 'gh pr checks 9 --watch' \
@@ -703,7 +740,7 @@ for session in s-boss s-queen s-root; do
   report allow "$(decide $guard "$(monitor_event $session 'cat build.log')" $session)" "$session monitor of a log"
 done
 subagent_event() {
-  background_event $1 $2 | jq -c --argjson background $3 '.agent_id = "agent-1" | .tool_input.run_in_background = $background'
+  background_event $1 $2 $3 ',"agent_id":"agent-1"'
 }
 for session in s-boss s-worker s-tyler; do
   for command in 'gh pr checks 9 --watch' \
