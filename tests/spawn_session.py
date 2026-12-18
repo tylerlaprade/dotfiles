@@ -1562,18 +1562,26 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(self.spawns(), [])
 
-    def test_a_new_codex_thread_is_created_at_the_effort(self) -> None:
+    def runtime_commands(self) -> list[str]:
+        return [
+            line
+            for line in self.recorded("codex-runtime").splitlines()
+            if line.startswith("--")
+        ]
+
+    def test_a_new_codex_thread_gets_its_effort_once_its_tab_attaches(self) -> None:
         self.install_rex(self.bin / "rex")
         self.codex_runtime()
         result = self.run_codex("Partner", "--effort", "xhigh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.recorded("codex-runtime").splitlines(),
-            ["--create", str(self.folder), "Partner", "--effort", "xhigh"],
+            self.recorded("codex-runtime").splitlines()[3:],
+            ["--client", "00000000-0000-0000-0000-000000000001"]
+            + ["--effort", "00000000-0000-0000-0000-000000000001", "xhigh"],
         )
         self.assertNotIn(" -p ", self.recorded("rex"))
 
-    def test_a_resumed_codex_thread_is_moved_to_the_effort_before_its_tab_attaches(
+    def test_a_resumed_codex_thread_is_moved_to_the_effort_with_its_context(
         self,
     ) -> None:
         self.install_rex(self.bin / "rex")
@@ -1581,9 +1589,32 @@ class SpawnSessionTest(unittest.TestCase):
         result = self.run_codex("Partner", "--resume", "old", "--effort=ultra")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            self.recorded("codex-runtime").splitlines(), ["--effort", "old", "ultra"]
+            self.recorded("codex-runtime").splitlines(),
+            ["--client", "old", "--effort", "old", "ultra"],
         )
         self.assertIn("codex resume old", self.recorded("rex"))
+
+    def test_a_codex_effort_lands_before_the_brief_and_after_the_tab_attaches(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            str(self.brief),
+            "--harness",
+            "codex",
+            "--name",
+            "Partner",
+            "--effort",
+            "high",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.runtime_commands(),
+            ["--create", "--client", "--effort", "--event-file"],
+        )
 
     def test_a_codex_brief_waits_for_the_tab_to_attach(self) -> None:
         self.install_rex(self.bin / "rex")
@@ -1599,12 +1630,7 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            [
-                line
-                for line in self.recorded("codex-runtime").splitlines()
-                if line.startswith("--")
-            ],
-            ["--create", "--client", "--event-file"],
+            self.runtime_commands(), ["--create", "--client", "--event-file"]
         )
 
     def test_an_effort_a_harness_does_not_take_fails_before_anything_starts(

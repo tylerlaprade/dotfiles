@@ -64,15 +64,15 @@
 # command typed there asks cw for the folder first. These options may come anywhere among Claude's
 # options, and Claude never sees them.
 # --effort LEVEL sets a session's reasoning effort. Claude takes low, medium,
-# high, xhigh or max and gets its own --effort. Codex also takes ultra: a new
-# thread is created at that effort by queue-relief --create --effort, and a
-# resumed one is moved to it by queue-relief --effort before the tab attaches,
-# keeping its context. Any other level is refused before anything starts.
+# high, xhigh or max and gets its own --effort. Codex also takes ultra: once the
+# tab has attached, queue-relief --effort moves the thread to that level, new or
+# resumed with its context kept, before any brief is sent, since attaching resets
+# an earlier setting. Any other level is refused before anything starts.
 # Otherwise it is a new tab from ghostty-tab, and the id is the tab's. While
 # Screen Time has Ghostty locked out, or that is not yet known, the session
 # starts with `claude --bg` instead, this prints "background <id>", and
 # session-guard opens its tab once the lockout lifts.
-# Codex creates an idle native thread, attaches its TUI, waits until the thread reports that frontend, and receives a tool-originated brief; its saved brief returns
+# Codex creates an idle native thread, attaches its TUI, waits until the thread reports that frontend, applies its effort, and receives a tool-originated brief; its saved brief returns
 # as SessionStart context on resume and compaction, without another model wake. A new Codex session's spawn record
 # names the session that started it by id and harness, as `leads actor` finds it from any harness, because the lead
 # registry trusts a Codex session's starter only within its own harness. Like a Claude one, it says whether the
@@ -208,7 +208,7 @@ spawn_codex() {
       if .actorKind == "agent" then {sessionId, harness, name: (if $lead == "" then .name // "" else $lead end), cwd: (.cwd // "")}
       elif $lead == "" then null
       else {name: $lead, harness: "claude"} end' <<<"$caller") || return
-    created=$("${provider[@]}" --create "$folder" "$name" ${model:+"$model"} ${effort:+--effort "$effort"}) || return
+    created=$("${provider[@]}" --create "$folder" "$name" ${model:+"$model"}) || return
     session_id=$(jq -er '.threadId' <<<"$created") || return
     if [[ "$spawner" != null ]]; then
       mkdir -p "$HOME/.local/state/agents"
@@ -222,7 +222,6 @@ spawn_codex() {
       require_lead_starter "$lead_reason" "$caller"
     fi
     session_id=$resumed
-    [[ -z "$effort" ]] || "${provider[@]}" --effort "$session_id" "$effort" >&2 || return
   fi
   printf -v command_line 'codex resume %q' "$session_id"
   [[ -z "$model" ]] || printf -v command_line '%s --model %q' "$command_line" "$model"
@@ -233,6 +232,14 @@ spawn_codex() {
   block=$(rex-tab ${host:+-S "$host"} "$folder" "$command_line" "$label" "$rex_session") || return
   echo "spawn-session: Codex session $session_id" >&2
   echo "$block"
+  if [[ -n "$brief" || -n "$effort" ]]; then
+    local attempts=0
+    until "${provider[@]}" --client "$session_id" >/dev/null 2>&1; do
+      (( ++attempts < 60 )) || { echo "spawn-session: the Codex tab never attached to thread $session_id, so its effort and brief were not sent" >&2; return 1; }
+      sleep 1
+    done
+  fi
+  [[ -z "$effort" ]] || "${provider[@]}" --effort "$session_id" "$effort" >&2 || return
   if [[ -n "$brief" ]]; then
     local saved="$HOME/.local/state/agents/briefs/$session_id.md"
     mkdir -p "${saved%/*}"
@@ -243,11 +250,6 @@ spawn_codex() {
       (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":.local/state/agents/briefs/$session_id.md") || return
       printf -v saved '%s/.local/state/agents/briefs/%s.md' '~' "$session_id"
     fi
-    local attempts=0
-    until "${provider[@]}" --client "$session_id" >/dev/null 2>&1; do
-      (( ++attempts < 60 )) || { echo "spawn-session: the Codex tab never attached to thread $session_id, so the brief was not sent" >&2; return 1; }
-      sleep 1
-    done
     "${provider[@]}" --event-file "$session_id" "spawn-brief/$session_id" "$saved" >&2
   fi
 }
