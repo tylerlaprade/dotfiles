@@ -229,7 +229,7 @@ spawn_codex() {
   if [[ -n "$lead" && "$lead" != Bossman* ]]; then
     label="$lead › $name"
   fi
-  block=$(rex-tab ${host:+-S "$host"} "$folder" "$command_line" "$label" "$rex_session") || return
+  block=$(rex-tab ${host:+-S "$host"} --spawned "$session_id" "$folder" "$command_line" "$label" "$rex_session") || return
   echo "spawn-session: Codex session $session_id" >&2
   echo "$block"
   if [[ -n "$brief" || -n "$effort" ]]; then
@@ -481,7 +481,9 @@ if rex-path >/dev/null 2>&1; then
     [[ -n "$host" ]] || folder_path=$(cd "$folder" && pwd)
     label="$lead › ${label:-${folder_path##*/}}"
   fi
-  exec rex-tab ${host:+-S "$host"} "$folder" "$command_line" "$label" "$rex_session"
+  spawned=${session_id:-$resumed}
+  [[ -z "$unnamed_resume" ]] || spawned=
+  exec rex-tab ${host:+-S "$host"} ${spawned:+--spawned "$spawned"} "$folder" "$command_line" "$label" "$rex_session"
 fi
 
 guard="$HOME/.cargo/bin/session-guard"

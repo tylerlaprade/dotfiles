@@ -361,6 +361,15 @@
   source project"). A scheduled launch is fixed only after the real command ran
   and its session opened, as in `resume 1s grok -n "what model are you"`: the
   scheduler's tests passed while the first live Grok job failed.
+- A tab that `spawn-session` opens in the Rex session Workers closes itself once
+  its session has ended. `rex-tab --spawned` tags the tab's shell with the
+  session's id and the line it types. `.zshrc` sources `scripts/spawned-tab.zsh`
+  only in a tagged shell, and that script asks agents' `bossman/bin/tab-may-close`
+  when the line returns 0, or at the first prompt after a Rex restart cut the
+  line off. The tab stays open when the line failed, when anyone typed anything
+  else in the shell, or when no record shows that a lead ended the session or
+  that session-guard gave it up. `~/.local/state/agents/spawned-tabs/<block>`
+  says which. `rex-tab` without `--spawned` opens a tab that never closes itself.
 - A worker installs, removes or downloads a tool on the Mac, or adds a project
   dependency, only with its lead's approval. A worker is a session that
   `spawned-sessions.jsonl` (or a deputy's spawn file) records a lead or another

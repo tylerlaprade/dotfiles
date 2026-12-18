@@ -200,6 +200,8 @@ _cached_output direnv-hook $commands[direnv] direnv hook zsh && eval "$REPLY"
 # resume — delay-resume claude/codex/grok sessions
 source ~/.local/share/dotfiles/current/scripts/bin/resume.sh
 
+[[ -z $SPAWNED_SESSION ]] || source ~/.local/share/dotfiles/current/scripts/spawned-tab.zsh
+
 # Source local secrets (not in repo)
 [[ -f ~/.zshrc.local ]] && source ~/.zshrc.local
 source /opt/homebrew/share/zsh-autosuggestions/zsh-autosuggestions.zsh

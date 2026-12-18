@@ -348,6 +348,70 @@ class SpawnSessionTest(unittest.TestCase):
             if call != "" and HOST_REPOSITORY_LOOKUP.match(call) is None
         ]
 
+    def untagged(self, call: str) -> str:
+        return re.sub(r" --env SPAWNED_SESSION=.*", "", call)
+
+    def assert_tagged(self, session: str) -> None:
+        opened, sent = self.rex_calls()[-2:]
+        line = re.sub(r"^.*?send -b \S+ ", "", sent)
+        self.assertTrue(
+            opened.endswith(
+                f" --json --env SPAWNED_SESSION={session} --env SPAWNED_LINE={line}"
+            ),
+            f"{opened}\n{sent}",
+        )
+
+    def test_a_tab_carries_the_session_it_was_opened_for(self) -> None:
+        self.install_rex(self.bin / "rex")
+        session = "00000000-0000-0000-0000-000000000003"
+        for sessions in ((), ("Workers",)):
+            self.rex_sessions(*sessions)
+            for options in (
+                ("--session-id", session),
+                (f"--session-id={session}", "--name", "Kid tabs"),
+                ("--resume", session),
+                (f"--resume={session}",),
+            ):
+                with self.subTest(sessions=sessions, options=options):
+                    result = self.run_command(
+                        "spawn-session", str(self.folder), *options
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assert_tagged(session)
+        result = self.run_command("spawn-session", str(self.folder), "--lead", "Queen")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_tagged(str(self.spawns()[-1]["session"]))
+
+    def test_a_tab_on_another_host_carries_the_line_typed_there(self) -> None:
+        self.install_rex(self.bin / "rex")
+        Path(f"{self.calls}.host-files/remote/work/.git").mkdir(parents=True)
+        session = "00000000-0000-0000-0000-000000000003"
+        result = self.run_command(
+            "spawn-session",
+            "/remote/work",
+            str(self.brief),
+            "--host",
+            "studio",
+            "--session-id",
+            session,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(" cd -- /remote/work && mkdir -p ", self.rex_calls()[-1])
+        self.assert_tagged(session)
+
+    def test_a_tab_whose_session_is_not_certain_carries_none(self) -> None:
+        self.install_rex(self.bin / "rex")
+        for command, *options in (
+            ("spawn-session",),
+            ("spawn-session", "--continue"),
+            ("spawn-session", "--resume", "4f2a", "--fork-session"),
+            ("terminal-tab", "make test"),
+        ):
+            with self.subTest(command=command, options=options):
+                result = self.run_command(command, str(self.folder), *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.rex_calls()[-2].endswith(" --json"))
+
     def assert_no_ghostty(self) -> None:
         self.assertFalse(Path(f"{self.calls}.osascript").exists())
         self.assertFalse(Path(f"{self.calls}.guard").exists())
@@ -361,7 +425,10 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.stdout, "block:1\n")
         listed, new, *typed = self.recorded("rex").split("\n", 2)
         self.assertEqual(listed, "|ls --json")
-        self.assertEqual(new, f"|new Workers --window Kid tabs -c {self.folder} --json")
+        self.assertEqual(
+            self.untagged(new),
+            f"|new Workers --window Kid tabs -c {self.folder} --json",
+        )
         sent = typed[0].removeprefix("|send -b block:1 ")
         self.assertTrue(sent.endswith("\n\n"))
         command, *arguments = shlex.split(sent)
@@ -380,7 +447,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "block:2\n")
         self.assertEqual(
-            self.rex_calls()[1],
+            self.untagged(self.rex_calls()[1]),
             f"|window new -s session:workers Kid tabs -c {self.folder} --focus=false --json",
         )
         self.assertTrue(self.rex_calls()[2].startswith("|send -b block:2 claude "))
@@ -405,7 +472,9 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.stdout, "block:1\n")
         listed, new, *typed = self.recorded("rex").split("\n", 2)
         self.assertEqual(listed, "|ls --json")
-        self.assertEqual(new, f"|new Bosses --window Kid tabs -c {self.folder} --json")
+        self.assertEqual(
+            self.untagged(new), f"|new Bosses --window Kid tabs -c {self.folder} --json"
+        )
         command, *arguments = shlex.split(typed[0].removeprefix("|send -b block:1 "))
         self.assertEqual(command, "claude")
         self.assert_brief_hook(arguments)
@@ -428,7 +497,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "block:2\n")
         self.assertEqual(
-            self.rex_calls()[1:3],
+            [self.untagged(call) for call in self.rex_calls()[1:3]],
             [
                 f"|window new -s session:bosses Kid tabs -c {self.folder} --focus=false --json",
                 "|send -b block:2 claude --name Kid\\ tabs --resume 4f2a",
@@ -497,7 +566,7 @@ class SpawnSessionTest(unittest.TestCase):
                 result = self.run_command("spawn-session", str(self.folder), *options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.rex_calls()[-2],
+                    self.untagged(self.rex_calls()[-2]),
                     f"|window new -s session:workers {label} -c {self.folder} --focus=false --json",
                 )
                 self.assertNotIn("Queen", self.rex_calls()[-1])
@@ -539,7 +608,7 @@ class SpawnSessionTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
-                    self.rex_calls()[-2],
+                    self.untagged(self.rex_calls()[-2]),
                     f"|window new -s {window} -c {self.folder} --focus=false --json",
                 )
                 typed = shlex.split(
@@ -646,7 +715,7 @@ class SpawnSessionTest(unittest.TestCase):
         )
         _listed, new, *typed = self.recorded("rex").split("\n", 2)
         self.assertEqual(
-            new,
+            self.untagged(new),
             f"|new Workers --window Queen {LEAD_MARK} Lobby design -c {workspace} --json",
         )
         self.assertEqual(
@@ -1440,6 +1509,7 @@ class SpawnSessionTest(unittest.TestCase):
             (self.briefs() / f"{thread}.md").read_text(), "Do the thing.\n"
         )
         self.assertIn(f"|send -b block:1 codex resume {thread}", self.recorded("rex"))
+        self.assert_tagged(thread)
         self.assertNotIn("Do the thing", self.recorded("rex"))
         self.assertEqual(
             self.spawns(),
@@ -1555,6 +1625,7 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("codex resume existing-session", self.recorded("rex"))
+        self.assert_tagged("existing-session")
         self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
         self.assertEqual(
             self.recorded("leads"),
