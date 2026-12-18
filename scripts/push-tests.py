@@ -18,15 +18,16 @@ ${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real lay
 written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
 covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data. In agents, every library
 and tool reaches the others through imports and path loads that a name search cannot follow exactly, so a push that
-changes any code besides tests runs every test, three at a time, and a push of tests, data or prose runs only what
-covers it. A push whose remote branch has commits the push lacks is refused before any test runs, from the remote
-commit git hands the hook.
+changes any code besides tests runs every test, and a push of tests, data or prose runs only what covers it. A push
+whose remote branch has commits the push lacks is refused before any test runs, from the remote commit git hands the
+hook.
 
 The tests run in the pushed commit's snapshot, which repo-snapshot.sh extracts as each commit lands, under a shared
 lock on its .in-use file so that a newer commit's snapshot never prunes it mid-run. So they test exactly what is
 pushed, and other sessions' uncommitted edits play no part. When that snapshot is missing, they run in the working
 tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given, of
-REPOSITORY, in FOLDER; the hook runs that inside one heavy job, so the tests wait their turn instead of crowding the Mac.
+REPOSITORY, in FOLDER, three at a time, and prints the path of each one that failed; the hook runs that inside one heavy
+job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/run-tests.sh runs it on GitHub's Macs.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
 it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
@@ -72,6 +73,7 @@ LINK_MODE = "120000"
 PASSED = "passed\n"
 FAILED = "failed\n"
 RESULTS_KEPT_PER_TEST = 50
+TESTS_AT_ONCE = 3
 
 
 @dataclass(frozen=True)
@@ -115,7 +117,6 @@ class Repository:
     name: str
     suites: tuple[Suite, ...]
     every_test_on_code: bool
-    workers: int
 
     @property
     def snapshots(self) -> Path:
@@ -139,13 +140,11 @@ DOTFILES = Repository(
         ),
     ),
     every_test_on_code=False,
-    workers=1,
 )
 AGENTS = Repository(
     "agents",
     (Suite(ROOT, "test_*.py", discovered=True),),
     every_test_on_code=True,
-    workers=3,
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 
@@ -507,11 +506,11 @@ def refuse(failed: list[PurePosixPath]) -> None:
 
 
 def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
-    failed: list[PurePosixPath] = []
+    failed = 0
     largest_first = sorted(
         runs, key=lambda run: (folder / run.test).stat().st_size, reverse=True
     )
-    with ThreadPoolExecutor(max_workers=repository.workers) as pool:
+    with ThreadPoolExecutor(max_workers=TESTS_AT_ONCE) as pool:
         outcomes = pool.map(
             partial(run_unless_under_way, repository, folder), largest_first
         )
@@ -519,24 +518,22 @@ def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
             if len(lines) > 0:
                 say(*lines)
             if not passed:
-                failed.append(run.test)
-    if len(failed) == 0:
-        return 0
-    refuse(failed)
-    if not folder.is_relative_to(repository.snapshots):
-        uncommitted = uncommitted_files(folder)
-        if len(uncommitted) > 0:
-            say(
-                "push-tests: these ran in the working tree, whose uncommitted changes the push does not carry:"
-            )
-            say(*(f"  {path}" for path in uncommitted))
-    return 1
+                print(run.test, flush=True)
+                failed += 1
+    return min(failed, 1)
 
 
 def run_in_heavy(repository: Repository, folder: Path, tests: list[str]) -> int:
-    return subprocess.run(
-        [HEAVY, __file__, "--run", repository.name, folder, *tests], check=False
-    ).returncode
+    result = subprocess.run(
+        [HEAVY, __file__, "--run", repository.name, folder, *tests],
+        check=False,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    failed = [PurePosixPath(test) for test in result.stdout.splitlines()]
+    if len(failed) > 0:
+        refuse(failed)
+    return result.returncode
 
 
 def pass_each(
@@ -577,7 +574,13 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
             say(
                 f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in the working tree, since it has no snapshot"
             )
-            return run_in_heavy(repository, working_tree, list(map(str, tests)))
+            status = run_in_heavy(repository, working_tree, list(map(str, tests)))
+            if status != 0 and len(uncommitted := uncommitted_files(working_tree)) > 0:
+                say(
+                    "push-tests: these ran in the working tree, whose uncommitted changes the push does not carry:"
+                )
+                say(*(f"  {path}" for path in uncommitted))
+            return status
         results = {
             test: result_of(repository, test, content)
             for test, content in tested_contents(repository, tree, tests).items()

@@ -278,6 +278,9 @@
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
   there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
+  A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
+  `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
+  took that test from 6 seconds to 28.
 - `ci-wait [COMMIT]` waits for every run that checks a commit, the dispatched
   Checks of a commit included, and exits 0 only when each succeeded. A session
   that pushed here, or to agents, waits on its CI with it, because the push run
@@ -320,7 +323,7 @@
   Never give a workflow `on: push` or `schedule` for jobs that need a Mac
   runner: a failed run notifies the user who triggered it.
 - Each push of this repo, and of agents through its own `.config/git/agents.gitconfig`,
-  first runs, through `heavy`, the tests that cover what
+  first runs, through `heavy` and three at a time, the tests that cover what
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
   refuses the push when one fails, printing the test's output. A test covers a
@@ -335,7 +338,7 @@
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
   In agents a push that changes any code besides tests runs every test (about
-  45 seconds under `heavy`, three at a time), since its libraries and tools reach one another
+  45 seconds under `heavy`), since its libraries and tools reach one another
   through imports and path loads a name search can't follow exactly.
   A push whose remote branch has commits it lacks is refused before any test
   runs, with a note to pull first.
