@@ -1,203 +1,23 @@
-"""Pushes from a scratch repo through push-tests.py as Git's pre-push hook, with a stand-in heavy that runs at once."""
+"""Runs scripts/push-tests.py as the pre-push hook of scratch repositories."""
 
 from __future__ import annotations
 
 import os
-import shlex
-import shutil
 import signal
 import subprocess
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from typing import final, override
+lazy from pathlib import Path
 
-REPOSITORY = Path(__file__).resolve().parents[1]
-HOOK = REPOSITORY / "scripts" / "push-tests.py"
-APP_SETTINGS = (
-    ".claude/settings.json",
-    ".config/zed/settings.json",
-    ".gemini/antigravity-cli/settings.json",
-    ".grok/config.toml",
+from tests.lib.scratch_push import (
+    BROKEN_WIDGET,
+    GATED_TEST,
+    PASSING_TEST,
+    WIDGET,
+    WIDGET_TEST,
+    ScratchPush,
 )
-FAKE_HEAVY = '#!/bin/sh\necho "$*" >> "$HEAVY_LOG"\nexec "$@"\n'
-WIDGET = "#!/bin/sh\necho ok\n"
-BROKEN_WIDGET = "#!/bin/sh\necho broken\n"
-WIDGET_TEST = """import subprocess
-import unittest
-from pathlib import Path
-
-FIXTURE = "settings.json"
-
-
-class WidgetTest(unittest.TestCase):
-    def test_widget_says_ok(self) -> None:
-        widget = Path(__file__).resolve().parents[1] / "scripts/bin/widget"
-        self.assertEqual(subprocess.run([widget], capture_output=True, text=True, check=False).stdout, "ok\\n")
-"""
-PASSING_TEST = """import unittest
-
-NAMES = '''{names}'''
-
-
-class NamesTest(unittest.TestCase):
-    def test_passes(self) -> None:
-        pass
-"""
-GATED_TEST = """import os
-import time
-import unittest
-from pathlib import Path
-
-GATE = Path(os.environ["GATE"])
-
-
-class GatedTest(unittest.TestCase):
-    def test_waits_for_the_gate(self) -> None:
-        widget = Path(__file__).resolve().parents[1] / "scripts/widget.sh"
-        with (GATE / "runs").open("a") as runs:
-            _ = runs.write(f"{{os.getppid()}}\\n")
-        deadline = time.monotonic() + 30
-        while not (GATE / "open").exists():
-            self.assertLess(time.monotonic(), deadline, "the gate never opened")
-            time.sleep(0.02)
-        self.assertIn("{expected}", widget.read_text())
-"""
-CONFIG = """[user]
-\tname = Tyler
-\temail = tyler@example.com
-[commit]
-\tgpgsign = false
-[init]
-\tdefaultBranch = master
-"""
-
-
-class ScratchPush(unittest.TestCase):
-    repository_name = "work"
-    snapshot_name = "dotfiles"
-    hook: Path
-    home: Path
-    config: Path
-    heavy_log: Path
-    origin: Path
-    work: Path
-    env: dict[str, str]
-
-    @override
-    def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = Path(folder.name)
-        tools = root / "tools" / "scripts"
-        (tools / "bin").mkdir(parents=True)
-        _ = shutil.copy(HOOK, tools / "push-tests.py")
-        _ = (tools / "bin" / "heavy").write_text(FAKE_HEAVY)
-        (tools / "bin" / "heavy").chmod(0o755)
-        self.hook = tools / "push-tests.py"
-        self.home = root / "home"
-        self.home.mkdir()
-        self.config = root / "gitconfig"
-        _ = self.config.write_text(CONFIG)
-        self.heavy_log = root / "heavy.log"
-        self.origin = root / "origin.git"
-        self.work = root / self.repository_name
-        outside_git = {
-            name: value
-            for name, value in os.environ.items()
-            if not name.startswith("GIT_")
-        }
-        self.env = {
-            **outside_git,
-            "HOME": str(self.home),
-            "GIT_CONFIG_GLOBAL": str(self.config),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "HEAVY_LOG": str(self.heavy_log),
-        }
-        _ = subprocess.run(
-            ["git", "init", "--quiet", "--bare", self.origin], env=self.env, check=True
-        )
-        _ = subprocess.run(
-            ["git", "init", "--quiet", self.work], env=self.env, check=True
-        )
-        _ = self.git("remote", "add", "origin", str(self.origin))
-
-    def git(self, *arguments: str) -> str:
-        return subprocess.run(
-            ["git", *arguments],
-            cwd=self.work,
-            env=self.env,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-
-    def write(self, files: dict[str, str]) -> None:
-        for name, text in files.items():
-            path = self.work / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _ = path.write_text(text)
-            path.chmod(0o755 if text.startswith("#!") else 0o644)
-
-    def commit(self, files: dict[str, str]) -> str:
-        self.write(files)
-        _ = self.git("add", "--all")
-        _ = self.git("commit", "--quiet", "--message", "change")
-        return self.git("rev-parse", "HEAD").strip()
-
-    def start(self, files: dict[str, str]) -> None:
-        _ = self.commit(files)
-        _ = self.git("push", "--quiet", "origin", "master")
-        with self.config.open("a") as config:
-            _ = config.write(
-                f'[hook "push-tests"]\n\tevent = pre-push\n\tcommand = {self.hook}\n'
-            )
-
-    def push(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", "push", "origin", "master"],
-            cwd=self.work,
-            env=self.env,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-
-    def snapshot(self, commit: str) -> None:
-        snapshot = self.home / ".local" / "share" / self.snapshot_name / commit
-        snapshot.mkdir(parents=True)
-        archive = subprocess.run(
-            ["git", "archive", commit],
-            cwd=self.work,
-            env=self.env,
-            check=True,
-            capture_output=True,
-        )
-        _ = subprocess.run(
-            ["tar", "-x", "-C", snapshot], input=archive.stdout, check=True
-        )
-        (snapshot / ".in-use").touch()
-
-    def lose_the_next_push(self) -> None:
-        lost = self.origin / "hooks" / "pre-receive"
-        _ = lost.write_text('#!/bin/sh\nrm "$0"\necho connection lost >&2\nexit 1\n')
-        lost.chmod(0o755)
-
-    def heavy_runs(self) -> list[str]:
-        return (
-            self.heavy_log.read_text().splitlines() if self.heavy_log.exists() else []
-        )
-
-    def remote_has(self, commit: str) -> bool:
-        heads = subprocess.run(
-            ["git", "--git-dir", self.origin, "rev-parse", "master"],
-            env=self.env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return heads.stdout.strip() == commit
 
 
 @final
@@ -345,18 +165,18 @@ class PushTestsTest(ScratchPush):
     ) -> None:
         self.start(
             {
-                "scripts/deep/one.sh": WIDGET,
-                "scripts/deep/notes.json": "{}\n",
+                "tools/deep/one.sh": WIDGET,
+                "tools/deep/notes.json": "{}\n",
                 "tests/every_script.py": PASSING_TEST.format(
-                    names='REPOSITORY / "scripts/**/*.sh", REPOSITORY.glob("scripts/**/*.json")'
+                    names='REPOSITORY / "tools/**/*.sh", REPOSITORY.glob("tools/**/*.json")'
                 ),
             }
         )
-        data = self.commit({"scripts/deep/notes.json": '{"more": true}\n'})
+        data = self.commit({"tools/deep/notes.json": '{"more": true}\n'})
         self.assertIn(
             f"push-tests: no test covers what {data[:8]} changes", self.push().stderr
         )
-        _ = self.commit({"scripts/deep/one.sh": WIDGET + "\n"})
+        _ = self.commit({"tools/deep/one.sh": WIDGET + "\n"})
         self.assertIn("push-tests: tests/every_script.py passed in", self.push().stderr)
 
     def test_a_test_covers_what_its_helpers_in_tests_lib_name(self) -> None:
@@ -398,38 +218,6 @@ class PushTestsTest(ScratchPush):
         self.assertIn(
             f"push-tests: no test covers what {unused[:8]} changes", self.push().stderr
         )
-
-    def test_a_settings_sync_push_of_the_carried_data_runs_no_test(self) -> None:
-        tests = [
-            *REPOSITORY.glob("tests/*.py"),
-            *REPOSITORY.glob("tests/*.zsh"),
-            *REPOSITORY.glob("tests/lib/*.py"),
-            *REPOSITORY.glob("tests/lib/*.zsh"),
-            *REPOSITORY.glob(".agents/skills/recall/tests/test_*.py"),
-        ]
-        carried = [
-            *APP_SETTINGS,
-            *(
-                path.relative_to(REPOSITORY).as_posix()
-                for path in REPOSITORY.glob("scripts/setup/**/*.json")
-            ),
-        ]
-        self.start(
-            {
-                **{
-                    test.relative_to(REPOSITORY).as_posix(): test.read_text()
-                    for test in tests
-                },
-                **dict.fromkeys(carried, "{}\n"),
-            }
-        )
-        commit = self.commit(dict.fromkeys(carried, '{"synced": true}\n'))
-        pushed = self.push()
-        self.assertEqual(pushed.returncode, 0, pushed.stderr)
-        self.assertIn(
-            f"push-tests: no test covers what {commit[:8]} changes", pushed.stderr
-        )
-        self.assertEqual(self.heavy_runs(), [])
 
 
 @final
@@ -630,7 +418,6 @@ class LibraryTest(unittest.TestCase):
     def test_value(self) -> None:
         self.assertEqual({module}.VALUE, 1)
 """
-GITCONFIG = REPOSITORY / ".config" / "git" / "agents.gitconfig"
 
 
 @final
@@ -706,63 +493,6 @@ class AgentsPushTestsTest(ScratchPush):
         self.assertEqual(pushed.returncode, 0, pushed.stderr)
         self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
         self.assertNotIn("tests/test_other.py", pushed.stderr)
-
-
-@final
-class WaitingConnectionTest(unittest.TestCase):
-    def test_ssh_keeps_the_connection_alive_while_the_tests_run(self) -> None:
-        for name in ("dotfiles", "agents"):
-            with self.subTest(repository=name):
-                config = REPOSITORY / ".config" / "git" / f"{name}.gitconfig"
-                command = subprocess.run(
-                    ["git", "config", "--file", config, "--get", "core.sshCommand"],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                ).stdout
-                self.assertNotEqual(command, "", f"{config} sets no core.sshCommand")
-                settings = subprocess.run(
-                    [*shlex.split(command), "-G", "github.com"],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                ).stdout.splitlines()
-                self.assertIn("serveraliveinterval 15", settings)
-                self.assertIn("serveralivecountmax 4", settings)
-
-
-@final
-class AgentsHookTest(unittest.TestCase):
-    def test_agents_runs_push_tests_before_each_push(self) -> None:
-        def configured(name: str) -> list[str]:
-            return subprocess.run(
-                ["git", "config", "--file", str(GITCONFIG), "--get-all", name],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.split("\n")[:-1]
-
-        self.assertEqual(configured("hook.push-tests.event"), ["pre-push"])
-        self.assertEqual(
-            configured("hook.push-tests.command"),
-            ["~/.local/share/dotfiles/current/scripts/push-tests.py"],
-        )
-
-    def test_the_global_config_includes_it_for_agents(self) -> None:
-        included = subprocess.run(
-            [
-                "git",
-                "config",
-                "--file",
-                str(REPOSITORY / ".gitconfig"),
-                "--get",
-                "includeif.gitdir:~/Code/agents/.path",
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        self.assertEqual(included, "~/Code/dotfiles/.config/git/agents.gitconfig")
 
 
 if __name__ == "__main__":

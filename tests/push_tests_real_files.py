@@ -1,0 +1,116 @@
+"""Checks the push hook against this repository's own files: its tests, its settings data and its git config."""
+
+from __future__ import annotations
+
+import shlex
+import subprocess
+import unittest
+from pathlib import Path
+from typing import final
+
+from tests.lib.scratch_push import ScratchPush
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+APP_SETTINGS = (
+    ".claude/settings.json",
+    ".config/zed/settings.json",
+    ".gemini/antigravity-cli/settings.json",
+    ".grok/config.toml",
+)
+GITCONFIG = REPOSITORY / ".config" / "git" / "agents.gitconfig"
+
+
+@final
+class CarriedDataTest(ScratchPush):
+    def test_a_settings_sync_push_of_the_carried_data_runs_no_test(self) -> None:
+        tests = [
+            *REPOSITORY.glob("tests/*.py"),
+            *REPOSITORY.glob("tests/*.zsh"),
+            *REPOSITORY.glob("tests/lib/*.py"),
+            *REPOSITORY.glob("tests/lib/*.zsh"),
+            *REPOSITORY.glob(".agents/skills/recall/tests/test_*.py"),
+        ]
+        carried = [
+            *APP_SETTINGS,
+            *(
+                path.relative_to(REPOSITORY).as_posix()
+                for path in REPOSITORY.glob("scripts/setup/**/*.json")
+            ),
+        ]
+        self.start(
+            {
+                **{
+                    test.relative_to(REPOSITORY).as_posix(): test.read_text()
+                    for test in tests
+                },
+                **dict.fromkeys(carried, "{}\n"),
+            }
+        )
+        commit = self.commit(dict.fromkeys(carried, '{"synced": true}\n'))
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn(
+            f"push-tests: no test covers what {commit[:8]} changes", pushed.stderr
+        )
+        self.assertEqual(self.heavy_runs(), [])
+
+
+@final
+class WaitingConnectionTest(unittest.TestCase):
+    def test_ssh_keeps_the_connection_alive_while_the_tests_run(self) -> None:
+        for name in ("dotfiles", "agents"):
+            with self.subTest(repository=name):
+                config = REPOSITORY / ".config" / "git" / f"{name}.gitconfig"
+                command = subprocess.run(
+                    ["git", "config", "--file", config, "--get", "core.sshCommand"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertNotEqual(command, "", f"{config} sets no core.sshCommand")
+                settings = subprocess.run(
+                    [*shlex.split(command), "-G", "github.com"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+                self.assertIn("serveraliveinterval 15", settings)
+                self.assertIn("serveralivecountmax 4", settings)
+
+
+@final
+class AgentsHookTest(unittest.TestCase):
+    def test_agents_runs_push_tests_before_each_push(self) -> None:
+        def configured(name: str) -> list[str]:
+            return subprocess.run(
+                ["git", "config", "--file", str(GITCONFIG), "--get-all", name],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.split("\n")[:-1]
+
+        self.assertEqual(configured("hook.push-tests.event"), ["pre-push"])
+        self.assertEqual(
+            configured("hook.push-tests.command"),
+            ["~/.local/share/dotfiles/current/scripts/push-tests.py"],
+        )
+
+    def test_the_global_config_includes_it_for_agents(self) -> None:
+        included = subprocess.run(
+            [
+                "git",
+                "config",
+                "--file",
+                str(REPOSITORY / ".gitconfig"),
+                "--get",
+                "includeif.gitdir:~/Code/agents/.path",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        self.assertEqual(included, "~/Code/dotfiles/.config/git/agents.gitconfig")
+
+
+if __name__ == "__main__":
+    _ = unittest.main()
