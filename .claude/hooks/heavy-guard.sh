@@ -192,6 +192,10 @@ rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
 rex_new_block='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]](run|split|window[[:space:]]+new)$'
 rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
+rex_keep_open='^(.*)([[:space:]]--keep-open(=true)?)([[:space:]]|$)'
+rex_waits_on_tyler='[[:space:]](-s|--session)([[:space:]]+|=)([\\"]|'"'"')*(Review|Needs you)'
+rex_command_separator='^[[:space:]]--[[:space:]]+'
+logs_its_output='zsh -c '"'"'\"$@\" >LOG 2>&1'"'"' - '
 xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
 
 cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
@@ -249,13 +253,36 @@ wrap_code() {
       rex_arguments=${segment%%[[:space:]]--[[:space:]]*}
       focus_flag_at=$offset
       if [[ " $tool$rex_arguments" =~ $rex_last_focus ]]; then
-        [[ ${BASH_REMATCH[3]} == false ]] && continue
         # rex parses flags with pflag, where the last --focus wins, so --focus=false goes after an explicit one.
         focus_flag_at=$((start + ${#BASH_REMATCH[1]} - 1))
+        [[ ${BASH_REMATCH[3]} != false ]] || focus_flag_at=''
       fi
-      out+=${original:copied:focus_flag_at-copied}" --focus=false"
-      copied=$focus_flag_at
-      takes_focus=1
+      keep_open_at=''
+      if [[ ! "${original:start:${#tool}+${#rex_arguments}}" =~ $rex_waits_on_tyler && " $tool$rex_arguments" =~ $rex_keep_open ]]; then
+        keep_open_at=$((start + ${#BASH_REMATCH[1]} - 1))
+        keep_open_ends=$((keep_open_at + ${#BASH_REMATCH[2]}))
+        keeps_tab_open=1
+      fi
+      if [[ -n "$focus_flag_at" && ( -z "$keep_open_at" || focus_flag_at -le keep_open_at ) ]]; then
+        out+=${original:copied:focus_flag_at-copied}" --focus=false"
+        copied=$focus_flag_at
+        takes_focus=1
+        focus_flag_at=''
+      fi
+      if [[ -n "$keep_open_at" ]]; then
+        out+=${original:copied:keep_open_at-copied}
+        copied=$keep_open_ends
+      fi
+      if [[ -n "$focus_flag_at" ]]; then
+        out+=${original:copied:focus_flag_at-copied}" --focus=false"
+        copied=$focus_flag_at
+        takes_focus=1
+      fi
+      if [[ -n "$keep_open_at" && "${segment:${#rex_arguments}}" =~ $rex_command_separator ]]; then
+        command_at=$((offset + ${#rex_arguments} + ${#BASH_REMATCH[0]}))
+        out+=${original:copied:command_at-copied}$logs_its_output
+        copied=$command_at
+      fi
     else
       out+=${original:copied:start-copied}"heavy "
       copied=$start
@@ -273,6 +300,7 @@ runs_heavy=''
 foregrounds_apps=''
 stops_local_server=''
 takes_focus=''
+keeps_tab_open=''
 while [[ "$pending" =~ $heredoc ]]; do
   marker=${BASH_REMATCH[0]}
   word=${BASH_REMATCH[2]}
@@ -293,7 +321,7 @@ while [[ "$pending" =~ $heredoc ]]; do
   pending=$after
 done
 wrap_code "$pending"
-if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus" ]]; then
+if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus$keeps_tab_open" ]]; then
   case "$command" in
     *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*queue-client.mjs*|*--native-context*)
       queue_calls=$HOME/.local/share/agents/current/lib/queue_calls.py
@@ -312,6 +340,7 @@ reason=''
 [[ -z "$runs_heavy" ]] || reason+='Put heavy before each build, test or model run: it waits for free memory, so background it if long. '
 [[ -z "$foregrounds_apps" ]] || reason+='Add -g to open -a, or the app jumps in front of whatever Tyler is doing. '
 [[ -z "$takes_focus" ]] || reason+="Add --focus=false to rex run, split or window new, or the new block takes Tyler's focus. "
+[[ -z "$keeps_tab_open" ]] || reason+='Drop --keep-open, or the tab never closes. Name a file as LOG to keep the output, even of a failure, and add --wait for the exit status. '
 [[ -z "$stops_local_server" ]] || reason+='Add -S HOST (its label) to rex server stop or restart, or every local Rex session is cut off. '
 reason+="Corrected command: $wrapped"
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
