@@ -67,3 +67,18 @@ jobs:
         with:
           name: upstream-report
           path: ${{ runner.temp }}/report/report.json
+
+  rerun:
+    needs: [setup, report]
+    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start Rerun runner failures for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          TITLE: Upstream
+        run: gh workflow run rerun-runner-failures.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f run="$GITHUB_RUN_ID" -f attempt="$GITHUB_RUN_ATTEMPT" -f title="$TITLE"

@@ -1,20 +1,32 @@
 """Runs scripts/ci/rerun-infrastructure.py against a stand-in gh that answers with jobs and annotations shaped like
-real failed runs of this repo's workflows, and records whether the run was rerun."""
+real failed runs of this repo's workflows, and records whether the run was rerun. Follows a failed run of each workflow
+the Actions bot starts through the workflow files' own commands to that script, since GitHub starts nothing for such a
+run but what it dispatches itself."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import pairwise
 from pathlib import Path
-from typing import override
+from typing import cast, override
 
-SCRIPT = (
-    Path(__file__).resolve().parents[1] / "scripts" / "ci" / "rerun-infrastructure.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "ci" / "rerun-infrastructure.py"
+WORKFLOWS = ROOT / ".github" / "workflows"
+RERUN_WORKFLOW = "rerun-runner-failures.yml"
+DISPATCH = re.compile(r"gh workflow run (?P<workflow>\S+\.yml)")
+EXPRESSION = re.compile(r"\$\{\{ (?P<name>[^}]+) \}\}")
+AFTER_A_FAILED_JOB = (
+    "${{ always() && (contains(needs.*.result, 'failure')"
+    " || contains(needs.*.result, 'cancelled')) }}"
 )
+COMMIT = "c" * 40
 NOT_ACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
@@ -32,19 +44,50 @@ arguments = sys.argv[2:]
 if arguments[:2] == ["run", "rerun"]:
     (state / "reruns").open("a").write(" ".join(arguments[2:]) + "\\n")
     sys.exit(0)
+if arguments[:2] == ["workflow", "run"]:
+    (state / "dispatches").open("a").write(json.dumps(arguments[2:]) + "\\n")
+    sys.exit(0)
 answers = json.loads((state / "answers.json").read_text())
 path = arguments[1]
 if path not in answers:
     sys.exit(f"unexpected gh {arguments}")
-print(json.dumps(answers[path]))
+queue = answers[path]
+print(json.dumps(queue.pop(0) if len(queue) > 1 else queue[0]))
+(state / "answers.json").write_text(json.dumps(answers))
 """
+
+type JSON = dict[str, object]
+
+
+def parsed(workflow: Path) -> JSON:
+    read = "console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text())))"
+    answer = subprocess.run(
+        ["bun", "-e", read, str(workflow)], capture_output=True, text=True, check=True
+    )
+    return cast("JSON", json.loads(answer.stdout))
+
+
+def jobs_of(workflow: JSON) -> dict[str, JSON]:
+    return cast("dict[str, JSON]", workflow["jobs"])
+
+
+def commands(job: JSON) -> list[JSON]:
+    return [step for step in cast("list[JSON]", job["steps"]) if "run" in step]
+
+
+def dispatches(step: JSON) -> list[str]:
+    return DISPATCH.findall(str(step["run"]))
+
+
+def filled(text: object, values: dict[str, str]) -> str:
+    return EXPRESSION.sub(lambda found: values[found["name"]], str(text))
 
 
 def step(name: str, conclusion: str) -> dict[str, str]:
     return {"name": name, "conclusion": conclusion}
 
 
-class RerunInfrastructureTest(unittest.TestCase):
+class StandInGitHub(unittest.TestCase):
     state: Path
     environment: dict[str, str]
 
@@ -60,6 +103,7 @@ class RerunInfrastructureTest(unittest.TestCase):
             f'#!/bin/sh\nexec "{sys.executable}" -I -c \'{GH}\' "{self.state}" "$@"\n'
         )
         gh.chmod(0o755)
+        (bin_folder / "python3").symlink_to(sys.executable)
         self.environment = os.environ | {
             "PATH": f"{bin_folder}:/usr/bin:/bin",
             "GITHUB_REPOSITORY": "tylerlaprade/dotfiles",
@@ -70,19 +114,31 @@ class RerunInfrastructureTest(unittest.TestCase):
         attempt: int,
         jobs: list[dict[str, object]],
         annotations: dict[int, list[str]],
+        runs: list[tuple[int, str, str | None]] | None = None,
     ) -> None:
-        answers: dict[str, object] = {
-            f"repos/tylerlaprade/dotfiles/actions/runs/7/attempts/{attempt}/jobs?per_page=100": {
-                "jobs": jobs
-            }
+        finished: list[tuple[int, str, str | None]] = [
+            (attempt, "completed", "failure")
+        ]
+        answers: dict[str, list[object]] = {
+            "repos/tylerlaprade/dotfiles/actions/runs/7": [
+                {"run_attempt": latest, "status": status, "conclusion": conclusion}
+                for latest, status, conclusion in (finished if runs is None else runs)
+            ],
+            f"repos/tylerlaprade/dotfiles/actions/runs/7/attempts/{attempt}/jobs?per_page=100": [
+                {"jobs": jobs}
+            ],
         }
         for job_id, messages in annotations.items():
             answers[f"repos/tylerlaprade/dotfiles/check-runs/{job_id}/annotations"] = [
-                {
-                    "annotation_level": "failure" if message != CAPACITY else "notice",
-                    "message": message,
-                }
-                for message in messages
+                [
+                    {
+                        "annotation_level": "failure"
+                        if message != CAPACITY
+                        else "notice",
+                        "message": message,
+                    }
+                    for message in messages
+                ]
             ]
         (self.state / "answers.json").write_text(json.dumps(answers))
 
@@ -95,9 +151,14 @@ class RerunInfrastructureTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        reruns = self.state / "reruns"
-        return result.stdout, reruns.read_text().splitlines() if reruns.exists() else []
+        return result.stdout, self.reruns()
 
+    def reruns(self) -> list[str]:
+        reruns = self.state / "reruns"
+        return reruns.read_text().splitlines() if reruns.exists() else []
+
+
+class RerunInfrastructureTest(StandInGitHub):
     def test_a_job_github_never_gave_a_runner_runs_again(self) -> None:
         self.answer(
             1,
@@ -217,15 +278,164 @@ class RerunInfrastructureTest(unittest.TestCase):
         _, reruns = self.run_it()
         self.assertEqual(reruns, [])
 
-    def test_the_last_attempt_stays_red_even_for_a_missing_runner(self) -> None:
-        self.answer(
-            3,
-            [{"id": 10, "name": "checks", "conclusion": "cancelled", "steps": []}],
-            {10: [NOT_ACQUIRED]},
-        )
+    def test_a_missing_runner_is_retried_through_a_shortage_that_outlasts_three_attempts(
+        self,
+    ) -> None:
+        for attempt, rerun in ((3, True), (7, True), (8, False)):
+            with self.subTest(attempt=attempt):
+                (self.state / "reruns").unlink(missing_ok=True)
+                self.answer(
+                    attempt,
+                    [
+                        {
+                            "id": 10,
+                            "name": "checks",
+                            "conclusion": "cancelled",
+                            "steps": [],
+                        }
+                    ],
+                    {10: [NOT_ACQUIRED]},
+                )
+                output, reruns = self.run_it(attempt)
+                self.assertEqual(len(reruns), 1 if rerun else 0)
+                self.assertEqual("its last, so it stays red" in output, not rerun)
+
+    def test_a_job_that_had_a_runner_gets_three_attempts(self) -> None:
+        dropped: dict[str, object] = {
+            "id": 11,
+            "name": "scripts",
+            "conclusion": "cancelled",
+            "steps": [],
+        }
+        no_tools: dict[str, object] = {
+            "id": 12,
+            "name": "checks",
+            "conclusion": "failure",
+            "steps": [step("Get the tools the scripts call", "failure")],
+        }
+        self.answer(3, [dropped, no_tools], {11: [NOT_ACQUIRED], 12: [EXIT_CODE]})
         output, reruns = self.run_it(attempt=3)
         self.assertEqual(reruns, [])
         self.assertIn("its last, so it stays red", output)
+
+    def test_it_waits_for_the_run_that_started_it_to_finish(self) -> None:
+        self.answer(
+            1,
+            [
+                {"id": 13, "name": "checks", "conclusion": "cancelled", "steps": []},
+                {"id": 14, "name": "rerun", "conclusion": "success", "steps": []},
+            ],
+            {13: [NOT_ACQUIRED]},
+            [
+                (1, "in_progress", None),
+                (1, "completed", "failure"),
+            ],
+        )
+        _, reruns = self.run_it()
+        self.assertEqual(reruns, ["7 --failed --repo tylerlaprade/dotfiles"])
+
+    def test_a_run_a_newer_commit_cancelled_stays_cancelled(self) -> None:
+        self.answer(
+            1,
+            [{"id": 15, "name": "checks", "conclusion": "cancelled", "steps": []}],
+            {15: [NOT_ACQUIRED]},
+            [(1, "completed", "cancelled")],
+        )
+        output, reruns = self.run_it()
+        self.assertEqual(reruns, [])
+        self.assertIn("ended cancelled", output)
+
+    def test_a_run_someone_already_reran_is_left_alone(self) -> None:
+        self.answer(
+            1,
+            [{"id": 16, "name": "checks", "conclusion": "cancelled", "steps": []}],
+            {16: [NOT_ACQUIRED]},
+            [(2, "queued", None)],
+        )
+        output, reruns = self.run_it()
+        self.assertEqual(reruns, [])
+        self.assertIn("already on attempt 2", output)
+
+
+class ReachedFromBotRunsTest(StandInGitHub):
+    def test_a_run_the_bot_started_reaches_the_rerun_when_github_gives_no_runner(
+        self,
+    ) -> None:
+        workflows = {path.name: parsed(path) for path in WORKFLOWS.glob("*.yml")}
+        bot_started = {
+            name
+            for workflow in workflows.values()
+            for job in jobs_of(workflow).values()
+            for command in commands(job)
+            for name in dispatches(command)
+        } - {RERUN_WORKFLOW}
+        self.assertGreaterEqual(bot_started, {"checks-commit.yml", "upstream.yml"})
+        for name in sorted(bot_started):
+            with self.subTest(workflow=name):
+                for recorded in ("reruns", "dispatches"):
+                    (self.state / recorded).unlink(missing_ok=True)
+                self.follow(workflows[name], workflows[RERUN_WORKFLOW])
+
+    def run_step(self, step: JSON, values: dict[str, str]) -> None:
+        given = {
+            key: filled(value, values)
+            for key, value in cast("JSON", step.get("env", {})).items()
+        }
+        result = subprocess.run(
+            ["/bin/bash", "-e", "-c", filled(step["run"], values)],
+            cwd=ROOT,
+            env=self.environment
+            | {
+                "GITHUB_RUN_ID": "7",
+                "GITHUB_RUN_ATTEMPT": "1",
+            }
+            | given,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def follow(self, failing: JSON, rerun: JSON) -> None:
+        jobs = jobs_of(failing)
+        [(last, starter)] = [
+            (name, command)
+            for name, job in jobs.items()
+            for command in commands(job)
+            if RERUN_WORKFLOW in dispatches(command)
+        ]
+        self.assertEqual(
+            set(cast("list[str]", jobs[last]["needs"])), set(jobs) - {last}
+        )
+        self.assertEqual(jobs[last]["if"], AFTER_A_FAILED_JOB)
+        self.assertEqual(cast("JSON", jobs[last]["permissions"])["actions"], "write")
+        title = filled(failing.get("run-name", failing["name"]), {"inputs.sha": COMMIT})
+        self.run_step(
+            starter,
+            {
+                "github.token": "token",
+                "github.ref_name": "master",
+                "inputs.sha": COMMIT,
+            },
+        )
+        [line] = (self.state / "dispatches").read_text().splitlines()
+        sent = cast("list[str]", json.loads(line))
+        inputs = dict(
+            value.split("=", 1) for flag, value in pairwise(sent) if flag == "-f"
+        )
+        dispatch = cast("dict[str, JSON]", rerun["on"])["workflow_dispatch"]
+        self.assertEqual(set(inputs), set(cast("JSON", dispatch["inputs"])))
+        given = {f"inputs.{name}": value for name, value in inputs.items()}
+        self.assertIn(title, filled(rerun["run-name"], given))
+        self.answer(
+            1,
+            [{"id": 17, "name": "a Mac", "conclusion": "cancelled", "steps": []}],
+            {17: [NOT_ACQUIRED]},
+        )
+        for job in jobs_of(rerun).values():
+            for command in commands(job):
+                self.run_step(command, given | {"github.token": "token"})
+        self.assertEqual(self.reruns(), ["7 --failed --repo tylerlaprade/dotfiles"])
 
 
 if __name__ == "__main__":

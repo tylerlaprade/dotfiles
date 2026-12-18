@@ -4,7 +4,9 @@
 Reruns the failed jobs of a failed workflow run in $GITHUB_REPOSITORY when every one of them failed outside the checks:
 GitHub never gave the job a runner, its runner lost touch with GitHub, or it failed setting up or in a step that only
 gets code or tools, whose name starts with "Get ". Such a failure says nothing about the code, so a run stays red only
-when a check failed. A run on its last attempt stays as it is.
+when a check failed. It first waits for that attempt to finish, since the run starts this itself from its last job and
+GitHub reruns only a finished run. A run on its last attempt stays as it is, and so does one that was cancelled or that
+someone already reran. A run whose jobs only lacked a runner gets more attempts than one whose jobs had a runner.
 """
 
 from __future__ import annotations
@@ -13,9 +15,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from typing import cast
 
 LAST_ATTEMPT = 3
+LAST_ATTEMPT_WITHOUT_RUNNER = 8
+POLL_SECONDS = 2
+NO_RUNNER = "GitHub never gave it a runner"
 PASSED = {"success", "skipped", "neutral"}
 NOT_ACQUIRED = "The job was not acquired by Runner of type hosted"
 LOST_RUNNER = "The hosted runner lost communication with the server."
@@ -32,6 +38,14 @@ def github(path: str) -> JSON:
         ["gh", "api", path], capture_output=True, text=True, check=True
     )
     return cast("JSON", json.loads(answer.stdout))
+
+
+def finished_run(repo: str, run_id: str, attempt: int) -> JSON:
+    while True:
+        run = github(f"repos/{repo}/actions/runs/{run_id}")
+        if run["run_attempt"] != attempt or run["status"] == "completed":
+            return run
+        time.sleep(POLL_SECONDS)
 
 
 def failure_annotations(repo: str, job_id: object) -> list[str]:
@@ -57,7 +71,7 @@ def infrastructure_failure(job: JSON, annotations: list[str]) -> str | None:
     if any(name != SET_UP and not name.startswith(GETS_TOOLS) for name in failed):
         return None
     if any(message.startswith(NOT_ACQUIRED) for message in annotations):
-        return "GitHub never gave it a runner"
+        return NO_RUNNER
     if any(message.startswith(LOST_RUNNER) for message in annotations):
         return "its runner lost touch with GitHub"
     if len(failed) > 0:
@@ -65,12 +79,12 @@ def infrastructure_failure(job: JSON, annotations: list[str]) -> str | None:
     return None
 
 
-def main() -> int:
-    if len(sys.argv[1:]) != len(ARGUMENTS):
-        print(__doc__, file=sys.stderr)
-        return USAGE_ERROR
-    run_id, attempt = sys.argv[1], int(sys.argv[2])
-    repo = os.environ["GITHUB_REPOSITORY"]
+def verdict(repo: str, run_id: str, attempt: int) -> tuple[str, bool]:
+    run = finished_run(repo, run_id, attempt)
+    if run["run_attempt"] != attempt:
+        return f"Run {run_id} is already on attempt {run['run_attempt']}.", False
+    if run["conclusion"] != "failure":
+        return f"Run {run_id} ended {run['conclusion']}, so it stays as it is.", False
     jobs = cast(
         "list[JSON]",
         github(
@@ -79,25 +93,43 @@ def main() -> int:
     )
     unpassed = [job for job in jobs if job.get("conclusion") not in PASSED]
     if len(unpassed) == 0:
-        print(f"Attempt {attempt} of run {run_id} has no failed job.")
-        return 0
+        return f"Attempt {attempt} of run {run_id} has no failed job.", False
     reasons: list[str] = []
     for job in unpassed:
         reason = infrastructure_failure(job, failure_annotations(repo, job.get("id")))
         if reason is None:
-            print(f"{job.get('name')} failed a check, so run {run_id} stays red.")
-            return 0
-        reasons.append(f"{job.get('name')}: {reason}")
-    print("\n".join(reasons))
-    if attempt >= LAST_ATTEMPT:
-        print(f"Run {run_id} is on attempt {attempt}, its last, so it stays red.")
-        return 0
-    print(
-        f"None of this is the code's doing, so run {run_id} runs its failed jobs again."
+            return (
+                f"{job.get('name')} failed a check, so run {run_id} stays red.",
+                False,
+            )
+        print(f"{job.get('name')}: {reason}")
+        reasons.append(reason)
+    last_attempt = (
+        LAST_ATTEMPT_WITHOUT_RUNNER if set(reasons) == {NO_RUNNER} else LAST_ATTEMPT
     )
-    _ = subprocess.run(
-        ["gh", "run", "rerun", run_id, "--failed", "--repo", repo], check=True
+    if attempt >= last_attempt:
+        return (
+            f"Run {run_id} is on attempt {attempt}, its last, so it stays red.",
+            False,
+        )
+    return (
+        f"None of this is the code's doing, so run {run_id} runs its failed jobs again.",
+        True,
     )
+
+
+def main() -> int:
+    if len(sys.argv[1:]) != len(ARGUMENTS):
+        print(__doc__, file=sys.stderr)
+        return USAGE_ERROR
+    run_id, attempt = sys.argv[1], int(sys.argv[2])
+    repo = os.environ["GITHUB_REPOSITORY"]
+    outcome, reruns = verdict(repo, run_id, attempt)
+    print(outcome)
+    if reruns:
+        _ = subprocess.run(
+            ["gh", "run", "rerun", run_id, "--failed", "--repo", repo], check=True
+        )
     return 0
 
 

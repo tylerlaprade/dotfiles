@@ -295,8 +295,13 @@
   finds bugs the stand-ins cannot. The stuck scan relays that error to
   Bossman. Rerun runner failures reruns a run whose only
   failures were a runner GitHub never gave or lost, or a step named "Get …",
-  which only fetches. A run that still has no runner after its last attempt
-  reaches the stuck scan as a run that checked nothing, not as broken code.
+  which only fetches: up to 8 attempts when every failed job only lacked a
+  runner, and 3 otherwise. The failed run starts it from its own last job,
+  named `rerun`, because GitHub starts no workflow from an event that
+  `GITHUB_TOKEN` caused except a dispatch, so `on: workflow_run` never fires
+  for a run the bot started. Give any new workflow the bot starts that job. A
+  run that still has no runner after its last attempt reaches the stuck scan as
+  a run that checked nothing, not as broken code.
   Never give a workflow `on: push` or `schedule` for jobs that need a Mac
   runner: a failed run notifies the user who triggered it.
 - Each push of this repo, and of agents through its own `.config/git/agents.gitconfig`,

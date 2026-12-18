@@ -1,9 +1,18 @@
 name: Rerun runner failures
+run-name: Rerun runner failures of ${{ inputs.title }}
 
 on:
-  workflow_run:
-    workflows: [Checks of a commit, Upstream]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The id of the failed run
+        required: true
+      attempt:
+        description: The attempt of it that failed
+        required: true
+      title:
+        description: The title of that run
+        required: true
 
 permissions:
   actions: write
@@ -11,8 +20,8 @@ permissions:
 
 jobs:
   rerun:
-    if: github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Get the code
         uses: actions/checkout@v7
@@ -21,6 +30,6 @@ jobs:
       - name: Rerun the failed jobs when none of them failed a check
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_ID: ${{ inputs.run }}
+          RUN_ATTEMPT: ${{ inputs.attempt }}
         run: python3 scripts/ci/rerun-infrastructure.py "$RUN_ID" "$RUN_ATTEMPT"
