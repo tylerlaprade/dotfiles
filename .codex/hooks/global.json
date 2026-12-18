@@ -15,6 +15,15 @@
         ]
       },
       {
+        "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+          }
+        ]
+      },
+      {
         "matcher": "apply_patch",
         "hooks": [
           {
@@ -32,6 +41,85 @@
           }
         ]
       },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard activity"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard activity"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f .git ] || exit 0; read -r gitdir < .git; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$PWD\""
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard activity"
+          },
+          {
+            "type": "command",
+            "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard activity"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/share/dotfiles/current/scripts/bin/claude-prompt-broker.sh --harness codex",
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.cargo/bin/session-guard activity"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
       {
         "hooks": [
           {
@@ -80,28 +168,12 @@
         ]
       }
     ],
-    "Stop": [
+    "PostModelRequest": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.cargo/bin/session-guard activity"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -f .git ] || exit 0; read -r gitdir < .git; [ -f \"${gitdir#gitdir: }/cw.json\" ] || exit 0; exec ~/.claude/hooks/cw-workspace.sh stop \"$PWD\""
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+            "command": "read -r -d '' hook; [[ $hook == *'\"status\":\"failed\"'* && $hook == *'usage limit'* ]] || exit 0; printf '%s' \"$hook\" | \"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume --codex"
           }
         ]
       }
@@ -112,69 +184,6 @@
           {
             "type": "command",
             "command": "${HOME}/.cargo/bin/session-guard deregister"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${HOME}/.cargo/bin/session-guard activity"
-          },
-          {
-            "type": "command",
-            "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${HOME}/.cargo/bin/session-guard activity"
-          }
-        ]
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${HOME}/.cargo/bin/session-guard activity"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.local/share/dotfiles/current/scripts/bin/claude-prompt-broker.sh --harness codex",
-            "timeout": 604800
-          }
-        ]
-      }
-    ],
-    "Interrupt": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${HOME}/.cargo/bin/session-guard activity"
-          }
-        ]
-      }
-    ],
-    "PostModelRequest": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "read -r -d '' hook; [[ $hook == *'\"status\":\"failed\"'* && $hook == *'usage limit'* ]] || exit 0; printf '%s' \"$hook\" | \"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume --codex"
           }
         ]
       }

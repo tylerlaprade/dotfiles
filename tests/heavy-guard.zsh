@@ -594,4 +594,49 @@ check_store deny "$code" "bash -c 'rm -rf ~/.claude/projects; echo done'"
 check_store deny "$code" $'python3 - <<\'EOF\'\nimport shutil\nfrom pathlib import Path\nsessions = Path.home() / ".codex" / "sessions"\nshutil.rmtree(sessions)\nEOF'
 check_store allow "$code" $'python3 - <<\'EOF\'\nimport shutil, tempfile\nfrom pathlib import Path\ntemplate = Path.home() / ".claude" / "projects" / "x.jsonl"\nwork = Path(tempfile.mkdtemp())\nshutil.copy(template, work)\nshutil.rmtree(work)\nEOF'
 
+outward_stub_folder="$heavy_fixture_home/.local/share/agents/current/lib"
+mkdir -p "$outward_stub_folder"
+print -r -- $'import json, sys\nif "FLAGGED" in sys.stdin.read():\n    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "outward stub refusal"}}))' >"$outward_stub_folder/outward_acts.py"
+
+check_outward() {
+  local expected="$1" command="$2" got
+  got="$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c}}' | HOME="$heavy_fixture_home" "$hook" --harness claude)"
+  case $expected in
+    allow) [[ -z "$got" ]] && { print -- "ok - outward allow: $command"; return; } ;;
+    deny) [[ "$got" == *'outward stub refusal'* ]] && { print -- "ok - outward deny: $command"; return; } ;;
+  esac
+  print -u2 -- "not ok - outward expected [$expected], got [$got]: $command"
+  (( failures++ ))
+}
+
+check_outward deny 'gh issue create --repo flint-fyi/flint --body FLAGGED'
+check_outward deny 'cd repo && gh pr comment 4 --body FLAGGED'
+check_outward deny 'gh api repos/anomalyco/hex/issues -f body=FLAGGED'
+check_outward deny 'gh repo edit --visibility public FLAGGED'
+check_outward allow 'gh issue create --repo tylerlaprade/agents --body ordinary'
+check_outward allow 'ghost issue FLAGGED'
+
+antigravity_hook="$repo_root/scripts/antigravity-hook.sh"
+
+check_antigravity() {
+  local expected="$1" command="$2" got
+  got="$(jq -nc --arg c "$command" '{toolCall:{id:"t",name:"run_command",args:{CommandLine:$c}},conversationId:"c1",cwd:"/tmp"}' | HOME="$heavy_fixture_home" "$antigravity_hook" "$hook" --harness antigravity)"
+  case $expected in
+    allow) [[ "$got" == '{}' ]] && { print -- "ok - antigravity allow: $command"; return; } ;;
+    deny) [[ "$(print -r -- "$got" | jq -r .decision)" == deny ]] && { print -- "ok - antigravity deny: $command"; return; } ;;
+    rewrite) [[ "$(print -r -- "$got" | jq -r '.decision + " " + .overwrite.CommandLine')" == 'allow rex run --focus=false'* ]] && { print -- "ok - antigravity rewrite: $command"; return; } ;;
+  esac
+  print -u2 -- "not ok - antigravity expected [$expected], got [$got]: $command"
+  (( failures++ ))
+}
+
+check_antigravity deny 'git -C r reset --hard'
+check_antigravity deny 'git stash'
+check_antigravity deny 'open -a Safari'
+check_antigravity deny 'rm -rf ~/Code/dotfiles'
+check_antigravity deny 'gh issue create --repo flint-fyi/flint --body FLAGGED'
+check_antigravity rewrite 'rex run -s Workers -- ls'
+check_antigravity allow 'echo hello'
+check_antigravity allow 'git stash list'
+
 (( failures == 0 )) || exit 1

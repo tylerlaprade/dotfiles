@@ -9,6 +9,17 @@
     "foreign_context_notice_shown": true
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "bash|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/heavy-guard.sh --harness muse"
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [

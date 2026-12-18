@@ -32,7 +32,32 @@
       "matcher": "Bash",
       "command": "heavy-guard",
       "group": "shared"
+    },
+    "muse": {
+      "matcher": "bash|Bash",
+      "command": "$HOME/.claude/hooks/heavy-guard.sh --harness muse",
+      "group": "shared"
+    },
+    "antigravity": {
+      "matcher": "run_command",
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
     }
+  },
+  "outward": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+      "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+    },
+    "codex": {
+      "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+      "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+    },
+    "antigravity": {
+      "matcher": "browser_.*",
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook /opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+    },
+    "reason": "Muse's tool names and transcript are not known, so it gets only the shell check through heavy-guard."
   },
   "monitor": {
     "event": "PreToolUse",
@@ -175,6 +200,9 @@
     "codex": {
       "matcher": "startup|resume",
       "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+    },
+    "muse": {
+      "command": "${HOME}/.cargo/bin/session-guard register --tool muse --pid \"$PPID\""
     }
   },
   "observe": {
@@ -231,6 +259,9 @@
     },
     "codex": {
       "command": "exec ${HOME}/.cargo/bin/session-guard register --tool codex --pid \"$PPID\""
+    },
+    "muse": {
+      "command": "${HOME}/.cargo/bin/session-guard register --tool muse --pid \"$PPID\""
     }
   },
   "deregister": {

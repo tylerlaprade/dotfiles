@@ -1,0 +1,38 @@
+{
+  "session-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "${HOME}/.cargo/bin/session-guard register --tool antigravity --pid \"$PPID\""
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "${HOME}/.cargo/bin/session-guard register --tool antigravity --pid \"$PPID\""
+      }
+    ]
+  },
+  "dotfiles": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
+          }
+        ]
+      },
+      {
+        "matcher": "browser_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook /opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

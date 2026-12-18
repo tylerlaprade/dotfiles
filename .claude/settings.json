@@ -57,16 +57,6 @@
     "cowork-plugin-management:create-cowork-plugin": "off"
   },
   "hooks": {
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/opt/homebrew/bin/claude-title hook"
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -86,6 +76,15 @@
         ]
       },
       {
+        "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+          }
+        ]
+      },
+      {
         "matcher": "Monitor",
         "hooks": [
           {
@@ -99,53 +98,53 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Edit(//**/Cargo.toml)"
+            "if": "Edit(//**/Cargo.toml)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Write(//**/Cargo.toml)"
+            "if": "Write(//**/Cargo.toml)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Edit(//**/package.json)"
+            "if": "Edit(//**/package.json)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Write(//**/package.json)"
+            "if": "Write(//**/package.json)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Edit(//**/Package.swift)"
+            "if": "Edit(//**/Package.swift)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Write(//**/Package.swift)"
+            "if": "Write(//**/Package.swift)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Edit(//**/Brewfile*)"
+            "if": "Edit(//**/Brewfile*)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Write(//**/Brewfile*)"
+            "if": "Write(//**/Brewfile*)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Edit(//**/install-approvals.jsonl)"
+            "if": "Edit(//**/install-approvals.jsonl)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/manifest-guard.sh",
-            "if": "Write(//**/install-approvals.jsonl)"
+            "if": "Write(//**/install-approvals.jsonl)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
           }
         ]
       },
@@ -221,55 +220,6 @@
         ]
       }
     ],
-    "SessionStart": [
-      {
-        "matcher": "startup|resume|clear",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/opt/homebrew/bin/claude-title hook"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/brief.sh start",
-            "asyncRewake": true
-          }
-        ]
-      },
-      {
-        "matcher": "startup|resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; exec ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$PPID\""
-          }
-        ]
-      },
-      {
-        "matcher": "resume",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
-            "timeout": 604800,
-            "asyncRewake": true
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [
@@ -333,6 +283,16 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/claude-title hook"
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "hooks": [
@@ -378,8 +338,57 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
-            "timeout": 604800,
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/claude-title hook"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/brief.sh start",
             "asyncRewake": true
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_ENTRYPOINT\" = cli ] || exit 0; exec ${HOME}/.cargo/bin/session-guard register --tool claude --pid \"$PPID\""
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }

@@ -367,6 +367,8 @@ fi
 mkdir -p "$HOME/.gemini"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 link "$DOTFILES/.gemini/settings.json" "$HOME/.gemini/settings.json"
+mkdir -p "$HOME/.gemini/config"
+link "$DOTFILES/.gemini/config/hooks.json" "$HOME/.gemini/config/hooks.json"
 
 # Grok global rules. Pair with [compat.claude] agents = false in
 # ~/.grok/config.toml so Grok does not load the same file twice through
@@ -379,6 +381,7 @@ link "$DOTFILES/.grok/hooks/heavy-guard.json" "$HOME/.grok/hooks/heavy-guard.jso
 link "$DOTFILES/.grok/hooks/manifest-guard.json" "$HOME/.grok/hooks/manifest-guard.json"
 link "$DOTFILES/.grok/hooks/dialog-walkaway.json" "$HOME/.grok/hooks/dialog-walkaway.json"
 link "$DOTFILES/.grok/hooks/session-observer.json" "$HOME/.grok/hooks/session-observer.json"
+link "$DOTFILES/.grok/hooks/outward-acts.json" "$HOME/.grok/hooks/outward-acts.json"
 
 # Agent Skills (agentskills.io standard) — symlink each skill folder as a whole
 # so the dir stays a single link instead of a per-file mirror.

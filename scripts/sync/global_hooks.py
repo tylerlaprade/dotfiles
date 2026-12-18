@@ -11,7 +11,13 @@ from settings_text import patch_json
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ".agents/hooks/global.json"
-OUTPUTS = {"claude": ".claude/settings.json", "codex": ".codex/hooks/global.json"}
+OUTPUTS = {
+    "claude": ".claude/settings.json",
+    "codex": ".codex/hooks/global.json",
+    "muse": ".config/muse/settings.json",
+}
+ANTIGRAVITY = ("antigravity", ".gemini/config/hooks.json", "dotfiles")
+FLAT_EVENTS = frozenset({"SessionStart", "PreInvocation", "PostInvocation", "Stop"})
 type Record = dict[str, object]
 type Hooks = dict[str, list[Record]]
 
@@ -36,20 +42,37 @@ def handlers(options: Record) -> list[Record]:
     return [{"type": "command", "if": condition, **entry} for condition in conditions]
 
 
+def antigravity_handlers(result: Hooks, rule: Record, harness: str) -> None:
+    options = cast("Record", rule[harness]).copy()
+    matcher = options.pop("matcher", None)
+    for event in strings(options.pop("event", rule["event"])):
+        handler = {"type": "command", **options}
+        if event in FLAT_EVENTS:
+            result.setdefault(event, []).append(handler)
+        else:
+            block: Record = {"matcher": matcher if matcher is not None else "*"}
+            block["hooks"] = [handler]
+            result.setdefault(event, []).append(block)
+
+
 def generate(source: dict[str, Record], harness: str) -> Hooks:
     result: Hooks = {}
     groups: dict[tuple[str, object, object], list[Record]] = {}
     for name, rule in source.items():
-        targets = rule.keys() & OUTPUTS.keys()
+        targets = rule.keys() & (OUTPUTS.keys() | {ANTIGRAVITY[0]})
         reason = rule.get("reason")
         if (
             len(targets) == 0
-            or len(rule.keys() - OUTPUTS.keys() - {"event", "reason"}) > 0
+            or len(rule.keys() - OUTPUTS.keys() - {ANTIGRAVITY[0], "event", "reason"})
+            > 0
         ):
             raise ValueError(f"{name}: invalid hook targets")
         if len(targets) == 1 and not (isinstance(reason, str) and reason.strip() != ""):
             raise ValueError(f"{name}: one-sided hook needs a reason")
         if harness not in targets:
+            continue
+        if harness == ANTIGRAVITY[0]:
+            antigravity_handlers(result, rule, harness)
             continue
         options = cast("Record", rule[harness]).copy()
         matcher = options.pop("matcher", None)
@@ -81,6 +104,17 @@ def changes(root: Path) -> dict[Path, str]:
         if updated is None or json.loads(updated) != {**settings, "hooks": hooks}:
             raise ValueError(f"Cannot update hooks in {path}")
         edits[path] = updated
+    antigravity_path = root / ANTIGRAVITY[1]
+    text = antigravity_path.read_text()
+    current = cast("Record", json.loads(text))
+    hooks = generate(source, ANTIGRAVITY[0])
+    if json.dumps(current.get(ANTIGRAVITY[2]), sort_keys=True) != json.dumps(
+        hooks, sort_keys=True
+    ):
+        updated = patch_json(text, {(ANTIGRAVITY[2],): hooks})
+        if updated is None or json.loads(updated) != {**current, ANTIGRAVITY[2]: hooks}:
+            raise ValueError(f"Cannot update hooks in {antigravity_path}")
+        edits[antigravity_path] = updated
     return edits
 
 
