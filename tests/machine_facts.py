@@ -154,8 +154,6 @@ XCODE_RELEASES_REQUEST = ("curl", facts.XCODE_RELEASES)
 
 def answer_key(command: tuple[str, ...]) -> tuple[str, ...]:
     program = command[0]
-    if program.endswith("tailscale"):
-        return ("tailscale", *command[1:])
     if program == "curl":
         return (program, next(word for word in command if word.startswith("https://")))
     return command
@@ -219,14 +217,9 @@ class MachineFacts(unittest.TestCase):
                 applications / "Rex.app"
             ),
             ("xcode-select", "-p"): "/Applications/Xcode.app/Contents/Developer",
-            ("tailscale", "status", "--json"): facts_error(
-                "failed to connect to local Tailscale service; is Tailscale running?"
-            ),
             XCODE_RELEASES_REQUEST: json.dumps(XCODE_RELEASES),
         }
-        tailscale = root / "tailscale"
-        tailscale.touch()
-        installed = {"rex": "rex", "tailscale": str(tailscale)}
+        installed = {"rex": "rex"}
         for name, value in (
             ("SYSTEM_VERSION", system),
             ("APPLICATIONS", applications),
@@ -262,7 +255,6 @@ class MachineFacts(unittest.TestCase):
                 "Wi-Fi: en0 has joined a network, whose name is unknown: macOS shows it only to an app with a Location Services grant",
                 "Rex server: 1.0.1 running",
                 "Tailscale, Rex's node: running as pro-rex.example.ts.net on tailnet example.github",
-                "Tailscale app: installed, and its CLI says: failed to connect to local Tailscale service; is Tailscale running?",
                 f"Rex app: {self.answers[('osascript', '-e', 'FIND_APP', 'com.superlogical.rex')]}, 1.0.0 (build 2275), stable channel",
                 "Rex hosts: pro (https://pro.example, ssh://pro)",
                 f"Xcode: 26.0.1 (17A400) at {facts_path('Xcode.app')}, needs macOS 15.6; xcode-select points at /Applications/Xcode.app/Contents/Developer",
