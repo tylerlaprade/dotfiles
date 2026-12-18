@@ -4,9 +4,9 @@
 Prints facts about this Mac, each read live from its source, so an agent cites
 them instead of recalling or guessing them: its names, macOS version, chip,
 memory and cores, whether it runs on battery or power, the Wi-Fi network it
-joined when macOS shows that without a prompt, Tailscale as Rex's own node and
-the Tailscale app each see it, Rex's app, version, release channel, running
-server and host labels, the installed Xcode, the newest Xcode this macOS can
+joined when macOS shows that without a prompt, Tailscale as Rex's own node sees
+it, Rex's app, version, release channel, running server and host labels, the
+installed Xcode, the newest Xcode this macOS can
 run by xcodereleases.com's list, and each app's windows: title, size, and
 whether each is full screen or minimized. A window full screen in a Space not
 on screen is listed too, but one on a desktop Space not on screen isn't, since
@@ -41,7 +41,6 @@ GIB = 1 << 30
 SYSTEM_VERSION = Path("/System/Library/CoreServices/SystemVersion.plist")
 APPLICATIONS = Path("/Applications")
 REX_BUNDLE = "com.superlogical.rex"
-TAILSCALE_APP_CLI = APPLICATIONS / "Tailscale.app/Contents/MacOS/Tailscale"
 XCODE_RELEASES = "https://xcodereleases.com/data.json"
 HIDDEN_NETWORK = "<redacted>"
 FIND_APP = """use framework "AppKit"
@@ -260,21 +259,6 @@ def rex_hosts() -> list[str]:
     return [f"Rex hosts: {'; '.join(described) if len(described) > 0 else 'none'}"]
 
 
-def tailscale_app() -> list[str]:
-    on_path = shutil.which("tailscale")
-    cli = on_path if on_path is not None else str(TAILSCALE_APP_CLI)
-    if not Path(cli).exists():
-        return ["Tailscale app: not installed"]
-    try:
-        status = as_json(parse_json(output(cli, "status", "--json")))
-    except CommandFailedError as error:
-        return [f"Tailscale app: installed, and its CLI says: {error}"]
-    own = as_json(status.get("Self", {}))
-    return [
-        f"Tailscale app: {status.get('BackendState')} as {str(own.get('DNSName', '')).rstrip('.')}"
-    ]
-
-
 def installed_xcodes() -> list[str]:
     described: list[str] = []
     for app in sorted(APPLICATIONS.glob("Xcode*.app")):
@@ -433,7 +417,6 @@ FACTS: dict[str, Callable[[], list[str]]] = {
     "Power": power,
     "Wi-Fi": wifi,
     "Rex server and its Tailscale node": rex_server,
-    "Tailscale app": tailscale_app,
     "Rex app": rex_app,
     "Rex hosts": rex_hosts,
     "Xcode": xcode,
