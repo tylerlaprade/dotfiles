@@ -44,5 +44,9 @@
   "VPNOnDemandIsUserConfigured": {
     "type": "bool",
     "value": false
+  },
+  "com.tailscale.ipn.restartState": {
+    "type": "string",
+    "value": "maintainCurrentState"
   }
 }
