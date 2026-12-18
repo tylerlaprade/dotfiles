@@ -99,13 +99,12 @@ if [[ -f "$RESTORE_DIR/ssh/config" ]] && grep -qF ssh.github.com "$RESTORE_DIR/s
   done <<<"$github_host_keys"
 fi
 
-echo "  ~/.gnupg/"
-mkdir -p "$HOME/.gnupg"
-find "$HOME/.gnupg" -maxdepth 1 -type l -delete 2>/dev/null || true
-chmod -R u+w "$HOME/.gnupg" 2>/dev/null || true
-cp -a "$RESTORE_DIR/gnupg/"* "$HOME/.gnupg/"
-chmod 700 "$HOME/.gnupg"
-placed+=("gnupg|$HOME/.gnupg")
+if [[ -d "$RESTORE_DIR/gnupg" ]]; then
+  find "$HOME/.gnupg" -maxdepth 1 -type l -delete 2>/dev/null || true
+  chmod -R u+w "$HOME/.gnupg" 2>/dev/null || true
+fi
+put_back gnupg "$HOME/.gnupg"
+[[ -d "$RESTORE_DIR/gnupg" ]] && chmod 700 "$HOME/.gnupg"
 
 put_back aws "$HOME/.aws"
 
@@ -171,13 +170,17 @@ put_back_file opencode/service.json "$HOME/.config/opencode/service.json"
 # History files
 echo ""
 echo "--- Restoring histories ---"
-for f in "$RESTORE_DIR/histories"/.*; do
-  name=$(basename "$f")
-  [[ "$name" == "." || "$name" == ".." ]] && continue
-  cp "$f" "$HOME/$name"
-  placed+=("histories/$name|$HOME/$name")
-  echo "  $name"
-done
+if [[ -d "$RESTORE_DIR/histories" ]]; then
+  for f in "$RESTORE_DIR/histories"/.*; do
+    name=$(basename "$f")
+    [[ "$name" == "." || "$name" == ".." ]] && continue
+    cp "$f" "$HOME/$name"
+    placed+=("histories/$name|$HOME/$name")
+    echo "  $name"
+  done
+else
+  echo "    (not in the backup, skipping)"
+fi
 
 # Fonts
 echo ""
@@ -191,6 +194,7 @@ for placement in "${placed[@]}"; do
   name=${placement%%|*}
   destination=${placement#*|}
   carried_files=$(find "$RESTORE_DIR/$name" -type f)
+  [[ -z "$carried_files" ]] && continue
   while IFS= read -r carried; do
     relative=${carried#"$RESTORE_DIR/$name"}
     cmp -s "$carried" "$destination$relative" || problems+=("$destination$relative does not match the copy")

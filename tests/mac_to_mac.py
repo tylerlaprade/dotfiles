@@ -389,6 +389,37 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.new / "Library/Keychains/calls").exists())
 
+    def restore_from_an_old_home_of_only(self, *folders: str) -> str:
+        shutil.rmtree(self.old)
+        self.old.mkdir()
+        for folder in folders:
+            (self.old / folder).mkdir(parents=True)
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.new / "machine-backup").exists())
+        return result.stdout
+
+    def test_a_mac_with_nothing_to_carry_leaves_the_new_one_as_it_was(self) -> None:
+        linked = self.new / ".gnupg/gpg.conf"
+        linked.parent.mkdir()
+        linked.symlink_to(self.root / "dotfiles/.gnupg/gpg.conf")
+        said = self.restore_from_an_old_home_of_only()
+        self.assertTrue(linked.is_symlink())
+        self.assertIn(
+            "--- Restoring histories ---\n    (not in the backup, skipping)\n", said
+        )
+
+    def test_folders_that_were_empty_arrive_empty(self) -> None:
+        folders = {
+            ".gnupg",
+            *folders_put_back((SETUP_SCRIPTS / "restore.sh").read_text()),
+        }
+        _ = self.restore_from_an_old_home_of_only(*folders)
+        for folder in folders:
+            with self.subTest(folder):
+                self.assertEqual(list((self.new / folder).iterdir()), [])
+
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
         self.write(
             self.old / ".codex/keybindings.json", CARRIED[".codex/keybindings.json"]
