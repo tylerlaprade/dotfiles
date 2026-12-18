@@ -5,6 +5,8 @@ local needs_you = "Needs you"
 
 -- Rex stores a mute per session and window, so a tab moved to another session loses it.
 local applied = {}
+local retried = {}
+local sync_all
 
 local function tab_key(session_id, window_id)
 	return session_id .. " " .. window_id
@@ -47,13 +49,19 @@ local function set_muted(client_id, session_id, window_id, muted)
 	})
 	if err then
 		rex.log("error", "muting " .. window_id .. " in " .. client_id .. " failed: " .. tostring(err))
+		local attempt = client_id .. " " .. key
+		if not retried[attempt] then
+			retried[attempt] = true
+			rex.after(2, sync_all)
+		end
 		return
 	end
+	retried[client_id .. " " .. key] = nil
 	applied[client_id][key] = muted
 	rex.log((muted and "muted " or "unmuted ") .. window_id .. " in " .. client_id)
 end
 
-local function sync_all()
+sync_all = function()
 	for session_id, client_ids in pairs(clients_by_session()) do
 		local view, err = rex.call("session.view", { session_id = session_id })
 		if view then
