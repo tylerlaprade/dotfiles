@@ -111,6 +111,22 @@ class CiWaitTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("Checks of a commit success", done.stdout)
 
+    def test_a_run_that_checked_another_commit_counts_for_that_one_though_it_started_at_this_one(
+        self,
+    ) -> None:
+        checked_another = run(
+            "Checks of a commit",
+            COMMIT,
+            "completed",
+            "cancelled",
+            f"Checks of a commit {OTHER}",
+        )
+        done = self.wait_given(
+            [[push_run(), dispatched("completed", "success"), checked_another]]
+        )
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertNotIn("cancelled", done.stdout)
+
     def test_a_failed_dispatched_run_fails_the_wait_though_the_push_run_passed(
         self,
     ) -> None:

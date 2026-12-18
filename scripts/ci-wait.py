@@ -2,9 +2,10 @@
 """Usage: ci-wait [--timeout SECONDS] [--interval SECONDS] [COMMIT]
 
 Waits for every GitHub Actions run that checks COMMIT (default: this repo's HEAD) in this repo's GitHub repository to
-finish, and exits 0 only when each one succeeded. A run checks the commit when it was started for it or when its title
-names it, as dotfiles' Checks of a commit does: its push run, Checks, succeeds as soon as it has started that run, so
-watching the push run alone reports green before any check has run. Cancelled runs count as failures, because a commit
+finish, and exits 0 only when each one succeeded. A run whose title names a commit checks that commit, as dotfiles'
+Checks of a commit does, whatever commit was the newest when it started; any other run checks the commit it was started
+for. Dotfiles' push run, Checks, succeeds as soon as it has started that run, so watching the push run alone reports
+green before any check has run. Cancelled runs count as failures, because a commit
 whose run was cancelled was not checked there. A push's runs all exist once its push run has finished, so the wait
 ends when every run it found has finished. It exits 1 when a run did not succeed, and 2 when it is misused, when no
 run for the commit appears within the timeout, or when a run is still going at the timeout.
@@ -61,11 +62,12 @@ def checking(commit: str) -> list[JSON]:
             )
         ),
     )
-    return [
-        run
-        for run in runs
-        if run.get("headSha") == commit or commit in str(run.get("displayTitle"))
-    ]
+    return [run for run in runs if checked_by(run) == commit]
+
+
+def checked_by(run: JSON) -> object:
+    named = re.search(rf"\b{FULL_SHA.pattern}\b", str(run.get("displayTitle")))
+    return run.get("headSha") if named is None else named[0]
 
 
 def describe(run: JSON) -> str:
