@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ UNFINISHED = 2
 PASSING = {"success", "neutral", "skipped"}
 RUN_FIELDS = "databaseId,displayTitle,headSha,status,conclusion,workflowName,url"
 RUNS_LISTED = 100
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_INTERVAL_SECONDS = 15.0
 
@@ -77,6 +79,8 @@ def describe(run: JSON) -> str:
 
 
 def head_of(revision: str) -> str:
+    if FULL_SHA.fullmatch(revision) is not None:
+        return revision
     return subprocess.run(
         ["git", "rev-parse", revision], capture_output=True, text=True, check=True
     ).stdout.strip()
