@@ -135,7 +135,7 @@ echo ""
 echo "--- Restoring agent settings ---"
 old_folder="$old_home/"
 new_folder="$HOME/"
-for settings in .codex/config.toml .codex/keybindings.json .codex/rules/default.rules .grok/pager.toml; do
+for settings in .codex/keybindings.json .codex/rules/default.rules .grok/pager.toml; do
   carried="$RESTORE_DIR/agent-settings/$settings"
   if [[ -n "$old_home" && "$old_home" != "$HOME" && -f "$carried" ]] && grep -qF "$old_folder" "$carried"; then
     contents=$(<"$carried")

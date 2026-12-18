@@ -422,6 +422,14 @@ def uv(arguments: list[str]) -> None:
     save("uv", state)
 
 
+def write_codex_config(params: dict[str, object]) -> None:
+    edits = cast("list[dict[str, object]]", params["edits"])
+    config = HOME / ".codex/config.toml"
+    with config.open("a") as settings:
+        for edit in edits:
+            _ = settings.write(f"{edit['keyPath']} = {json.dumps(edit['value'])}\n")
+
+
 def codex_app_server() -> None:
     for line in sys.stdin:
         message = cast("dict[str, object]", json.loads(line))
@@ -436,6 +444,8 @@ def codex_app_server() -> None:
                 "error": {"message": "no offline answer"},
             }
         else:
+            if method == "config/batchWrite":
+                write_codex_config(cast("dict[str, object]", message["params"]))
             reply = {
                 "jsonrpc": "2.0",
                 "id": message["id"],

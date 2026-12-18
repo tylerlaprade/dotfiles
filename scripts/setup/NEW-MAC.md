@@ -61,9 +61,10 @@ make the new Mac the personal one instead, swap the two roles in
    It copies keys and settings only: the signing identities, `~/Keys`,
    `~/.appstoreconnect`, the provisioning profiles, `~/Pictures/Fondly`, the
    SSH settings (each Mac keeps its own SSH key), GPG keys, fonts, shell
-   history, the Codex and Grok settings (Codex's hook trust entries are in its
-   `config.toml`), three Claude Code `/config` choices, Hex's settings and
-   OpenCode's service settings. Projects, `~/Documents` and `~/Desktop` stay
+   history, Codex's key bindings and command rules, Grok's pager settings, three
+   Claude Code `/config` choices, Hex's settings and OpenCode's service settings.
+   Step 3 gives Codex its other settings, from
+   `scripts/setup/codex-settings.json`. Projects, `~/Documents` and `~/Desktop` stay
    on the old Mac; clone a project where it is wanted.
 5. **His.** On the old Mac, type its password in each keychain dialog that
    step 4 opens, one per signing identity, up to three: Developer ID

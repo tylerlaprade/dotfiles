@@ -131,7 +131,7 @@ carry "$HOME/.config/qg" qg
 # Agent settings. Only the files dotfiles does not link: each CLI signs in fresh
 # on the other Mac, and its sessions, memories and caches stay with this one.
 echo "$HOME" >"$BACKUP_DIR/home"
-for settings in .codex/config.toml .codex/keybindings.json .codex/rules/default.rules .grok/pager.toml; do
+for settings in .codex/keybindings.json .codex/rules/default.rules .grok/pager.toml; do
   carry "$HOME/$settings" "agent-settings/$settings"
 done
 

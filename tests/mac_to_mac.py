@@ -20,7 +20,6 @@ FILES_WHOSE_NAME_MATTERS = {
     ".gnupg/pubring.kbx": "public keys",
     ".gnupg/private-keys-v1.d/one.key": "private key",
     ".config/screenbuddy/AuthKey_TEST.p8": "screenbuddy key",
-    ".codex/config.toml": "codex settings",
     "Library/Fonts/Font.ttf": "font",
 }
 
@@ -220,8 +219,8 @@ class MacToMacTest(unittest.TestCase):
     def slug(self, home: Path) -> str:
         return str(home).replace("/", "-")
 
-    def trust_app_folder(self, home: Path) -> str:
-        return f'[projects."{home}/Code/app"]\ntrust_level = "trusted"\n'
+    def allow_app_command(self, home: Path) -> str:
+        return f'prefix_rule(pattern=["{home}/Code/app/run"], decision="allow")\n'
 
     def run_script(
         self, home: Path, name: str, *arguments: str, answers: str
@@ -377,18 +376,19 @@ class MacToMacTest(unittest.TestCase):
         self.assertFalse((self.new / "Library/Keychains/calls").exists())
 
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
-        self.write(self.new / ".codex/config.toml", "signed in here")
+        self.write(self.new / ".codex/keybindings.json", "bound here")
         self.copy()
         result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
-            (self.new / ".codex/config.toml").read_text(), CARRIED[".codex/config.toml"]
+            (self.new / ".codex/keybindings.json").read_text(),
+            CARRIED[".codex/keybindings.json"],
         )
         kept = [
             path.read_text()
-            for path in (self.new / ".codex").glob("config.toml.pre-restore-*")
+            for path in (self.new / ".codex").glob("keybindings.json.pre-restore-*")
         ]
-        self.assertEqual(kept, ["signed in here"])
+        self.assertEqual(kept, ["bound here"])
 
     def claude_config(self, home: Path) -> dict[str, object]:
         return cast(
@@ -453,18 +453,34 @@ class MacToMacTest(unittest.TestCase):
             {**NEW_CLAUDE_CONFIG, "respectGitignore": False},
         )
 
-    def test_codex_trusts_the_same_folders_in_the_new_home(self) -> None:
-        self.write(self.old / ".codex/config.toml", self.trust_app_folder(self.old))
+    def test_codex_allows_the_same_commands_in_the_new_home(self) -> None:
+        self.write(
+            self.old / ".codex/rules/default.rules", self.allow_app_command(self.old)
+        )
         self.copy()
         result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
-            (self.new / ".codex/config.toml").read_text(),
-            self.trust_app_folder(self.new),
+            (self.new / ".codex/rules/default.rules").read_text(),
+            self.allow_app_command(self.new),
         )
 
+    def test_codex_settings_reach_a_new_mac_only_through_their_sync(self) -> None:
+        self.write(self.old / ".codex/config.toml", 'model = "old"')
+        self.write(self.new / ".codex/config.toml", 'model = "synced"')
+        self.copy()
+        result = self.run_script(self.new, "restore.sh", answers="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            (self.new / ".codex/config.toml").read_text(), 'model = "synced"'
+        )
+        installer = (REPOSITORY / "install.sh").read_text()
+        self.assertIn("scripts/sync/sync-codex-settings.py", installer)
+
     def test_restoring_again_keeps_no_extra_copies(self) -> None:
-        self.write(self.old / ".codex/config.toml", self.trust_app_folder(self.old))
+        self.write(
+            self.old / ".codex/rules/default.rules", self.allow_app_command(self.old)
+        )
         for _ in range(2):
             self.copy()
             result = self.run_script(self.new, "restore.sh", answers="")

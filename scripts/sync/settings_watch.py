@@ -33,6 +33,7 @@ OTHER_FILES = (
     ".config/graphite/user_config",
     ".config/helix/languages.toml",
     ".claude/settings.json",
+    ".codex/config.toml",
     ".config/zed/settings.json",
     ".gemini/antigravity-cli/settings.json",
     ".grok/config.toml",

@@ -192,6 +192,7 @@ sync_settings() {
   # people.
   reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
   if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+    reported_step "Codex settings" "$DOTFILES/scripts/sync/sync-codex-settings.py"
     local macos_args=()
     [[ $settings_only -eq 1 ]] && macos_args+=(--watch-run)
     reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py" "${macos_args[@]}"

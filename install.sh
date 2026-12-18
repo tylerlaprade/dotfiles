@@ -300,6 +300,7 @@ if ! command -v muse >/dev/null 2>&1; then
   install_script "Muse Code" https://dev.meta.ai/install.sh env MUSE_NO_MODIFY_PATH=1 MUSE_LOGIN=0 bash
 fi
 if command -v codex >/dev/null 2>&1; then
+  step "Codex settings" "$take_turns" "$DOTFILES/scripts/sync/sync-codex-settings.py"
   step "Codex hook trust" "$take_turns" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
 fi
 

@@ -14,13 +14,16 @@ import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol, cast, override
+from unittest.mock import patch
+
+from scripts.sync.codex_app_server import control_transport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-SCRIPT = (
-    Path(__file__).resolve().parents[1] / "scripts" / "sync" / "trust-codex-hooks.py"
-)
+REPOSITORY = Path(__file__).resolve().parents[1]
+SCRIPT = REPOSITORY / "scripts/sync/trust-codex-hooks.py"
+APP_SERVER = REPOSITORY / "scripts/sync/codex_app_server.py"
 OWN = str(Path.home() / ".codex" / "hooks.json")
 
 
@@ -31,7 +34,6 @@ class Review(Protocol):
 
 class TrustCodexHooks(Protocol):
     awaiting_review: Callable[[dict[str, object], str | None], Review]
-    control_transport: Callable[[int | None], str]
 
 
 def loaded() -> TrustCodexHooks:
@@ -39,7 +41,8 @@ def loaded() -> TrustCodexHooks:
     if spec is None or spec.loader is None:
         raise ImportError(SCRIPT)
     module = module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+        spec.loader.exec_module(module)
     return cast("TrustCodexHooks", module)
 
 
@@ -78,12 +81,11 @@ LISTING: dict[str, object] = {
 
 class AwaitingReviewTest(unittest.TestCase):
     def test_transport_default_deadline_and_owned_lifetime_are_distinct(self) -> None:
-        native = loaded()
-        self.assertIn("const timeoutMs = 30000;", native.control_transport(30_000))
-        self.assertIn("const timeoutMs = null;", native.control_transport(None))
+        self.assertIn("const timeoutMs = 30000;", control_transport(30_000))
+        self.assertIn("const timeoutMs = null;", control_transport(None))
         for invalid in (0, -1, True):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                native.control_transport(invalid)
+                _ = control_transport(invalid)
 
     def test_only_the_dotfiles_hooks_are_trusted_and_every_other_one_is_named(
         self,
@@ -298,6 +300,7 @@ class NativeTransportTest(unittest.TestCase):
         snapshot = self.root / "snapshot/scripts/sync/trust-codex-hooks.py"
         snapshot.parent.mkdir(parents=True)
         _ = shutil.copyfile(SCRIPT, snapshot)
+        _ = shutil.copyfile(APP_SERVER, snapshot.parent / APP_SERVER.name)
         result = self.run_helper(snapshot)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(

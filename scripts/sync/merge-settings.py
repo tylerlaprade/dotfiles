@@ -29,6 +29,7 @@ SETTINGS_FILES = (
     "scripts/setup/macos-defaults/*.json",
     "scripts/setup/macos-plists/*.plist",
     "scripts/setup/browser-local-state/*.json",
+    "scripts/setup/codex-settings.json",
     "scripts/setup/default-apps.json",
     "scripts/setup/dock.json",
     "scripts/setup/hex-settings.json",

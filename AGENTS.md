@@ -147,7 +147,7 @@
   That file lists only the schemes and file types Tyler chose apps for; apps
   claim others for themselves, and neither Mac's export adds them.
 - The settings syncs (macOS defaults, login items, default apps, Dock, Night
-  Shift, Hex, browser Local State, Graphite, Helix) carry every setting both
+  Shift, Hex, Codex, browser Local State, Graphite, Helix) carry every setting both
   ways: a change made on either Mac reaches the repo and then the other Mac
   at its next sync, and when both Macs changed the same setting since they
   last agreed, the newer change wins on both. Newer means the change a sync
@@ -173,6 +173,21 @@
   `~/Library/LaunchAgents` (never a link) with WatchPaths built by
   `scripts/sync/settings_watch.py` from the carried domain files, and loads
   the agent again when that copy changes and its job is idle.
+- `scripts/sync/sync-codex-settings.py` carries every setting in
+  `~/.codex/config.toml`, ChatGPT's included, through
+  `scripts/setup/codex-settings.json`, so a new setting needs no edit here. It
+  leaves out only what its rules name: Codex's own records (folder and hook
+  trust, prompts already shown), entries that run or read files ChatGPT
+  installs, this Mac's audio devices, the legacy `profile` and `profiles` keys
+  Codex refuses to write, and secrets. An MCP server's `env` values and headers
+  count as secrets, so its key has to be set on each Mac. A plugin ChatGPT
+  turned on by itself starts to carry once someone turns it off. The sync
+  writes through Codex's own app server (`scripts/sync/codex_app_server.py`),
+  which edits the file in place and refuses the write if the file changed
+  meanwhile. Open Codex sessions keep their model, effort, service tier and
+  personality, and `/tui`'s mode waits for Codex's next start. Each Mac's file
+  from before its first synced write stays in
+  `~/.local/state/dotfiles-sync/codex-config-before-first-sync.toml`.
 - When both Macs' sync commits change one settings file before either has
   the other's, the daily sync's pull settles it per setting with
   `scripts/sync/merge-settings.py`: a setting one side changed takes that
