@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -113,25 +114,75 @@ def copy_group(host: str, directory: str, group: list[Entry]) -> None:
         rex(host, "cp", *[f":{entry.source}" for entry in batch], f"{target}/")
 
 
-def mirror_host(host: str) -> Outcome:
-    try:
-        session = first_session(host)
-    except HostError as error:
-        raise UnreachableError(str(error)) from error
-    if is_windows(host):
-        return Outcome(host, 0, 0, "skipped: Windows keeps no transcripts here")
-    hostname, entries = fetch_manifest(host, session)
-    if hostname == socket.gethostname():
-        return Outcome(host, 0, 0, "skipped: this Mac")
-    record = load_record(host)
-    wanted = manifest.stale(entries, record)
-    groups: dict[str, list[Entry]] = {}
-    for entry in wanted:
-        groups.setdefault(PurePosixPath(entry.destination).parent.as_posix(), []).append(entry)
+def local_copy(host: str, entry: Entry) -> Path:
+    return MIRROR_DIR / host / entry.destination
+
+
+def appendable(host: str, entry: Entry) -> bool:
+    copy = local_copy(host, entry)
+    return (
+        entry.destination != manifest.OPENCODE_DB_RELATIVE.as_posix()
+        and copy.is_file()
+        and 0 < copy.stat().st_size < entry.size
+    )
+
+
+def fetch_appended(host: str, session: str, entries: list[Entry]) -> tuple[list[Entry], list[Entry], int]:
+    """Append to each local copy the bytes past its end, when the copy still matches the source's start.
+
+    Returns the entries appended to, the ones whose copy no longer matches, and the bytes appended.
+    """
+    requests = []
+    for number, entry in enumerate(entries):
+        copy = local_copy(host, entry)
+        offset = copy.stat().st_size
+        requests.append(
+            {"id": number, "source": entry.source, "offset": offset, "sha256": manifest.prefix_digest(copy, offset)}
+        )
+    export = manifest.EXPORT_DIR_RELATIVE.as_posix()
+    with tempfile.TemporaryDirectory() as scratch:
+        sent = Path(scratch) / manifest.REQUESTS_NAME
+        sent.write_text(json.dumps(requests), encoding="utf-8")
+        rex(host, "cp", str(sent), f":{export}/{manifest.REQUESTS_NAME}")
+        source = Path(manifest.__file__).read_text(encoding="utf-8") + "\nwrite_parts()\n"
+        ran = run_in_block(host, session, [REMOTE_PYTHON, "-c", source], windows=False)
+        if ran.exit_code != 0:
+            raise HostError(f"fetching the new bytes on {host} failed: {ran.shown.strip()}")
+        rex(host, "cp", f":{export}/{manifest.RESULTS_NAME}", str(Path(scratch) / manifest.RESULTS_NAME))
+        results = parse_object((Path(scratch) / manifest.RESULTS_NAME).read_text(encoding="utf-8"), "the results")
+        matched = [entry for number, entry in enumerate(entries) if results.get(str(number)) is True]
+        parts = Path(scratch) / manifest.PARTS_NAME
+        if matched != []:
+            parts.mkdir()
+            rex(host, "cp", f":{export}/{manifest.PARTS_NAME}/*", f"{parts}/")
+        added = 0
+        for number, entry in enumerate(entries):
+            if results.get(str(number)) is not True:
+                continue
+            piece = (parts / str(number)).read_bytes()
+            copy = local_copy(host, entry)
+            with copy.open("ab") as handle:
+                _ = handle.write(piece)
+            os.utime(copy, ns=(entry.mtime_ns, entry.mtime_ns))
+            added += len(piece)
+    return matched, [entry for entry in entries if entry not in matched], added
+
+
+def transfer(host: str, session: str, whole: list[Entry], growing: list[Entry], record: Record) -> tuple[int, int]:
     copied = 0
     size = 0
     failures: list[str] = []
     try:
+        if growing != []:
+            appended, mismatched, added = fetch_appended(host, session, growing)
+            for entry in appended:
+                record[entry.destination] = (entry.size, entry.mtime_ns)
+            copied += len(appended)
+            size += added
+            whole = [*whole, *mismatched]
+        groups: dict[str, list[Entry]] = {}
+        for entry in whole:
+            groups.setdefault(PurePosixPath(entry.destination).parent.as_posix(), []).append(entry)
         for directory, group in groups.items():
             try:
                 copy_group(host, directory, group)
@@ -146,6 +197,29 @@ def mirror_host(host: str) -> Outcome:
         save_record(host, record)
     if failures != []:
         raise HostError(f"{len(failures)} folders did not copy, the first: {failures[0]}")
+    return copied, size
+
+
+def mirror_host(host: str) -> Outcome:
+    try:
+        session = first_session(host)
+    except HostError as error:
+        raise UnreachableError(str(error)) from error
+    if is_windows(host):
+        return Outcome(host, 0, 0, "skipped: Windows keeps no transcripts here")
+    hostname, entries = fetch_manifest(host, session)
+    if hostname == socket.gethostname():
+        return Outcome(host, 0, 0, "skipped: this Mac")
+    record = load_record(host)
+    wanted = manifest.stale(entries, record)
+    growing = [entry for entry in wanted if appendable(host, entry)]
+    whole = [entry for entry in wanted if entry not in growing]
+    to_copy = sum(entry.size for entry in whole) + sum(
+        entry.size - local_copy(host, entry).stat().st_size for entry in growing
+    )
+    if wanted != []:
+        print(f"{host}: will copy {len(wanted)} files, {to_copy / 1e6:.1f} MB", flush=True)
+    copied, size = transfer(host, session, whole, growing, record)
     return Outcome(host, copied, size / 1e6, "")
 
 

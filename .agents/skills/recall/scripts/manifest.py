@@ -6,18 +6,23 @@ write_export there to list its own session files.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import socket
 import sqlite3
 from pathlib import Path, PurePath
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 STATE_DIR = Path.home() / ".local" / "state" / "recall"
 MIRROR_DIR = STATE_DIR / "hosts"
 RECORD_DIR = STATE_DIR / "records"
 EXPORT_DIR_RELATIVE = PurePath(".local", "state", "recall", "export")
 MANIFEST_NAME = "manifest.json"
+REQUESTS_NAME = "requests.json"
+RESULTS_NAME = "results.json"
+PARTS_NAME = "parts"
 OPENCODE_SNAPSHOT_NAME = "opencode.db"
 
 CLAUDE_PROJECTS_RELATIVE = PurePath(".claude", "projects")
@@ -106,3 +111,40 @@ def write_export() -> None:
 
 def stale(entries: list[Entry], record: dict[str, tuple[int, int]]) -> list[Entry]:
     return [entry for entry in entries if record.get(entry.destination) != (entry.size, entry.mtime_ns)]
+
+
+def prefix_digest(path: Path, length: int) -> str:
+    digest = hashlib.sha256()
+    remaining = length
+    with path.open("rb") as handle:
+        while remaining > 0:
+            chunk = handle.read(min(remaining, 1 << 20))
+            if chunk == b"":
+                break
+            digest.update(chunk)
+            remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+def write_parts() -> None:
+    home = Path.home()
+    export = home / EXPORT_DIR_RELATIVE
+    requests = cast("list[dict[str, str | int]]", json.loads((export / REQUESTS_NAME).read_text(encoding="utf-8")))
+    parts = export / PARTS_NAME
+    shutil.rmtree(parts, ignore_errors=True)
+    parts.mkdir(parents=True)
+    results: dict[str, bool] = {}
+    for request in requests:
+        path = home / str(request["source"])
+        offset = int(request["offset"])
+        matches = (
+            path.is_file()
+            and path.stat().st_size >= offset
+            and prefix_digest(path, offset) == request["sha256"]
+        )
+        results[str(request["id"])] = matches
+        if matches:
+            with path.open("rb") as source, (parts / str(request["id"])).open("wb") as target:
+                source.seek(offset)
+                shutil.copyfileobj(source, target)
+    (export / RESULTS_NAME).write_text(json.dumps(results), encoding="utf-8")

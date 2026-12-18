@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import cast, override
 from unittest import mock
 
-import manifest
 import mirror
 import recall
 from hosts import HostError
@@ -61,10 +60,16 @@ elif words[:1] == ["cp"]:
     sources, destination = words[1:-1], words[-1]
     with (state / "copies").open("a") as copies:
         copies.write(json.dumps([host, sources, destination]) + "\\n")
+    if destination.startswith(":"):
+        target = home / destination.removeprefix(":")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sources[0], target)
+        sys.exit(0)
     for source in sources:
-        origin = home / source.removeprefix(":")
-        target = Path(destination) / origin.name if destination.endswith("/") else Path(destination)
-        shutil.copy2(origin, target)
+        pattern = source.removeprefix(":")
+        for origin in sorted(home.glob(pattern)):
+            target = Path(destination) / origin.name if destination.endswith("/") else Path(destination)
+            shutil.copy2(origin, target)
 else:
     sys.exit(f"fake rex: unexpected {words}")
 """
@@ -153,7 +158,7 @@ class Mirror(unittest.TestCase):
         copies = self.config.parent / "copies"
         lines = copies.read_text().splitlines() if copies.exists() else []
         sources = [source for line in lines for source in cast("list[str]", json.loads(line)[1])]
-        return [source for source in sources if not source.endswith(manifest.MANIFEST_NAME)]
+        return [source for source in sources if source.startswith(":") and "/export/" not in source]
 
     def test_a_session_only_the_other_mac_has_is_found_while_it_is_unreachable(self) -> None:
         self.air_session("tribal wifi debugging knowledge")
@@ -184,6 +189,36 @@ class Mirror(unittest.TestCase):
         )
         out, _ = self.search("sandpaper")
         self.assertIn(SESSION, out)
+
+    def test_a_file_that_grew_is_appended_to_and_only_its_new_bytes_travel(self) -> None:
+        path = self.air_session("first " * 50)
+        _ = self.mirror_air()
+        before = self.copied_files()
+        self.air_session("a later turn")
+        outcome = self.mirror_air()
+        copy = self.corpus.mirror / "air" / path.relative_to(self.air_home)
+        self.assertEqual(copy.read_bytes(), path.read_bytes())
+        self.assertEqual(self.copied_files(), before)
+        self.assertEqual(outcome.copied, 1)
+        self.assertLess(outcome.megabytes * 1e6, path.stat().st_size / 2)
+        self.assertEqual(copy.stat().st_mtime_ns, path.stat().st_mtime_ns)
+
+    def test_a_file_whose_start_changed_is_copied_whole_again(self) -> None:
+        path = self.air_session("first " * 50)
+        _ = self.mirror_air()
+        before = self.copied_files()
+        _ = self.air_session("rewritten " * 80, mode="w")
+        self.assertEqual(self.mirror_air().copied, 1)
+        copy = self.corpus.mirror / "air" / path.relative_to(self.air_home)
+        self.assertEqual(copy.read_bytes(), path.read_bytes())
+        self.assertEqual(len(self.copied_files()), len(before) + 1)
+
+    def test_the_total_to_copy_is_printed_before_copying(self) -> None:
+        self.air_session("first " * 50)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            _ = self.mirror_air()
+        self.assertRegex(out.getvalue(), r"air: will copy 1 files, 0\.\d MB")
 
     def test_a_file_deleted_at_the_source_stays_in_the_copy_and_in_search(self) -> None:
         path = self.air_session("remembered words")
