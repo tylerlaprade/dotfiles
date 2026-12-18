@@ -211,6 +211,17 @@ test_codex_latest_without_time_uses_rate_limit_reset() {
   expect_cmd $codex_resume $tab_codex_session continue
 }
 
+test_codex_latest_is_found_however_deep_codex_filed_it() {
+  local deeper="$HOME/.codex/sessions/2026/05/31/2026/05/31"
+  mkdir -p "$deeper"
+  print -r -- '{"payload":{"rate_limits":{"secondary":{"used_percent":50,"resets_at":2000},"primary":{"resets_at":1700}}}}' \
+    > "$deeper/rollout-2026-05-31T11-00-00-$old_codex_session.jsonl"
+  run_resume codex
+  rm -r "$deeper"
+  expect_status 0
+  expect_delay 700
+}
+
 test_codex_session_continue() {
   local explicit_session=66666666-6666-4666-8666-666666666666
   run_resume codex -s $explicit_session 0s
@@ -526,6 +537,7 @@ run_case "wait keeps the current tab" test_wait_keeps_current_tab
 run_case "list and cancel reach the scheduler" test_list_and_cancel
 run_case "codex resumes this tab's session with continue" test_codex_tab_session_continue
 run_case "codex no-time path uses latest rate-limit reset" test_codex_latest_without_time_uses_rate_limit_reset
+run_case "codex no-time path finds the latest rollout at any depth" test_codex_latest_is_found_however_deep_codex_filed_it
 run_case "codex explicit session resumes with continue" test_codex_session_continue
 run_case "codex explicit session accepts prompt" test_codex_session_equals_form_with_prompt
 run_case "codex prompt resumes this tab's session" test_codex_prompt_resumes_tab_session

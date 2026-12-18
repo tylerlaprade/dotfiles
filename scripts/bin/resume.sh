@@ -18,7 +18,7 @@
 #           7d window if that is at 100%, else the next 5h reset. A plan without
 #           a five-hour limit has none to wait for, so that last case errors.
 #   codex:  reads the latest token_count event from the most recent
-#           ~/.codex/sessions/*/*/*/rollout-*.jsonl.
+#           ~/.codex/sessions/**/rollout-*.jsonl.
 #   grok:   reads the latest "billing: fetched credits config" event from
 #           ~/.grok/logs/unified.jsonl (creditUsagePercent + billingPeriodEnd).
 # Codex: if 7d limit is exceeded, waits for 7d reset; otherwise waits for next
@@ -107,10 +107,13 @@ _resume_wait_claude() {
 
 # Codex records rate limits in the newest session rollout.
 _resume_wait_codex() {
-  local now rollouts latest rate_limit_rows seven_day resets_5h resets_7d
+  local now rollouts rollout latest rate_limit_rows seven_day resets_5h resets_7d
   now=$(date +%s)
-  rollouts=$(command ls ~/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null)
-  latest=${rollouts##*$'\n'}
+  rollouts=$(command ls ~/.codex/sessions/**/rollout-*.jsonl 2>/dev/null)
+  latest=""
+  while IFS= read -r rollout; do
+    if [[ "${rollout##*/}" > "${latest##*/}" ]]; then latest=$rollout; fi
+  done <<<"$rollouts"
   [[ -n "$latest" ]] || { echo "resume: no codex session rollouts in ~/.codex/sessions — run codex at least once first" >&2; return 1; }
   rate_limit_rows=$(jq -rc 'select(.payload.rate_limits != null) | .payload.rate_limits | [(.secondary.used_percent // 0 | floor), (.primary.resets_at // 0), (.secondary.resets_at // 0)] | @tsv' "$latest" 2>/dev/null)
   IFS=$'\t' read -r seven_day resets_5h resets_7d <<<"${rate_limit_rows##*$'\n'}"
