@@ -307,6 +307,7 @@ DEDICATED_SYNC_PATHS+=(
   "$HOME/.config/muse/settings.json"
   "$HOME/.gemini/antigravity-cli/settings.json"
   "$HOME/.grok/config.toml"
+  "$HOME/.config/opencode/plugins/heavy-guard"
 )
 
 # ~/.config/*
@@ -369,6 +370,8 @@ link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 link "$DOTFILES/.gemini/settings.json" "$HOME/.gemini/settings.json"
 mkdir -p "$HOME/.gemini/config"
 link "$DOTFILES/.gemini/config/hooks.json" "$HOME/.gemini/config/hooks.json"
+mkdir -p "$HOME/.config/opencode/plugins"
+link "$DOTFILES/.config/opencode/plugins/heavy-guard" "$HOME/.config/opencode/plugins/heavy-guard"
 
 # Grok global rules. Pair with [compat.claude] agents = false in
 # ~/.grok/config.toml so Grok does not load the same file twice through
