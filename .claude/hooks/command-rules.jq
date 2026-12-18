@@ -364,6 +364,7 @@ def stream_rules:
     else empty end;
 
 def ci_rules:
+  (calls | ci_polls | select(. == ["run", "watch"]) | finding("rule"; "ci-run-watch"; "")),
   (calls | ci_polls | finding("rule"; "ci-call"; "")),
   (calls | ci_polls | select(. == ["run", "watch"]) | finding("rule"; "ci-watch"; "")),
   (calls | select((.[0] | base) == "gh" and (.[1:] | any(. == "--watch"))) | finding("rule"; "ci-watch"; "")),

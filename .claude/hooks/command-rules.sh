@@ -566,20 +566,8 @@ parse_command() {
   done
 }
 
-deny_lead_ci_watch() {
-  local input=$1 kind=$2 background='"run_in_background"[[:space:]]*:[[:space:]]*true' monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
-  if [[ $input =~ $monitor ]]; then
-    :
-  elif [[ $kind == watch && $input =~ $background ]]; then
-    :
-  else
-    return 0
-  fi
-  local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'
-  if [[ $kind == watch && $input =~ $background && $input =~ $subagent ]]; then
-    deny_command "A subagent's background CI watch wakes its parent with an interim report each time it ends. Run the wait in the foreground, up to 10 minutes per call, and report once when CI is done."
-  fi
-  session_of_event "$input"
+lead_of_event() {
+  session_of_event "$1"
   native_hook_harness
   if [[ $event_harness == codex && -n $event_turn ]]; then
     session_name "$event_session" "$event_turn" codex
@@ -593,6 +581,31 @@ deny_lead_ci_watch() {
   elif [[ -n $found_role && -z $found_worker ]]; then
     named_lead=$found_role
   fi
+}
+
+deny_worker_run_watch() {
+  local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'
+  if [[ ! $1 =~ $subagent ]]; then
+    lead_of_event "$1"
+    [[ -z $named_lead ]] || return 0
+  fi
+  deny_command "Run ci-wait <commit> instead of gh run watch: a push starts several runs, and watching one, such as dotfiles' push run Checks, reports green before the others ran. ci-wait waits for every run and exits 0 only if each succeeded."
+}
+
+deny_lead_ci_watch() {
+  local input=$1 kind=$2 background='"run_in_background"[[:space:]]*:[[:space:]]*true' monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  if [[ $input =~ $monitor ]]; then
+    :
+  elif [[ $kind == watch && $input =~ $background ]]; then
+    :
+  else
+    return 0
+  fi
+  local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'
+  if [[ $kind == watch && $input =~ $background && $input =~ $subagent ]]; then
+    deny_command "A subagent's background CI watch wakes its parent with an interim report each time it ends. Run the wait in the foreground, up to 10 minutes per call, and report once when CI is done."
+  fi
+  lead_of_event "$input"
   [[ -n $named_lead ]] || return 0
   deny_command "A lead does not watch CI: the stuck scan reports push failures, and the worker that pushed watches its own CI in the foreground. Each wake-up of a lead re-reads its whole context."
 }
@@ -633,6 +646,7 @@ check_command_rules() {
       chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
       sfltool*) deny_command "sfltool dumpbtm puts an admin-password dialog in front of Tyler. log show --last 7d --process backgroundtaskmanagementd lists the same background item records with no prompt." ;;
       short-sha*) deny_command "gh run list --commit matches only a full 40-character SHA, so a short one lists nothing and exits 0, as if the commit had no runs. Pass the full SHA, such as --commit \$(git rev-parse <sha>)." ;;
+      ci-run-watch*) deny_worker_run_watch "$input" ;;
       ci-watch*) deny_lead_ci_watch "$input" watch ;;
       ci-call*) deny_lead_ci_watch "$input" call ;;
       stream*) deny_monitor_stream "$input" ;;

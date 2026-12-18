@@ -647,7 +647,7 @@ for session in s-boss s-tyler s-worker; do
   check "matches only a full 40-character SHA" $session 'gh run list --repo tylerlaprade/dotfiles -c 2e9631d --json status'
   check "matches only a full 40-character SHA" $session 'cd repo && gh run ls --commit=2e9631dbf007'
   for command in 'gh run list --commit 2e9631dbf00784dd106e2c4bf0b108b65ac92e5b' 'gh run list --commit "$sha"' \
-    'gh run list --commit $(git rev-parse 2e9631d)' 'gh run watch 48941708961' 'echo sfltool dumpbtm' \
+    'gh run list --commit $(git rev-parse 2e9631d)' 'echo sfltool dumpbtm' \
     'log show --last 7d --process backgroundtaskmanagementd'; do
     check allow $session $command
   done
@@ -682,14 +682,21 @@ subagent_event() {
   background_event $1 $2 | jq -c --argjson background $3 '.agent_id = "agent-1" | .tool_input.run_in_background = $background'
 }
 for session in s-boss s-worker s-tyler; do
-  for command in 'gh run watch 123 --exit-status' 'gh pr checks 9 --watch' \
+  for command in 'gh pr checks 9 --watch' \
     'until gh run view 123 --json conclusion | grep -q success; do sleep 30; done'; do
     report "subagent's background CI watch" "$(decide $guard "$(subagent_event $session $command true)" $session)" "$session subagent background: $command"
     report allow "$(decide $guard "$(subagent_event $session $command false)" $session)" "$session subagent foreground: $command"
   done
+  for background in true false; do
+    report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(subagent_event $session 'gh run watch 123 --exit-status' $background)" $session)" "$session subagent run watch, background $background"
+  done
 done
 for session in s-worker s-tyler; do
-  report allow "$(decide $guard "$(background_event $session 'gh run watch 123 --exit-status')" $session)" "$session background watch"
+  report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(shell_event $session 'gh run watch 123 --exit-status')" $session)" "$session foreground run watch"
+  report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(background_event $session 'gh run watch 123 --exit-status')" $session)" "$session background run watch"
+  report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(shell_event $session 'cd repo && gh run watch -R tylerlaprade/dotfiles 123')" $session)" "$session run watch after cd"
+  report allow "$(decide $guard "$(shell_event $session 'gh pr checks 9 --watch')" $session)" "$session pr checks watch"
+  report allow "$(decide $guard "$(shell_event $session 'gh run view 123 --json status')" $session)" "$session run view"
   report allow "$(decide $guard "$(monitor_event $session 'while true; do gh run list; sleep 20; done')" $session)" "$session monitor"
 done
 

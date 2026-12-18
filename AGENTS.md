@@ -354,7 +354,7 @@
   gpg-agent, quitting Google Chrome, `sfltool dumpbtm`, which puts an
   admin-password dialog in front of Tyler, and `gh run list --commit` with a
   short SHA, which lists nothing and exits 0. It denies a worker turning sound
-  on on the agent Mac. It denies a lead a backgrounded `gh run watch`, a
+  on on the agent Mac. It denies a worker or subagent any `gh run watch`, naming `ci-wait <commit>`, and a lead a backgrounded `gh run watch`, a
   loop over `gh run list` or `view`, and any Monitor of a run, since the stuck scan
   reports push failures and the worker that pushed watches its own CI, and it
   denies any session a Monitor that streams with `tail -f` or `grep
