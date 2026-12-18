@@ -63,6 +63,7 @@ class SpawnSessionTest(unittest.TestCase):
             self.bin / "claude",
             'printf "%s\\n" "$@" > "$CALLS.claude"\nprintf "Starting background service…\\nbackgrounded · 4f2a\\n  claude attach 4f2a    open in this terminal\\n"\n',
         )
+        self.install(self.bin / "claude-offers-seen", "exit 0\n")
         self.state = self.home / ".local" / "state" / "agents"
         self.state.mkdir(parents=True)
         self.leads = self.home / ".local/share/agents/current/bossman/bin/leads"
@@ -117,6 +118,11 @@ class SpawnSessionTest(unittest.TestCase):
         path.unlink(missing_ok=True)
         path.write_text("#!/bin/bash\n" + body)
         path.chmod(0o755)
+
+    def use_the_real_claude_offers_seen(self) -> None:
+        stand_in = self.bin / "claude-offers-seen"
+        stand_in.unlink()
+        stand_in.symlink_to(HELPERS / "claude-offers-seen")
 
     def lockout(self, status: int) -> None:
         self.install(
@@ -262,6 +268,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertFalse(Path(f"{self.calls}.claude").exists())
 
     def test_a_session_on_this_mac_runs_claude_offers_seen(self) -> None:
+        self.use_the_real_claude_offers_seen()
         config = self.home / ".claude.json"
         unanswered = json.dumps(
             {
@@ -279,6 +286,7 @@ class SpawnSessionTest(unittest.TestCase):
     def test_a_session_on_another_host_leaves_this_macs_claude_config_alone(
         self,
     ) -> None:
+        self.use_the_real_claude_offers_seen()
         self.install_rex(self.bin / "rex")
         config = self.home / ".claude.json"
         config.write_text('{"oauthAccount": {"accountUuid": "account-1"}}')
