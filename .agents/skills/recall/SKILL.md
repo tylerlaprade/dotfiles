@@ -88,7 +88,10 @@ Run `read_session.py` on that host to open the transcript.
 `scripts/mirror.py` copies each other Rex host's session transcripts into
 `~/.local/state/recall/hosts/<host>/`, laid out as they are in that Mac's home,
 and the `com.tylerlaprade.recall-mirror` launch agent runs it at login and every
-30 minutes. A search without `--host` covers those copies too, with each result
+30 minutes, on the always-on Mac only (the `agent` role in
+`scripts/setup/machines.conf`). A Mac that is not always on copies nothing; its
+plain search also searches the always-on Mac live through Rex, and says on
+stderr, with exit code 4, when that Mac cannot be reached. A search without `--host` covers those copies too, with each result
 tagged `[claude on air]`, so a Mac that is asleep or away is still searchable.
 A copy is as recent as that Mac's last run while it was awake. `--host` searches
 the live index instead and drops that host's copied results. Run

@@ -249,5 +249,43 @@ class Hosts(unittest.TestCase):
         self.assertIn("--json reports this Mac only", err)
 
 
+class AlwaysOn(Hosts):
+    def set_roles(self, this: str, role: str) -> None:
+        (self.corpus.root / "machines.conf").write_text(
+            f"# HostName role\n{this}   {role}\nTylers-Studio   {'agent' if role != 'agent' else 'personal'}\n"
+        )
+
+    def test_a_mac_that_is_not_always_on_searches_the_always_on_mac_live_in_a_plain_search(self) -> None:
+        self.set_roles("This-Mac", "personal")
+        self.answer("studio", answer_from("Tylers-Studio", remote_row("ssss", "words only the studio knows")))
+        out, _, code = self.run_main("studio")
+        self.assertEqual(code, 0)
+        self.assertIn("ssss", out)
+        self.assertIn("[claude on Tylers-Studio]", out)
+        self.assertIsNotNone(self.command_sent_to("studio"))
+
+    def test_an_always_on_mac_unreachable_is_said_plainly_and_the_local_results_still_show(self) -> None:
+        self.set_roles("This-Mac", "personal")
+        self.unreachable.append("studio")
+        out, err, code = self.run_main("distinctive")
+        self.assertEqual(code, 4)
+        self.assertIn("studio, the always-on Mac, could not be searched, so its sessions are missing", err)
+        self.assertIn("11111111", out)
+
+    def test_the_always_on_mac_searches_only_itself_in_a_plain_search(self) -> None:
+        self.set_roles("This-Mac", "agent")
+        out, _, code = self.run_main("distinctive")
+        self.assertEqual(code, 0)
+        self.assertIsNone(self.command_sent_to("studio"))
+        self.assertNotIn(" on studio", out)
+
+    def test_only_the_always_on_role_mirrors_other_macs(self) -> None:
+        repository = Path(__file__).resolve().parents[4]
+        agent_jobs = {path.name for path in (repository / "LaunchAgents" / "agent").glob("*.plist")}
+        shared_jobs = {path.name for path in (repository / "LaunchAgents").glob("*.plist")}
+        self.assertIn("com.tylerlaprade.recall-mirror.plist", agent_jobs)
+        self.assertNotIn("com.tylerlaprade.recall-mirror.plist", shared_jobs)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -319,6 +319,7 @@ def pointed_at(corpus: Corpus, db_path: Path | str) -> Generator[None]:
             OPENCODE_DB=corpus.opencode_db,
             GONE_DIR=corpus.root / "gone",
             MIRROR_DIR=corpus.mirror,
+            MACHINES_CONF=corpus.root / "machines.conf",
         ):
             yield
     finally:

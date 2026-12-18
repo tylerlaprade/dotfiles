@@ -16,6 +16,11 @@ Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
   `com.tylerlaprade.recall-mirror` launch agent runs it at login and every 30
   minutes, which launchd also catches up after sleep. A result from a copy shows
   `[claude on air]` and its `File:` path opens with `read_session.py`.
+- Only the always-on Mac (the `agent` role in `scripts/setup/machines.conf`)
+  mirrors. Any other Mac copies nothing, because its disk is small, and its
+  plain search also searches the always-on Mac live through Rex, as `--host`
+  does. When that Mac cannot be reached, stderr says its sessions are missing
+  and the exit code is 4.
 
 ## 0.12.0 — 2026-12-05
 

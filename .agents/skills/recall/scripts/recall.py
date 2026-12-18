@@ -22,7 +22,15 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
 
-from hosts import ALL_HOSTS, HostError, hosts_named, objects, parse_object, run_on
+from hosts import (
+    ALL_HOSTS,
+    HostError,
+    hosts_called,
+    hosts_named,
+    objects,
+    parse_object,
+    run_on,
+)
 from manifest import (
     ANTIGRAVITY_BRAIN_RELATIVE,
     ANTIGRAVITY_TRANSCRIPT,
@@ -2171,6 +2179,33 @@ def exit_with(code: int) -> None:
         sys.exit(code)
 
 
+MACHINES_CONF = Path(__file__).resolve().parents[4] / "scripts" / "setup" / "machines.conf"
+ALWAYS_ON_ROLE = "agent"
+
+
+def machine_roles() -> dict[str, str]:
+    """HostName to role for every Mac in dotfiles' machines.conf, which each Mac carries."""
+    if not MACHINES_CONF.is_file():
+        return {}
+    rows = [line.split() for line in MACHINES_CONF.read_text(encoding="utf-8").splitlines()]
+    return {row[0]: row[1] for row in rows if len(row) > 1 and not row[0].startswith("#")}
+
+
+def always_on_machines() -> list[str]:
+    """The always-on Macs, unless this is one: a Mac that is not always on searches them live in every plain search."""
+    roles = machine_roles()
+    if roles.get(this_mac()) in {None, ALWAYS_ON_ROLE}:
+        return []
+    return [name for name, role in roles.items() if role == ALWAYS_ON_ROLE]
+
+
+def always_on_hosts(machines: list[str]) -> list[str]:
+    hosts = [host for machine in machines for host in hosts_called(machine)]
+    if hosts == []:
+        raise HostError(f"no Rex host is called {', '.join(machines)}")
+    return hosts
+
+
 def main() -> None:
     args = parse_arguments()
     here = search_here(args)
@@ -2178,7 +2213,9 @@ def main() -> None:
         print(listing_json(here))
         exit_with(here.exit_code)
         return
-    if args.host is None:
+    implicit = args.host is None
+    machines = always_on_machines() if implicit else []
+    if implicit and machines == []:
         print_listing(here, labeled=False)
         exit_with(here.exit_code)
         return
@@ -2186,16 +2223,18 @@ def main() -> None:
     listings = [here]
     unsearched = 0
     try:
-        hosts = hosts_named(args.host)
+        hosts = always_on_hosts(machines) if implicit else hosts_named([] if args.host is None else args.host)
     except HostError as error:
-        print(f"recall: could not list the Rex hosts: {error}", file=sys.stderr)
+        print(f"recall: could not find the always-on Mac to search, so its sessions are missing: {error}" if implicit
+              else f"recall: could not list the Rex hosts: {error}", file=sys.stderr)
         hosts: list[str] = []
         unsearched += 1
     for host in hosts:
         try:
             listing = search_on(host, args)
         except HostError as error:
-            print(f"recall: could not search {host}: {error}", file=sys.stderr)
+            said = f"{host}, the always-on Mac, could not be searched, so its sessions are missing from these results" if implicit else f"could not search {host}"
+            print(f"recall: {said}: {error}", file=sys.stderr)
             unsearched += 1
             continue
         if listing.host not in {seen.host for seen in listings}:

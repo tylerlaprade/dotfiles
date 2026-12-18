@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from typing import NamedTuple, cast
@@ -74,10 +75,10 @@ def strings(value: object) -> list[str]:
     return [item for item in items if isinstance(item, str)]
 
 
-def every_host() -> list[str]:
-    """Each Rex host once: a host whose endpoints another listed host already reaches is the same Mac again."""
+def listed_hosts() -> list[tuple[str, set[str]]]:
+    """Each Rex host once, with its endpoints: a host whose endpoints another listed host already reaches is the same Mac again."""
     listing = parse_object(rex(None, "hosts", "list", "--json"), "rex hosts list")
-    chosen: list[str] = []
+    chosen: list[tuple[str, set[str]]] = []
     reached: set[str] = set()
     for entry in objects(listing.get("hosts")):
         host = entry.get("host")
@@ -87,9 +88,26 @@ def every_host() -> list[str]:
         endpoints = set(strings(cast("JSONObject", host).get("endpoints")))
         if not isinstance(label, str) or label == "" or not endpoints.isdisjoint(reached):
             continue
-        chosen.append(label)
+        chosen.append((label, endpoints))
         reached |= endpoints
     return chosen
+
+
+def every_host() -> list[str]:
+    return [label for label, _ in listed_hosts()]
+
+
+def squashed(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower()).removeprefix("tylers")
+
+
+def hosts_called(machine: str) -> list[str]:
+    """The Rex hosts whose label or endpoint names `machine`, a HostName such as Tylers-MacBook-Pro."""
+    key = squashed(machine)
+    return [
+        label for label, endpoints in listed_hosts()
+        if key in squashed(label) or any(key in squashed(endpoint) for endpoint in endpoints)
+    ]
 
 
 def hosts_named(names: list[str]) -> list[str]:
