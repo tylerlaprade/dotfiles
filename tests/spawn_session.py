@@ -1401,7 +1401,7 @@ class SpawnSessionTest(unittest.TestCase):
 
     def codex_runtime(self) -> None:
         self.install(
-            self.leads.with_name("queue-relief"),
+            self.leads.with_name("codex-send"),
             'printf "%s\\n" "$@" >> "$CALLS.codex-runtime"\n'
             'case "$1" in\n'
             '  --create) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'

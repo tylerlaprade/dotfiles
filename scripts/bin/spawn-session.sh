@@ -65,7 +65,7 @@
 # options, and Claude never sees them.
 # --effort LEVEL sets a session's reasoning effort. Claude takes low, medium,
 # high, xhigh or max and gets its own --effort. Codex also takes ultra: once the
-# tab has attached, queue-relief --effort moves the thread to that level, new or
+# tab has attached, codex-send --effort moves the thread to that level, new or
 # resumed with its context kept, before any brief is sent, since attaching resets
 # an earlier setting. Any other level is refused before anything starts.
 # Otherwise it is a new tab from ghostty-tab, and the id is the tab's. While
@@ -167,10 +167,10 @@ check_effort() {
 
 spawn_codex() {
   local name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
-  local runtime="$HOME/.local/share/agents/current/bossman/bin/queue-relief"
+  local runtime="$HOME/.local/share/agents/current/bossman/bin/codex-send"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
-  [[ -z "$host" ]] || provider=("$on_host" "$host" queue-relief)
+  [[ -z "$host" ]] || provider=("$on_host" "$host" codex-send)
   if [[ -n "$host" && "$folder" != /* ]]; then
     echo "spawn-session: --host needs the folder's full path on $host" >&2
     return 1
