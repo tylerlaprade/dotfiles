@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import final, override
@@ -41,6 +43,25 @@ NAMES = '''{names}'''
 class NamesTest(unittest.TestCase):
     def test_passes(self) -> None:
         pass
+"""
+GATED_TEST = """import os
+import time
+import unittest
+from pathlib import Path
+
+GATE = Path(os.environ["GATE"])
+
+
+class GatedTest(unittest.TestCase):
+    def test_waits_for_the_gate(self) -> None:
+        widget = Path(__file__).resolve().parents[1] / "scripts/widget.sh"
+        with (GATE / "runs").open("a") as runs:
+            _ = runs.write(f"{{os.getppid()}}\\n")
+        deadline = time.monotonic() + 30
+        while not (GATE / "open").exists():
+            self.assertLess(time.monotonic(), deadline, "the gate never opened")
+            time.sleep(0.02)
+        self.assertIn("{expected}", widget.read_text())
 """
 CONFIG = """[user]
 \tname = Tyler
@@ -156,6 +177,11 @@ class ScratchPush(unittest.TestCase):
             ["tar", "-x", "-C", snapshot], input=archive.stdout, check=True
         )
         (snapshot / ".in-use").touch()
+
+    def lose_the_next_push(self) -> None:
+        lost = self.origin / "hooks" / "pre-receive"
+        _ = lost.write_text('#!/bin/sh\nrm "$0"\necho connection lost >&2\nexit 1\n')
+        lost.chmod(0o755)
 
     def heavy_runs(self) -> list[str]:
         return (
@@ -363,6 +389,190 @@ class PushTestsTest(ScratchPush):
         self.assertEqual(self.heavy_runs(), [])
 
 
+@final
+class RememberedPassTest(ScratchPush):
+    def start_two_widgets(self) -> None:
+        self.start(
+            {
+                "scripts/one.sh": WIDGET,
+                "scripts/two.sh": WIDGET,
+                "tests/one.py": PASSING_TEST.format(names='"scripts/one.sh"'),
+                "tests/two.py": PASSING_TEST.format(names='"scripts/two.sh"'),
+            }
+        )
+
+    def commit_with_snapshot(self, files: dict[str, str]) -> str:
+        commit = self.commit(files)
+        self.snapshot(commit)
+        return commit
+
+    def test_a_push_lost_after_its_tests_passed_runs_none_of_them_again(self) -> None:
+        self.start_two_widgets()
+        commit = self.commit_with_snapshot({"scripts/one.sh": WIDGET + "\n"})
+        self.lose_the_next_push()
+        lost = self.push()
+        self.assertNotEqual(lost.returncode, 0)
+        self.assertIn("push-tests: tests/one.py passed in", lost.stderr)
+        self.assertFalse(self.remote_has(commit))
+        retried = self.push()
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertIn("already passed on the same content", retried.stderr)
+        self.assertEqual(len(self.heavy_runs()), 1)
+        self.assertTrue(self.remote_has(commit))
+
+    def test_a_later_commit_runs_only_the_tests_whose_content_it_changes(self) -> None:
+        self.start_two_widgets()
+        _ = self.commit_with_snapshot({"scripts/one.sh": WIDGET + "\n"})
+        self.lose_the_next_push()
+        _ = self.push()
+        commit = self.commit_with_snapshot({"scripts/two.sh": WIDGET + "\n"})
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/two.py passed in", pushed.stderr)
+        self.assertNotIn("tests/one.py passed in", pushed.stderr)
+        self.assertTrue(self.remote_has(commit))
+
+    def test_a_pass_does_not_outlive_a_change_to_the_test_or_what_it_covers(
+        self,
+    ) -> None:
+        self.start_two_widgets()
+        _ = self.commit_with_snapshot({"scripts/one.sh": WIDGET + "\n"})
+        self.lose_the_next_push()
+        _ = self.push()
+        changes: list[dict[str, str]] = [
+            {"scripts/one.sh": WIDGET + "\n\n"},
+            {"tests/one.py": PASSING_TEST.format(names='"scripts/one.sh", "more"')},
+        ]
+        for files in changes:
+            with self.subTest(changed=list(files)):
+                _ = self.commit_with_snapshot(files)
+                self.lose_the_next_push()
+                self.assertIn("push-tests: tests/one.py passed in", self.push().stderr)
+
+    def test_a_failure_is_never_remembered_as_a_pass(self) -> None:
+        self.start({"scripts/bin/widget": WIDGET, "tests/widget.py": WIDGET_TEST})
+        commit = self.commit_with_snapshot({"scripts/bin/widget": BROKEN_WIDGET})
+        for attempt in (1, 2):
+            with self.subTest(attempt=attempt):
+                pushed = self.push()
+                self.assertNotEqual(pushed.returncode, 0)
+                self.assertIn("push-tests: tests/widget.py FAILED", pushed.stderr)
+                self.assertFalse(self.remote_has(commit))
+                self.assertEqual(len(self.heavy_runs()), attempt)
+
+    def test_a_pass_in_the_working_tree_is_not_remembered(self) -> None:
+        self.start_two_widgets()
+        _ = self.commit({"scripts/one.sh": WIDGET + "\n"})
+        for attempt in (1, 2):
+            with self.subTest(attempt=attempt):
+                self.lose_the_next_push()
+                self.assertIn("push-tests: tests/one.py passed in", self.push().stderr)
+                self.assertEqual(len(self.heavy_runs()), attempt)
+
+
+@final
+class SharedRunTest(ScratchPush):
+    gate: Path
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.gate = self.home.parent / "gate"
+        self.gate.mkdir()
+        self.env["GATE"] = str(self.gate)
+
+    def start_gated(self, expected: str) -> str:
+        self.start(
+            {
+                "scripts/widget.sh": WIDGET,
+                "tests/gated.py": GATED_TEST.format(expected=expected),
+            }
+        )
+        commit = self.commit({"scripts/widget.sh": WIDGET + "\n"})
+        self.snapshot(commit)
+        return commit
+
+    def begin_push(self, branch: str) -> subprocess.Popen[str]:
+        push = subprocess.Popen(
+            ["git", "push", "origin", f"HEAD:refs/heads/{branch}"],
+            cwd=self.work,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if push.stderr is not None:
+            self.addCleanup(push.stderr.close)
+        self.addCleanup(push.wait)
+        self.addCleanup((self.gate / "open").touch)
+        return push
+
+    def read_until(self, push: subprocess.Popen[str], text: str) -> str:
+        said = ""
+        for line in () if push.stderr is None else push.stderr:
+            said += line
+            if text in line:
+                return said
+        raise AssertionError(f"the push ended without saying {text!r}:\n{said}")
+
+    def runs(self) -> list[int]:
+        runs = self.gate / "runs"
+        return [int(pid) for pid in runs.read_text().split()] if runs.exists() else []
+
+    def wait_for_runs(self, count: int) -> None:
+        deadline = time.monotonic() + 60
+        while len(self.runs()) < count:
+            self.assertLess(time.monotonic(), deadline, "the test never started")
+            time.sleep(0.02)
+
+    def two_pushes_at_once(
+        self,
+    ) -> tuple[subprocess.Popen[str], subprocess.Popen[str]]:
+        first = self.begin_push("first")
+        self.wait_for_runs(1)
+        second = self.begin_push("second")
+        _ = self.read_until(second, "waiting for another push's run of tests/gated.py")
+        return first, second
+
+    def test_a_second_push_takes_the_pass_of_the_run_under_way(self) -> None:
+        _ = self.start_gated("echo ok")
+        first, second = self.two_pushes_at_once()
+        (self.gate / "open").touch()
+        _, first_said = first.communicate()
+        _, second_said = second.communicate()
+        self.assertEqual(first.returncode, 0, first_said)
+        self.assertEqual(second.returncode, 0, second_said)
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_a_second_push_is_refused_by_the_failure_of_the_run_under_way(
+        self,
+    ) -> None:
+        _ = self.start_gated("never there")
+        first, second = self.two_pushes_at_once()
+        (self.gate / "open").touch()
+        _, first_said = first.communicate()
+        _, second_said = second.communicate()
+        self.assertNotEqual(first.returncode, 0, first_said)
+        self.assertNotEqual(second.returncode, 0, second_said)
+        self.assertIn("'never there' not found", second_said)
+        self.assertIn("the push is refused because tests/gated.py failed", second_said)
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_a_second_push_runs_the_test_itself_when_the_run_under_way_dies(
+        self,
+    ) -> None:
+        _ = self.start_gated("echo ok")
+        first, second = self.two_pushes_at_once()
+        os.kill(self.runs()[0], signal.SIGKILL)
+        _ = first.communicate()
+        self.assertNotEqual(first.returncode, 0)
+        self.wait_for_runs(2)
+        (self.gate / "open").touch()
+        _, second_said = second.communicate()
+        self.assertEqual(second.returncode, 0, second_said)
+        self.assertEqual(len(self.runs()), 2)
+
+
 LIBRARY = "VALUE = 1\n"
 BROKEN_LIBRARY = "VALUE = 2\n"
 LIBRARY_TEST = """import sys
@@ -419,6 +629,20 @@ class AgentsPushTestsTest(ScratchPush):
         self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
         self.assertIn("push-tests: tests/test_other.py passed in", pushed.stderr)
         self.assertTrue(self.remote_has(commit))
+
+    def test_a_lost_push_keeps_its_passes_until_any_library_changes(self) -> None:
+        self.start_library()
+        self.snapshot(self.commit({"lib/shared.py": LIBRARY + "OTHER = 2\n"}))
+        self.lose_the_next_push()
+        _ = self.push()
+        self.lose_the_next_push()
+        self.assertIn("already passed on the same content", self.push().stderr)
+        self.assertEqual(len(self.heavy_runs()), 1)
+        self.snapshot(self.commit({"lib/other.py": LIBRARY + "OTHER = 2\n"}))
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
+        self.assertIn("push-tests: tests/test_other.py passed in", pushed.stderr)
 
     def test_a_push_of_prose_runs_no_test(self) -> None:
         self.start_library()

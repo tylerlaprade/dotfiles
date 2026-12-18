@@ -339,6 +339,11 @@
   through imports and path loads a name search can't follow exactly.
   A push whose remote branch has commits it lacks is refused before any test
   runs, with a note to pull first.
+  A test that passed in a snapshot is not run again for the same content, which
+  is the test and every file that would select it, so a push lost after its
+  tests passed goes out at once when it is tried again. Pushes that need the
+  same test at the same time share one run. The results are in
+  `~/.local/state/push-tests`.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex-screenshot <block>`
   from a real pane, in light and dark, at the size Tyler sees.

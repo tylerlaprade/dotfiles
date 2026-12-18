@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/python3
 """Usage: push-tests REMOTE URL < git's pre-push ref lines
-       push-tests --run REPOSITORY FOLDER TEST...
+       push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
 
 Git's pre-push hook for ~/Code/dotfiles and ~/Code/agents (hook.push-tests in .config/git/dotfiles.gitconfig and
 agents.gitconfig). Before a push goes out,
@@ -27,20 +27,32 @@ lock on its .in-use file so that a newer commit's snapshot never prunes it mid-r
 pushed, and other sessions' uncommitted edits play no part. When that snapshot is missing, they run in the working
 tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given, of
 REPOSITORY, in FOLDER; the hook runs that inside one heavy job, so the tests wait their turn instead of crowding the Mac.
+
+A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
+it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
+holds locked until it has written how it ended. A push that finds one locked runs its other tests, then takes that run's
+result, pass or failure. A failure counts only for the pushes that waited on it, a run that died leaves no result, and a
+run in the working tree is never kept.
 """
 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import re
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
 PYTHON = "/opt/homebrew/bin/python3"
@@ -57,6 +69,9 @@ REPOSITORY_GLOB = re.compile(
 NO_COMMIT = "0" * 40
 EXECUTABLE_MODE = "100755"
 LINK_MODE = "120000"
+PASSED = "passed\n"
+FAILED = "failed\n"
+RESULTS_KEPT_PER_TEST = 50
 
 
 @dataclass(frozen=True)
@@ -106,6 +121,10 @@ class Repository:
     def snapshots(self) -> Path:
         return Path.home() / ".local" / "share" / self.name
 
+    @property
+    def results(self) -> Path:
+        return Path.home() / ".local" / "state" / "push-tests" / self.name
+
 
 DOTFILES = Repository(
     "dotfiles",
@@ -143,6 +162,73 @@ class TestSource:
     path: PurePosixPath
     text: str
     globs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CommitTree:
+    files: list[TrackedFile]
+    texts: dict[str, str]
+    tests: list[TestSource]
+
+
+def locks(descriptor: int, kind: int) -> bool:
+    try:
+        fcntl.flock(descriptor, kind | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class Result:
+    path: Path
+
+    def passed(self) -> bool:
+        try:
+            return self.path.read_text().startswith(PASSED)
+        except FileNotFoundError:
+            return False
+
+    def is_under_way(self) -> bool:
+        try:
+            with self.path.open() as held:
+                return not locks(held.fileno(), fcntl.LOCK_SH)
+        except FileNotFoundError:
+            return False
+
+    def wait(self) -> str:
+        with self.path.open() as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            return held.read()
+
+    @contextmanager
+    def claim(self) -> Generator[int | None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            yield descriptor if locks(descriptor, fcntl.LOCK_EX) else None
+        finally:
+            os.close(descriptor)
+
+    def drop_older(self) -> None:
+        with suppress(FileNotFoundError):
+            newest_first = sorted(
+                self.path.parent.iterdir(),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            )
+            for old in newest_first[RESULTS_KEPT_PER_TEST:]:
+                old.unlink()
+
+
+@dataclass(frozen=True)
+class TestRun:
+    test: PurePosixPath
+    result: Result | None
+
+
+def result_of(repository: Repository, test: PurePosixPath, content: str) -> Result:
+    return Result(repository.results / str(test).replace("/", "+") / content)
 
 
 def git(*arguments: str) -> str:
@@ -257,6 +343,8 @@ def names_it(
         written.full_match(glob) for written in paths for glob in test.globs
     ):
         return True
+    if not any(written in test.text for written in (*map(str, paths), *names)):
+        return False
     before_path = r"(?<![\w.-])(?<![\w.-]/)" if code else FROM_THE_REPOSITORY
     patterns = [
         rf"{before_path}{re.escape(str(written))}(?![\w-])" for written in paths
@@ -265,11 +353,8 @@ def names_it(
     return any(re.search(pattern, test.text) is not None for pattern in patterns)
 
 
-def covering_tests(
-    repository: Repository, commit: str, changed: set[PurePosixPath]
-) -> list[PurePosixPath]:
+def commit_tree(repository: Repository, commit: str) -> CommitTree:
     files = tracked_files(commit)
-    modes = {file.path: file.mode for file in files}
     tests = {
         file.path: file.blob
         for file in files
@@ -277,12 +362,23 @@ def covering_tests(
     }
     links = [file.blob for file in files if file.mode == LINK_MODE]
     texts = blob_texts([*tests.values(), *links])
-    names = names_by_file(repository, files, texts, changed)
-    sources = [
-        TestSource(test, texts[blob], tuple(REPOSITORY_GLOB.findall(texts[blob])))
-        for test, blob in tests.items()
-    ]
-    covered = {path for path in changed if path in tests}
+    return CommitTree(
+        files,
+        texts,
+        [
+            TestSource(test, texts[blob], tuple(REPOSITORY_GLOB.findall(texts[blob])))
+            for test, blob in tests.items()
+        ],
+    )
+
+
+def covering_tests(
+    repository: Repository, tree: CommitTree, changed: set[PurePosixPath]
+) -> list[PurePosixPath]:
+    modes = {file.path: file.mode for file in tree.files}
+    tests = {source.path for source in tree.tests}
+    names = names_by_file(repository, tree.files, tree.texts, changed)
+    covered = changed & tests
     if repository.every_test_on_code and any(
         is_code(path, modes.get(path, "")) for path in changed - covered
     ):
@@ -292,10 +388,46 @@ def covering_tests(
         code = is_code(path, modes.get(path, ""))
         covered |= {
             source.path
-            for source in sources
+            for source in tree.tests
             if names_it(repository, source, path, short, code=code)
         }
     return sorted(covered)
+
+
+def tested_contents(
+    repository: Repository, tree: CommitTree, tests: list[PurePosixPath]
+) -> dict[PurePosixPath, str]:
+    names = names_by_file(repository, tree.files, tree.texts, set())
+    sources = {source.path: source for source in tree.tests}
+
+    def selects(test: PurePosixPath, file: TrackedFile) -> bool:
+        code = is_code(file.path, file.mode)
+        return (
+            file.path == test
+            or (
+                repository.every_test_on_code
+                and code
+                and not is_test(repository, file.path)
+            )
+            or names_it(
+                repository,
+                sources[test],
+                file.path,
+                names.get(file.path, set()),
+                code=code,
+            )
+        )
+
+    return {
+        test: hashlib.sha256(
+            "\0".join(
+                f"{file.mode} {file.blob} {file.path}"
+                for file in tree.files
+                if selects(test, file)
+            ).encode()
+        ).hexdigest()
+        for test in tests
+    }
 
 
 def snapshot_lock(repository: Repository, commit: str) -> int | None:
@@ -351,22 +483,46 @@ def run_test(
     ]
 
 
-def run_tests(repository: Repository, folder: Path, tests: list[PurePosixPath]) -> int:
-    failed: list[str] = []
+def run_unless_under_way(
+    repository: Repository, folder: Path, run: TestRun
+) -> tuple[bool, list[str]]:
+    if run.result is None:
+        return run_test(repository, folder, run.test)
+    with run.result.claim() as descriptor:
+        if descriptor is None or run.result.passed():
+            return True, []
+        os.ftruncate(descriptor, 0)
+        passed, lines = run_test(repository, folder, run.test)
+        _ = os.write(
+            descriptor, ((PASSED if passed else FAILED) + "\n".join(lines)).encode()
+        )
+    run.result.drop_older()
+    return passed, lines
+
+
+def refuse(failed: list[PurePosixPath]) -> None:
+    say(
+        f"push-tests: the push is refused because {', '.join(map(str, failed))} failed. Fix the failure and push again."
+    )
+
+
+def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
+    failed: list[PurePosixPath] = []
     largest_first = sorted(
-        tests, key=lambda test: (folder / test).stat().st_size, reverse=True
+        runs, key=lambda run: (folder / run.test).stat().st_size, reverse=True
     )
     with ThreadPoolExecutor(max_workers=repository.workers) as pool:
-        outcomes = pool.map(partial(run_test, repository, folder), largest_first)
-        for test, (passed, lines) in zip(largest_first, outcomes, strict=True):
-            say(*lines)
+        outcomes = pool.map(
+            partial(run_unless_under_way, repository, folder), largest_first
+        )
+        for run, (passed, lines) in zip(largest_first, outcomes, strict=True):
+            if len(lines) > 0:
+                say(*lines)
             if not passed:
-                failed.append(str(test))
+                failed.append(run.test)
     if len(failed) == 0:
         return 0
-    say(
-        f"push-tests: the push is refused because {', '.join(failed)} failed. Fix the failure and push again."
-    )
+    refuse(failed)
     if not folder.is_relative_to(repository.snapshots):
         uncommitted = uncommitted_files(folder)
         if len(uncommitted) > 0:
@@ -377,26 +533,65 @@ def run_tests(repository: Repository, folder: Path, tests: list[PurePosixPath]) 
     return 1
 
 
+def run_in_heavy(repository: Repository, folder: Path, tests: list[str]) -> int:
+    return subprocess.run(
+        [HEAVY, __file__, "--run", repository.name, folder, *tests], check=False
+    ).returncode
+
+
+def pass_each(
+    repository: Repository, snapshot: Path, results: dict[PurePosixPath, Result]
+) -> int:
+    while True:
+        left = {test: result for test, result in results.items() if not result.passed()}
+        if len(left) == 0:
+            return 0
+        free = [
+            f"{test}={result.path.name}"
+            for test, result in left.items()
+            if not result.is_under_way()
+        ]
+        if len(free) > 0:
+            status = run_in_heavy(repository, snapshot, free)
+            if status != 0:
+                return status
+            continue
+        test, result = next(iter(left.items()))
+        say(f"push-tests: waiting for another push's run of {test} on the same content")
+        ended = result.wait()
+        if ended.startswith(FAILED):
+            say(ended.removeprefix(FAILED))
+            refuse([test])
+            return 1
+
+
 def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
     lock = snapshot_lock(repository, commit)
     try:
-        tests = covering_tests(repository, commit, changed_files(commit))
+        tree = commit_tree(repository, commit)
+        tests = covering_tests(repository, tree, changed_files(commit))
         if len(tests) == 0:
             say(f"push-tests: no test covers what {commit[:8]} changes")
             return 0
-        folder = working_tree if lock is None else repository.snapshots / commit
-        where = (
-            "the working tree, since it has no snapshot"
-            if lock is None
-            else "its snapshot"
-        )
-        say(
-            f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in {where}"
-        )
-        return subprocess.run(
-            [HEAVY, __file__, "--run", repository.name, folder, *map(str, tests)],
-            check=False,
-        ).returncode
+        if lock is None:
+            say(
+                f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in the working tree, since it has no snapshot"
+            )
+            return run_in_heavy(repository, working_tree, list(map(str, tests)))
+        results = {
+            test: result_of(repository, test, content)
+            for test, content in tested_contents(repository, tree, tests).items()
+        }
+        passed = sum(result.passed() for result in results.values())
+        if passed > 0:
+            say(
+                f"push-tests: {passed} of the {len(results)} test(s) that cover {commit[:8]} already passed on the same content"
+            )
+        if passed < len(results):
+            say(
+                f"push-tests: running the {len(results) - passed} test(s) that cover {commit[:8]}, in its snapshot"
+            )
+        return pass_each(repository, repository.snapshots / commit, results)
     finally:
         if lock is not None:
             os.close(lock)
@@ -416,10 +611,21 @@ def is_behind(commit: str, remote_commit: str) -> bool:
 
 def main() -> int:
     if sys.argv[1:2] == ["--run"]:
+        repository = REPOSITORIES[sys.argv[2]]
         return run_tests(
-            REPOSITORIES[sys.argv[2]],
+            repository,
             Path(sys.argv[3]),
-            [PurePosixPath(test) for test in sys.argv[4:]],
+            [
+                TestRun(
+                    PurePosixPath(test),
+                    None
+                    if content == ""
+                    else result_of(repository, PurePosixPath(test), content),
+                )
+                for test, _, content in (
+                    argument.partition("=") for argument in sys.argv[4:]
+                )
+            ],
         )
     working_tree = Path(git("rev-parse", "--show-toplevel").strip())
     repository = REPOSITORIES.get(working_tree.name, DOTFILES)
