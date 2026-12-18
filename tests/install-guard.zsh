@@ -8,6 +8,7 @@ repo_root="${0:A:h:h}"
 guard="$repo_root/.claude/hooks/heavy-guard.sh"
 manifest_guard="$repo_root/.claude/hooks/manifest-guard.sh"
 approve="$repo_root/scripts/approve-install.sh"
+source "$repo_root/tests/lib/json-strings.zsh"
 failures=0
 
 fake=$(mktemp -d)
@@ -93,14 +94,6 @@ case "$1" in
 esac
 SCRIPT
 chmod +x $fake/.local/share/agents/current/bossman/bin/leads
-
-json_strings() {
-  reply=("${@//\\/\\\\}")
-  reply=("${reply[@]//\"/\\\"}")
-  reply=("${reply[@]//$'\n'/\\n}")
-  reply=("${reply[@]//$'\t'/\\t}")
-  reply=("\"${^reply[@]}\"")
-}
 
 tool_event() {
   json_strings "$1" "$3" "$project"

@@ -8,6 +8,7 @@
 
 repo_root="${0:A:h:h}"
 hook="$repo_root/.claude/hooks/heavy-guard.sh"
+source "$repo_root/tests/lib/json-strings.zsh"
 
 failures=0
 heavy_fixture_home=$(mktemp -d)
@@ -17,16 +18,42 @@ print -r -- '{"sessionId":"heavy-rule-fixture","name":"Heavy rule fixture"}' >"$
 
 # Grok cuts a hook's denial reason at 256 characters, so everything before the corrected command must fit in it.
 grok_reason_limit=256
+denial_opening='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"'
+denial_closing='"}}'
 reason_fits() {
-  local reason
+  local reason=${${1#$denial_opening}%%Corrected command: *}
+  (( ${#reason} < grok_reason_limit )) && return
   reason=$(print -r -- "$1" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   reason=${reason%%Corrected command: *}
   (( ${#reason} < grok_reason_limit ))
 }
 
+claude_event() {
+  json_strings "$1"
+  REPLY='{"hook_event_name":"PreToolUse","tool_name":"Bash",'$3'"tool_input":{"command":'$reply[1]$2'}'$4'}'
+}
+
+grok_event() {
+  json_strings "$1"
+  REPLY=$'{\n  "hook_event_name": "PreToolUse",\n  "toolName": "run_terminal_command",\n'$2$'  "toolInput": {\n    "command": '$reply[1]$'\n  }'$3$'\n}'
+}
+
+fixture_session='"session_id":"heavy-rule-fixture",'
+
+heavy_says() {
+  print -r -- "$1" | env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u OPENCODE_SESSION_ID -u MUSE_SESSION_ID HOME="$heavy_fixture_home" "$hook" --harness claude
+}
+
+offers() {
+  local out="$1" reason=${${1#$denial_opening}%$denial_closing} before
+  before=${reason%%Corrected command: *}
+  json_strings "$2"
+  [[ $out == "$denial_opening$reason$denial_closing" && $before != *[\"\\[:cntrl:]]* \
+    && '"'${reason#*Corrected command: }'"' == "$reply[1]" ]] && (( ${#before} < grok_reason_limit ))
+}
+
 offered() {
-  local out reason
-  out="$(print -r -- "$1" | env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u OPENCODE_SESSION_ID -u MUSE_SESSION_ID HOME="$heavy_fixture_home" "$hook" --harness claude)"
+  local out="$1" reason
   [[ -z "$out" ]] && { print allow; return; }
   reason_fits "$out" || { print "a reason too long for Grok: $out"; return; }
   reason=$(print -r -- "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')
@@ -35,7 +62,8 @@ offered() {
 
 check_whole_reason_fits() {
   local reason
-  reason=$(jq -nc --arg c "$1" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c}}' | HOME="$heavy_fixture_home" "$hook" --harness claude | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+  claude_event "$1" '' $fixture_session
+  reason=$(print -r -- "$REPLY" | HOME="$heavy_fixture_home" "$hook" --harness claude | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   if [[ -n "$reason" ]] && (( ${#reason} < grok_reason_limit )); then
     print -- "ok - whole reason fits Grok (${#reason}): $1"
   else
@@ -45,11 +73,15 @@ check_whole_reason_fits() {
 }
 
 check() {
-  local expected="$1" command="$2" got event
-  for event in \
-    "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c,description:"cargo build"}}')" \
-    "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",session_id:"heavy-rule-fixture",toolInput:{command:$c}}')"; do
-    got="$(offered "$event")"
+  local expected="$1" command="$2" got event REPLY
+  local -a events reply
+  claude_event "$command" ',"description":"cargo build"' $fixture_session
+  events=("$REPLY")
+  grok_event "$command" $'  "session_id": "heavy-rule-fixture",\n'
+  for event in $events "$REPLY"; do
+    got="$(heavy_says "$event")"
+    [[ $expected == allow && -z $got ]] || offers "$got" "$expected" && continue
+    got="$(offered "$got")"
     [[ "$got" == "$expected" ]] && continue
     print -u2 -- "not ok - expected [$expected], got [$got]: $command"
     (( failures++ ))
@@ -61,14 +93,19 @@ check() {
 focus_added="Added --focus=false to this command's rex run, split or window new, so the new block doesn't take Tyler's focus. Write it yourself next time."
 
 check_changed() {
-  local expected="$1" command="$2" got shape event wanted
+  local expected="$1" command="$2" got shape opening REPLY
+  local -a reply
   local -A events wanted_of
-  events[claude]=$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c,description:"Say \"hi\"",timeout:5000,run_in_background:true}}')
-  events[codex]=$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",turn_id:"turn",tool_input:{command:$c}}')
-  events[grok]=$(jq -n --arg c "$command" '{hookEventName:"pre_tool_use",toolName:"run_terminal_command",sessionId:"heavy-rule-fixture",toolInput:{command:$c,description:"a tab",background:false}}')
-  wanted_of[claude]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:{command:$c,description:"Say \"hi\"",timeout:5000,run_in_background:true},additionalContext:$n}}')
-  wanted_of[codex]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",updatedInput:{command:$c},additionalContext:$n}}')
-  wanted_of[grok]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:{command:$c,description:"a tab",background:false},additionalContext:$n}}')
+  claude_event "$command" ',"description":"Say \"hi\"","timeout":5000,"run_in_background":true' $fixture_session
+  events[claude]=$REPLY
+  claude_event "$command" '' $fixture_session'"turn_id":"turn",'
+  events[codex]=$REPLY
+  json_strings "$command" "$expected" "$focus_added"
+  events[grok]=$'{\n  "hookEventName": "pre_tool_use",\n  "toolName": "run_terminal_command",\n  "sessionId": "heavy-rule-fixture",\n  "toolInput": {\n    "command": '$reply[1]$',\n    "description": "a tab",\n    "background": false\n  }\n}'
+  opening='{"hookSpecificOutput":{"additionalContext":'$reply[3]',"hookEventName":"PreToolUse"'
+  wanted_of[claude]=$opening',"updatedInput":{"command":'$reply[2]',"description":"Say \"hi\"","run_in_background":true,"timeout":5000}}}'
+  wanted_of[codex]=$opening',"permissionDecision":"allow","updatedInput":{"command":'$reply[2]'}}}'
+  wanted_of[grok]=$opening',"updatedInput":{"background":false,"command":'$reply[2]',"description":"a tab"}}}'
   for shape in claude codex grok; do
     got=$(print -r -- "${events[$shape]}" | HOME="$heavy_fixture_home" "$hook" --harness "$shape")
     [[ "$(print -r -- "$got" | jq -cS .)" == "${wanted_of[$shape]}" ]] && continue
@@ -80,7 +117,7 @@ check_changed() {
 }
 
 unknown_fixture=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"unknown-fixture",tool_input:{command:"npm install unapproved-fixture"}}')
-unknown_decision=$(offered "$unknown_fixture")
+unknown_decision=$(offered "$(heavy_says "$unknown_fixture")")
 if [[ $unknown_decision != *'install authority is unknown'* ]]; then
   print -u2 -- "not ok - unknown native fixture must stay denied: $unknown_decision"
   (( failures++ ))
@@ -275,10 +312,12 @@ check_whole_reason_fits 'cargo build && open -a Ghostty'
 check_whole_reason_fits 'rex server stop; cargo test'
 
 check_purge() {
-  local expected="$1" command="$2" got event
-  for event in \
-    "$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,description:"Purge the probe"}}')" \
-    "$(jq -n --arg c "$command" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c}}')"; do
+  local expected="$1" command="$2" got event REPLY
+  local -a events reply
+  claude_event "$command" ',"description":"Purge the probe"'
+  events=("$REPLY")
+  grok_event "$command"
+  for event in $events "$REPLY"; do
     got="$(print -r -- "$event" | "$hook")"
     reason_fits "$got" || got="a reason too long for Grok"
     if [[ "$got" == *probe-purge* ]]; then got=deny; elif [[ -z "$got" ]]; then got=allow; fi
@@ -324,7 +363,7 @@ make_repo() {
   git -C "$repo" config user.email test@example.com
   print first > "$repo/file"
   git -C "$repo" add file
-  git -C "$repo" -c hook.agent-trailers.enabled=false commit -q -m "$message"
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$repo" commit -q -m "$message"
 }
 make_repo mine $'Mine\n\nAgent-Session: Amender\nAgent-Session-Id: s-mine'
 make_repo other $'Theirs\n\nAgent-Session: Durable machinery\nAgent-Session-Id: s-other'
@@ -332,11 +371,21 @@ make_repo tyler 'Tyler made this one'
 make_repo shared $'Both\n\nAgent-Session-Id: s-other\nAgent-Session-Id: s-mine'
 mkdir -p "$amend_root/plain"
 
+session_events() {
+  local session folder
+  json_strings "$2" "$3"
+  session=$reply[1] folder=$reply[2]
+  claude_event "$1" '' '' ',"session_id":'$session',"cwd":'$folder
+  events=("$REPLY")
+  grok_event "$1" '' $',\n  "sessionId": '$session$',\n  "workspaceRoot": '$folder
+  events+=("$REPLY")
+}
+
 check_amend() {
-  local expected="$1" session="$2" cwd="$3" command="$4" got event
-  for event in \
-    "$(jq -nc --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:$s,cwd:$d}')" \
-    "$(jq -n --arg c "$command" --arg s "$session" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:$s,workspaceRoot:$d}')"; do
+  local expected="$1" session="$2" cwd="$3" command="$4" got event REPLY
+  local -a events reply
+  session_events "$command" "$session" "$cwd"
+  for event in $events; do
     got="$(print -r -- "$event" | "$hook" --harness claude)"
     if [[ "$expected" == allow ]]; then
       [[ -z "$got" ]] && continue
@@ -411,10 +460,10 @@ print -r -- $'import shutil, pathlib\nshutil.rmtree(pathlib.Path.home() / ".clau
 print -r -- $'rm -rf /tmp/scratch-output\nls ~/.claude/projects | head' > "$store_scripts/harmless.sh"
 
 check_store() {
-  local expected="$1" cwd="$2" command="$3" home=${4:-$HOME} got event
-  for event in \
-    "$(jq -nc --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},session_id:"s-mine",cwd:$d}')" \
-    "$(jq -n --arg c "$command" --arg d "$cwd" '{hook_event_name:"PreToolUse",toolName:"run_terminal_command",toolInput:{command:$c},sessionId:"s-mine",workspaceRoot:$d}')"; do
+  local expected="$1" cwd="$2" command="$3" home=${4:-$HOME} got event REPLY
+  local -a events reply
+  session_events "$command" s-mine "$cwd"
+  for event in $events; do
     got="$(print -r -- "$event" | HOME="$home" "$hook")"
     reason_fits "$got" || { print -u2 -- "not ok - a reason too long for Grok: $got: $command"; (( failures++ )); return; }
     case $expected in
