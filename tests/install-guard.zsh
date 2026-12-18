@@ -641,6 +641,10 @@ for session in s-boss s-tyler s-worker; do
   check "quits Google Chrome" $session 'killall "Google Chrome"'
   check "quits Google Chrome" $session 'killall Google\ Chrome'
   check "quits Google Chrome" $session 'pkill -x Chrome'
+  check "Run review-tab" $session 'rex window move window:7 --to Review'
+  check "Run review-tab" $session 'rex -S studio window move --to Review --focus'
+  check "Run review-tab" $session 'rex new Review'
+  check "Run review-tab" $session 'rex --autostart=false session new Review'
   check "admin-password dialog" $session 'sfltool dumpbtm'
   check "admin-password dialog" $session 'sudo sfltool dumpbtm > items.txt'
   check "matches only a full 40-character SHA" $session 'gh run list --commit 2e9631d'
@@ -655,7 +659,8 @@ for session in s-boss s-tyler s-worker; do
     'git push origin main' 'git config diff.external' 'git config --get diff.external' 'git diff --no-ext-diff' \
     'git -C repo commit -m x' 'gpgconf --reload gpg-agent' 'gpg --clearsign' 'pkill -f chrome-headless-shell' \
     'killall "Google Chrome for Testing"' "osascript -e 'tell application \"Google Chrome\" to get URL of active tab of window 1'" \
-    'npx playwright screenshot --channel chrome https://example.com a.png' 'git log --format=%n' 'head -n 5 commit.txt'; do
+    'npx playwright screenshot --channel chrome https://example.com a.png' 'review-tab window:7' 'review-tab -S studio' \
+    'rex window move window:7 --to Workers' 'rex new Workers --window Review' 'rex window new -s Review --focus=false' 'git log --format=%n' 'head -n 5 commit.txt'; do
     check allow $session $command
   done
 done

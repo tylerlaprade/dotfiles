@@ -6,7 +6,7 @@
 # its lead's approval, which approve-install grants for an hour. Every session is denied git commit --no-verify,
 # overriding the git identity, changing diff.external, killing gpg-agent, quitting Google Chrome, sfltool dumpbtm (an
 # admin-password dialog in front of Tyler) and gh run list with a short commit SHA (an empty list that looks like no
-# runs); a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
+# runs), and rex moving a tab to the session Review or creating it, which review-tab does in order; a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
 # command-rules.jq reads its syntax tree.
 
 command_rules_folder=${BASH_SOURCE[0]%/*}
@@ -650,6 +650,7 @@ check_command_rules() {
       ci-watch*) deny_lead_ci_watch "$input" watch ;;
       ci-call*) deny_lead_ci_watch "$input" call ;;
       stream*) deny_monitor_stream "$input" ;;
+      review-tab*) deny_command "Run review-tab [-S host] <window> to move a tab to Review: it makes the session when missing and keeps it right after Needs you at the top of Rex's list, where Tyler sees it. A bare rex window move or rex new puts it at the bottom." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
   done
@@ -729,6 +730,7 @@ check_manifest_edit() {
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'
 rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
 rules_for_everyone+='|tail[^;&|]*[[:space:]]-[[:alnum:]-]*[fF]|line-buffered'
+rules_for_everyone+='|rex[^;&|]*Review'
 rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
 rules_for_leads='(^|[^[:alnum:]_.-]|\\n)gh[[:space:]]'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'

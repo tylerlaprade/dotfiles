@@ -24,6 +24,7 @@ WORKERS = {"session_id": "session:workers", "label": "Workers"}
 PLACE = re.compile(r"\b(?:here|tab|nowhere)\b")
 BOSSES = {"session_id": "session:bosses", "label": "Bosses"}
 NAMED = {"session_id": "session:named", "label": "Named"}
+REVIEW = {"session_id": "session:review", "label": "Review"}
 FAKE_REX = """#!/bin/bash
 printf '%s\\n' "$*" >> "$STATE/calls"
 [[ $1 == --autostart=false ]] && shift
@@ -51,6 +52,7 @@ case "$1 ${2:-}" in
     ;;
   "capture -b") cat "$STATE/screen" ;;
   "window close") ;;
+  "session move") ;;
   "session inspect") cat "$STATE/windows" ;;
   "kill "*) ;;
   *) echo "fake rex: no answer for $*" >&2; exit 9 ;;
@@ -201,6 +203,25 @@ class NeedsYouTest(unittest.TestCase):
         )
         self.assertIn("window close window:step", self.calls())
         self.assertIn("kill session:made", self.calls())
+
+    def test_the_needs_you_session_goes_first_with_review_right_after_it(self) -> None:
+        self.list_sessions(WORKERS, REVIEW, NEEDS_YOU_SESSION)
+        result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", "exit 0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(
+            [call for call in calls if call.startswith("session move")],
+            ["session move session:needs --index 1", "session move session:review --after session:needs"],
+        )
+        self.assertLess(calls.index("session move session:needs --index 1"), calls.index("wait block:step --json"))
+
+    def test_a_made_needs_you_session_goes_first_and_leaves_review_alone_when_there_is_none(self) -> None:
+        self.list_sessions(WORKERS)
+        result = self.needs_you("Sign in to GitHub in the browser", "/bin/sh", "-c", "exit 0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [call for call in self.calls() if call.startswith("session move")], ["session move session:made --index 1"]
+        )
 
     def test_a_tab_tyler_closes_leaves_the_step_for_later(self) -> None:
         (self.state / "closed").touch()

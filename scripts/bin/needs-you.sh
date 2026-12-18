@@ -7,7 +7,7 @@
 #            Rex session Workers or Named, which he keeps minimized, from a Rex terminal in no tab, or from no terminal
 #            at all, such as launchd or an agent's shell. The step gets its own tab in the Rex session "Needs you", created when missing. The tab is named for what
 #            Tyler does, Rex marks it blocked with those words, and the step runs in the caller's folder with the
-#            caller's PATH. The tab closes the moment the step ends, and its screen is printed here; the session
+#            caller's PATH. The session goes first in Rex's list, with "Review" right after it. The tab closes the moment the step ends, and its screen is printed here; the session
 #            goes too once it holds no tab at all, so it shows only while something waits on Tyler.
 #   here     Called from any other terminal: a Rex tab outside Workers and Named, such as one in Bosses, a
 #            terminal outside Rex, such as Terminal during a first setup or an SSH login, or a Needs you tab. The step
@@ -22,6 +22,7 @@
 set -euo pipefail
 
 session_label="Needs you"
+review_label="Review"
 later=75
 script=$(readlink -f "${BASH_SOURCE[0]}")
 rex=""
@@ -96,6 +97,14 @@ else
   block=$(jq -er '.initial_windows[0].block_ids[0]' <<<"$created")
   window=$(jq -er '.initial_windows[0].window_id' <<<"$created")
 fi
+put_first() {
+  local review
+  "$rex" session move "$session" --index 1 >/dev/null || echo "needs-you: could not move \"$session_label\" to the top of Rex's list" >&2
+  review=$("$rex" ls --json | jq -r --arg label "$review_label" 'first(.sessions[] | select(.label == $label) | .session_id) // empty')
+  [[ -z $review ]] || "$rex" session move "$review" --after "$session" >/dev/null ||
+    echo "needs-you: could not move \"$review_label\" below \"$session_label\"" >&2
+}
+put_first
 finished=no
 # macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
 close_tab() {

@@ -349,6 +349,11 @@ def trap_rules:
     elif $name == "gh" and ($arguments[0:2] | IN(["run", "list"], ["run", "ls"])) and ($arguments | option_values(["--commit", "-c"]) | any(test("^[0-9a-fA-F]{4,39}$"))) then finding("rule"; "short-sha"; "")
     else empty end;
 
+def review_rules:
+  calls | select((.[0] | base) == "rex") | .[1:] | operands(["-S", "--server", "-C", "--client", "--timeout", "--color", "--to", "--before", "--after", "--index", "-s", "--session", "-c", "--cwd", "--window", "--shell", "--env"]) as $operands
+  | if ($operands[0:2] == ["window", "move"] and (option_values(["--to"]) | any(. == "Review"))) or $operands[0:2] == ["new", "Review"] or $operands[0:3] == ["session", "new", "Review"] then finding("rule"; "review-tab"; "")
+    else empty end;
+
 def ci_polls:
   (.[0] | base) as $name | .[1:] as $arguments
   | select($name == "gh")
@@ -396,6 +401,7 @@ def applescript_rules:
     trap_rules,
     ci_rules,
     stream_rules,
+    review_rules,
     applescript_rules,
     (nested_code | select(length > 0) | finding("shell"; ""; @base64))
   ]
