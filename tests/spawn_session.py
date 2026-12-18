@@ -1559,6 +1559,74 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(self.spawns(), [])
 
+    def typed_codex_command(self) -> str:
+        sent = re.search(r"\|send -b block:1 (.*)", self.recorded("rex"))
+        self.assertIsNotNone(sent)
+        return cast("re.Match[str]", sent).group(1)
+
+    def test_a_codex_effort_layers_a_profile_written_where_the_session_runs(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        codex_home = self.root / "codex-home"
+        for options in (("--effort", "xhigh"), ("--effort=xhigh", "--resume", "old")):
+            with self.subTest(options=options):
+                result = self.run_codex("Partner", *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ran = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'codex() { printf "%s\\n" "$@"; }\n'
+                        + self.typed_codex_command(),
+                    ],
+                    env={"CODEX_HOME": str(codex_home), "PATH": os.environ["PATH"]},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    ran.stdout.split(),
+                    ["resume", ran.stdout.split()[1], "-p", "effort-xhigh"],
+                )
+                self.assertEqual(
+                    (codex_home / "effort-xhigh.config.toml").read_text(),
+                    'model_reasoning_effort = "xhigh"\n',
+                )
+
+    def test_a_codex_without_effort_uses_no_profile(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        self.assertEqual(self.run_codex("Partner").returncode, 0)
+        self.assertNotIn("-p ", self.typed_codex_command())
+
+    def test_an_effort_a_harness_does_not_take_fails_before_anything_starts(
+        self,
+    ) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        for options, message in (
+            (("--harness", "codex", "--effort", "extreme"), "not extreme"),
+            (("--harness", "codex", "--effort=Ultra"), "not Ultra"),
+            (("--harness", "claude", "--effort", "ultra"), "not ultra"),
+            (("--harness", "claude", "--effort=ultra"), "not ultra"),
+        ):
+            with self.subTest(options=options):
+                result = self.run_command("spawn-session", str(self.folder), *options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+        self.assertFalse(Path(f"{self.calls}.rex").exists())
+
+    def test_a_claude_effort_reaches_claude_unchanged(self) -> None:
+        result = self.run_command(
+            "spawn-session", str(self.folder), "--name", "Partner", "--effort", "xhigh"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, *arguments = shlex.split(self.recorded("osascript").splitlines()[2])
+        self.assertEqual(arguments[arguments.index("--effort") + 1], "xhigh")
+
     def test_an_unknown_harness_fails_before_starting_any_session(self) -> None:
         result = self.run_command(
             "spawn-session", str(self.folder), "--harness", "unknown"

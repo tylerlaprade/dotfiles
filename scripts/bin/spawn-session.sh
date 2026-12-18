@@ -150,8 +150,18 @@ require_lead_starter() {
   return 1
 }
 
+check_effort() {
+  local level=$1 allowed
+  shift
+  for allowed in "$@"; do
+    [[ "$level" != "$allowed" ]] || return 0
+  done
+  echo "spawn-session: --effort takes one of $*, not $level" >&2
+  return 1
+}
+
 spawn_codex() {
-  local name="" resumed="" model="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
+  local name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/queue-relief"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
@@ -168,8 +178,8 @@ spawn_codex() {
   while (( $# > 0 )); do
     option=$1
     case $option in
-      --name=* | --resume=* | --model=*) value=${option#*=}; option=${option%%=*}; shift ;;
-      --name | -n | --resume | -r | --model | -m) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
+      --name=* | --resume=* | --model=* | --effort=*) value=${option#*=}; option=${option%%=*}; shift ;;
+      --name | -n | --resume | -r | --model | -m | --effort) value=${2:-}; shift "$(( $# > 1 ? 2 : 1 ))" ;;
       *) echo "spawn-session: unsupported Codex option $option" >&2; return 1 ;;
     esac
     [[ -n "$value" && "$value" != -* ]] || { echo "spawn-session: $option needs a value" >&2; return 1; }
@@ -177,9 +187,11 @@ spawn_codex() {
       --name | -n) name=$value ;;
       --resume | -r) resumed=$value ;;
       --model | -m) model=$value ;;
+      --effort) effort=$value ;;
       *) echo "spawn-session: unhandled Codex option $option" >&2; return 1 ;;
     esac
   done
+  [[ -z "$effort" ]] || check_effort "$effort" low medium high xhigh ultra max || return
   name=${name:-${folder##*/}}
   if [[ -z "$resumed" ]]; then
     caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
@@ -207,6 +219,11 @@ spawn_codex() {
     session_id=$resumed
   fi
   printf -v command_line 'codex resume %q' "$session_id"
+  if [[ -n "$effort" ]]; then
+    local profile="effort-$effort"
+    printf -v command_line '{ [ -e "${CODEX_HOME:-$HOME/.codex}/%s.config.toml" ] || { mkdir -p "${CODEX_HOME:-$HOME/.codex}" && echo %s > "${CODEX_HOME:-$HOME/.codex}/%s.config.toml"; }; } && %s -p %s' \
+      "$profile" "'model_reasoning_effort = \"$effort\"'" "$profile" "$command_line" "$profile"
+  fi
   [[ -z "$model" ]] || printf -v command_line '%s --model %q' "$command_line" "$model"
   label=$name
   if [[ -n "$lead" && "$lead" != Bossman* ]]; then
@@ -365,10 +382,12 @@ for option in "$@"; do
     --continue | -c | --fork-session) fresh=; unnamed_resume=$option ;;
     --session-id=*) session_id=${option#--session-id=} ;;
     --name=*) session_name=${option#--name=} ;;
+    --effort=*) check_effort "${option#--effort=}" low medium high xhigh max || exit 1 ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
         --name | -n) session_name=$option ;;
+        --effort) check_effort "$option" low medium high xhigh max || exit 1 ;;
         --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
         *) ;;
       esac
