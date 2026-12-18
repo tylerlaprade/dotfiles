@@ -1,0 +1,192 @@
+# Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
+"""Runs the settings syncs on two fake Macs that carry settings to each other."""
+
+from __future__ import annotations
+
+import json
+import plistlib
+import unittest
+from pathlib import Path
+from typing import cast, final, override
+
+from tests.lib.settings_mac import DOMAIN, SettingsTest
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+@final
+class TwoMacsTest(SettingsTest):
+    """Both Macs synced once, each carrying its changes to the other through the repo."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        for mac in (self.laptop, self.host):
+            mac.set_repo(DOMAIN, theme="dark", size="18")
+            mac.set_live(DOMAIN, theme="dark", size="18")
+            mac.set_repo_login_items("Rex")
+            mac.set_login_items("Rex")
+            mac.sync()
+
+    def test_a_change_on_either_mac_reaches_the_other(self) -> None:
+        self.host.set_live(DOMAIN, size="14", extra="new")
+        self.host.sync()
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "14", "extra": "new"})
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "dark", "size": "14", "extra": "new"})
+        self.laptop.set_live(DOMAIN, theme="solarized")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "solarized", "size": "14", "extra": "new"})
+        self.assertEqual(self.host.ledger(), [])
+
+    def test_when_both_change_a_setting_the_newer_change_wins_on_both(self) -> None:
+        self.laptop.set_live(DOMAIN, size="14")
+        self.laptop.sync()
+        self.host.set_live(DOMAIN, size="16")
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        for mac in (self.laptop, self.host):
+            self.assertEqual(mac.get_live(DOMAIN), {"theme": "dark", "size": "16"})
+            self.assertEqual(mac.get_repo(DOMAIN), {"theme": "dark", "size": "16"})
+
+    def test_a_setting_removed_on_one_mac_is_removed_on_the_other(self) -> None:
+        values = self.laptop.get_live(DOMAIN)
+        del values["size"]
+        (self.laptop.live / f"{DOMAIN}.plist").write_bytes(plistlib.dumps(values))
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "dark"})
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+
+    def test_an_app_gone_from_one_mac_removes_none_of_its_settings(self) -> None:
+        for mac in (self.laptop, self.host):
+            mac.set_repo("com.example.editor", font="Mono")
+            mac.set_live("com.example.editor", font="Mono")
+            mac.sync()
+        (self.host.live / "com.example.editor.plist").unlink()
+        self.host.sync()
+        self.assertEqual(self.host.get_repo("com.example.editor"), {"font": "Mono"})
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live("com.example.editor"), {"font": "Mono"})
+
+    def test_a_key_only_the_other_macs_system_keeps_is_not_removed(self) -> None:
+        self.laptop.set_live(DOMAIN, newer_only="on")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.assertIn(f"{DOMAIN} newer_only: wrote", self.host.failing_sync(DROP_WRITES="newer_only"))
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "newer_only": "on"})
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN), {"theme": "dark", "size": "18", "newer_only": "on"})
+
+    def test_a_removal_that_does_not_land_is_named_and_retried(self) -> None:
+        self.host.set_repo(DOMAIN, theme="dark")
+        self.assertIn(f"{DOMAIN} size: defaults refused to remove it: Could not delete size", self.host.failing_sync(REFUSE_WRITES="size"))
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark"})
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+
+    def test_a_value_it_cannot_carry_is_not_a_removal(self) -> None:
+        self.host.set_live(DOMAIN, size="2026-12-04T10:00:00")
+        self.host.sync()
+        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_login_items_carry_both_ways(self) -> None:
+        self.host.set_login_items("Rex", "Chrome")
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Chrome", "Rex"])
+        self.laptop.set_login_items("Chrome")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Chrome"])
+
+    def test_a_binary_value_changed_on_either_mac_reaches_the_other(self) -> None:
+        self.laptop.set_live(DOMAIN, blob={"data": b"laptop"})
+        self.laptop.sync()
+        exported = self.laptop.repo / f"scripts/setup/macos-plists/{DOMAIN}.blob.plist"
+        self.assertEqual(cast("dict[str, object]", plistlib.loads(exported.read_bytes())), {"blob": {"data": b"laptop"}})
+        entries = cast("dict[str, object]", json.loads((self.laptop.repo / f"scripts/setup/macos-defaults/{DOMAIN}.json").read_text()))
+        self.assertEqual(entries["blob"], {"type": "plist-file", "file": f"macos-plists/{DOMAIN}.blob.plist"})
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN)["blob"], {"data": b"laptop"})
+        self.host.set_live(DOMAIN, blob={"data": b"host"})
+        self.host.sync()
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(DOMAIN)["blob"], {"data": b"host"})
+
+    def test_discord_login_belongs_to_the_personal_mac(self) -> None:
+        self.laptop.set_login_items("Discord", "Rex")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Rex"])
+        self.host.set_login_items("Discord", "Chrome", "Rex")
+        self.host.sync()
+        self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
+        self.laptop.pull_from(self.host)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Chrome", "Discord", "Rex"])
+        self.laptop.set_login_items("Chrome", "Rex")
+        self.laptop.sync()
+        self.host.pull_from(self.laptop)
+        self.host.set_login_items("Discord", "Chrome", "Rex")
+        self.host.sync()
+        self.assertEqual(self.host.repo_login_items(), ["Chrome", "Rex"])
+        self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
+
+    def test_hex_starts_only_through_its_launch_agent(self) -> None:
+        self.host.set_login_items("Rex", "Hex")
+        self.host.sync()
+        self.assertEqual(self.host.repo_login_items(), ["Rex"])
+        self.laptop.set_repo_login_items("Rex", "Hex")
+        self.laptop.sync()
+        self.assertEqual(self.laptop.login_items(), ["Rex"])
+        job = cast("dict[str, object]", plistlib.loads((REPOSITORY / "LaunchAgents/com.tylerlaprade.hex.plist").read_bytes()))
+        self.assertTrue(job["RunAtLoad"])
+        self.assertEqual(
+            job["ProgramArguments"],
+            ["/usr/bin/open", "-g", "-a", "/Applications/Hex.app", "--env", "HEX_RETAIN_DICTATION_AUDIO=5", "--args", "app", "--hidden"],
+        )
+
+    def test_a_login_item_whose_app_is_gone_is_left_out(self) -> None:
+        (self.laptop.live / "login-items").write_text(f"{self.laptop.app('Rex')}\n{self.laptop.apps / 'Gone.app'}")
+        said = self.laptop.sync()
+        self.assertIn("login item Gone: its app", said)
+        self.assertEqual(self.laptop.repo_login_items(), ["Rex"])
+
+    def test_an_app_with_only_bookkeeping_keys_starts_no_repo_file(self) -> None:
+        self.laptop.set_live("com.example.fresh", authToken="kept")
+        self.laptop.sync()
+        self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.fresh.json").exists())
+
+    def test_a_timestamp_on_apples_own_clock_starts_no_repo_file(self) -> None:
+        self.laptop.set_live("com.example.store", SKPurchaseIntentUpdatesLastChecked=818302975.985501)
+        self.laptop.sync()
+        self.assertFalse((self.laptop.repo / "scripts/setup/macos-defaults/com.example.store.json").exists())
+
+    def test_a_dry_run_lists_what_would_reach_the_repo_and_writes_nothing(self) -> None:
+        self.host.set_live(DOMAIN, size="14")
+        self.host.set_live("com.example.other", theme="light")
+        self.host.set_login_items("Rex", "Chrome")
+        before = self.host.working_copy()
+        said = self.host.sync("sync-macos-defaults.py", "--dry-run")
+        self.assertIn(f'would carry {DOMAIN} size = "14" to the repo', said)
+        self.assertIn('would carry com.example.other theme = "light" to the repo', said)
+        self.assertIn("would carry login item", said)
+        self.assertEqual(self.host.working_copy(), before)
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "14"})
+
+if __name__ == "__main__":
+    unittest.main()
