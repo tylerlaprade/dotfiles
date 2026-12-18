@@ -32,8 +32,10 @@ print(json.dumps(answers[path]))
 """
 
 
-def job(status: str, conclusion: str | None = None) -> dict[str, str | None]:
-    return {"status": status, "conclusion": conclusion}
+def job(
+    status: str, conclusion: str | None = None, name: str = "scripts"
+) -> dict[str, str | None]:
+    return {"name": name, "status": status, "conclusion": conclusion}
 
 
 class CancelSupersededTest(unittest.TestCase):
@@ -105,6 +107,16 @@ class CancelSupersededTest(unittest.TestCase):
         self,
     ) -> None:
         runs = {1: [job("completed", "failure"), job("queued")]}
+        self.assertEqual(self.cancelled_given(runs), [])
+
+    def test_a_run_whose_checks_all_finished_is_left_to_end_green(self) -> None:
+        runs = {
+            1: [
+                job("completed", "success"),
+                job("completed", "success"),
+                job("queued", name="rerun"),
+            ]
+        }
         self.assertEqual(self.cancelled_given(runs), [])
 
     def test_the_run_for_the_new_commit_is_left_alone(self) -> None:

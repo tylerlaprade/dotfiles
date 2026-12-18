@@ -18,6 +18,7 @@ from typing import cast, override
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "rerun-infrastructure.py"
+CANCELS = ROOT / "scripts" / "ci" / "cancel-superseded.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 RERUN_WORKFLOW = "rerun-runner-failures.yml"
 DISPATCH = re.compile(r"gh workflow run (?P<workflow>\S+\.yml)")
@@ -408,6 +409,7 @@ class ReachedFromBotRunsTest(StandInGitHub):
             set(cast("list[str]", jobs[last]["needs"])), set(jobs) - {last}
         )
         self.assertEqual(jobs[last]["if"], "${{ always() }}")
+        self.assertIn(f'LAST_JOB = "{last}"', CANCELS.read_text())
         self.assertEqual(cast("JSON", jobs[last]["permissions"])["actions"], "write")
         title = filled(failing.get("run-name", failing["name"]), {"inputs.sha": COMMIT})
         values = {

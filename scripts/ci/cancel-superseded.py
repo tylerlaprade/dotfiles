@@ -3,7 +3,9 @@
 
 Cancels the runs of a workflow in $GITHUB_REPOSITORY on BRANCH that a run for SHA replaces: those with no job started and
 no job failed, because every job is still waiting for a runner or has passed. A run with a job running or failed is
-left alone, so a failure is never cancelled away and no running job is cut short. The run for SHA itself is left alone.
+left alone, so a failure is never cancelled away and no running job is cut short. So is a run with only its last job,
+rerun, still waiting: its checks have all finished, and GitHub lists that job only then. The run for SHA itself is left
+alone.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import sys
 from typing import cast
 
 WAITING = {"queued", "waiting", "pending"}
+LAST_JOB = "rerun"
 USAGE_ERROR = 2
 ARGUMENTS = ("WORKFLOW_FILE", "BRANCH", "SHA")
 STATUSES = ("queued", "in_progress", "waiting", "pending")
@@ -32,7 +35,7 @@ def github(path: str) -> JSON:
 def untouched(jobs: list[JSON]) -> bool:
     waiting = [job for job in jobs if job.get("status") in WAITING]
     others = [job for job in jobs if job.get("status") not in WAITING]
-    return len(waiting) > 0 and all(
+    return any(job.get("name") != LAST_JOB for job in waiting) and all(
         job.get("status") == "completed" and job.get("conclusion") == "success"
         for job in others
     )
