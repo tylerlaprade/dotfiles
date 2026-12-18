@@ -359,10 +359,44 @@ class PushTestsTest(ScratchPush):
         _ = self.commit({"scripts/deep/one.sh": WIDGET + "\n"})
         self.assertIn("push-tests: tests/every_script.py passed in", self.push().stderr)
 
+    def test_a_test_covers_what_its_helpers_in_tests_lib_name(self) -> None:
+        self.start(
+            {
+                "scripts/widget.sh": WIDGET,
+                "scripts/deep/one.sh": WIDGET,
+                "scripts/other.sh": WIDGET,
+                "tests/lib/fixture.py": 'from tests.lib.deeper import WIDGETS\nUSED = "scripts/widget.sh"\n',
+                "tests/lib/deeper.py": 'WIDGETS = REPOSITORY.glob("scripts/deep/*.sh")\n',
+                "tests/lib/unused.py": 'UNUSED = "scripts/other.sh"\n',
+                "tests/with_helper.py": PASSING_TEST.format(
+                    names='"from tests.lib.fixture import USED"'
+                ),
+                "tests/without.py": PASSING_TEST.format(names='"nothing"'),
+            }
+        )
+        for changed in (
+            "scripts/widget.sh",
+            "scripts/deep/one.sh",
+            "tests/lib/fixture.py",
+            "tests/lib/deeper.py",
+        ):
+            with self.subTest(changed):
+                _ = self.commit({changed: (self.work / changed).read_text() + "\n"})
+                pushed = self.push()
+                self.assertIn(
+                    "push-tests: tests/with_helper.py passed in", pushed.stderr
+                )
+                self.assertNotIn("tests/without.py", pushed.stderr)
+        unused = self.commit({"scripts/other.sh": WIDGET + "\n"})
+        self.assertIn(
+            f"push-tests: no test covers what {unused[:8]} changes", self.push().stderr
+        )
+
     def test_a_settings_sync_push_of_the_carried_data_runs_no_test(self) -> None:
         tests = [
             *REPOSITORY.glob("tests/*.py"),
             *REPOSITORY.glob("tests/*.zsh"),
+            *REPOSITORY.glob("tests/lib/*"),
             *REPOSITORY.glob(".agents/skills/recall/tests/test_*.py"),
         ]
         carried = [

@@ -327,7 +327,7 @@
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
   refuses the push when one fails, printing the test's output. A test covers a
-  script it names by path, basename or command name, and a data file only where
+  script that it or a helper it uses from `tests/lib` names by path, basename or command name, and a data file only where
   it joins the file's path to its repository root (`REPOSITORY /` or
   `parents[1] /` in Python, `$repo_root/` or `${0:A:h:h}/` in zsh), so a test
   that reads a real data file names it that way, and the daily sync's pushes of

@@ -7,7 +7,8 @@ agents.gitconfig). Before a push goes out,
 it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
 instead of as a red CI run.
 
-A test covers a changed file when the test, as the pushed commit has it, names the file. Code (an executable, a file
+A test covers a changed file when the test, or a helper in tests/lib that it or another of its helpers names, as the
+pushed commit has them, names the file. Code (an executable, a file
 with a code suffix or a shell startup file) is named by its path or by a short name no other tracked file answers to:
 its basename, for a command in scripts/bin or a Python module also its basename without the extension, and the name
 of each link to it, such as scripts/bin/commit-own, or by a glob joined to the test's repository root, as in
@@ -85,6 +86,9 @@ class Suite:
 
     def holds(self, path: PurePosixPath) -> bool:
         return path.parent == self.folder / "tests" and path.match(self.pattern)
+
+    def helps(self, path: PurePosixPath) -> bool:
+        return path.parent == self.folder / "tests/lib"
 
     def command(self, test: PurePosixPath) -> list[str]:
         if self.discovered:
@@ -359,15 +363,51 @@ def commit_tree(repository: Repository, commit: str) -> CommitTree:
         for file in files
         if is_test(repository, file.path) and file.mode != LINK_MODE
     }
+    helpers = [
+        file
+        for file in files
+        if file.mode != LINK_MODE
+        and any(suite.helps(file.path) for suite in repository.suites)
+    ]
     links = [file.blob for file in files if file.mode == LINK_MODE]
-    texts = blob_texts([*tests.values(), *links])
+    texts = blob_texts([*tests.values(), *(file.blob for file in helpers), *links])
     return CommitTree(
         files,
         texts,
         [
-            TestSource(test, texts[blob], tuple(REPOSITORY_GLOB.findall(texts[blob])))
+            with_helpers(repository, test, texts[blob], helpers, texts)
             for test, blob in tests.items()
         ],
+    )
+
+
+def with_helpers(
+    repository: Repository,
+    test: PurePosixPath,
+    text: str,
+    helpers: list[TrackedFile],
+    texts: dict[str, str],
+) -> TestSource:
+    source = TestSource(test, text, tuple(REPOSITORY_GLOB.findall(text)))
+    named = [
+        helper
+        for helper in helpers
+        if names_it(
+            repository,
+            source,
+            helper.path,
+            short_names(helper.path, helper.mode),
+            code=True,
+        )
+    ]
+    if len(named) == 0:
+        return source
+    return with_helpers(
+        repository,
+        test,
+        "\n".join([text, *(texts[helper.blob] for helper in named)]),
+        [helper for helper in helpers if helper not in named],
+        texts,
     )
 
 
