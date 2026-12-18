@@ -13,6 +13,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast, final, override
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/restart-changed-agents.py"
 DOMAIN = f"gui/{os.getuid()}"
@@ -35,6 +36,7 @@ cat "$STATE/started/$4"
 class RestartChangedAgentsTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name).resolve()

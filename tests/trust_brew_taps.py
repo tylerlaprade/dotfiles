@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync" / "trust-brew-taps.sh"
 BREW = """
@@ -44,6 +45,7 @@ class TrustBrewTapsTest(unittest.TestCase):
 
     @override
     def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.state = Path(folder.name)
@@ -69,6 +71,8 @@ class TrustBrewTapsTest(unittest.TestCase):
         for script in scripts.iterdir():
             script.chmod(0o755)
         self.git("init", "--quiet")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
         self.commit_brewfile('tap "tylerlaprade/tap"\nbrew "git"\nbrew "steipete/tap/peekaboo"\ncask "alt-tab"\n')
 
     def git(self, *arguments: str) -> None:

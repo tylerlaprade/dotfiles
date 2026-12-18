@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import final, override
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "repo-snapshot.sh"
 
@@ -15,6 +16,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "repo-snapsho
 class RepoSnapshotTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name).resolve()
