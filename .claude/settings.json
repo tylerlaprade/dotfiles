@@ -373,7 +373,7 @@
         ]
       },
       {
-        "matcher": "rate_limit",
+        "matcher": "rate_limit|server_error",
         "hooks": [
           {
             "type": "command",
