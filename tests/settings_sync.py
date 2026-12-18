@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -195,12 +196,10 @@ with (Path(os.environ["LIVE"]) / "ledger").open("a") as ledger:
     ledger.write(json.dumps(sys.argv[1:]) + "\\n")
 """
 
-FAKE_SWIFTC = f"""#!{sys.executable}
-import sys
-from pathlib import Path
-tool = Path(sys.argv[sys.argv.index("-o") + 1])
-tool.write_text({FAKE_DEFAULT_APPS!r} if sys.argv[-1].endswith("default-apps.swift") else {FAKE_NIGHT_SHIFT!r})
-tool.chmod(0o755)
+FAKE_SWIFTC = """#!/bin/bash
+source=${*: -1}
+while [[ $1 != -o ]]; do shift; done
+exec cp "${0%/*}/built-${source##*/}" "$2"
 """
 
 
@@ -243,6 +242,8 @@ class Mac:
             ("pgrep", "#!/bin/bash\nexit 1\n"),
             ("killall", "#!/bin/bash\nexit 0\n"),
             ("swiftc", FAKE_SWIFTC),
+            ("built-default-apps.swift", FAKE_DEFAULT_APPS),
+            ("built-night-shift.swift", FAKE_NIGHT_SHIFT),
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
             ("launchctl", '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n'),
@@ -270,6 +271,7 @@ class Mac:
             capture_output=True,
             text=True,
             check=False,
+            timeout=60,
             env={
                 "PATH": f"{self.fakes}:/usr/bin:/bin",
                 "HOME": str(self.home),
@@ -502,6 +504,12 @@ class NewMacTest(SettingsTest):
         self.host.sync()
         self.assertEqual(self.host.get_live("com.example.fresh"), {"theme": "dark"})
         self.assertEqual(self.host.working_copy(), before)
+
+    def test_apps_are_read_only_when_the_repo_has_settings_for_one_this_mac_may_lack(self) -> None:
+        info = Path(self.host.install("Blocks whoever reads it", "com.example.blocks")) / "Contents/Info.plist"
+        info.unlink()
+        os.mkfifo(info)
+        self.host.sync()
 
     def test_a_dry_run_previews_only_login_items_it_can_add(self) -> None:
         missing = str(self.host.apps / "Missing.app")

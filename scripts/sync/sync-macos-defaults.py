@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -247,7 +248,8 @@ APP_FOLDERS = (
 )
 
 
-def installed_bundle_ids() -> set[str]:
+@functools.cache
+def installed_bundle_ids() -> frozenset[str]:
     found: set[str] = set()
     for folder in APP_FOLDERS:
         for app in folder.glob("*.app"):
@@ -260,7 +262,7 @@ def installed_bundle_ids() -> set[str]:
             )
             if isinstance(bundle_id, str):
                 found.add(bundle_id)
-    return found
+    return frozenset(found)
 
 
 def domain_from_file(file: Path) -> str:
@@ -270,19 +272,17 @@ def domain_from_file(file: Path) -> str:
     return name
 
 
-INSTALLED_BUNDLE_IDS = installed_bundle_ids()
-
 # An installed app that has never run has no domain yet; its settings still land, before its first launch.
 # Apple's apps keep theirs in sandbox containers, which the sync reaches only when macOS lets it.
-installed_app_domains = {
+carried_app_domains = {
     domain
     for domain in (domain_from_file(file) for file in DOMAIN_DIR.glob("*.json"))
-    if domain in INSTALLED_BUNDLE_IDS
-    and not domain.startswith("com.apple.")
+    if not domain.startswith("com.apple.")
     and not any(fnmatch.fnmatchcase(domain, pattern) for pattern in domain_blacklist)
 }
-for domain in installed_app_domains:
-    domains_to_export.setdefault(domain, key_blacklists.get(domain, []))
+for domain in carried_app_domains - domains_to_export.keys():
+    if domain in installed_bundle_ids():
+        domains_to_export[domain] = key_blacklists.get(domain, [])
 
 
 # ---------------------------------------------------------------------------
@@ -907,7 +907,12 @@ for domain in sorted(domains_to_export):
     repo = no_entries() if repo_entries is None else repo_entries
     recorded = no_entries() if base is None else base.live
     local_entries = export_domain(domain, blacklist, {**repo, **recorded}, recorded)
-    if local_entries is None and base is None and domain in installed_app_domains:
+    if (
+        local_entries is None
+        and base is None
+        and domain in carried_app_domains
+        and domain in installed_bundle_ids()
+    ):
         local_entries = no_entries()
     if local_entries is None:
         # The domain is not on this Mac, as for an app it lacks, or its export failed. The file and the base stay, so
@@ -1361,6 +1366,11 @@ def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, 
     return answers
 
 
+@functools.cache
+def is_app_installed(bundle_id: str) -> bool:
+    return bundle_id.lower() in {found.lower() for found in installed_bundle_ids()}
+
+
 def sync_default_apps() -> None:
     """default-apps.json names the URL schemes and file types Tyler chose apps for. Any other default is left alone,
     because an app claims schemes and types for itself when it installs or first runs."""
@@ -1373,7 +1383,6 @@ def sync_default_apps() -> None:
             threeway.strings(recorded.live), threeway.strings(recorded.repo)
         )
     )
-    installed = {bundle_id.lower() for bundle_id in INSTALLED_BUNDLE_IDS}
     local_map = ask_launch_services(sorted(repo_map))
     if local_map is None:
         not_landed.append("default apps: LaunchServices could not be read")
@@ -1382,7 +1391,7 @@ def sync_default_apps() -> None:
     absent = {
         key: app
         for key, app in repo_map.items()
-        if key not in local_map and app.lower() not in installed
+        if key not in local_map and not is_app_installed(app)
     }
     comparable = {**local_map, **absent}
     if options.seed:
@@ -1392,7 +1401,7 @@ def sync_default_apps() -> None:
     # Where macOS falls back from an app this Mac lacks, as it does to Mail for mailto, the fallback is no choice of
     # Tyler's, so the repo keeps the app for the Macs that have it.
     targets.repo.update(
-        {key: app for key, app in repo_map.items() if app.lower() not in installed}
+        {key: app for key, app in repo_map.items() if not is_app_installed(app)}
     )
     merged = targets.live
     pending: list[str] = sorted(
@@ -1400,7 +1409,7 @@ def sync_default_apps() -> None:
         for key, app in merged.items()
         if comparable.get(key, "").lower() != app.lower()
     )
-    ready: list[str] = [key for key in pending if merged[key].lower() in installed]
+    ready: list[str] = [key for key in pending if is_app_installed(merged[key])]
 
     if options.dry_run:
         for key in ready:
