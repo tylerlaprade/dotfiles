@@ -2,6 +2,8 @@
 # there extracts its last commit into the snapshot that its executables run: scripts/bin on PATH, and the hooks,
 # status line and launch agent programs the sync links. Each push first runs the tests that cover what it changes,
 # and is refused when one fails.
+[core]
+	sshCommand = ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4
 [hook "snapshot"]
 	event = post-commit
 	event = post-merge

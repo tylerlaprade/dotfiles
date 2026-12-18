@@ -1,6 +1,8 @@
 # Hooks for ~/Code/agents only, which .gitconfig includes for that repo: each commit, merge, rewrite or checkout
 # there extracts its last commit into the snapshot that hooks, the leads' watchers and launch agents run. Each push
 # first runs the tests its changes affect, and is refused when one fails.
+[core]
+	sshCommand = ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4
 [hook "snapshot"]
 	event = post-commit
 	event = post-merge

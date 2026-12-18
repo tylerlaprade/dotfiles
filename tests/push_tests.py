@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -663,6 +664,29 @@ class AgentsPushTestsTest(ScratchPush):
         self.assertEqual(pushed.returncode, 0, pushed.stderr)
         self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
         self.assertNotIn("tests/test_other.py", pushed.stderr)
+
+
+@final
+class WaitingConnectionTest(unittest.TestCase):
+    def test_ssh_keeps_the_connection_alive_while_the_tests_run(self) -> None:
+        for name in ("dotfiles", "agents"):
+            with self.subTest(repository=name):
+                config = REPOSITORY / ".config" / "git" / f"{name}.gitconfig"
+                command = subprocess.run(
+                    ["git", "config", "--file", config, "--get", "core.sshCommand"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertNotEqual(command, "", f"{config} sets no core.sshCommand")
+                settings = subprocess.run(
+                    [*shlex.split(command), "-G", "github.com"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.splitlines()
+                self.assertIn("serveraliveinterval 15", settings)
+                self.assertIn("serveralivecountmax 4", settings)
 
 
 @final
