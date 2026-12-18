@@ -99,53 +99,53 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Edit(//**/Cargo.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Edit(//**/Cargo.toml)"
           },
           {
             "type": "command",
-            "if": "Write(//**/Cargo.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Write(//**/Cargo.toml)"
           },
           {
             "type": "command",
-            "if": "Edit(//**/package.json)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Edit(//**/package.json)"
           },
           {
             "type": "command",
-            "if": "Write(//**/package.json)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Write(//**/package.json)"
           },
           {
             "type": "command",
-            "if": "Edit(//**/Package.swift)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Edit(//**/Package.swift)"
           },
           {
             "type": "command",
-            "if": "Write(//**/Package.swift)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Write(//**/Package.swift)"
           },
           {
             "type": "command",
-            "if": "Edit(//**/Brewfile*)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Edit(//**/Brewfile*)"
           },
           {
             "type": "command",
-            "if": "Write(//**/Brewfile*)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Write(//**/Brewfile*)"
           },
           {
             "type": "command",
-            "if": "Edit(//**/install-approvals.jsonl)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Edit(//**/install-approvals.jsonl)"
           },
           {
             "type": "command",
-            "if": "Write(//**/install-approvals.jsonl)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh",
+            "if": "Write(//**/install-approvals.jsonl)"
           }
         ]
       },
@@ -264,8 +264,8 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
-            "asyncRewake": true,
-            "timeout": 604800
+            "timeout": 604800,
+            "asyncRewake": true
           }
         ]
       }
@@ -378,8 +378,8 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
-            "asyncRewake": true,
-            "timeout": 604800
+            "timeout": 604800,
+            "asyncRewake": true
           }
         ]
       }
@@ -472,6 +472,9 @@
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "xhigh"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "high"
     }
   },
   "autoCompactWindow": 833000,
