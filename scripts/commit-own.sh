@@ -16,11 +16,12 @@ usage() {
 }
 
 message_args=()
+message_files=()
 paths=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -m) [[ $# -ge 2 ]] || usage; message_args+=(-m "$2"); shift 2 ;;
-    -F) [[ $# -ge 2 ]] || usage; message_args+=(-F "$2"); shift 2 ;;
+    -F) [[ $# -ge 2 ]] || usage; message_args+=(-F "$2"); [[ "$2" == - ]] || message_files+=("$2"); shift 2 ;;
     --) shift; paths+=("$@"); break ;;
     -*) usage ;;
     *) paths+=("$1"); shift ;;
@@ -28,6 +29,28 @@ while [[ $# -gt 0 ]]; do
 done
 [[ ${#paths[@]} -gt 0 ]] || usage
 [[ ${#message_args[@]} -gt 0 ]] || message_args=(-F -)
+
+state_dir=${HOME}/.local/state/commit-own
+message_logs=()
+message_hashes=()
+for message_file in ${message_files[@]+"${message_files[@]}"}; do
+  [[ -f "$message_file" ]] || continue
+  message_path="$(cd "$(dirname "$message_file")" && pwd -P)/$(basename "$message_file")"
+  message_path_hash=$(printf '%s' "$message_path" | shasum -a 256)
+  message_log="$state_dir/${message_path_hash%% *}"
+  message_hash=$(shasum -a 256 <"$message_file")
+  message_hash=${message_hash%% *}
+  if [[ -f "$message_log" ]]; then
+    while IFS=$'\t' read -r used_hash used_repo used_commit; do
+      if [[ "$used_hash" == "$message_hash" ]]; then
+        echo "commit-own: $message_path holds the same message that already made commit $used_commit in $used_repo; write a fresh message file" >&2
+        exit 1
+      fi
+    done <"$message_log"
+  fi
+  message_logs+=("$message_log")
+  message_hashes+=("$message_hash")
+done
 
 commit_own=$(realpath "$0")
 "${commit_own%/*}/commit-turn.sh" "$$" commit-own
@@ -72,6 +95,13 @@ if [[ "$head_now" != "$head_before" ]]; then
 fi
 
 git commit "${message_args[@]}"
+
+if [[ ${#message_logs[@]} -gt 0 ]]; then
+  mkdir -p "$state_dir"
+  for index in "${!message_logs[@]}"; do
+    printf '%s\t%s\t%s\n' "${message_hashes[$index]}" "$(git rev-parse --show-toplevel)" "$(git rev-parse --short HEAD)" >>"${message_logs[$index]}"
+  done
+fi
 
 parents=$(git rev-list --parents -n 1 HEAD)
 read -r _ new_parent _ <<<"$parents"

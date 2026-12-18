@@ -199,4 +199,50 @@ expect_own_trailers "plain commit holding the turn" session-b "Session B"
 expect_own_trailers "commit-own after a plain commit" session-a "Session A"
 expect "commit-own says once what it waits on" test "$(grep -c "waiting for" "$flags/own.err")" -eq 1
 
+git init -q "$scratch/reuse" && cd "$scratch/reuse" || exit 1
+git config user.name Test && git config user.email test@example.com
+print base > a.txt && git add . && git commit -qm base
+export HOME="$scratch/reuse-home"
+mkdir -p "$HOME"
+msg="$scratch/reuse-msg.txt"
+
+print "first message" > "$msg"
+print one > a.txt
+"$commit_own" -F "$msg" a.txt
+expect "a message file's first use commits" test $? -eq 0
+first_commit=$(git rev-parse --short HEAD)
+
+print two > a.txt
+"$commit_own" -F "$msg" a.txt 2> reuse-err.txt
+expect "an unchanged message file is refused" test $? -ne 0
+expect "the refusal names the earlier commit" grep -q "commit $first_commit in $(git rev-parse --show-toplevel)" reuse-err.txt
+expect "the refusal says to write a fresh message file" grep -q "write a fresh message file" reuse-err.txt
+expect "the refused commit adds nothing" test "$(git rev-list --count HEAD)" -eq 2
+
+print "second message" > "$msg"
+"$commit_own" -F "$msg" a.txt
+expect "the same path with new content commits" test $? -eq 0
+expect "the new content is the message" test "$(git log -1 --format=%s)" = "second message"
+
+print three > a.txt
+"$commit_own" -m "inline message" a.txt
+expect "-m is unaffected" test $? -eq 0
+
+print "hook message" > "$msg"
+print four > a.txt
+print '#!/bin/sh\nexit 1' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+"$commit_own" -F "$msg" a.txt 2> /dev/null
+expect "a failing hook fails the command" test $? -ne 0
+rm .git/hooks/pre-commit
+"$commit_own" -F "$msg" a.txt
+expect "a failed commit leaves the message file usable" test $? -eq 0
+
+git init -q "$scratch/reuse-other" && cd "$scratch/reuse-other" || exit 1
+git config user.name Test && git config user.email test@example.com
+print base > b.txt && git add . && git commit -qm base
+print five > b.txt
+"$commit_own" -F "$msg" b.txt 2> reuse-other-err.txt
+expect "a reused message file is refused in another repo" test $? -ne 0
+expect "the cross-repo refusal names the first repo" grep -q "$scratch/reuse" reuse-other-err.txt
+
 (( failures == 0 ))
