@@ -1406,6 +1406,8 @@ class SpawnSessionTest(unittest.TestCase):
             'case "$1" in\n'
             '  --create) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'
             '  --event-file) [ -r "$4" ] || exit 3; echo "accepted $2 event" ;;\n'
+            '  --client) echo "{}" ;;\n'
+            '  --effort) echo "{}" ;;\n'
             "  *) exit 2 ;;\n"
             "esac\n",
         )
@@ -1430,8 +1432,9 @@ class SpawnSessionTest(unittest.TestCase):
         thread = "00000000-0000-0000-0000-000000000001"
         runtime = self.recorded("codex-runtime").splitlines()
         self.assertEqual(runtime[:3], ["--create", str(self.folder), "Decision queue"])
+        self.assertEqual(runtime[3:5], ["--client", thread])
         self.assertEqual(
-            runtime[3:6], ["--event-file", thread, f"spawn-brief/{thread}"]
+            runtime[5:8], ["--event-file", thread, f"spawn-brief/{thread}"]
         )
         self.assertEqual(
             (self.briefs() / f"{thread}.md").read_text(), "Do the thing.\n"
@@ -1559,47 +1562,50 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(self.spawns(), [])
 
-    def typed_codex_command(self) -> str:
-        sent = re.search(r"\|send -b block:1 (.*)", self.recorded("rex"))
-        self.assertIsNotNone(sent)
-        return cast("re.Match[str]", sent).group(1)
+    def test_a_new_codex_thread_is_created_at_the_effort(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        result = self.run_codex("Partner", "--effort", "xhigh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.recorded("codex-runtime").splitlines(),
+            ["--create", str(self.folder), "Partner", "--effort", "xhigh"],
+        )
+        self.assertNotIn(" -p ", self.recorded("rex"))
 
-    def test_a_codex_effort_layers_a_profile_written_where_the_session_runs(
+    def test_a_resumed_codex_thread_is_moved_to_the_effort_before_its_tab_attaches(
         self,
     ) -> None:
         self.install_rex(self.bin / "rex")
         self.codex_runtime()
-        codex_home = self.root / "codex-home"
-        for options in (("--effort", "xhigh"), ("--effort=xhigh", "--resume", "old")):
-            with self.subTest(options=options):
-                result = self.run_codex("Partner", *options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                ran = subprocess.run(
-                    [
-                        "bash",
-                        "-c",
-                        'codex() { printf "%s\\n" "$@"; }\n'
-                        + self.typed_codex_command(),
-                    ],
-                    env={"CODEX_HOME": str(codex_home), "PATH": os.environ["PATH"]},
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                self.assertEqual(
-                    ran.stdout.split(),
-                    ["resume", ran.stdout.split()[1], "-p", "effort-xhigh"],
-                )
-                self.assertEqual(
-                    (codex_home / "effort-xhigh.config.toml").read_text(),
-                    'model_reasoning_effort = "xhigh"\n',
-                )
+        result = self.run_codex("Partner", "--resume", "old", "--effort=ultra")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.recorded("codex-runtime").splitlines(), ["--effort", "old", "ultra"]
+        )
+        self.assertIn("codex resume old", self.recorded("rex"))
 
-    def test_a_codex_without_effort_uses_no_profile(self) -> None:
+    def test_a_codex_brief_waits_for_the_tab_to_attach(self) -> None:
         self.install_rex(self.bin / "rex")
         self.codex_runtime()
-        self.assertEqual(self.run_codex("Partner").returncode, 0)
-        self.assertNotIn("-p ", self.typed_codex_command())
+        result = self.run_command(
+            "spawn-session",
+            str(self.folder),
+            str(self.brief),
+            "--harness",
+            "codex",
+            "--name",
+            "Partner",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [
+                line
+                for line in self.recorded("codex-runtime").splitlines()
+                if line.startswith("--")
+            ],
+            ["--create", "--client", "--event-file"],
+        )
 
     def test_an_effort_a_harness_does_not_take_fails_before_anything_starts(
         self,
