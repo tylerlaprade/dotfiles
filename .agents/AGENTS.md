@@ -97,6 +97,7 @@
 - For user-facing copy (app text, notifications, store and site lines), draft a batch of distinct candidates at once and choose among them. A single line polished alone drifts toward clever and stiff; a batch keeps the voice plain and lets the lines be compared.
 - When I mark up specific lines of a draft or plan, change only those lines and keep the rest word for word.
 - Keep a visual artifact available until I have reviewed it; do not delete a shared temporary file in the same turn.
+- To hand a file to me, or to another session on either Mac, run `share-file <path> tyler` or `share-file <path> <session name or id>`, not `rex cp` or a path on a Mac I'm not at. For me it uses the iCloud Drive folder From agents, which both Macs and my phone sync, and prints the words to tell me. For a session it copies the file to that session's own Mac and prints the path there. Exit status 3 means the file hasn't arrived yet, so don't say it has.
 - When a command is piped or wrapped, verify the underlying command's exit status rather than the last helper's status, and check its output too: a command can exit 0 having printed nothing.
 - Every step a session takes re-reads its whole context, so a long session's
   own digging is its most expensive work. When a job needs many reads or steps
