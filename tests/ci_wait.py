@@ -1,0 +1,145 @@
+"""Runs scripts/ci-wait.py against a stand-in gh that answers each run listing from a queue of canned answers, as the
+dispatched Checks workflow's runs appear."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import override
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci-wait.py"
+COMMIT = "a" * 40
+OTHER = "b" * 40
+GH = """
+import json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+arguments = sys.argv[2:]
+if arguments[:2] == ["repo", "view"]:
+    print("tylerlaprade/dotfiles")
+    sys.exit(0)
+if arguments[:2] != ["run", "list"]:
+    sys.exit(f"unexpected gh {arguments}")
+queue = json.loads((state / "listings.json").read_text())
+listing = queue.pop(0) if len(queue) > 1 else queue[0]
+(state / "listings.json").write_text(json.dumps(queue))
+print(json.dumps(listing))
+"""
+
+
+def run(
+    workflow: str,
+    sha: str,
+    status: str,
+    conclusion: str,
+    title: str = "A change",
+) -> dict[str, str]:
+    return {
+        "databaseId": "1",
+        "displayTitle": title,
+        "headSha": sha,
+        "status": status,
+        "conclusion": conclusion,
+        "workflowName": workflow,
+        "url": f"https://github.com/tylerlaprade/dotfiles/actions/runs/{workflow}",
+    }
+
+
+def push_run(status: str = "completed", conclusion: str = "success") -> dict[str, str]:
+    return run("Checks", COMMIT, status, conclusion)
+
+
+def dispatched(status: str, conclusion: str = "", sha: str = OTHER) -> dict[str, str]:
+    return run(
+        "Checks of a commit", sha, status, conclusion, f"Checks of a commit {COMMIT}"
+    )
+
+
+class CiWaitTest(unittest.TestCase):
+    state: Path
+    environment: dict[str, str]
+
+    @override
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = Path(folder.name)
+        bin_folder = self.state / "bin"
+        bin_folder.mkdir()
+        gh = bin_folder / "gh"
+        gh.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" -I -c \'{GH}\' "{self.state}" "$@"\n'
+        )
+        gh.chmod(0o755)
+        self.environment = os.environ | {"PATH": f"{bin_folder}:/usr/bin:/bin"}
+
+    def wait_given(
+        self, listings: list[list[dict[str, str]]], timeout: str = "5"
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (self.state / "listings.json").write_text(json.dumps(listings))
+        return subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(SCRIPT),
+                COMMIT,
+                "--interval",
+                "0",
+                "--timeout",
+                timeout,
+            ],
+            capture_output=True,
+            text=True,
+            env=self.environment,
+            check=False,
+        )
+
+    def test_a_finished_push_run_alone_does_not_end_the_wait_while_its_dispatched_run_runs(
+        self,
+    ) -> None:
+        done = self.wait_given(
+            [
+                [push_run(), dispatched("in_progress")],
+                [push_run(), dispatched("completed", "success")],
+            ]
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Checks of a commit success", done.stdout)
+
+    def test_a_failed_dispatched_run_fails_the_wait_though_the_push_run_passed(
+        self,
+    ) -> None:
+        done = self.wait_given([[push_run(), dispatched("completed", "failure")]])
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Checks of a commit failure", done.stdout)
+
+    def test_a_cancelled_run_is_a_failure_because_the_commit_was_not_checked(
+        self,
+    ) -> None:
+        done = self.wait_given([[push_run(), dispatched("completed", "cancelled")]])
+        self.assertEqual(done.returncode, 1)
+
+    def test_a_run_for_another_commit_is_ignored(self) -> None:
+        elsewhere = run("Checks", OTHER, "completed", "failure", "Another change")
+        done = self.wait_given([[elsewhere, push_run()]])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("failure", done.stdout)
+
+    def test_no_run_for_the_commit_ends_unfinished_at_the_timeout(self) -> None:
+        done = self.wait_given([[]], timeout="0")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("no run", done.stderr)
+
+    def test_a_run_still_going_at_the_timeout_ends_unfinished(self) -> None:
+        done = self.wait_given([[push_run(), dispatched("in_progress")]], timeout="0")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("unfinished runs", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
