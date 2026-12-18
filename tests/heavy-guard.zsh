@@ -3,7 +3,7 @@
 # rex run, split or window new without --focus=false, rex server stop or
 # restart without -S, claude purge): pipes shell-tool PreToolUse events
 # in the Claude/Codex and Grok shapes into the hook and checks the decision
-# and the wrapped command it offers. Run by hand: tests/heavy-guard.zsh —
+# and the command it offers or runs instead. Run by hand: tests/heavy-guard.zsh —
 # exit 0 for pass, 1 for fail.
 
 repo_root="${0:A:h:h}"
@@ -58,6 +58,27 @@ check() {
   print -- "ok - $command"
 }
 
+focus_added="Added --focus=false to this command's rex run, split or window new, so the new block doesn't take Tyler's focus. Write it yourself next time."
+
+check_changed() {
+  local expected="$1" command="$2" got shape event wanted
+  local -A events wanted_of
+  events[claude]=$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",tool_input:{command:$c,description:"Say \"hi\"",timeout:5000,run_in_background:true}}')
+  events[codex]=$(jq -nc --arg c "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"heavy-rule-fixture",turn_id:"turn",tool_input:{command:$c}}')
+  events[grok]=$(jq -n --arg c "$command" '{hookEventName:"pre_tool_use",toolName:"run_terminal_command",sessionId:"heavy-rule-fixture",toolInput:{command:$c,description:"a tab",background:false}}')
+  wanted_of[claude]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:{command:$c,description:"Say \"hi\"",timeout:5000,run_in_background:true},additionalContext:$n}}')
+  wanted_of[codex]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"allow",updatedInput:{command:$c},additionalContext:$n}}')
+  wanted_of[grok]=$(jq -ncS --arg c "$expected" --arg n "$focus_added" '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:{command:$c,description:"a tab",background:false},additionalContext:$n}}')
+  for shape in claude codex grok; do
+    got=$(print -r -- "${events[$shape]}" | HOME="$heavy_fixture_home" "$hook" --harness "$shape")
+    [[ "$(print -r -- "$got" | jq -cS .)" == "${wanted_of[$shape]}" ]] && continue
+    print -u2 -- "not ok - $shape expected ${wanted_of[$shape]}, got [$got]: $command"
+    (( failures++ ))
+    return
+  done
+  print -- "ok - changed: $command"
+}
+
 unknown_fixture=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",session_id:"unknown-fixture",tool_input:{command:"npm install unapproved-fixture"}}')
 unknown_decision=$(offered "$unknown_fixture")
 if [[ $unknown_decision != *'install authority is unknown'* ]]; then
@@ -105,15 +126,29 @@ check 'rex -S HOST -v server stop' 'rex -v server stop'
 check 'rex -S HOST --timeout 5s server restart' 'rex --timeout 5s server restart'
 check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex server stop && open -a Rex'
 check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
-check 'rex run --focus=false' 'rex run'
-check 'rex run --focus=false -- htop' 'rex run -- htop'
-check 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime'
-check 'rex --server air -v split --focus=false --split=below -- tail -f x' 'rex --server air -v split --split=below -- tail -f x'
-check 'echo go | rex split --focus=false -- cat | tail -1' 'echo go | rex split -- cat | tail -1'
-check 'rex split --focus=false' 'rex split'
-check 'rex window new --focus=false logs -- tail -f app.log' 'rex window new logs -- tail -f app.log'
-check '/opt/homebrew/bin/rex run --focus=false --wait -- make' '/opt/homebrew/bin/rex run --wait -- make'
-check 'rex run --focus=false -- printf "%s" --focus=false' 'rex run -- printf "%s" --focus=false'
+check_changed 'rex run --focus=false' 'rex run'
+check_changed 'rex run --focus=false -- htop' 'rex run -- htop'
+check_changed 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime'
+check_changed 'rex --server air -v split --focus=false --split=below -- tail -f x' 'rex --server air -v split --split=below -- tail -f x'
+check_changed 'echo go | rex split --focus=false -- cat | tail -1' 'echo go | rex split -- cat | tail -1'
+check_changed 'rex split --focus=false' 'rex split'
+check_changed 'rex window new --focus=false logs -- tail -f app.log' 'rex window new logs -- tail -f app.log'
+check_changed '/opt/homebrew/bin/rex run --focus=false --wait -- make' '/opt/homebrew/bin/rex run --wait -- make'
+check_changed 'rex run --focus=false -- printf "%s" --focus=false' 'rex run -- printf "%s" --focus=false'
+check_changed $'rex hosts 2>&1 | head -5; rex -S pro run --focus=false -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' $'rex hosts 2>&1 | head -5; rex -S pro run -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12'
+check_changed $'cd ~/Code && rex -S "MacBook Air" run --focus=false \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' $'cd ~/Code && rex -S "MacBook Air" run \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1'
+check_changed $'a=$(rex run --focus=false --json -- make)\n\techo "${a#block:} $(date) é" && rex window new --focus=false logs' $'a=$(rex run --json -- make)\n\techo "${a#block:} $(date) é" && rex window new logs'
+check_changed 'rex run --focus=false; rex split --focus=false' 'rex run --focus=false; rex split'
+
+check $'# don\'t, can\'t\nrex run --focus=false -- a' $'# don\'t, can\'t\nrex run -- a'
+check $'echo "say \\"hi; rex run --focus=false x\\""' $'echo "say \\"hi; rex run x\\""'
+check $'echo it\\\'s what\\\'s; rex run --focus=false -- a' $'echo it\\\'s what\\\'s; rex run -- a'
+check $'rex -S "$(rex hosts | jq -r ".[0]")" run --focus=false uptime' $'rex -S "$(rex hosts | jq -r ".[0]")" run uptime'
+check $'cat > x.sh <<\'EOF\'\nrex run -- a\nEOF\nrex run --focus=false -- zsh x.sh' $'cat > x.sh <<\'EOF\'\nrex run -- a\nEOF\nrex run -- zsh x.sh'
+check $'echo \\\nrex run --focus=false x' $'echo \\\nrex run x'
+check $'echo `date`; rex run --focus=false x' $'echo `date`; rex run x'
+check 'open -g -a Rex; rex run --focus=false' 'open -a Rex; rex run'
+check 'heavy cargo build; rex run --focus=false' 'cargo build; rex run'
 check 'rex run --focus --focus=false -- htop' 'rex run --focus -- htop'
 check 'rex run --focus=false --focus=true --focus=false 2>&1 | tail -1' 'rex run --focus=false --focus=true 2>&1 | tail -1'
 check 'rex -S HOST server stop; rex split --focus=false' 'rex server stop; rex split'
@@ -133,6 +168,13 @@ check allow $'rex run --focus=false -- npx serve --keep-open'
 check allow $'rex run -s Review --focus=false --keep-open -- cat notes.md'
 check allow $'rex run --session="Needs you" --focus=false --keep-open -- sudo true'
 check allow $'echo "rex run --keep-open -- make"'
+raw_keep_open_refused='Leave out on_completion false, or the tab never closes. Use rex run --focus=false --wait instead, which returns the exit status, and send the output to a file, which keeps even a failure'"'"'s.'
+check "$raw_keep_open_refused" $'rex api call -s Workers session.new_block \'{"options":{"command":["make"],"exit":{"on_completion":false}}}\''
+check "$raw_keep_open_refused" $'spec=$(jq -cn \'{label: "probe", options: {command: ["make"], exit: {on_completion: false}}}\')\nrex -S air api call -s "$s" session.new_block "$spec"'
+check allow $'rex api call -s Workers session.new_block \'{"options":{"command":["make"]}}\''
+check allow $'rex api call -s Workers session.new_block \'{"options":{"command":["make"],"exit":{"on_completion":true}}}\''
+check allow $'rex api call -s Review session.new_block \'{"options":{"command":["cat","notes.md"],"exit":{"on_completion":false}}}\''
+check allow $'rg "on_completion: false" docs/rex.md'
 
 check allow $'review_dir=x\nheavy cargo test'
 check allow $'review_dir="$HOME/review"\nheavy cargo test\nheavy cargo build'
@@ -226,7 +268,7 @@ check allow 'rex runs'
 
 check_whole_reason_fits 'cd ~/Code/app && cargo test --release 2>&1 | tail -40'
 check_whole_reason_fits 'open -n -a "Google Chrome" --args --headless'
-check_whole_reason_fits 'rex -S air run -- uptime'
+check_whole_reason_fits 'rex -S air run --focus -- uptime'
 check_whole_reason_fits 'rex run --keep-open --focus=false -- make'
 check_whole_reason_fits 'rex server restart'
 check_whole_reason_fits 'cargo build && open -a Ghostty'

@@ -75,6 +75,34 @@ class QueueContextGuardTest(unittest.TestCase):
         )
         self.assertFalse(self.marker.exists())
 
+    def test_a_command_given_the_focus_flag_still_goes_through_the_queue_check(
+        self,
+    ) -> None:
+        _ = self.provider.write_text(
+            'import sys,json,os\nfrom pathlib import Path\nhook=json.loads(sys.stdin.buffer.read())\nPath(os.environ["QUEUE_CAPTURE"]).write_text(json.dumps(hook))\nprint(json.dumps({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"one direct command"}}))\n'
+        )
+        result = self.run_hook("decision-queue list; rex run -- make")
+        self.assertEqual(
+            result,
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "one direct command",
+                }
+            },
+        )
+        captured = cast("dict[str,object]", json.loads(self.marker.read_text()))
+        self.assertEqual(
+            captured,
+            self.input
+            | {
+                "tool_input": {
+                    "command": "decision-queue list; rex run --focus=false -- make"
+                }
+            },
+        )
+
     def test_queue_marker_never_bypasses_existing_heavy_app_or_server_guards(
         self,
     ) -> None:

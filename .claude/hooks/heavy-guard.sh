@@ -5,10 +5,8 @@
 # machine-wide and waits for free memory. An unwrapped one is denied with the wrapped
 # command to run. Other commands that disturb the Mac share its parsing, so
 # they are denied the same way with the corrected command: open -a without -g
-# (the app would jump in front of Tyler), rex run, split or window new without
-# --focus=false (the new block would take his focus on the Mac it runs on,
-# -S HOST included) and rex server stop or restart without -S (an unannounced
-# restart cuts off every session running in Rex). It reads
+# (the app would jump in front of Tyler) and rex server stop or restart without
+# -S (an unannounced restart cuts off every session running in Rex). It reads
 # the raw event with builtins only, since it runs before every shell command.
 # It also denies claude purge, because purging a folder deletes the project
 # entry of the git repo around it; probe-purge is the checked route. It denies
@@ -167,6 +165,14 @@ fi
 
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|queue-client.mjs|--native-context'
 [[ "$command" =~ $mentions ]] || exit 0
+rex_waits_on_tyler='[[:space:]](-s|--session)([[:space:]]+|=)([\\"]|'"'"')*(Review|Needs you)'
+if [[ "$command" == *on_completion* ]]; then
+  raw_keep_open='on_completion([\\"]|'"'"')*[[:space:]]*:[[:space:]]*false'
+  if [[ "$command" =~ api[[:space:]]+call && "$command" == *new_block* && "$command" =~ $raw_keep_open && ! "$command" =~ $rex_waits_on_tyler ]]; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Leave out on_completion false, or the tab never closes. Use rex run --focus=false --wait instead, which returns the exit status, and send the output to a file, which keeps even a failure'"'"'s."}}'
+    exit 0
+  fi
+fi
 
 starts=$'[;&|(`{]|\\\\n'
 lead='[[:space:]]*(([[:alpha:]_][[:alnum:]_]*=([^[:space:];&|\\]|\\[^n])*|time|nohup|exec|command|env|nice|caffeinate( -[[:alpha:]]+)*|timeout( -[^[:space:]]+)* [0-9.]+[smhd]?|if|then|else|elif|do|while|until)[[:space:]]+)*'
@@ -193,7 +199,6 @@ rex_names_server='[[:space:]](-S|--server)'
 rex_new_block='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]](run|split|window[[:space:]]+new)$'
 rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 rex_keep_open='^(.*)([[:space:]]--keep-open(=true)?)([[:space:]]|$)'
-rex_waits_on_tyler='[[:space:]](-s|--session)([[:space:]]+|=)([\\"]|'"'"')*(Review|Needs you)'
 rex_command_separator='^[[:space:]]--[[:space:]]+'
 logs_its_output='zsh -c '"'"'\"$@\" >LOG 2>&1'"'"' - '
 xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
@@ -207,6 +212,10 @@ newline='\n'
 
 plain='([^'"'"'\\]|\\[^"])*'
 quoted="^($plain)('[^']*'|"'\\"([^\\]|\\[^"])*\\")'
+
+simple_substitution='\$\([^]()'"'"'"\\`]*\)'
+simple_double_quoted='\\"([^\\$`]|\\\\([^\\"]|\\[^"])|\\[^\\"]|'"$simple_substitution"'|\$[^(\\`])*\$?\\"'
+surely_parsed="^([[:space:];&|()]|\\\\[nt]|([^][:space:];&|()'\\\`#\$]|\\]|\\\$([^'\\\`]|\\{#)|'[^']*'|$simple_double_quoted)#*)*\$"
 
 wrap_code() {
   local original=";$1 " rest=";$1 " masked='' filler out='' copied=0 offset=0 tail match before core tool start
@@ -255,7 +264,7 @@ wrap_code() {
       if [[ " $tool$rex_arguments" =~ $rex_last_focus ]]; then
         # rex parses flags with pflag, where the last --focus wins, so --focus=false goes after an explicit one.
         focus_flag_at=$((start + ${#BASH_REMATCH[1]} - 1))
-        [[ ${BASH_REMATCH[3]} != false ]] || focus_flag_at=''
+        if [[ ${BASH_REMATCH[3]} == false ]]; then focus_flag_at=''; else asks_for_focus=1; fi
       fi
       keep_open_at=''
       if [[ ! "${original:start:${#tool}+${#rex_arguments}}" =~ $rex_waits_on_tyler && " $tool$rex_arguments" =~ $rex_keep_open ]]; then
@@ -300,6 +309,7 @@ runs_heavy=''
 foregrounds_apps=''
 stops_local_server=''
 takes_focus=''
+asks_for_focus=''
 keeps_tab_open=''
 while [[ "$pending" =~ $heredoc ]]; do
   marker=${BASH_REMATCH[0]}
@@ -334,6 +344,17 @@ if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus$keeps_tab_
       ;;
     *) exit 0 ;;
   esac
+fi
+
+if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$asks_for_focus$keeps_tab_open" && "$command" != *'<<'* && "$command" =~ $surely_parsed ]] &&
+  changed=$(jq -c --argjson command "\"$wrapped\"" 'if .toolInput then .toolInput.command = $command else .tool_input.command = $command end' <<<"$input"); then
+  refusal=$("${BASH_SOURCE[0]}" --harness "$hook_harness" <<<"$changed")
+  if [[ -n "$refusal" ]]; then
+    printf '%s\n' "$refusal"
+    exit 0
+  fi
+  jq -c '{hookSpecificOutput: ({hookEventName: "PreToolUse", updatedInput: (.toolInput // .tool_input), additionalContext: "Added --focus=false to this command'"'"'s rex run, split or window new, so the new block doesn'"'"'t take Tyler'"'"'s focus. Write it yourself next time."} + if .turn_id then {permissionDecision: "allow"} else {} end)}' <<<"$changed"
+  exit 0
 fi
 
 reason=''
