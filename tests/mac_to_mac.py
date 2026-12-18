@@ -72,6 +72,15 @@ def carried_files() -> dict[str, str]:
 
 
 CARRIED = carried_files()
+IN_EVERY_OLD_HOME = (
+    "Keys/AuthKey_TEST.p8",
+    ".ssh/config",
+    ".gnupg/pubring.kbx",
+    ".gnupg/private-keys-v1.d/one.key",
+    ".config/gh/hosts.yml",
+    ".zsh_history",
+    "Library/Fonts/Font.ttf",
+)
 CLAUDE_CONFIG_CHOICES: dict[str, object] = {
     "respectGitignore": False,
     "claudeInChromeDefaultEnabled": True,
@@ -197,6 +206,10 @@ class MacToMacTest(unittest.TestCase):
             "shift\n[[ $# -eq 0 ]] && exit 0\n"
             f'cd "{self.new}" && HOME="{self.new}" exec /bin/bash -c "$*"',
         )
+        for path in IN_EVERY_OLD_HOME:
+            self.write(self.old / path, CARRIED[path])
+
+    def fill_the_old_home(self) -> None:
         for path, body in CARRIED.items():
             self.write(self.old / path, body)
         for path in LEFT_BEHIND:
@@ -244,6 +257,7 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_everything_lands_where_it_was(self) -> None:
+        self.fill_the_old_home()
         self.copy()
         result = self.run_script(self.new, "restore.sh", answers="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -376,6 +390,9 @@ class MacToMacTest(unittest.TestCase):
         self.assertFalse((self.new / "Library/Keychains/calls").exists())
 
     def test_settings_already_on_the_new_mac_are_kept(self) -> None:
+        self.write(
+            self.old / ".codex/keybindings.json", CARRIED[".codex/keybindings.json"]
+        )
         self.write(self.new / ".codex/keybindings.json", "bound here")
         self.copy()
         result = self.run_script(self.new, "restore.sh", answers="")
@@ -478,6 +495,7 @@ class MacToMacTest(unittest.TestCase):
         self.assertIn("scripts/sync/sync-codex-settings.py", installer)
 
     def test_restoring_again_keeps_no_extra_copies(self) -> None:
+        self.fill_the_old_home()
         self.write(
             self.old / ".codex/rules/default.rules", self.allow_app_command(self.old)
         )
@@ -503,6 +521,7 @@ class MacToMacTest(unittest.TestCase):
         self.assertEqual((self.new / "machine-backup").stat().st_mode & 0o777, 0o700)
 
     def test_the_old_mac_keeps_everything_and_gains_nothing(self) -> None:
+        self.fill_the_old_home()
         before = {
             path: path.read_bytes() for path in self.old.rglob("*") if path.is_file()
         }
