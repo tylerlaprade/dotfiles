@@ -255,6 +255,10 @@
   so macOS Automation, App Data, and Accessibility grants survive Homebrew
   upgrades, and `ruff.toml` checks those files as 3.9. Pyrefly checks them as
   Homebrew's version, because its config cannot give one file its own version.
+- The `com.tylerlaprade.recall-mirror` launch agent runs the recall skill's `scripts/mirror.py` at login and every
+  30 minutes: each Mac copies the other Rex hosts' session transcripts into `~/.local/state/recall/hosts/<host>/`
+  whenever the host answers, so recall searches an asleep Mac's history too. A host that does not answer is skipped
+  until the next run.
 - Run the Python tests in `tests/` from the repo root as
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from

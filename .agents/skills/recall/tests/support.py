@@ -173,6 +173,7 @@ class Corpus:
         self.antigravity: Path = self.root / "antigravity" / "brain"
         self.muse: Path = self.root / "muse" / "sessions"
         self.opencode_db: Path = self.root / "opencode" / "opencode.db"
+        self.mirror: Path = self.root / "hosts"
         for directory in (self.claude, self.codex, self.grok, self.antigravity, self.muse):
             directory.mkdir(parents=True, exist_ok=True)
         self.opencode_db.parent.mkdir(parents=True, exist_ok=True)
@@ -317,6 +318,7 @@ def pointed_at(corpus: Corpus, db_path: Path | str) -> Generator[None]:
             MUSE_SESSIONS_DIR=corpus.muse,
             OPENCODE_DB=corpus.opencode_db,
             GONE_DIR=corpus.root / "gone",
+            MIRROR_DIR=corpus.mirror,
         ):
             yield
     finally:

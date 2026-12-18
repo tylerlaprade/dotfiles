@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.14.0"
+  version: "0.15.0"
   license: MIT
 ---
 
@@ -82,6 +82,17 @@ Use the same launcher for `read_session.py`.
 local index. Rex runs Recall directly on each host in a terminal block
 without a window. Only the results come back. Each result names its host.
 Run `read_session.py` on that host to open the transcript.
+
+## Copies of other Macs
+
+`scripts/mirror.py` copies each other Rex host's session transcripts into
+`~/.local/state/recall/hosts/<host>/`, laid out as they are in that Mac's home,
+and the `com.tylerlaprade.recall-mirror` launch agent runs it at login and every
+30 minutes. A search without `--host` covers those copies too, with each result
+tagged `[claude on air]`, so a Mac that is asleep or away is still searchable.
+A copy is as recent as that Mac's last run while it was awake. `--host` searches
+the live index instead and drops that host's copied results. Run
+`scripts/mirror.py [--host HOST]` to copy now.
 
 ## Tool Calls
 

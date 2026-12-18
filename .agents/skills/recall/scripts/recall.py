@@ -23,6 +23,17 @@ from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
 
 from hosts import ALL_HOSTS, HostError, hosts_named, objects, parse_object, run_on
+from manifest import (
+    ANTIGRAVITY_BRAIN_RELATIVE,
+    ANTIGRAVITY_TRANSCRIPT,
+    CLAUDE_PROJECTS_RELATIVE,
+    CODEX_SESSIONS_RELATIVE,
+    COMPRESSED,
+    GROK_SESSIONS_RELATIVE,
+    MIRROR_DIR,
+    MUSE_SESSIONS_RELATIVE,
+    OPENCODE_DB_RELATIVE,
+)
 
 if sys.platform == "win32":
     import msvcrt
@@ -42,17 +53,11 @@ CLAUDE_PROJECTS_DIR = CLAUDE_DIR / "projects"
 CODEX_SESSIONS_DIR = CODEX_DIR / "sessions"
 GROK_SESSIONS_DIR = GROK_DIR / "sessions"
 MUSE_SESSIONS_DIR = Path.home() / ".local" / "share" / "muse" / "sessions"
-# Antigravity keeps one append-only transcript per trajectory, a subagent's
-# getting a directory of its own beside its parent's.
 ANTIGRAVITY_BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
-# Spelled out rather than globbed with **, which skips a dot directory.
-ANTIGRAVITY_TRANSCRIPT = PurePath("*", ".system_generated", "logs", "transcript.jsonl")
 # OpenCode keeps every session in one SQLite database rather than a file each.
 OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
 # Separates that database from the session inside it, in the path column.
 OPENCODE_PATH_SEP = "#"
-# Codex compresses a rollout it is done with in place, as rollout-<ts>-<uuid>.jsonl.zst.
-COMPRESSED = ".zst"
 # What the index holds for each session whose transcript is gone, one file a session. It lives on this Mac, beside
 # nothing that deletes transcripts, so it outlives the index too.
 GONE_DIR = Path.home() / ".local" / "share" / "recall" / "gone"
@@ -1274,8 +1279,8 @@ def opencode_mtime(time_updated: SqlValue, time_created: SqlValue) -> float:
     return (updated if updated != 0 else sql_int(time_created)) / 1000
 
 
-def scan_opencode_sessions(skipped: list[Skip]) -> list[ScannedFile]:
-    """Every session inside the OpenCode database.
+def scan_opencode_sessions(database: Path, skipped: list[Skip]) -> list[ScannedFile]:
+    """Every session inside one OpenCode database.
 
     OpenCode stores sessions in one SQLite file, so each gets a path of its
     own — database and session id — and carries its own last-changed time in
@@ -1283,24 +1288,24 @@ def scan_opencode_sessions(skipped: list[Skip]) -> list[ScannedFile]:
     touching the rest. A database that cannot be read skips every session it
     holds, and lands in `skipped` once rather than once per session.
     """
-    if not OPENCODE_DB.exists():
+    if not database.exists():
         return []
     try:
-        conn = sqlite3.connect(str(OPENCODE_DB))
+        conn = sqlite3.connect(str(database))
         try:
             rows = fetch_all(conn, "SELECT id, time_updated, time_created FROM session")
         finally:
             conn.close()
         return [
             ScannedFile(
-                f"{OPENCODE_DB}{OPENCODE_PATH_SEP}{sql_text(session_id)}",
+                f"{database}{OPENCODE_PATH_SEP}{sql_text(session_id)}",
                 "opencode",
                 opencode_mtime(time_updated, time_created),
             )
             for session_id, time_updated, time_created in rows
         ]
     except sqlite3.Error as e:
-        skipped.append((str(OPENCODE_DB), str(e)))
+        skipped.append((str(database), str(e)))
         return []
 
 
@@ -1323,23 +1328,58 @@ def spelled_out(names: tuple[str, ...], pattern: PurePath) -> bool:
     )
 
 
-def scan_session_files(skipped: list[Skip]) -> list[ScannedFile]:
-    """Every session on disk, paired with the tool that wrote it."""
-    patterns = (
-        (CLAUDE_PROJECTS_DIR, PurePath("**", "*.jsonl"), "claude"),
-        (CODEX_SESSIONS_DIR, PurePath("**", "*.jsonl"), "codex"),
-        (CODEX_SESSIONS_DIR, PurePath("**", f"*.jsonl{COMPRESSED}"), "codex"),
-        (GROK_SESSIONS_DIR, PurePath("**", "chat_history.jsonl"), "grok"),
-        (ANTIGRAVITY_BRAIN_DIR, ANTIGRAVITY_TRANSCRIPT, "antigravity"),
-        (MUSE_SESSIONS_DIR, PurePath("*", "*", "*", "*", "session.jsonl"), "muse"),
+class SessionRoots(NamedTuple):
+    """Where one Mac's session files are: this Mac's own, or a copy of another's."""
+
+    claude: Path
+    codex: Path
+    grok: Path
+    antigravity: Path
+    muse: Path
+    opencode_db: Path
+
+
+def mirrored_roots(home: Path) -> SessionRoots:
+    return SessionRoots(
+        home / CLAUDE_PROJECTS_RELATIVE,
+        home / CODEX_SESSIONS_RELATIVE,
+        home / GROK_SESSIONS_RELATIVE,
+        home / ANTIGRAVITY_BRAIN_RELATIVE,
+        home / MUSE_SESSIONS_RELATIVE,
+        home / OPENCODE_DB_RELATIVE,
     )
-    found = [
-        ScannedFile(str(fpath), source, None)
-        for directory, pattern, source in patterns
-        for fpath in directory.glob(str(pattern), recurse_symlinks=True)
-        if spelled_out(fpath.parts[len(directory.parts) :], pattern)
-    ]
-    return found + scan_opencode_sessions(skipped)
+
+
+def session_roots() -> list[SessionRoots]:
+    """This Mac's own files first, then the copy of each other Mac that mirror.py keeps."""
+    own = SessionRoots(
+        CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GROK_SESSIONS_DIR,
+        ANTIGRAVITY_BRAIN_DIR, MUSE_SESSIONS_DIR, OPENCODE_DB,
+    )
+    copies = sorted(MIRROR_DIR.iterdir()) if MIRROR_DIR.is_dir() else []
+    return [own, *(mirrored_roots(copy) for copy in copies if copy.is_dir())]
+
+
+def scan_session_files(skipped: list[Skip]) -> list[ScannedFile]:
+    """Every session on disk, here and in the copies of other Macs, paired with the tool that wrote it."""
+    found: list[ScannedFile] = []
+    for roots in session_roots():
+        patterns = (
+            (roots.claude, PurePath("**", "*.jsonl"), "claude"),
+            (roots.codex, PurePath("**", "*.jsonl"), "codex"),
+            (roots.codex, PurePath("**", f"*.jsonl{COMPRESSED}"), "codex"),
+            (roots.grok, PurePath("**", "chat_history.jsonl"), "grok"),
+            (roots.antigravity, ANTIGRAVITY_TRANSCRIPT, "antigravity"),
+            (roots.muse, PurePath("*", "*", "*", "*", "session.jsonl"), "muse"),
+        )
+        found += [
+            ScannedFile(str(fpath), source, None)
+            for directory, pattern, source in patterns
+            for fpath in directory.glob(str(pattern), recurse_symlinks=True)
+            if spelled_out(fpath.parts[len(directory.parts) :], pattern)
+        ]
+        found += scan_opencode_sessions(roots.opencode_db, skipped)
+    return found
 
 
 def claim_session_id(conn: sqlite3.Connection, session_id: str, fpath: str,
@@ -1937,6 +1977,27 @@ class Listing(NamedTuple):
     exit_code: int
 
 
+MIRRORED_PATH_RE = re.compile(r"/recall/hosts/([^/]+)/")
+
+
+def mirrored_from(file_path: str) -> str | None:
+    """The Rex host whose copy a result's File: path is in, or None for a file of the Mac that answered."""
+    own = f"{MIRROR_DIR}/"
+    if file_path.startswith(own):
+        return file_path.removeprefix(own).split("/", 1)[0]
+    found = MIRRORED_PATH_RE.search(file_path)
+    return None if found is None else found.group(1)
+
+
+def without_copies_of(listing: Listing, host: str | None) -> Listing:
+    """A listing less its results from a copy of `host`'s files, or from any copy when `host` is None."""
+    kept = [
+        shown for shown in listing.shown
+        if (copied := mirrored_from(shown.result.file_path)) is None or (host is not None and copied != host)
+    ]
+    return listing._replace(shown=kept)
+
+
 def this_mac() -> str:
     return socket.gethostname().removesuffix(".local")
 
@@ -1998,7 +2059,9 @@ def print_listing(listing: Listing, *, labeled: bool) -> None:
 
     for i, (result, transcript_gone) in enumerate(listing.shown, 1):
         date = format_timestamp(result.timestamp)
-        src_tag = f"[{result.source}{where}]" if result.source != "" else ""
+        copied_from = mirrored_from(result.file_path)
+        session_where = f" on {copied_from}" if copied_from is not None else where
+        src_tag = f"[{result.source}{session_where}]" if result.source != "" else ""
         proj_name = session_path(result.project).name if result.project != "" else "unknown"
         print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
         if result.project != "":
@@ -2136,7 +2199,8 @@ def main() -> None:
             unsearched += 1
             continue
         if listing.host not in {seen.host for seen in listings}:
-            listings.append(listing)
+            listings[0] = without_copies_of(listings[0], host)
+            listings.append(without_copies_of(listing, None))
     for listing in listings:
         print_listing(listing, labeled=True)
     exit_with(combined_exit(listings, unsearched))

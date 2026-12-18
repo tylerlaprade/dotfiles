@@ -5,6 +5,18 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.15.0 — 2026-12-18
+
+- Each Mac keeps a copy of every other Rex host's session transcripts in
+  `~/.local/state/recall/hosts/<host>/`, and a plain search covers the copies
+  whether or not that Mac is awake. `scripts/mirror.py` asks a reachable host
+  for its session files with their sizes and mtimes, copies the ones whose size
+  or mtime differ from the last run's record, and never changes or deletes an
+  original. A session deleted at its source stays in the copy. The
+  `com.tylerlaprade.recall-mirror` launch agent runs it at login and every 30
+  minutes, which launchd also catches up after sleep. A result from a copy shows
+  `[claude on air]` and its `File:` path opens with `read_session.py`.
+
 ## 0.12.0 — 2026-12-05
 
 - Codex rollouts it has compressed in place, `rollout-<ts>-<uuid>.jsonl.zst`,

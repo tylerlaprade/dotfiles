@@ -101,20 +101,25 @@ def hosts_named(names: list[str]) -> list[str]:
     return hosts
 
 
-def run_on(host: str, arguments: list[str]) -> Ran:
+def first_session(host: str) -> str:
     listing = parse_object(rex(host, "session", "ls", "--json"), f"rex session ls on {host}")
     sessions = objects(listing.get("sessions"))
     if sessions == []:
         raise HostError(f"{host} has no Rex session to run recall in")
-    session = str(sessions[0].get("session_id"))
+    return str(sessions[0].get("session_id"))
+
+
+def is_windows(host: str) -> bool:
     server = parse_object(rex(host, "server", "status", "--json"), f"rex server status on {host}")
-    windows = any(listener.get("transport") == "named_pipe" for listener in objects(server.get("listeners")))
-    command = ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
+    return any(listener.get("transport") == "named_pipe" for listener in objects(server.get("listeners")))
+
+
+def run_in_block(host: str, session: str, command: list[str], *, windows: bool) -> Ran:
     block = {
         "flavor": SHELL_BLOCK,
         "label": "recall",
         "options": {
-            "command": [*command, *arguments],
+            "command": command,
             "env": {"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"} if windows else {},
             "shell": "none" if windows else "",
             "exit": {"on_completion": False},
@@ -129,3 +134,10 @@ def run_on(host: str, arguments: list[str]) -> Ran:
     finally:
         rex(host, "api", "call", "-s", session, "block.close", json.dumps({"block_id": block_id}), check=False)
     return Ran(status if isinstance(status, int) else None, shown)
+
+
+def run_on(host: str, arguments: list[str]) -> Ran:
+    session = first_session(host)
+    windows = is_windows(host)
+    command = ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
+    return run_in_block(host, session, [*command, *arguments], windows=windows)
