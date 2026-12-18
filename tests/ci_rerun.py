@@ -22,10 +22,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RERUN_WORKFLOW = "rerun-runner-failures.yml"
 DISPATCH = re.compile(r"gh workflow run (?P<workflow>\S+\.yml)")
 EXPRESSION = re.compile(r"\$\{\{ (?P<name>[^}]+) \}\}")
-AFTER_A_FAILED_JOB = (
-    "${{ always() && (contains(needs.*.result, 'failure')"
-    " || contains(needs.*.result, 'cancelled')) }}"
-)
 COMMIT = "c" * 40
 NOT_ACQUIRED = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
@@ -37,7 +33,7 @@ LOST_RUNNER = (
 )
 EXIT_CODE = "Process completed with exit code 1."
 GH = """
-import json, sys
+import json, subprocess, sys
 from pathlib import Path
 state = Path(sys.argv[1])
 arguments = sys.argv[2:]
@@ -47,6 +43,10 @@ if arguments[:2] == ["run", "rerun"]:
 if arguments[:2] == ["workflow", "run"]:
     (state / "dispatches").open("a").write(json.dumps(arguments[2:]) + "\\n")
     sys.exit(0)
+if arguments[:2] == ["run", "view"]:
+    asked = dict(zip(arguments[3::2], arguments[4::2]))
+    jobs = (state / "jobs.json").read_text()
+    sys.exit(subprocess.run(["jq", "-r", asked["--jq"]], input=jobs, text=True).returncode)
 answers = json.loads((state / "answers.json").read_text())
 path = arguments[1]
 if path not in answers:
@@ -407,18 +407,32 @@ class ReachedFromBotRunsTest(StandInGitHub):
         self.assertEqual(
             set(cast("list[str]", jobs[last]["needs"])), set(jobs) - {last}
         )
-        self.assertEqual(jobs[last]["if"], AFTER_A_FAILED_JOB)
+        self.assertEqual(jobs[last]["if"], "${{ always() }}")
         self.assertEqual(cast("JSON", jobs[last]["permissions"])["actions"], "write")
         title = filled(failing.get("run-name", failing["name"]), {"inputs.sha": COMMIT})
-        self.run_step(
-            starter,
-            {
-                "github.token": "token",
-                "github.ref_name": "master",
-                "inputs.sha": COMMIT,
-            },
-        )
-        [line] = (self.state / "dispatches").read_text().splitlines()
+        values = {
+            "github.token": "token",
+            "github.ref_name": "master",
+            "inputs.sha": COMMIT,
+        }
+        dispatched = self.state / "dispatches"
+        for conclusion, starts in (("success", 0), ("failure", 1), ("cancelled", 1)):
+            dispatched.unlink(missing_ok=True)
+            (self.state / "jobs.json").write_text(
+                json.dumps(
+                    {
+                        "jobs": [
+                            {"name": "lint", "conclusion": "success"},
+                            {"name": "a Mac", "conclusion": conclusion},
+                            {"name": last, "conclusion": ""},
+                        ]
+                    }
+                )
+            )
+            self.run_step(starter, values)
+            lines = dispatched.read_text().splitlines() if dispatched.exists() else []
+            self.assertEqual(len(lines), starts, conclusion)
+        [line] = lines
         sent = cast("list[str]", json.loads(line))
         inputs = dict(
             value.split("=", 1) for flag, value in pairwise(sent) if flag == "-f"
