@@ -12,8 +12,10 @@ from unittest import mock
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
 )
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import hosts
+import mac_in_use
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts" / "tell-tyler.py"
@@ -22,17 +24,8 @@ AIR = "Tylers-MacBook-Air"
 ONE_SECOND = 1_000_000_000
 
 
-class Probe(Protocol):
-    host_name: str
-    idle_nanoseconds: int
-
-
 class TellTylerScript(Protocol):
-    PROBE: list[str]
-
     def main(self) -> int: ...
-
-    def read_probe(self, shown: str) -> Probe: ...
 
 
 def load_script() -> TellTylerScript:
@@ -70,17 +63,21 @@ class TellTylerTest(unittest.TestCase):
             ("run_here", self.run_here),
             ("run_there", self.run_there),
             ("other_hosts", lambda: self.remote_hosts),
+            ("reachable", self.reachable),
         ):
-            self.enterContext(mock.patch.object(self.script, name, replacement))
+            self.enterContext(mock.patch.object(mac_in_use, name, replacement))
 
     def answer(self, host: str | None, command: list[str]) -> str:
         if host in self.failing:
             raise hosts.HostError(f"{host} did not answer")
-        if command == self.script.PROBE:
+        if command == mac_in_use.PROBE:
             host_name, seconds = self.idle[host]
             return probe_output(host_name, seconds)
         self.posted.append((host, command))
         return ""
+
+    def reachable(self, host: str) -> bool:
+        return host not in self.failing
 
     def run_here(self, command: list[str]) -> str:
         return self.answer(None, command)
@@ -136,20 +133,6 @@ class TellTylerTest(unittest.TestCase):
             with redirect_stderr(captured), self.assertRaises(SystemExit) as raised:
                 _ = self.tell()
         self.assertIn("notifier failed", str(raised.exception))
-
-
-class IoregParsingTest(unittest.TestCase):
-    def test_the_idle_time_is_read_from_ioreg_output(self) -> None:
-        script = load_script()
-        probe = script.read_probe(probe_output(AIR, 37))
-        self.assertEqual(
-            (probe.host_name, probe.idle_nanoseconds), (AIR, 37 * ONE_SECOND)
-        )
-
-    def test_output_without_an_idle_time_is_refused(self) -> None:
-        script = load_script()
-        with self.assertRaises(hosts.HostError):
-            _ = script.read_probe("Host\nnothing here\n")
 
 
 if __name__ == "__main__":
