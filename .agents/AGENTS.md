@@ -130,7 +130,7 @@
 - Never suggest a mail filter that archives or hides mail I don't want; name the sender's own off switch.
 - Sign up for services with Sign in with GitHub when the service offers it (Dec 1). Otherwise sign up with my personal Gmail address. Use the alias <tyler@tylerlaprade.com> only where other people will see the address: store listings, policy pages, site contacts.
 - Before checkout in a Porkbun cart, find the current $1-off coupon and apply it.
-- Ship anything bought for me under my name, not Bidusha's, so the delivery notices come to me ("You should actually do that anytime you're buying anything for me," Nov 25).
+- Ship anything bought for me under my name, not a family member's, so the delivery notices come to me ("You should actually do that anytime you're buying anything for me," Nov 25).
 - Never drive my signed-in X account by automation, even just to read it, unless I ask for that at the moment: "I'm just afraid of getting my account banned on Twitter for being accessed by a bot" (Nov 5). Read public posts through a signed-out source such as api.fxtwitter.com.
 - Don't suggest entering a contest or giveaway: "it was too much effort to even do the contest. I don't want to do it anymore" (Nov 12, after a contest entry took days of my attention).
 - Never use my private email or strings derived from it as test data. "Tyler" is
