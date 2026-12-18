@@ -1576,8 +1576,13 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             self.recorded("codex-runtime").splitlines()[3:],
-            ["--client", "00000000-0000-0000-0000-000000000001"]
-            + ["--effort", "00000000-0000-0000-0000-000000000001", "xhigh"],
+            [
+                "--client",
+                "00000000-0000-0000-0000-000000000001",
+                "--effort",
+                "00000000-0000-0000-0000-000000000001",
+                "xhigh",
+            ],
         )
         self.assertNotIn(" -p ", self.recorded("rex"))
 
