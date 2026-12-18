@@ -1,4 +1,5 @@
-# Sourced by the tests of heavy-guard.sh's command rules, with repo_root set: pipes PreToolUse events into the hooks
+# Sourced by the tests of heavy-guard.sh's command rules (command-rules.sh, command-rules.jq and dependencies.jq), with
+# repo_root set: pipes PreToolUse events into the hooks
 # with a scratch HOME holding a leads.json, spawn records, Claude session records, a child session's note and approvals,
 # and checks each decision.
 guard="$repo_root/.claude/hooks/heavy-guard.sh"

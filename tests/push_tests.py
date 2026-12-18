@@ -372,6 +372,9 @@ class PushTestsTest(ScratchPush):
                     names='"from tests.lib.fixture import USED"'
                 ),
                 "tests/without.py": PASSING_TEST.format(names='"nothing"'),
+                "tests/reads_helpers.py": PASSING_TEST.format(
+                    names='REPOSITORY.glob("tests/lib/*.py")'
+                ),
             }
         )
         for changed in (
@@ -387,6 +390,10 @@ class PushTestsTest(ScratchPush):
                     "push-tests: tests/with_helper.py passed in", pushed.stderr
                 )
                 self.assertNotIn("tests/without.py", pushed.stderr)
+                self.assertEqual(
+                    "tests/reads_helpers.py" in pushed.stderr,
+                    changed.startswith("tests/lib/"),
+                )
         unused = self.commit({"scripts/other.sh": WIDGET + "\n"})
         self.assertIn(
             f"push-tests: no test covers what {unused[:8]} changes", self.push().stderr

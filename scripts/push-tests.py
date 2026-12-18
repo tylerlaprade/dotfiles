@@ -388,20 +388,19 @@ def with_helpers(
     helpers: list[TrackedFile],
     texts: dict[str, str],
 ) -> TestSource:
-    source = TestSource(test, text, tuple(REPOSITORY_GLOB.findall(text)))
     named = [
         helper
         for helper in helpers
         if names_it(
             repository,
-            source,
+            TestSource(test, text, ()),
             helper.path,
             short_names(helper.path, helper.mode),
             code=True,
         )
     ]
     if len(named) == 0:
-        return source
+        return TestSource(test, text, tuple(REPOSITORY_GLOB.findall(text)))
     return with_helpers(
         repository,
         test,
