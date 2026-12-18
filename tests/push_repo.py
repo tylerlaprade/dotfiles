@@ -122,7 +122,7 @@ class PushRepoTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("push-tests: a test failed", result.stderr)
 
-    def test_sync_ssh_has_connection_and_idle_channel_deadlines(self) -> None:
+    def test_sync_ssh_has_connection_and_unresponsive_server_deadlines(self) -> None:
         transport = REPOSITORY / "scripts/sync/git-transport.gitconfig"
         self.assertTrue(transport.is_file())
         self.commit(self.checkout, "pending")
@@ -147,7 +147,8 @@ class PushRepoTest(unittest.TestCase):
                             transfer in line
                             and "BatchMode=yes" in line
                             and "ConnectTimeout=10" in line
-                            and "ChannelTimeout=session=15m" in line
+                            and "ServerAliveInterval=15" in line
+                            and "ServerAliveCountMax=4" in line
                             for line in result.stderr.splitlines()
                         ),
                         result.stderr,

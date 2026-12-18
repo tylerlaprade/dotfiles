@@ -1,2 +1,2 @@
 [core]
-    sshCommand = ssh -o BatchMode=yes -o ConnectTimeout=10 -o ChannelTimeout=session=15m
+    sshCommand = ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4
