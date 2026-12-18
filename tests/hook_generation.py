@@ -10,11 +10,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/sync"))
 
 from global_hooks import OUTPUTS, ROOT, SOURCE, Record, changes, generate
 
+REPOSITORY = Path(__file__).resolve().parents[1]
+HOOK_FILES = [
+    REPOSITORY / ".agents/hooks/global.json",
+    REPOSITORY / ".claude/settings.json",
+    REPOSITORY / ".codex/hooks/global.json",
+]
+
 
 @final
 class GlobalHooksTest(unittest.TestCase):
     def test_generated_blocks_match_the_checkout(self) -> None:
         self.assertEqual(list(changes(ROOT)), [])
+
+    def test_every_hook_file_is_one_this_test_names(self) -> None:
+        self.assertEqual([ROOT / SOURCE, *(ROOT / output for output in OUTPUTS.values())], HOOK_FILES)
 
     def test_each_one_sided_hook_needs_a_reason(self) -> None:
         for harness in OUTPUTS:

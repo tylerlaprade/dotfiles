@@ -198,7 +198,7 @@
   "limit": {
     "event": "StopFailure",
     "claude": {
-      "matcher": "rate_limit",
+      "matcher": "rate_limit|server_error",
       "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/limit-resume",
       "asyncRewake": true,
       "timeout": 604800
