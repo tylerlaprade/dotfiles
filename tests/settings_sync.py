@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import plistlib
 import shutil
@@ -19,23 +20,37 @@ APPLE_PYTHON = "/usr/bin/python3"
 DOMAIN = "com.example.app"
 POWER_TABLE = {"*": {"-c sleep": "4", "-c displaysleep": "6", "-b displaysleep": "8"}, "agent": {"-a disablesleep": "1"}}
 BROWSER_SETTING = "example_mode.enabled"
+BYTECODE = tempfile.TemporaryDirectory()
+_ = atexit.register(BYTECODE.cleanup)
 
-FAKE_DEFAULTS = f"""#!{sys.executable}
+FAKE_DEFAULTS = """#!/bin/bash
+[[ $1 == -currentHost ]] && shift
+case $1 in
+  domains)
+    shopt -s nullglob
+    for path in "$LIVE"/*.plist; do
+      name=${path##*/}
+      domains+=${domains:+, }${name%.plist}
+    done
+    echo "$domains"
+    ;;
+  export)
+    [[ -f $LIVE/$2.plist ]] || exit 1
+    exec cat "$LIVE/$2.plist"
+    ;;
+  *) exec defaults-changes "$@" ;;
+esac
+"""
+
+FAKE_DEFAULTS_CHANGES = f"""#!{sys.executable}
 import os, plistlib, sys
 from pathlib import Path
 live = Path(os.environ["LIVE"])
 arguments = [argument for argument in sys.argv[1:] if argument != "-currentHost"]
 command = arguments[0]
-if command == "domains":
-    print(", ".join(sorted(path.stem for path in live.glob("*.plist"))))
-    sys.exit()
 path = live / (arguments[1] + ".plist")
 values = plistlib.loads(path.read_bytes()) if path.exists() else {{}}
-if command == "export":
-    if not path.exists():
-        sys.exit(1)
-    sys.stdout.buffer.write(path.read_bytes())
-elif command == "write":
+if command == "write":
     _, _, key, kind, value = arguments
     if key in os.environ.get("REFUSE_WRITES", "").split():
         sys.exit(f"2026-12-16 17:16:28.840 defaults[{{os.getpid()}}:420473] Could not write domain {{arguments[1]}}; exiting")
@@ -56,7 +71,21 @@ else:
     sys.exit(2)
 """
 
-FAKE_OSASCRIPT = f"""#!{sys.executable}
+FAKE_OSASCRIPT = """#!/bin/bash
+case $2 in
+  *"make login item"* | *delete*) exec login-items-changes "$@" ;;
+  *)
+    [[ -f $LIVE/login-items ]] || : >"$LIVE/login-items"
+    while IFS= read -r item || [[ -n $item ]]; do
+      [[ -n $item ]] || continue
+      name=${item##*/}
+      printf '%s\\n%s\\n' "${name%.*}" "$item"
+    done <"$LIVE/login-items"
+    ;;
+esac
+"""
+
+FAKE_LOGIN_ITEMS_CHANGES = f"""#!{sys.executable}
 import os, re, sys
 from pathlib import Path
 live = Path(os.environ["LIVE"]) / "login-items"
@@ -66,33 +95,33 @@ if "make login item" in script:
     if os.environ.get("REFUSE_LOGIN_ITEMS"):
         sys.exit("refused")
     items.append(re.search('path:"([^"]+)"', script)[1])
-elif "delete" in script:
+else:
     if os.environ.get("REFUSE_LOGIN_ITEMS"):
         sys.exit("refused")
     name = re.search('name is "([^"]+)"', script)[1]
     items = [item for item in items if Path(item).stem != name]
-else:
-    print("".join(f"{{Path(item).stem}}\\n{{item}}\\n" for item in items), end="")
 live.write_text("\\n".join(items))
 """
 
 
-FAKE_NIGHT_SHIFT = f"""#!{sys.executable}
+FAKE_NIGHT_SHIFT = """#!/bin/bash
+[[ $1 == read ]] || exec night-shift-changes "$@"
+[[ -f $LIVE/night-shift.json ]] || { echo "not available" >&2; exit 1; }
+cat "$LIVE/night-shift.json"
+echo
+"""
+
+FAKE_NIGHT_SHIFT_CHANGES = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
 state = Path(os.environ["LIVE"]) / "night-shift.json"
-if sys.argv[1] == "read":
-    if not state.exists():
-        sys.exit("not available")
-    print(state.read_text())
-else:
-    wanted = json.loads(sys.argv[2])
-    if wanted["mode"] == 1 and os.environ.get("NO_LOCATION"):
-        current = json.loads(state.read_text())
-        state.write_text(json.dumps({{**wanted, "mode": current["mode"]}}))
-        print("Night Shift's Sunset to Sunrise needs Location Services", file=sys.stderr)
-        sys.exit(3)
-    state.write_text(sys.argv[2])
+wanted = json.loads(sys.argv[2])
+if wanted["mode"] == 1 and os.environ.get("NO_LOCATION"):
+    current = json.loads(state.read_text())
+    state.write_text(json.dumps({{**wanted, "mode": current["mode"]}}))
+    print("Night Shift's Sunset to Sunrise needs Location Services", file=sys.stderr)
+    sys.exit(3)
+state.write_text(sys.argv[2])
 """
 
 FAKE_PMSET = f"""#!{sys.executable}
@@ -117,7 +146,12 @@ else:
     state.write_text(json.dumps(values))
 """
 
-FAKE_DEFAULT_APPS = f"""#!{sys.executable}
+FAKE_DEFAULT_APPS = """#!/bin/bash
+[[ $1 == set || -f $LIVE/com.apple.LaunchServices/com.apple.launchservices.secure.plist ]] && exec default-apps-handlers "$@"
+echo "{}"
+"""
+
+FAKE_DEFAULT_APPS_HANDLERS = f"""#!{sys.executable}
 import json, os, plistlib, sys
 from pathlib import Path
 live = Path(os.environ["LIVE"])
@@ -200,7 +234,11 @@ class Mac:
         (setup / "machines.conf").write_text(f"{host_name} {role}\n")
         for name, body in (
             ("defaults", FAKE_DEFAULTS),
+            ("defaults-changes", FAKE_DEFAULTS_CHANGES),
             ("osascript", FAKE_OSASCRIPT),
+            ("login-items-changes", FAKE_LOGIN_ITEMS_CHANGES),
+            ("night-shift-changes", FAKE_NIGHT_SHIFT_CHANGES),
+            ("default-apps-handlers", FAKE_DEFAULT_APPS_HANDLERS),
             ("scutil", f"#!/bin/bash\necho {host_name}\n"),
             ("pgrep", "#!/bin/bash\nexit 1\n"),
             ("killall", "#!/bin/bash\nexit 0\n"),
@@ -236,7 +274,7 @@ class Mac:
                 "PATH": f"{self.fakes}:/usr/bin:/bin",
                 "HOME": str(self.home),
                 "LIVE": str(self.live),
-                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONPYCACHEPREFIX": BYTECODE.name,
                 **environment,
             },
         )
