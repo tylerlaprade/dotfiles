@@ -1,0 +1,187 @@
+# Sourced by the tests of heavy-guard.sh's command rules, with repo_root set: pipes PreToolUse events into the hooks
+# with a scratch HOME holding a leads.json, spawn records, Claude session records, a child session's note and approvals,
+# and checks each decision.
+guard="$repo_root/.claude/hooks/heavy-guard.sh"
+manifest_guard="$repo_root/.claude/hooks/manifest-guard.sh"
+approve="$repo_root/scripts/approve-install.sh"
+source "$repo_root/tests/lib/json-strings.zsh"
+failures=0
+
+fake=$(mktemp -d)
+trap 'rm -rf "$fake"' EXIT
+project=$fake/project
+mkdir -p $fake/.local/share/agents/current $fake/.local/state/agents/bossman-deputies $fake/.claude/sessions \
+  $fake/notes/project/s-boss/started $fake/notes/project/s-other/started $fake/.npm/_npx/abc/node_modules/playwright \
+  $project/node_modules/.bin
+print -r -- '{"Bossman": {"parent": null, "sessions": ["Social"], "owns": []}, "Bossman Pro": {"parent": "Bossman", "owns": ["~/Code/dotfiles"]}, "Queen": {"parent": "Bossman", "owns": ["~/Code/QueenspawnGames"]}}' \
+  >$fake/.local/share/agents/current/leads.json
+print -rl -- '{"session":"s-worker","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
+  '{"session":"s-queen","spawner":{"name":"Bossman","cwd":"/x"}}' \
+  '{"session":"s-queens-worker","spawner":{"name":"Queen 2","cwd":"/x"}}' \
+  '{"session":"s-review-worker","spawner":{"name":"cw review","cwd":"'$fake'/Code/QueenspawnGames/queen"}}' \
+  '{"session":"s-card-worker","spawner":{"name":"Dialog to card","cwd":"'$fake'/Code/agents"}}' \
+  '{"session":"s-social","spawner":{"name":"Bossman Pro","cwd":"/x"}}' \
+  '{"session":"s-popups","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >$fake/.local/state/agents/spawned-sessions.jsonl
+print -r -- '{"session":"s-deputys-worker","spawner":{"name":"Bossman","cwd":"/x"}}' >$fake/.local/state/agents/bossman-deputies/9.spawns.jsonl
+typeset -A pid_of
+pid=1
+for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro' s-tyler "Tyler's own" s-child 'Child job' \
+  s-queens-worker 'Gate keeper' s-root Bossman s-deputys-worker 'Deputy help' s-review-worker Reviewer s-card-worker 'Card job' \
+  s-social Social s-popups 'Popup worker'; do
+  jq -nc --argjson pid $pid --arg session $session --arg name $name '{pid: $pid, sessionId: $session, name: $name}' >$fake/.claude/sessions/$pid.json
+  pid_of[$session]=$pid
+  ((pid++))
+done
+: >$fake/notes/project/s-boss/started/s-child.1a2b3c
+print -r -- '{"name": "playwright"}' >$fake/.npm/_npx/abc/node_modules/playwright/package.json
+print -r -- '#!/bin/sh' >$project/node_modules/.bin/localtool
+chmod +x $project/node_modules/.bin/localtool
+print -r -- $'[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\nmine = { path = "../mine" }\n\n[workspace.dependencies]\nanyhow = "1"' >$project/Cargo.toml
+print -r -- '{"name": "demo", "dependencies": {"react": "^18.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}' >$project/package.json
+print -r -- $'// swift-tools-version: 6.0\nlet package = Package(name: "Demo", dependencies: [\n    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),\n])' >$project/Package.swift
+print -r -- $'tap "homebrew/core"\nbrew "jq"\ncask "ghostty"' >$project/Brewfile
+
+hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started)
+approve_source=$approve
+approve_snapshot=$fake/approver-snapshot
+mkdir -p "$approve_snapshot/scripts"
+cp "$approve_source" "$approve_snapshot/scripts/approve-install.sh"
+ln -s "$repo_root/.claude" "$approve_snapshot/.claude"
+approve=$approve_snapshot/scripts/approve-install.sh
+hook_env+=(FIXTURE_IDENTITY_SOURCE=$repo_root/scripts/agent_session.py)
+cat >"$approve_snapshot/scripts/agent_session.py" <<'PYTHON'
+import importlib.util,os,sys
+spec=importlib.util.spec_from_file_location('fixture_agent_session',os.environ['FIXTURE_IDENTITY_SOURCE'])
+module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+select=module.current_session
+module.current_session=lambda:select(lineage=lambda:iter(()))
+def emitter():
+    declared=os.environ.get('FIXTURE_EMITTER')
+    if declared=='none':raise module.SessionError('native emitter is unverified')
+    if declared:return declared
+    if os.environ.get('CODEX_THREAD_ID'):return 'codex'
+    if os.environ.get('CLAUDE_PID'):return 'claude'
+    raise module.SessionError('native emitter is unverified')
+module.hook_harness=emitter
+sys.exit(module.main())
+PYTHON
+mkdir -p $fake/.local/share/agents/current/lib $fake/.local/share/agents/current/bossman/bin
+cat >$fake/.local/share/agents/current/lib/runtime_sessions.py <<'PYTHON'
+import json,os
+from pathlib import Path
+
+def recovery_process(tool,pid):
+    source=Path.home()/'.claude/sessions'/f"{os.environ.get('CLAUDE_PID','')}.json"
+    if tool!='codex' or not source.exists():return None
+    row=json.loads(source.read_text())
+    return {'session_id':row['sessionId'],'session_name':row.get('name',''),'directory':str(Path.home()/'project')}
+PYTHON
+jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",worker:false,registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",worker:false,registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",worker:false,registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true,managingLead:{sessionId:"s-boss",harness:"codex",registeredLead:"Bossman Pro"}},"s-popups":{pid:12,sessionId:"s-popups",name:"Popup worker"}}' >$fake/native-sessions.json
+cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
+#!/bin/sh
+case "$1" in
+  resolve-hook)
+    own=$(jq -er --arg scope "$2" --arg turn "$3" '.[$turn] | select(.scope==$scope) | .session' "$HOME/native-turns.json") || exit 75
+    "$0" resolve "$own" --harness codex | jq --arg scope "$2" --arg turn "$3" '. + {hookScopeSessionId:$scope,hookTurnId:$turn}'
+    ;;
+  sessions) cat "$HOME/native-sessions.json" ;;
+  resolve|session) jq -e --arg id "$2" --arg harness "${4:-}" --slurpfile spawns "$HOME/.local/state/agents/spawned-sessions.jsonl" '.[$id] // empty | . as $record | ($spawns | map(select(.session==$id)) | last // {}) as $spawn | $record + {worker:($spawn.worker // $record.worker),starterSessionId:$spawn.spawner.sessionId,starterHarness:$spawn.spawner.harness} | select($harness=="" or .harness==$harness)' "$HOME/native-sessions.json" ;;
+  *) exit 2 ;;
+esac
+SCRIPT
+chmod +x $fake/.local/share/agents/current/bossman/bin/leads
+
+tool_event() {
+  json_strings "$1" "$3" "$project"
+  print -r -- '{"hook_event_name":"PreToolUse","tool_name":'$reply[1]',"tool_input":'$2',"session_id":'$reply[2]',"cwd":'$reply[3]${4:-}'}'
+}
+
+shell_event() {
+  local turn=''
+  [[ $1 != 00000000-* ]] || turn=',"turn_id":"turn-'$1'"'
+  json_strings "$2"
+  tool_event Bash '{"command":'$reply[1]'}' $1 $turn
+}
+
+denial_opening='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"'
+denial_closing='"}}'
+
+# decide HOOK EVENT SESSION_ENV HOST: the hook's decision for the event, run as a session whose environment names
+# SESSION_ENV (a Claude hook's own session, or the Claude session that started a Codex one) on the Mac named HOST.
+decide() {
+  local out reason harness=${5:-claude}
+  local -a inherited_native
+  [[ -z ${6:-} ]] || inherited_native=(GROK_SESSION_ID=$6)
+  [[ "$2" != *'"turn_id"'* ]] || harness=codex
+  out=$(print -r -- $2 | env -u GROK_SESSION_ID -u CODEX_THREAD_ID -u CLAUDE_CODE_SESSION_ID $hook_env $inherited_native CLAUDE_PID=${pid_of[$3]:-} HOSTNAME=${4:-Tylers-MacBook-Air} $1 --harness $harness)
+  reason=${${out#$denial_opening}%$denial_closing}
+  if [[ -z $out ]]; then
+    print allow
+  elif [[ $out == "$denial_opening$reason$denial_closing" && $reason != *[\"\\[:cntrl:]]* ]]; then
+    print -r -- "deny: $reason"
+  else
+    print -r -- "not one valid denial: $out"
+  fi
+}
+
+report() {
+  local expected=$1 got=$2 label=$3 shown_by_grok
+  # Grok cuts a hook's reason at 256 characters, so everything before the lead's exact command must fit in it.
+  shown_by_grok=${${got#deny: }%%The lead runs: *}
+  if [[ $got == deny:* ]] && (( ${#shown_by_grok} >= 256 )); then
+    print -u2 -- "not ok - $label: ${#shown_by_grok} characters before the lead's command, past the 256 Grok shows: $got"
+    ((failures++))
+    return
+  fi
+  if [[ $expected == allow && $got == allow ]] || [[ $expected != allow && $got == deny:*"$expected"* ]]; then
+    print -- "ok - $label"
+  else
+    print -u2 -- "not ok - $label: expected [$expected], got [$got]"
+    ((failures++))
+  fi
+}
+
+# check EXPECTED SESSION COMMAND [HOST [STARTER]]: EXPECTED is allow, or text the denial holds.
+check() {
+  local got
+  got=$(decide $guard "$(shell_event $2 $3)" ${5:-$2} ${4:-})
+  report $1 $got "$2: $3"
+}
+
+check_denial() {
+  local session=$1 command=$2 got expected
+  shift 2
+  got=$(decide $guard "$(shell_event $session $command)" $session)
+  for expected; do
+    report $expected $got "$session: $command"
+  done
+}
+
+approve_as() {
+  local caller_pid=$1
+  shift
+  if [[ -n $caller_pid ]]; then
+    env -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env CLAUDE_PID=$caller_pid $approve "$@" 2>&1
+  else
+    env -u CODEX_THREAD_ID -u GROK_SESSION_ID $hook_env CLAUDE_PID=7 $approve "$@" 2>&1
+  fi
+}
+
+edit_event() {
+  json_strings "$3" "$4" "$5"
+  if [[ $2 == Write ]]; then
+    tool_event Write '{"file_path":'$reply[1]',"content":'$reply[3]'}' "$1"
+  else
+    tool_event "$2" '{"file_path":'$reply[1]',"old_string":'$reply[2]',"new_string":'$reply[3]'}' "$1"
+  fi
+}
+check_edit() {
+  local got
+  got=$(decide $manifest_guard "$(edit_event "$2" "$3" "$4" "$5" "$6")" ${7:-$2})
+  report $1 $got "$2: $3 ${4:t}: ${6//$'\n'/ }"
+}
+patch_event() {
+  json_strings "$2"
+  tool_event apply_patch '{"command":'$reply[1]'}' $1
+}
+
