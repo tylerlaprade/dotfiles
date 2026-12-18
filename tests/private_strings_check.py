@@ -13,6 +13,7 @@ from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HOOK = REPOSITORY / "scripts" / "private-strings-check.sh"
+COMMENT_CHECK = REPOSITORY / "scripts" / "comment-check.sh"
 AGENT_TRAILERS = "\n\nAgent-Session: Test\nAgent-Harness: Claude Code\n"
 HARNESS_ONLY_TRAILER = "\n\nAgent-Harness: unknown (no session)\n"
 PUBLIC_ORIGIN = "git@github.com:someone/scratch.git"
@@ -69,11 +70,13 @@ class PrivateStringsCheckTest(unittest.TestCase):
         (self.repository / path).write_text(content)
         self.git("add", "--", path)
 
-    def run_hook(self, message: str) -> subprocess.CompletedProcess[str]:
+    def run_hook(
+        self, message: str, hook: Path = HOOK
+    ) -> subprocess.CompletedProcess[str]:
         message_file = self.repository / ".git" / "COMMIT_EDITMSG"
         message_file.write_text(message)
         return subprocess.run(
-            [HOOK, message_file],
+            [hook, message_file],
             cwd=self.repository,
             env=self.environment,
             capture_output=True,
@@ -167,6 +170,36 @@ class PrivateStringsCheckTest(unittest.TestCase):
         self.git("remote", "add", "origin", PUBLIC_ORIGIN)
         self.stage("notes.txt", "zorblat\n")
         self.assertEqual(self.run_hook(f"Add notes{AGENT_TRAILERS}").returncode, 1)
+
+    def test_comment_check_runs_the_private_strings_check_so_no_new_hook_path_exists(
+        self,
+    ) -> None:
+        self.stage("notes.txt", "fine\nfor zorblat\n")
+        refused = self.run_hook(f"Add notes{AGENT_TRAILERS}", COMMENT_CHECK)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("  notes.txt:2", refused.stderr)
+        self.stage("notes.txt", "fine\n")
+        allowed = self.run_hook(f"Add notes{AGENT_TRAILERS}", COMMENT_CHECK)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+
+    def test_gitconfig_names_only_the_commit_msg_hook_that_is_already_live(
+        self,
+    ) -> None:
+        configured = subprocess.run(
+            [
+                "git",
+                "config",
+                "--file",
+                REPOSITORY / ".gitconfig",
+                "--get-regexp",
+                r"^hook\..*\.command$",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertNotIn("private-strings-check", configured)
+        self.assertIn("scripts/comment-check.sh", configured)
 
 
 if __name__ == "__main__":

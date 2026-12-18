@@ -29,9 +29,6 @@
 [hook "comment-check"]
 	event = commit-msg
 	command = ~/.local/share/dotfiles/current/scripts/comment-check.sh
-[hook "private-strings-check"]
-	event = commit-msg
-	command = ~/.local/share/dotfiles/current/scripts/private-strings-check.sh
 [includeIf "gitdir:~/Code/agents/"]
 	path = ~/Code/dotfiles/.config/git/agents.gitconfig
 [includeIf "gitdir:~/Code/dotfiles/"]
