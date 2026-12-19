@@ -225,6 +225,27 @@ if [[ $ZSH_EVAL_CONTEXT == file && -o login && -o interactive &&
     session-guard shell-start
 fi
 
+if [[ $TERM_PROGRAM == rex ]]; then
+  autoload -Uz add-zle-hook-widget
+  typeset -gi _rex_marks_ran=0
+  _rex_marks_precmd() {
+    local _status=$?
+    (( _rex_marks_ran )) && print -rn -- $'\e]133;D;'$_status$'\a'
+    _rex_marks_ran=0
+    print -rn -- $'\e]133;A\a'
+  }
+  _rex_marks_preexec() {
+    _rex_marks_ran=1
+    print -rn -- $'\e]133;C\a'
+  }
+  _rex_marks_line_init() {
+    print -rn -- $'\e]133;B\a'
+  }
+  precmd_functions=(_rex_marks_precmd $precmd_functions)
+  preexec_functions+=(_rex_marks_preexec)
+  add-zle-hook-widget zle-line-init _rex_marks_line_init
+fi
+
 # Must be last — wraps zsh widgets, breaks if loaded before other plugins
 # https://github.com/zsh-users/zsh-syntax-highlighting#why-must-zsh-syntax-highlightingzsh-be-sourced-at-the-end-of-the-zshrc-file
 source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
