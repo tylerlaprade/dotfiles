@@ -284,7 +284,9 @@
 - `ci-wait [COMMIT]` waits for every run that checks a commit, the dispatched
   Checks of a commit included, and exits 0 only when each succeeded. A session
   that pushed here, or to agents, waits on its CI with it, because the push run
-  Checks succeeds as soon as it has started the real one.
+  Checks succeeds as soon as it has started the real one. A commit GitHub never
+  ran, or whose run a newer push cancelled, takes the result of the nearest
+  newer push that contains it, which `ci-wait` names.
 - A red run of Checks of a commit means the pushed code broke, and nothing
   else turns it red. Each push runs Checks, whose one job starts Checks of a
   commit for the pushed commit with the workflow's own `GITHUB_TOKEN`: that

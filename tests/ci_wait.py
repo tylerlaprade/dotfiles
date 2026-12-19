@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci-wait.py"
 COMMIT = "a" * 40
@@ -28,6 +29,8 @@ if arguments[:2] != ["run", "list"]:
 queue = json.loads((state / "listings.json").read_text())
 listing = queue.pop(0) if len(queue) > 1 else queue[0]
 (state / "listings.json").write_text(json.dumps(queue))
+if isinstance(listing, str):
+    sys.exit(listing)
 print(json.dumps(listing))
 """
 
@@ -79,7 +82,10 @@ class CiWaitTest(unittest.TestCase):
         self.environment = os.environ | {"PATH": f"{bin_folder}:/usr/bin:/bin"}
 
     def wait_given(
-        self, listings: list[list[dict[str, str]]], timeout: str = "5"
+        self,
+        listings: list[list[dict[str, str]] | str],
+        timeout: str = "5",
+        commit: str = COMMIT,
     ) -> subprocess.CompletedProcess[str]:
         _ = (self.state / "listings.json").write_text(json.dumps(listings))
         return subprocess.run(
@@ -87,7 +93,7 @@ class CiWaitTest(unittest.TestCase):
                 sys.executable,
                 "-I",
                 str(SCRIPT),
-                COMMIT,
+                commit,
                 "--interval",
                 "0",
                 "--timeout",
@@ -96,8 +102,30 @@ class CiWaitTest(unittest.TestCase):
             capture_output=True,
             text=True,
             env=self.environment,
+            cwd=self.state,
             check=False,
         )
+
+    def pushed_in_turn(self, count: int) -> list[str]:
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+        commits: list[str] = []
+        for number in range(count):
+            self.git("commit", "--quiet", "--allow-empty", "-m", str(number))
+            commits.append(self.git("rev-parse", "HEAD"))
+        return commits
+
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.state), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
 
     def test_a_finished_push_run_alone_does_not_end_the_wait_while_its_dispatched_run_runs(
         self,
@@ -139,6 +167,91 @@ class CiWaitTest(unittest.TestCase):
     ) -> None:
         done = self.wait_given([[push_run(), dispatched("completed", "cancelled")]])
         self.assertEqual(done.returncode, 1)
+
+    def test_a_commit_pushed_along_with_a_newer_one_waits_on_the_nearest_push_that_contains_it(
+        self,
+    ) -> None:
+        first, middle, head, later = self.pushed_in_turn(4)
+        done = self.wait_given(
+            [
+                [
+                    run("Lint", later, "completed", "failure"),
+                    run("Lint", head, "in_progress", ""),
+                    run("Lint", first, "completed", "success"),
+                ],
+                [
+                    run("Lint", later, "completed", "failure"),
+                    run("Lint", head, "completed", "success"),
+                    run("Lint", first, "completed", "success"),
+                ],
+            ],
+            commit=middle,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(
+            done.stdout.splitlines()[0],
+            f"No run checked {middle[:7]}, so this waits on {head[:7]}, a newer push that contains it.",
+        )
+
+    def test_a_run_a_newer_push_cancelled_leaves_the_verdict_to_the_newer_run(
+        self,
+    ) -> None:
+        older, newer = self.pushed_in_turn(2)
+        for conclusion, status in (("success", 0), ("failure", 1)):
+            with self.subTest(conclusion=conclusion):
+                done = self.wait_given(
+                    [
+                        [
+                            run("Lint", newer, "completed", conclusion),
+                            run("Lint", older, "completed", "cancelled"),
+                        ]
+                    ],
+                    commit=older,
+                )
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertIn(newer[:7], done.stdout)
+                self.assertNotIn("cancelled", done.stdout)
+
+    def test_a_failed_run_stays_a_failure_though_a_newer_push_passed(self) -> None:
+        older, newer = self.pushed_in_turn(2)
+        done = self.wait_given(
+            [
+                [
+                    run("Lint", newer, "completed", "success"),
+                    run("Lint", older, "completed", "failure"),
+                    run("Checks", older, "completed", "cancelled"),
+                ]
+            ],
+            commit=older,
+        )
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("Lint failure", done.stdout)
+
+    def test_a_newer_run_of_a_commit_without_this_one_covers_nothing(self) -> None:
+        older, newer = self.pushed_in_turn(2)
+        done = self.wait_given(
+            [
+                [
+                    run("Lint", older, "completed", "success"),
+                    run("Lint", newer, "completed", "cancelled"),
+                ]
+            ],
+            commit=newer,
+        )
+        self.assertEqual(done.returncode, 1)
+
+    def test_one_failed_read_is_named_and_tried_again(self) -> None:
+        done = self.wait_given(["error connecting to api.github.com", [push_run()]])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("error connecting to api.github.com", done.stderr)
+
+    def test_three_failed_reads_in_a_row_end_the_wait_with_ghs_message(self) -> None:
+        done = self.wait_given(["gh: Bad credentials (HTTP 401)"])
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(
+            done.stderr.splitlines(),
+            ["ci-wait: gh couldn't read GitHub: gh: Bad credentials (HTTP 401)"] * 3,
+        )
 
     def test_a_run_for_another_commit_is_ignored(self) -> None:
         elsewhere = run("Checks", OTHER, "completed", "failure", "Another change")
