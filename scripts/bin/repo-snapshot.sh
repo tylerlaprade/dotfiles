@@ -15,7 +15,9 @@
 # until a later commit builds.
 # It keeps the commit current before this one as previous, for a hook that started just before the switch, and removes
 # any older snapshot once no process holds a lock on its .in-use file, as each long-running process from a snapshot
-# does. To run the working tree again at once, as when a committed hook breaks every session, point current at it:
+# does. When a new snapshot changes .codex/hooks/global.json, it runs scripts/sync/trust-codex-hooks.py, since Codex
+# stops each new session at a review prompt until a changed hook is trusted. A trust that fails never fails the commit.
+# To run the working tree again at once, as when a committed hook breaks every session, point current at it:
 # `ln -sfh ~/Code/NAME ~/.local/share/NAME/current`; the next commit's snapshot takes over again.
 set -euo pipefail
 zmodload zsh/system
@@ -30,6 +32,7 @@ zsystem flock $snapshots/.lock
 rm -rf $snapshots/.staging-*(N/)
 commit=$(git -C $repository rev-parse HEAD)
 live=()
+changed=()
 zstat -L -A live +link $snapshots/current 2>/dev/null || live=()
 if [[ ! -d $snapshots/$commit ]]; then
   staging=$(mktemp -d $snapshots/.staging-XXXXXX)
@@ -75,6 +78,9 @@ if [[ ${live[1]:-} != $commit ]]; then
   fi
 fi
 rm -f $failure
+if (( ${changed[(Ie).codex/hooks/global.json]} && $+commands[codex] )); then
+  $snapshots/current/scripts/sync/trust-codex-hooks.py || true
+fi
 previous=()
 zstat -L -A previous +link $snapshots/previous 2>/dev/null || previous=()
 for snapshot in $snapshots/*(N/); do

@@ -48,7 +48,7 @@ class RepoSnapshotTest(unittest.TestCase):
 
     def snapshot(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(SCRIPT), "agents"], capture_output=True, text=True, check=False, env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}
+            [str(SCRIPT), "agents"], capture_output=True, text=True, check=False, env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"}
         )
 
     def kept(self) -> set[str]:
@@ -130,6 +130,24 @@ class RepoSnapshotTest(unittest.TestCase):
         self.assertNotEqual(self.snapshot().returncode, 0)
         self.assertIn("scripts/old.sh:", self.failure().read_text())
         self.assertEqual((self.snapshots / "current").readlink(), self.repository)
+
+    def test_changed_codex_hooks_are_trusted_once_they_are_live_and_a_failed_trust_fails_nothing(self) -> None:
+        codex = self.home / "bin" / "codex"
+        codex.parent.mkdir()
+        codex.write_text("#!/bin/sh\n")
+        codex.chmod(0o755)
+        trust = self.repository / "scripts" / "sync" / "trust-codex-hooks.py"
+        trust.parent.mkdir(parents=True)
+        trust.write_text('#!/bin/sh\n""":"\nreadlink "$HOME/.local/share/agents/current"\nexit 1\n":"""\n')
+        trust.chmod(0o755)
+        self.committed("ONE = 1\n")
+        self.assertEqual(self.snapshot().stdout, "")
+        hooks = self.committed("{}\n", ".codex/hooks/global.json")
+        ran = self.snapshot()
+        self.assertEqual((ran.returncode, ran.stdout.strip()), (0, hooks), ran.stderr)
+        self.assertEqual(self.snapshot().stdout, "")
+        self.committed("TWO = 2\n")
+        self.assertEqual(self.snapshot().stdout, "")
 
     def test_it_keeps_the_commit_before_and_removes_older_ones_nothing_holds(self) -> None:
         first = self.committed("ONE = 1\n")
