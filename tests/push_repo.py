@@ -103,6 +103,44 @@ class PushRepoTest(unittest.TestCase):
             "Another push already took checkout's commits to its upstream.\n",
         )
 
+    def test_a_commit_made_while_another_push_took_these_is_left_to_the_next_run(
+        self,
+    ) -> None:
+        self.commit(self.checkout, "synced")
+        synced = self.git(self.checkout, "rev-parse", "HEAD")
+        branch = self.git(self.checkout, "branch", "--show-current")
+        another_push = shlex.join(
+            [
+                "git",
+                "-C",
+                str(self.origin),
+                "fetch",
+                "--quiet",
+                str(self.checkout),
+                f"HEAD:refs/heads/{branch}",
+            ]
+        )
+        newer_commit = shlex.join(
+            [
+                "git",
+                "-C",
+                str(self.checkout),
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "newer",
+            ]
+        )
+        self.while_pushing(f"{another_push} && {newer_commit}")
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "Another push already took checkout's commits to its upstream.\n",
+        )
+        self.assertEqual(self.upstream(), synced)
+
     def test_newer_upstream_commits_leave_the_push_to_the_next_run(self) -> None:
         self.commit(self.other, "from the other Mac")
         self.commit(self.checkout, "synced")
