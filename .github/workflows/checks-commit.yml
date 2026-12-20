@@ -51,12 +51,20 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
       - name: Get the tools the scripts call, from Homebrew's bottles
-        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
+        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun kanata
       - name: Link the shared lint policy where the project configs extend it
         run: |
           mkdir -p ../../.config
           ln -s "$PWD/.config/ruff" ../../.config/ruff
           ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
+      - name: Find the Kanata version the kid lock test replays against
+        id: kanata
+        run: echo "version=$(/opt/homebrew/bin/kanata --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Keep the Kanata simulator built for that version
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/state/kanata-sim
+          key: kanata-sim-${{ runner.os }}-${{ runner.arch }}-${{ steps.kanata.outputs.version }}
       - name: Check every test in tests/
         timeout-minutes: 25
         run: scripts/ci/run-tests.sh
