@@ -51,12 +51,16 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
       - name: Get the tools the scripts call, from Homebrew's bottles
-        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun kanata
+        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
       - name: Link the shared lint policy where the project configs extend it
         run: |
           mkdir -p ../../.config
           ln -s "$PWD/.config/ruff" ../../.config/ruff
           ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
+      - name: Get the latest Kanata, whose simulator the kid lock test builds
+        run: |
+          brew update --quiet
+          brew install kanata
       - name: Find the Kanata version the kid lock test replays against
         id: kanata
         run: echo "version=$(/opt/homebrew/bin/kanata --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
