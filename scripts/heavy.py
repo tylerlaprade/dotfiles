@@ -56,6 +56,11 @@ process group, so the stuck scan can name what runs and memory-watch can pause
 a job and resume it. When the job stops or continues, heavy says so on stderr,
 naming memory-watch when its record of paused jobs lists the job, so the session
 running it knows a paused job resumes by itself and needn't kill it.
+
+While a job runs, heavy keeps the Mac from sleeping when it sits idle, on battery too (`caffeinate -i`, tied to
+heavy's own process), so a job nobody is watching, such as a review Tyler waits on, is not cut off when the Mac goes
+quiet. Closing the lid still sleeps it. The hold ends the moment the job ends or is paused, and a paused job gets
+it back when it resumes. When heavy is killed, the hold ends with it.
 """
 
 from __future__ import annotations
@@ -148,6 +153,7 @@ proc_pidinfo = cast("Callable[[int, int, int, object, int], int]", LIBPROC.proc_
 PROC_PIDTBSDINFO = 3
 PROC_BSDINFO_SIZE = 136
 STOPPED = 4
+CAFFEINATE = "/usr/bin/caffeinate"
 sysctlbyname = cast(
     "Callable[[bytes, object, object, object, int], int]", LIBC.sysctlbyname
 )
@@ -461,7 +467,28 @@ def paused_by_memory_watch(group: int) -> bool:
     )
 
 
-def told_changes(pid: int, *, stopped: bool) -> bool:
+class IdleSleepHold:
+    """Holds an idle-sleep assertion, through a caffeinate that exits by itself when heavy does."""
+
+    holder: subprocess.Popen[bytes] | None = None
+
+    def acquire(self) -> None:
+        if self.holder is None:
+            self.holder = subprocess.Popen(
+                [CAFFEINATE, "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    def release(self) -> None:
+        if self.holder is not None:
+            self.holder.terminate()
+            _ = self.holder.wait()
+            self.holder = None
+
+
+def told_changes(pid: int, *, stopped: bool, hold: IdleSleepHold) -> bool:
     """Says on stderr each time the job stops or continues, and returns whether it is stopped now."""
     while (
         seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)
@@ -474,9 +501,11 @@ def told_changes(pid: int, *, stopped: bool) -> bool:
                 else:
                     said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
+                hold.release()
                 stopped = True
             case os.CLD_CONTINUED if stopped:
                 print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
+                hold.acquire()
                 stopped = False
             case os.CLD_STOPPED | os.CLD_CONTINUED:
                 continue
@@ -487,7 +516,7 @@ def told_changes(pid: int, *, stopped: bool) -> bool:
     return stopped
 
 
-def wait_for_exit(pid: int) -> None:
+def wait_for_exit(pid: int, hold: IdleSleepHold) -> None:
     """Waits until the job exits, without reaping it, so its record never names a pid the system reused. The kernel
     sends heavy SIGCHLD once the job has stopped, and posts NOTE_SIGNAL when it is sent SIGCONT."""
     watched = [
@@ -501,7 +530,7 @@ def wait_for_exit(pid: int) -> None:
     ]
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
         _ = queue.control(watched, 0)
-        stopped = told_changes(pid, stopped=False)
+        stopped = told_changes(pid, stopped=False, hold=hold)
         while True:
             events = queue.control(None, len(watched))
             if any(
@@ -510,7 +539,7 @@ def wait_for_exit(pid: int) -> None:
                 for event in events
             ):
                 return
-            stopped = told_changes(pid, stopped=stopped)
+            stopped = told_changes(pid, stopped=stopped, hold=hold)
 
 
 def leave_pending(command: list[str]) -> str:
@@ -654,7 +683,12 @@ def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> 
     kept = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     fcntl.lockf(kept, fcntl.LOCK_EX)
     os.write(kept, json.dumps(record).encode())
-    wait_for_exit(job.pid)
+    hold = IdleSleepHold()
+    hold.acquire()
+    try:
+        wait_for_exit(job.pid, hold)
+    finally:
+        hold.release()
     path.unlink(missing_ok=True)
     os.close(kept)
     return job.wait()

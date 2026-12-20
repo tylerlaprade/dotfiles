@@ -704,6 +704,75 @@ class Gate(unittest.TestCase):
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
 
+    def assertions(self) -> str:
+        return subprocess.run(
+            ["/usr/bin/pmset", "-g", "assertions"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def holds_idle_sleep_assertion(self) -> bool:
+        return f"asserting on behalf of Process ID {os.getpid()}" in self.assertions()
+
+    def test_idle_sleep_is_held_only_while_the_job_runs_and_is_not_paused(self) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        seen: dict[str, bool] = {}
+
+        def sample() -> None:
+            group: int | None = None
+            while group is None:
+                with suppress(OSError, ValueError, KeyError):
+                    group = cast("int", json.loads(record.read_text())["group"])
+                time.sleep(0.01)
+            seen["running"] = self.holds_idle_sleep_assertion()
+            os.killpg(group, signal.SIGSTOP)
+            time.sleep(0.3)
+            seen["paused"] = self.holds_idle_sleep_assertion()
+            os.killpg(group, signal.SIGCONT)
+            time.sleep(0.3)
+            seen["resumed"] = self.holds_idle_sleep_assertion()
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
+        with redirect_stderr(io.StringIO()):
+            status = run([sys.executable, "-I", "-c", "import time; time.sleep(1.5)"])
+        sampler.join()
+        self.assertEqual(status, 0)
+        self.assertEqual(seen, {"running": True, "paused": False, "resumed": True})
+        self.assertFalse(self.holds_idle_sleep_assertion())
+
+    def test_idle_sleep_is_released_when_heavy_is_killed(self) -> None:
+        script = (
+            "import sys, time\n"
+            "from importlib.util import module_from_spec, spec_from_file_location\n"
+            "from pathlib import Path\n"
+            'spec = spec_from_file_location("heavy", sys.argv[1])\n'
+            "gate = module_from_spec(spec)\n"
+            "spec.loader.exec_module(gate)\n"
+            "gate.SLOTS = Path(sys.argv[2])\n"
+            'gate.run(["sleep", "30"])\n'
+        )
+        heavy = subprocess.Popen(
+            [sys.executable, "-I", "-c", script, str(GATE), str(self.slots)],
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(heavy.wait)
+        self.addCleanup(heavy.kill)
+        shown = ""
+        deadline = time.monotonic() + REPLY_SECONDS
+        while f"Process ID {heavy.pid}" not in shown and time.monotonic() < deadline:
+            time.sleep(0.05)
+            shown = self.assertions()
+        self.assertIn(f"asserting on behalf of Process ID {heavy.pid}", shown)
+        heavy.kill()
+        heavy.wait()
+        deadline = time.monotonic() + REPLY_SECONDS
+        while f"Process ID {heavy.pid}" in shown and time.monotonic() < deadline:
+            time.sleep(0.05)
+            shown = self.assertions()
+        self.assertNotIn(f"Process ID {heavy.pid}", shown)
+
     def test_a_signal_for_a_job_whose_group_is_gone_is_dropped_quietly(self) -> None:
         job = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
         _ = os.waitid(os.P_PID, job.pid, os.WEXITED | os.WNOWAIT)
