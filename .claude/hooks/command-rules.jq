@@ -336,6 +336,13 @@ def discards_work($git):
     elif $git.subcommand == "clean" then $options | any(IN("--dry-run") or test("^-[A-Za-z]*n[A-Za-z]*$")) | not
     else false end;
 
+def reverses_a_diff:
+  (.. | objects | select(.Type? == "BinaryCmd" and (.Op | IN("|", "|&"))) | [(.X | stages), (.Y | stages)] as $stages
+    | range(1; $stages | length) as $at
+    | select([$stages[:$at][] | first_words | select((.[0] // "" | base) == "git") | .[1:] | git_parts | select(.subcommand == "diff")] | length > 0)
+    | $stages[$at] | first_words | select((.[0] // "" | base) == "git") | .[1:] | git_parts
+    | select(.subcommand == "apply" and (.rest | before_separator | any(. == "--reverse" or test("^-[A-Za-z]*R[A-Za-z]*$")))));
+
 def git_rules:
   calls | select((.[0] | base) == "git") | .[1:] | git_parts as $git
   | ([range($git.global | length) as $at | select($git.global[$at] | IN("-c", "--config-env")) | $git.global[$at + 1] // empty]
@@ -347,6 +354,8 @@ def git_rules:
     (if $git.subcommand == "push" and ($git.rest | (index("--") // length) as $end | .[:$end] | any(test("^--no-veri(f|fy)?$"))) then finding("rule"; "no-verify"; "") else empty end),
     (if $git.subcommand == "config" and ($git.rest | writes_diff_external) then finding("rule"; "diff-external"; "") else empty end),
     (if discards_work($git) then finding("rule"; "discard"; "") else empty end);
+
+def reverse_diff_rules: reverses_a_diff | finding("rule"; "reverse-diff"; "");
 
 def process_rules:
   (calls | (.[0] | base) as $name | .[1:] as $arguments
@@ -414,6 +423,7 @@ def applescript_rules:
     (calls | select((.[0] | base) == "approve-install") | finding("approval"; ""; "")),
     interpreter_approvals,
     git_rules,
+    reverse_diff_rules,
     process_rules,
     trap_rules,
     ci_rules,
