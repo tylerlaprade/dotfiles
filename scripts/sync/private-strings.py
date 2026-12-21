@@ -5,7 +5,9 @@ The daily sync runs it before each Mac commits the settings files the syncs wrot
 before they are pushed. A private string is a line of dotfiles-private's private-strings.txt, or a term of
 Hex's vocabulary that the public repo's last commit does not already use: a name added to the vocabulary is private
 from the start, while a product name the repo already uses passes. A string matches as a whole word in any case, and
-a hyphen counts as part of a word, so "Quillon" does not match "quillon-label".
+a hyphen counts as part of a word, so "Quillon" does not match "quillon-label". A line "OWNER/REPO STRING" in
+dotfiles-private's private-strings-allowed.txt lets that one GitHub repository use a listed string, such as a name an
+app is called after. Only the check of agent commits names its repository, so the sync allows none.
 
   private-strings.py REPO PRIVATE PATH...
 
@@ -51,7 +53,19 @@ def already_public(repo: Path, term: str) -> bool:
     )
 
 
-def private_strings(repo: Path, private: Path) -> list[str] | None:
+def allowed_in(slug: str, private: Path) -> set[str]:
+    allowed = private / "private-strings-allowed.txt"
+    if not allowed.is_file():
+        return set()
+    entries = [line.split(maxsplit=1) for line in allowed.read_text().splitlines()]
+    return {
+        entry[1].strip()
+        for entry in entries
+        if len(entry) > 1 and entry[0].casefold() == slug.casefold()
+    }
+
+
+def private_strings(repo: Path, private: Path, slug: str = "") -> list[str] | None:
     listed = private / "private-strings.txt"
     vocabulary_path = private / "hex" / "vocabulary.json"
     if not listed.is_file() or not vocabulary_path.is_file():
@@ -72,7 +86,8 @@ def private_strings(repo: Path, private: Path) -> list[str] | None:
     strings += [
         term for term in terms if term not in strings and not already_public(repo, term)
     ]
-    return strings
+    allowed = allowed_in(slug, private)
+    return [string for string in strings if string not in allowed]
 
 
 def added_lines(repo: Path, path: str) -> list[tuple[int, str]]:

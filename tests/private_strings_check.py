@@ -103,6 +103,32 @@ class PrivateStringsCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("  commit message:3", result.stderr)
 
+    def test_a_string_allowed_in_this_repository_passes_in_its_files_and_message(
+        self,
+    ) -> None:
+        (self.private / "private-strings.txt").write_text("Zorblat\nZephyrine\n")
+        (self.private / "private-strings-allowed.txt").write_text(
+            "Someone/Scratch Zorblat\n"
+        )
+        self.stage("notes.txt", "Zorblat's page\n")
+        result = self.run_hook(f"Title Zorblat's page{AGENT_TRAILERS}")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.stage("notes.txt", "Zorblat's page\nZephyrine's page\n")
+        result = self.run_hook(f"Add a page{AGENT_TRAILERS}")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("  notes.txt:2", result.stderr)
+
+    def test_a_string_is_still_refused_where_only_another_repository_allows_it(
+        self,
+    ) -> None:
+        self.stage("old.txt", "Zorblat\n")
+        self.git("commit", "--quiet", "--no-verify", "-m", "old")
+        (self.private / "private-strings-allowed.txt").write_text(
+            "someone/other Zorblat\n"
+        )
+        self.stage("notes.txt", "Zorblat's page\n")
+        self.assertEqual(self.run_hook(f"Add notes{AGENT_TRAILERS}").returncode, 1)
+
     def test_a_vocabulary_term_the_repository_does_not_use_is_refused(self) -> None:
         self.stage("notes.txt", "Quillon\n")
         self.assertEqual(self.run_hook(f"Add notes{AGENT_TRAILERS}").returncode, 1)

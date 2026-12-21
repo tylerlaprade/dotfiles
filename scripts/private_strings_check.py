@@ -8,8 +8,9 @@ Agent-Harness trailer.
 
 A repository is public when its origin is on github.com and `gh api repos/OWNER/REPO` does not say it is private, so a
 repository with no GitHub origin is never checked, and one whose visibility cannot be read is checked. The strings are
-the ones private-strings.py finds, read from $PRIVATE_STRINGS_FOLDER, which is ~/Code/dotfiles-private. The trailers hooks add (Agent-*, Co-Authored-By, Claude-Session) are not
-scanned. The refusal names each file and line, or the commit message and its line, and never prints the string.
+the ones private-strings.py finds, read from $PRIVATE_STRINGS_FOLDER, which is ~/Code/dotfiles-private, without those
+its private-strings-allowed.txt allows this repository. The trailers hooks add (Agent-*, Co-Authored-By, Claude-Session)
+are not scanned. The refusal names each file and line, or the commit message and its line, and never prints the string.
 """
 
 from __future__ import annotations
@@ -80,7 +81,9 @@ def message_lines(message_file: Path) -> list[tuple[str, int, str]]:
 
 
 class Finder(Protocol):
-    def private_strings(self, repo: Path, private: Path) -> list[str] | None: ...
+    def private_strings(
+        self, repo: Path, private: Path, slug: str
+    ) -> list[str] | None: ...
 
     def matcher(self, term: str) -> re.Pattern[str]: ...
 
@@ -103,7 +106,7 @@ def main() -> None:
     repo = Path(run("git", "rev-parse", "--show-toplevel").stdout.strip())
     private = Path(os.environ.get("PRIVATE_STRINGS_FOLDER", DEFAULT_PRIVATE_FOLDER))
     finder = load_finder()
-    strings = finder.private_strings(repo, private)
+    strings = finder.private_strings(repo, private, slug)
     if strings is None:
         raise SystemExit(
             f"private_strings_check: {private} has no private-strings.txt and hex/vocabulary.json, so this commit to the public {slug} cannot be checked."
