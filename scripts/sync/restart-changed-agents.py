@@ -4,7 +4,10 @@
 A running agent keeps the plist and program it started with. One whose plist, or a file in a git repo that its program
 arguments name, was written after the agent started and is committed as it stands, as a pull or checkout leaves it, is
 started again: its plist loaded again when that changed, since launchd reads a plist only when it loads it, and the job
-restarted otherwise. An edit not yet committed waits for its commit. A loaded agent that isn't running starts its
+restarted otherwise. An edit not yet committed waits for its commit. An agent is also restarted when the program file
+running in its main process, or in any process under it, has been deleted from disk, as Homebrew does to the old build
+of Node.js or Python when it upgrades one; the running process is found by the file it was loaded from, not by the
+path it was started through, which a symlink may still serve. A loaded agent that isn't running starts its
 program fresh each time, so only its plist matters: it is loaded again when this run's pull changed it. --leave names
 the job running this, the daily sync, which restarting would end; the sync starts again from the pulled script itself.
 An agent in NEVER_RESTARTED is one Tyler would notice restarting, so it is only listed on stdout as waiting for its
@@ -17,6 +20,8 @@ left for the sync's sweep of stale links.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import os
 import plistlib
 import re
@@ -50,6 +55,11 @@ NEVER_RESTARTED = {
     "com.tylerlaprade.lspmux": "lspmux, which serves his editor's language servers",
     "com.tylerlaprade.bossman-mini": "Bossman Mini's charm on the desktop",
 }
+LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+PROC_PIDREGIONPATHINFO = 8
+PATH_BUFFER_SIZE = 4096
+REGION_INFO_SIZE = 1272
+REGION_PATH_OFFSET = 248
 UNLOAD_TRIES = 50
 UNLOAD_POLL_SECONDS = 0.1
 
@@ -145,6 +155,42 @@ def started_at(process: int) -> datetime | None:
     ).astimezone()
 
 
+def removed_program(process: int) -> Path | None:
+    buffer = ctypes.create_string_buffer(PATH_BUFFER_SIZE)
+    if LIBPROC.proc_pidpath(process, buffer, PATH_BUFFER_SIZE) > 0:
+        return None
+    if ctypes.get_errno() != errno.ENOENT:
+        return None
+    region = ctypes.create_string_buffer(REGION_INFO_SIZE)
+    filled = cast(
+        "int",
+        LIBPROC.proc_pidinfo(
+            process,
+            PROC_PIDREGIONPATHINFO,
+            ctypes.c_uint64(0),
+            region,
+            REGION_INFO_SIZE,
+        ),
+    )
+    named_path = (
+        region.raw[REGION_PATH_OFFSET:].split(b"\0")[0]
+        if filled == REGION_INFO_SIZE
+        else b"unknown program"
+    )
+    return Path(os.fsdecode(named_path))
+
+
+def children_of(process: int) -> list[int]:
+    listed = run("pgrep", "-P", str(process))
+    return [int(word) for word in listed.stdout.split()]
+
+
+def removed_programs(process: int) -> set[Path]:
+    removed = removed_program(process)
+    found = set() if removed is None else {removed}
+    return found.union(*map(removed_programs, children_of(process)))
+
+
 def reload(label: str, plist: Path) -> str | None:
     unloaded = run("launchctl", "bootout", f"{DOMAIN}/{label}")
     if unloaded.returncode != 0:
@@ -170,6 +216,15 @@ def restart(label: str) -> str | None:
     )
 
 
+def reasons(changed: set[Path], removed: set[Path]) -> str:
+    return ", ".join(
+        [
+            *(f"{path} changed" for path in sorted(changed)),
+            *(f"{path} removed" for path in sorted(removed)),
+        ]
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pulled", nargs=2, metavar=("REPO", "BEFORE"))
@@ -191,37 +246,46 @@ def main() -> None:
             continue
         running = PROCESS_ID.search(status.stdout)
         started = None if running is None else started_at(int(running[1]))
+        removed: set[Path] = set()
         if started is None:
             changed = {plist.resolve()} & pulled
         else:
+            removed = (
+                removed_programs(int(running[1])) if running is not None else set()
+            )
             changed = {
                 path
                 for path in {plist.resolve(), *program_files(job)}
                 if written_since(path, started)
             }
         noticed = never_restarted(label)
-        if len(changed) > 0 and noticed is not None:
+        if len(changed) + len(removed) > 0 and noticed is not None:
             files = ", ".join(sorted(map(str, changed)))
+            programs = ", ".join(sorted(map(str, removed)))
+            runs = " and ".join(
+                [
+                    *([f"code older than {files}"] if len(changed) > 0 else []),
+                    *([f"{programs}, removed"] if len(removed) > 0 else []),
+                ]
+            )
             command = (
                 f"launchctl bootout {DOMAIN}/{label} && launchctl bootstrap {DOMAIN} {plist}"
                 if plist.resolve() in changed
                 else f"launchctl kickstart -k {DOMAIN}/{label}"
             )
-            print(
-                f"{label}, {noticed}, runs code older than {files}; once Tyler agrees: {command}"
-            )
+            print(f"{label}, {noticed}, runs {runs}; once Tyler agrees: {command}")
             continue
         if plist.resolve() in changed:
             failure = reload(label, plist)
             verb = "loaded again"
-        elif len(changed) > 0:
+        elif len(changed) + len(removed) > 0:
             failure = restart(label)
             verb = "restarted"
         else:
             continue
         if failure is None:
             print(
-                f"{label} {verb}: {', '.join(sorted(map(str, changed)))} changed",
+                f"{label} {verb}: {reasons(changed, removed)}",
                 file=sys.stderr,
             )
         else:

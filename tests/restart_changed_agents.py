@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import runpy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -72,7 +74,12 @@ class RestartChangedAgentsTest(unittest.TestCase):
         ).stdout
 
     def agent(
-        self, label: str, *, loaded: bool = True, started: float | None = None
+        self,
+        label: str,
+        *,
+        loaded: bool = True,
+        started: float | None = None,
+        process: int | None = None,
     ) -> Path:
         program = self.repo / f"{label}.sh"
         program.write_text("#!/bin/bash\nsleep 1000\n")
@@ -83,17 +90,46 @@ class RestartChangedAgentsTest(unittest.TestCase):
         )
         (self.agents / plist.name).symlink_to(plist)
         self.processes += 1
+        pid = self.processes if process is None else process
         if loaded:
-            process = f"\tpid = {self.processes}\n" if started is not None else ""
+            running = f"\tpid = {pid}\n" if started is not None else ""
             (self.state / "loaded" / label).write_text(
-                f"{DOMAIN}/{label} = {{\n\tstate = running\n{process}}}\n"
+                f"{DOMAIN}/{label} = {{\n\tstate = running\n{running}}}\n"
             )
         if started is not None:
             start = datetime.fromtimestamp(started, tz=UTC).astimezone()
-            (self.state / "started" / str(self.processes)).write_text(
+            (self.state / "started" / str(pid)).write_text(
                 start.strftime("%a %b %d %H:%M:%S %Y\n")
             )
         return program
+
+    def deleted_program(self, *, under_wrapper: bool) -> tuple[int, Path]:
+        copy = self.state / "removable-sleep"
+        shutil.copy("/bin/sleep", copy)
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", str(copy)],
+            capture_output=True,
+            check=True,
+        )
+        command = (
+            ["/bin/bash", "-c", f'"{copy}" 100; true']
+            if under_wrapper
+            else [str(copy), "100"]
+        )
+        process = subprocess.Popen(command)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        if under_wrapper:
+            while (
+                subprocess.run(
+                    ["pgrep", "-x", "-P", str(process.pid), copy.name],
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                != 0
+            ):
+                time.sleep(0.02)
+        return process.pid, copy
 
     def commit(self, message: str) -> str:
         self.git("add", ".")
@@ -300,6 +336,54 @@ class RestartChangedAgentsTest(unittest.TestCase):
                 ],
             ),
             result.stderr,
+        )
+
+    def run_removed_program_agent(
+        self, label: str, *, under_wrapper: bool, delete: bool
+    ) -> subprocess.CompletedProcess[str]:
+        process, copy = self.deleted_program(under_wrapper=under_wrapper)
+        self.agent(label, started=self.now - HOUR, process=process)
+        self.commit("agent")
+        for path in self.repo.iterdir():
+            self.written(path, self.now - 2 * HOUR)
+        if delete:
+            copy.unlink()
+        return self.restart()
+
+    def test_an_agent_running_a_deleted_program_restarts_naming_it(self) -> None:
+        result = self.run_removed_program_agent(
+            "test.upgraded", under_wrapper=False, delete=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [f"kickstart -k {DOMAIN}/test.upgraded"])
+        self.assertIn("removable-sleep removed", result.stderr)
+
+    def test_an_agent_running_a_program_still_on_disk_is_left_alone(self) -> None:
+        result = self.run_removed_program_agent(
+            "test.current", under_wrapper=False, delete=False
+        )
+        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
+
+    def test_a_deleted_program_in_a_process_under_the_main_one_restarts_the_agent(
+        self,
+    ) -> None:
+        result = self.run_removed_program_agent(
+            "test.wrapped", under_wrapper=True, delete=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [f"kickstart -k {DOMAIN}/test.wrapped"])
+        self.assertIn("removable-sleep removed", result.stderr)
+
+    def test_an_agent_tyler_would_notice_running_a_deleted_program_is_only_listed(
+        self,
+    ) -> None:
+        result = self.run_removed_program_agent(
+            "com.tylerlaprade.kanata", under_wrapper=False, delete=True
+        )
+        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
+        self.assertRegex(
+            result.stdout,
+            rf"^com\.tylerlaprade\.kanata, .*runs .*removable-sleep, removed; once Tyler agrees: launchctl kickstart -k {re.escape(DOMAIN)}/com\.tylerlaprade\.kanata$",
         )
 
 
