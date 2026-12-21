@@ -1084,6 +1084,7 @@ class Filing(unittest.TestCase):
     def test_a_check_into_one_commits_snapshot_is_written_through_current(
         self,
     ) -> None:
+        self.install_check_rules()
         snapshots = self.home / ".local/share/agents"
         for folder in ("a" * 40, "current"):
             program = snapshots / folder / "bossman/bin/last-messages"
@@ -1107,6 +1108,39 @@ class Filing(unittest.TestCase):
                 if '"body"' in line
             ]
             self.assertEqual(bodies[number], f"Check: {written}\n\nWaits\n\n— Hex")
+
+    def install_check_rules(self) -> None:
+        rules = self.home / ".local/share/agents/current/lib/ledger_checks.py"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(
+            "def refusal(command):\n"
+            "    return 'costs a model prompt' if command.startswith('agy') else None\n"
+        )
+
+    def test_a_command_check_the_scan_would_refuse_is_never_written(self) -> None:
+        self.install_check_rules()
+        (self.home / "bin" / "agy").write_text("#!/bin/sh\n")
+        (self.home / "bin" / "agy").chmod(0o755)
+        for arguments in (
+            ("update", "--as", "Hex", "--waiting", "--check", "`agy -p hi`", "5", "W"),
+            ("claim", "--as", "Hex", "--check", "`agy -p hi`", "Watch the quota"),
+        ):
+            with self.subTest(arguments=arguments):
+                refused = self.ledger(*arguments)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(
+                    "--check `agy -p hi` can't stand: costs a model prompt.",
+                    refused.stderr,
+                )
+        self.assertFalse(self.payloads.exists())
+
+    def test_a_command_check_needs_the_agents_tools(self) -> None:
+        refused = self.ledger(
+            "update", "--as", "Hex", "--waiting", "--check", "`true`", "5", "Waits"
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("required ledger check component is missing", refused.stderr)
+        self.assertFalse(self.payloads.exists())
 
     def test_a_note_that_reports_what_a_check_saw_is_refused(self) -> None:
         for note in (

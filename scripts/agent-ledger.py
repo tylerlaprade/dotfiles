@@ -10,6 +10,8 @@ owner until Bossman triages it: Bossman either gives it an owner or drops it.
 New work, and a change to waiting or working, names with --check where its
 state can be checked (a URL, a command, a file, a queue card, an issue), so a
 later reader checks that source instead of trusting the note's claims.
+A command check runs on every stuck scan, so one that prompts a model or reads
+another Mac is refused.
 A check never names the item itself, and a change of owner with no --check
 carries forward the item's latest check that names somewhere else. An owner
 handed over by name alone is bound to the first session of exactly that name
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import importlib
 import json
 import os
 import re
@@ -38,7 +41,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -99,6 +102,7 @@ CODEX_THREADS = Path.home() / ".codex" / "session_index.jsonl"
 NATIVE_SESSIONS = Path.home() / ".local/state/agents/codex-relief/sessions.json"
 OWNER_MARKER = "<!-- agent-owner "
 LEADS = Path.home() / ".local/share/agents/current/bossman/bin/leads"
+AGENTS_LIB = Path.home() / ".local/share/agents/current/lib"
 
 
 class LedgerError(Exception):
@@ -108,6 +112,10 @@ class LedgerError(Exception):
         super().__init__(message)
         self.status = status
         self.unsent = unsent
+
+
+class LedgerChecks(Protocol):
+    def refusal(self, command: str, /) -> str | None: ...
 
 
 class Submission(TypedDict):
@@ -380,6 +388,22 @@ def checkable(source: str) -> bool:
     )
 
 
+def refuse_costly_checks(sources: Sequence[str]) -> None:
+    commands = [source.strip("`") for source in sources if source.startswith("`")]
+    if len(commands) == 0:
+        return
+    if not (AGENTS_LIB / "ledger_checks.py").is_file():
+        raise LedgerError(
+            "required ledger check component is missing; install the existing agents tools"
+        )
+    sys.path.insert(0, str(AGENTS_LIB))
+    rules = cast("LedgerChecks", importlib.import_module("ledger_checks"))
+    for command in commands:
+        refused = rules.refusal(command)
+        if refused is not None:
+            sys.exit(f"agent-ledger: --check `{command}` can't stand: {refused}.")
+
+
 def item_history(number: int) -> JSON:
     return cast(
         "JSON",
@@ -424,6 +448,7 @@ def check_lines(named: Sequence[str], what: str, number: int | None = None) -> s
         sys.exit(
             f"agent-ledger: nobody can check {', '.join(unchecked)}; --check takes {SOURCE_KINDS}."
         )
+    refuse_costly_checks(sources)
     return "\n".join(CHECK + source for source in sources)
 
 
