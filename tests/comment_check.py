@@ -46,6 +46,14 @@ REFUSED = {
     "lua": ("a.lua", "x = 1\n-- why\n", 2),
     "lua block": ("a.lua", "x = 1\n--[[ why ]]\n", 2),
     "sql": ("a.sql", "select 1;\n-- why\n", 2),
+    "sql breakpoint prose": ("a.sql", "select 1;\n-- statement-breakpoint\n", 2),
+    "sql breakpoint explanation": (
+        "a.sql",
+        "select 1;\n--> statement-breakpoint because\n",
+        2,
+    ),
+    "sql fake breakpoint": ("a.sql", "select 1;\n-- > statement-breakpoint\n", 2),
+    "lua breakpoint": ("a.lua", "x = 1\n--> statement-breakpoint\n", 2),
     "lisp": ("a.el", "(a)\n; why\n", 2),
     "ini": ("a.ini", "[section]\n; why\n", 2),
 }
@@ -118,6 +126,13 @@ ALLOWED = {
     "nix string": ("a.nix", "{ a = \"x # y\"; b = ''\n# data\n''; }\n"),
     "lua dashes in string": ("a.lua", 'x = "a -- b"\ny = [[\n-- data\n]]\n'),
     "sql dashes in string": ("a.sql", "select '-- no';\n"),
+    "drizzle breakpoint": ("a.sql", "select 1;\n--> statement-breakpoint\nselect 2;\n"),
+    "drizzle inline": ("a.sql", "select 1;--> statement-breakpoint\nselect 2;\n"),
+    "drizzle indented": ("a.sql", "select 1;\n  --> statement-breakpoint\nselect 2;\n"),
+    "drizzle breakpoint crlf": (
+        "a.sql",
+        "select 1;\r\n--> statement-breakpoint\r\nselect 2;\r\n",
+    ),
     "lisp semicolon in string": ("a.el", '(a "x ; y" #\\;)\n'),
     "ini semicolon in value": ("a.ini", "[s]\na = b;c\n"),
     "markdown": ("a.md", "text\n<!-- note -->\n# heading\n"),
@@ -135,6 +150,7 @@ ALLOWED = {
 }
 
 WARNED = {
+    "sql suppression": ("a.sql", "select 1;\n-- noqa: LT01\n"),
     "shellcheck disable": ("a.sh", "echo $a\n# shellcheck disable=SC2086\n"),
     "swiftlint disable": ("a.swift", "let a = 1\n// swiftlint:disable all\n"),
     "noqa": ("a.py", "x = 1  # noqa: E501\n"),
@@ -250,6 +266,14 @@ class CommentCheckTest(unittest.TestCase):
                 self.assertNotIn(f"  {name}/{path}:", result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.returncode, 0)
+
+    def test_a_drizzle_breakpoint_cannot_be_trimmed_to_a_comment(self) -> None:
+        self.stage("a.sql", "select 1;\n--> statement-breakpoint\nselect 2;\n")
+        self.git("commit", "--quiet", "-m", "base")
+        self.stage("a.sql", "select 1;\n-- statement-breakpoint\nselect 2;\n")
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.sql:2", result.stderr)
 
     def test_a_suppression_directive_passes_with_a_warning(self) -> None:
         self.stage_each(

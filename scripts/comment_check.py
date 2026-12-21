@@ -263,6 +263,7 @@ SUPPRESSION = re.compile(
     re.IGNORECASE,
 )
 DIRECTIVE = re.compile(r"shellcheck\s|swiftlint:|type:|vim?:|coding[:=]")
+DRIZZLE_BREAKPOINT = "--> statement-breakpoint"
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 COMMENT_WORD = re.compile(r"\w+(?:['-]\w+)*")
 
@@ -344,6 +345,11 @@ class Scanner:
             if self.text.startswith(marker, index) and self.at_boundary(index):
                 end = self.text.find("\n", index)
                 end = len(self.text) if end == -1 else end
+                if (
+                    self.syntax is SQL
+                    and self.text[index:end].removesuffix("\r") == DRIZZLE_BREAKPOINT
+                ):
+                    return end
                 self.record(index, end)
                 return end
         return None
