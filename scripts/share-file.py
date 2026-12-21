@@ -27,7 +27,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import NamedTuple, cast
 
@@ -73,27 +72,73 @@ if inbox.is_dir():
 print(Path.home())
 """
 
+DOWNLOAD = """
+ObjC.import("Foundation");
+function run(argv) {
+    const url = $.NSURL.fileURLWithPath(argv[0]);
+    const error = Ref();
+    if (!$.NSFileManager.defaultManager.startDownloadingUbiquitousItemAtURLError(url, error))
+        throw new Error(ObjC.unwrap(error[0].localizedDescription));
+}
+"""
+
 CHECK_ARRIVAL = f"""
+import hashlib
+import signal
+import stat
+import subprocess
 import sys
 import time
+from itertools import batched
 from pathlib import Path
 
-path = Path.home() / {ICLOUD_RELATIVE!r} / {SHARED_FOLDER!r} / sys.argv[1]
-wanted = (int(sys.argv[2]), int(sys.argv[3]))
-deadline = time.monotonic() + float(sys.argv[4])
+folder = Path.home() / {ICLOUD_RELATIVE!r} / {SHARED_FOLDER!r}
+requested = set()
+checked = {{}}
+
+def timed_out(*_):
+    print("missing")
+    sys.exit(0)
+
+def version(found):
+    return found.st_dev, found.st_ino, found.st_ctime_ns
+
+def arrived(name, size, mtime, expected):
+    path = folder / name
+    found = path.lstat()
+    if not stat.S_ISREG(found.st_mode) or (found.st_size, int(found.st_mtime)) != (int(size), int(mtime)):
+        return False
+    if found.st_flags & stat.SF_DATALESS:
+        if path not in requested:
+            requested.add(path)
+            subprocess.run(
+                ["/usr/bin/osascript", "-l", "JavaScript", "-e", {DOWNLOAD!r}, str(path)],
+                capture_output=True, check=False,
+            )
+        return False
+    if path not in checked or checked[path][0] != version(found):
+        with path.open("rb") as handle:
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
+        if version(path.lstat()) != version(found):
+            return False
+        checked[path] = version(found), actual
+    return checked[path][1] == expected
+
+signal.signal(signal.SIGALRM, timed_out)
+signal.setitimer(signal.ITIMER_REAL, float(sys.argv[1]))
+files = list(batched(sys.argv[2:], 4, strict=True))
 while True:
-    try:
-        found = path.stat()
-        if (found.st_size, int(found.st_mtime)) == wanted:
-            print("arrived")
-            break
-    except OSError:
-        pass
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        print("missing")
+    complete = True
+    for item in files:
+        try:
+            if not arrived(*item):
+                complete = False
+        except OSError:
+            complete = False
+    if complete:
+        print("arrived")
         break
-    time.sleep(min(1, remaining))
+    time.sleep(1)
 """
 
 
@@ -105,6 +150,7 @@ class Placed(NamedTuple):
     name: str
     size: int
     mtime: int
+    sha256: str
 
 
 def existing(argument: str) -> Path:
@@ -250,7 +296,7 @@ def place(
         partial.replace(target)
     records[origin] = {"name": name, "sha256": content}
     found = target.stat()
-    return Placed(name, found.st_size, int(found.st_mtime))
+    return Placed(name, found.st_size, int(found.st_mtime), content)
 
 
 def in_words(names: list[str]) -> tuple[str, str]:
@@ -260,25 +306,14 @@ def in_words(names: list[str]) -> tuple[str, str]:
 
 
 def arrived_on(host: str, placed: list[Placed]) -> bool:
-    deadline = time.monotonic() + ARRIVAL_SECONDS
+    command = [PYTHON, "-I", "-c", CHECK_ARRIVAL, str(ARRIVAL_SECONDS)]
     for item in placed:
-        remaining = max(1.0, deadline - time.monotonic())
-        shown = run_remote(
-            host,
-            [
-                PYTHON,
-                "-I",
-                "-c",
-                CHECK_ARRIVAL,
-                item.name,
-                str(item.size),
-                str(item.mtime),
-                str(remaining),
-            ],
-        )
-        if shown.strip() != "arrived":
-            return False
-    return True
+        command.extend((item.name, str(item.size), str(item.mtime), item.sha256))
+    try:
+        return run_remote(host, command).strip() == "arrived"
+    except hosts.HostError as error:
+        print(f"share-file: {error}", file=sys.stderr)
+        return False
 
 
 def for_tyler(sources: list[Path]) -> int:
@@ -320,11 +355,10 @@ def for_tyler(sources: list[Path]) -> int:
         print(f"Confirmed on {mac.remote_host}: {names} {verb} there.")
         print(f"Tell Tyler: {names} {verb} {where}.")
         return 0
+    print(f"Not confirmed: could not verify the contents on {mac.remote_host}.")
     print(
-        f"Not confirmed: {names} had not reached {mac.remote_host} after "
-        f"{ARRIVAL_SECONDS} seconds. It is saved here and iCloud will deliver it."
+        f"Tell Tyler: I saved {names} {where}. I couldn't confirm delivery to your Mac yet."
     )
-    print(f"Tell Tyler: {names} will arrive {where}, once iCloud syncs it.")
     return LATER
 
 

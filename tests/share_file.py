@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import subprocess
@@ -28,6 +29,7 @@ AIR = "Tylers-MacBook-Air"
 INBOX = ".local/state/share-file/inbox"
 HERE = "Tylers-MacBook-Pro"
 REMOTE_HOME = "/Users/remote"
+ONE_DIGEST = hashlib.sha256(b"one").hexdigest()
 
 
 class ShareFileScript(Protocol):
@@ -369,7 +371,35 @@ class ForTylerTest(ShareFileTestCase):
         self.assertIn("report.pdf", command)
         self.assertIn(str(shared.st_size), command)
         self.assertIn(str(int(shared.st_mtime)), command)
+        self.assertIn(ONE_DIGEST, command)
         self.assertIn("Confirmed on air", out)
+
+    def test_one_confirmation_covers_every_file_on_the_selected_mac(self) -> None:
+        self.survey = mac_in_use.Survey([mac(PRO, 900, None), mac(AIR, 3, "air")], [])
+        first = self.source("report.pdf", "one")
+        second = self.source("next report.pdf", "two")
+        status, _, _ = self.share(str(first), str(second), "tyler")
+        self.assertEqual(status, 0)
+        [(host, command)] = self.remote_commands
+        self.assertEqual(host, "air")
+        self.assertEqual(command[4], "45")
+        self.assertEqual(command[5::4], [first.name, second.name])
+        self.assertEqual(
+            command[8::4], [ONE_DIGEST, hashlib.sha256(b"two").hexdigest()]
+        )
+
+    def test_a_disconnect_during_confirmation_keeps_the_local_copy_pending(
+        self,
+    ) -> None:
+        self.survey = mac_in_use.Survey([mac(PRO, 900, None), mac(AIR, 3, "air")], [])
+        with mock.patch.object(
+            self.script, "run_remote", side_effect=hosts.HostError("lost connection")
+        ):
+            status, out, err = self.share(str(self.source("one.pdf", "one")), "tyler")
+        self.assertEqual(status, 3)
+        self.assertIn("lost connection", err)
+        self.assertNotIn("Confirmed on", out)
+        self.assertEqual((self.shared_folder() / "one.pdf").read_bytes(), b"one")
 
     def test_the_only_thing_run_on_another_mac_is_a_python_snippet(self) -> None:
         self.survey = mac_in_use.Survey([mac(PRO, 900, None), mac(AIR, 3, "air")], [])
@@ -387,7 +417,7 @@ class ForTylerTest(ShareFileTestCase):
         self.arrival = "missing\n"
         status, out, _ = self.share(str(self.source("report.pdf", "one")), "tyler")
         self.assertEqual(status, 3)
-        self.assertIn("will arrive", out)
+        self.assertIn("couldn't confirm", out)
         self.assertNotIn("is in iCloud Drive", out)
         self.assertEqual(self.shared_names(), ["report.pdf"])
 
@@ -430,6 +460,7 @@ class RemoteSnippetTest(ShareFileTestCase):
         done = subprocess.run(
             [sys.executable, "-I", "-c", snippet, *arguments],
             env={"HOME": str(home), "PATH": os.environ["PATH"]},
+            timeout=5,
             capture_output=True,
             text=True,
             check=False,
@@ -462,40 +493,126 @@ class RemoteSnippetTest(ShareFileTestCase):
         _ = self.run_snippet(home, self.script.PREPARE_INBOX, "new1", "14")
         self.assertEqual(recent.read_text(), "recent")
 
-    def shown_for(self, home: Path, size: int, mtime: int, seconds: str) -> str:
+    def shown_for(
+        self, home: Path, size: int, mtime: int, seconds: str, setup: str = ""
+    ) -> str:
         return self.run_snippet(
             home,
-            self.script.CHECK_ARRIVAL,
+            setup + self.script.CHECK_ARRIVAL,
+            seconds,
             "report.pdf",
             str(size),
             str(mtime),
-            seconds,
+            ONE_DIGEST,
         ).strip()
 
-    def test_arrival_is_confirmed_by_name_size_and_time(self) -> None:
+    def remote_file(self, content: str) -> tuple[Path, int]:
         home = self.root / "remote-home"
         folder = home / "Library/Mobile Documents/com~apple~CloudDocs/From agents"
         folder.mkdir(parents=True)
-        arrived = folder / "report.pdf"
-        _ = arrived.write_text("one")
-        stat = arrived.stat()
+        report = folder / "report.pdf"
+        _ = report.write_text(content)
+        return home, int(report.stat().st_mtime)
+
+    def test_arrival_is_confirmed_by_reading_the_expected_bytes(self) -> None:
+        home, stamp = self.remote_file("one")
+        self.assertEqual(self.shown_for(home, 3, stamp, "1"), "arrived")
+
+    def test_a_batch_with_only_one_arrival_is_pending(self) -> None:
+        home, stamp = self.remote_file("one")
+        expected = ("3", str(stamp), ONE_DIGEST)
+        shown = self.run_snippet(
+            home,
+            self.script.CHECK_ARRIVAL,
+            "0.2",
+            "report.pdf",
+            *expected,
+            "missing.pdf",
+            *expected,
+        )
+        self.assertEqual(shown.strip(), "missing")
+
+    def test_same_size_and_time_with_other_bytes_is_pending(self) -> None:
+        home, stamp = self.remote_file("two")
+        self.assertEqual(self.shown_for(home, 3, stamp, "0.2"), "missing")
+
+    def test_the_same_stale_copy_is_hashed_once_until_replaced(self) -> None:
+        home, stamp = self.remote_file("two")
+        setup = """
+import hashlib, os, time
+original = hashlib.file_digest
+def counted(*args):
+    print("hash")
+    return original(*args)
+hashlib.file_digest = counted
+def replace_on_second_pause(_):
+    replace_on_second_pause.count += 1
+    if replace_on_second_pause.count == 2:
+        old = folder / "report.pdf"
+        new = folder / "updated.pdf"
+        new.write_bytes(b"one")
+        os.utime(new, ns=(old.stat().st_atime_ns, old.stat().st_mtime_ns))
+        new.replace(old)
+    assert replace_on_second_pause.count <= 2
+replace_on_second_pause.count = 0
+time.sleep = replace_on_second_pause
+"""
         self.assertEqual(
-            self.shown_for(home, stat.st_size, int(stat.st_mtime), "1"), "arrived"
+            self.shown_for(home, 3, stamp, "1", setup), "hash\nhash\narrived"
         )
 
+    def test_a_placeholder_gets_one_request_and_still_needs_a_read(self) -> None:
+        home, stamp = self.remote_file("one")
+        setup = """
+import os, stat, subprocess
+from pathlib import Path
+original = Path.lstat
+def placeholder(path):
+    return os.stat_result(original(path), {"st_flags": stat.SF_DATALESS})
+def request(command, **kwargs):
+    assert command[:4] == ["/usr/bin/osascript", "-l", "JavaScript", "-e"]
+    assert "startDownloadingUbiquitousItemAtURLError" in command[4]
+    assert command[5:] == [str(folder / "report.pdf")]
+    print("request")
+Path.lstat = placeholder
+subprocess.run = request
+"""
+        self.assertEqual(
+            self.shown_for(home, 3, stamp, "1.2", setup), "request\nmissing"
+        )
+        self.assertEqual(self.shown_for(home, 4, stamp, "0.2", setup), "missing")
+        materialize = (
+            setup
+            + """
+def download(command, **kwargs):
+    request(command)
+    Path.lstat = original
+subprocess.run = download
+"""
+        )
+        self.assertEqual(
+            self.shown_for(home, 3, stamp, "2", materialize), "request\narrived"
+        )
+
+    def test_a_blocked_or_unreadable_file_cannot_confirm_delivery(self) -> None:
+        home, stamp = self.remote_file("one")
+        for action in ("raise BlockingIOError(11, 'try again')", "time.sleep(20)"):
+            with self.subTest(action):
+                setup = f"""
+import time
+from pathlib import Path
+def unavailable(*args):
+    {action}
+Path.open = unavailable
+"""
+                self.assertEqual(
+                    self.shown_for(home, 3, stamp, "0.2", setup), "missing"
+                )
+
     def test_a_file_of_another_size_or_time_is_not_the_one(self) -> None:
-        home = self.root / "remote-home"
-        folder = home / "Library/Mobile Documents/com~apple~CloudDocs/From agents"
-        folder.mkdir(parents=True)
-        arrived = folder / "report.pdf"
-        _ = arrived.write_text("one")
-        stat = arrived.stat()
-        self.assertEqual(
-            self.shown_for(home, stat.st_size + 1, int(stat.st_mtime), "0.2"), "missing"
-        )
-        self.assertEqual(
-            self.shown_for(home, stat.st_size, int(stat.st_mtime) - 5, "0.2"), "missing"
-        )
+        home, stamp = self.remote_file("one")
+        self.assertEqual(self.shown_for(home, 4, stamp, "0.2"), "missing")
+        self.assertEqual(self.shown_for(home, 3, stamp - 5, "0.2"), "missing")
 
     def test_a_file_that_never_appears_is_reported_missing_after_the_wait(self) -> None:
         home = self.root / "remote-home"
