@@ -103,8 +103,15 @@
   own digging is its most expensive work. When a job needs many reads or steps
   whose details you won't need afterward, hand it to a subagent or a helper
   session with its model and effort named, no stronger than the job needs, and
-  keep the judgment yourself. Delegate where it pays, not by habit: a short
-  lookup costs more to hand off than to do.
+  keep the judgment yourself. Sonnet is only for execution: give it steps
+  you've already decided, never a decision, a review or a design. Delegate
+  where it pays, not by habit: a short lookup costs more to hand off than to do.
+- Whoever assigns a job that repeats, such as a scheduled prompt, a ledger
+  check, a loop or a watcher, decides before it's built what each run may do
+  and spend, how often it runs and when it stops, counting every session that
+  shares my quota and not only the task at hand. Prefer a check that calls no
+  model. In December four waiting tasks kept sending Antigravity the same
+  prompt after its quota's reset time was already known.
 - Scale review and parallel-agent fan-out to the change and the laptop's shared
   CPU. Recheck only what changed; do not launch several cold builds for the same
   proof.
