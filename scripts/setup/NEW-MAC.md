@@ -102,6 +102,12 @@ make the new Mac the personal one instead, swap the two roles in
      needs. Signing needs no Apple ID in Xcode until a build goes onto the
      phone.
 8. **Automatic.** Over SSH, finish and check:
+   - After Rex sign-in, the agent sets the Mac to follow Rex Home and
+     adds it there once by a unique label and its Rex HTTPS address.
+     With outbound Tailscale and owner-only access enabled, the agent runs
+     `scripts/setup/rex_peers.py NEW PEER …` on Home with the new label
+     and the other authorized followers' labels, then verifies each
+     device can reach the others with `rex hosts check`.
    - `/opt/homebrew/bin/python3 ~/Code/dotfiles/scripts/resume_schedule.py install`,
      which step 3 could not sign.
    - `git -C ~/Code/dotfiles remote set-url origin git@github.com:tylerlaprade/dotfiles.git`,
