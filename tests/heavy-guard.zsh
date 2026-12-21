@@ -471,6 +471,7 @@ check_store() {
       deny) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'Leave '*'agents never delete session history or backups'*'give him the command to run after ! or in his terminal'* ]] && continue ;;
       project) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *'to the Trash with trash instead of rm -r'*'give him the command to run after ! or in his terminal'* ]] && continue ;;
       history) [[ "$got" == *'"permissionDecision":"deny"'* && ( "$got" == *'so it is working history, not a probe'* || "$got" == *'only a probe started in a temporary folder may be deleted'* ) ]] && continue ;;
+      probe) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"with probe-purge --"*"it also closes the Rex tab still running it"* && "$got" != *'in his terminal'* ]] && continue ;;
       bulk) [[ "$got" == *'"permissionDecision":"deny"'* && "$got" == *"Delete only a probe's own session, one id per command, not several at once"*'or in his terminal'* ]] && continue ;;
       *) print -u2 -- "unknown expectation $expected"; exit 2 ;;
     esac
@@ -573,11 +574,11 @@ sqlite3 "$probe_home/.grok/sessions/session_search.sqlite" "create table session
 grok_folder_probe_id=0e1c2d3a-0000-4000-8000-000000000010
 grok_folder_working_id=0e1c2d3a-0000-4000-8000-000000000011
 mkdir -p "$probe_home/.grok/sessions/%2Fprivate%2Ftmp%2Fclaude-502%2Fs%2F1%2Fscratchpad%2Fprobe-grok/$grok_folder_probe_id" "$probe_home/.grok/sessions/%2FUsers%2Ftyler%2FCode%2Fagents/$grok_folder_working_id"
-check_store allow "$code" "grok sessions delete $grok_folder_probe_id" "$probe_home"
+check_store probe "$code" "grok sessions delete $grok_folder_probe_id" "$probe_home"
 check_store history "$code" "grok sessions delete $grok_folder_working_id" "$probe_home"
-check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1" "$probe_home"
-check_store allow "$code" "grok sessions delete $grok_probe_id" "$probe_home"
-check_store allow "$code" "codex delete --force $probe_id 2>&1 | tail -1; grok sessions delete $grok_probe_id 2>&1 | tail -1" "$probe_home"
+check_store probe "$code" "codex delete --force $probe_id 2>&1 | tail -1" "$probe_home"
+check_store probe "$code" "grok sessions delete $grok_probe_id" "$probe_home"
+check_store probe "$code" "codex delete --force $probe_id 2>&1 | tail -1; grok sessions delete $grok_probe_id 2>&1 | tail -1" "$probe_home"
 check_store history "$code" "codex delete --force $working_id" "$probe_home"
 check_store history "$code" "grok sessions delete $grok_working_id" "$probe_home"
 check_store history "$code" "codex delete --force 01a242b3-0c02-7992-a6e5-e8d944f66000" "$probe_home"
@@ -601,6 +602,7 @@ check_store allow "$code" 'opencode session delete ses_dbd4cc9ebffe39Rc0w2X5kHz'
 check_store allow "$code" 'agy conversations clean --yes 9377721c-de15-45f3-83df-95dd22c5d19a'
 check_store allow "$code" 'agy conversations clean --dry-run --older-than 30d'
 check_store allow "$code" 'probe-purge /private/tmp/claude-502/s/1/scratchpad/probe'
+check_store allow "$code" "probe-purge --codex $probe_id --grok $grok_probe_id"
 check_store allow "$code" 'rm -rf /tmp/scratch'
 check_store allow "$code" 'rm -f ~/Downloads/x.zip'
 check_store allow "$code" 'rm -f ~/*.log'

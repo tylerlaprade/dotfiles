@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -14,6 +17,7 @@ from typing import cast, final, override
 REPOSITORY = Path(__file__).resolve().parents[1]
 PROBE_PURGE = REPOSITORY / "scripts" / "probe-purge.py"
 REFUSED = 1
+USAGE_ERROR = 2
 
 
 @final
@@ -27,6 +31,20 @@ class ProbePurgeTest(unittest.TestCase):
         (self.home / ".claude" / "projects").mkdir(parents=True)
         (self.home / ".claude" / "history.jsonl").write_text("")
         (self.home / ".claude.json").write_text(json.dumps({"projects": {}}))
+        self.fake_bin = self.root / "bin"
+        self.fake_bin.mkdir()
+        self.calls = self.root / "calls.log"
+        self.calls.touch()
+        self.tabs: list[subprocess.Popen[bytes]] = []
+        self.addCleanup(self.stop_tabs)
+        self.fake("codex", 'echo "codex $*" >>"$CALLS"')
+        self.fake("grok", 'echo "grok $*" >>"$CALLS"')
+        self.fake(
+            "rex",
+            'echo "rex $*" >>"$CALLS"; block=${3#block:}; '
+            '[ -f "$TABS/$block" ] && kill "$(cat "$TABS/$block")"; exit 0',
+        )
+        (self.root / "tabs").mkdir()
 
     def add_project(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -69,14 +87,69 @@ class ProbePurgeTest(unittest.TestCase):
         lines = (self.home / ".claude" / "history.jsonl").read_text().splitlines()
         return [cast("dict[str, str]", json.loads(line))["project"] for line in lines]
 
-    def probe_purge(self, *folders: Path) -> subprocess.CompletedProcess[str]:
+    def fake(self, name: str, body: str) -> None:
+        path = self.fake_bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def stop_tabs(self) -> None:
+        for tab in self.tabs:
+            tab.kill()
+            _ = tab.wait()
+
+    def environment(self) -> dict[str, str]:
+        return {
+            **os.environ,
+            "HOME": str(self.home),
+            "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
+            "CALLS": str(self.calls),
+            "TABS": str(self.root / "tabs"),
+        }
+
+    def probe_purge(self, *arguments: Path | str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(PROBE_PURGE), *map(str, folders)],
+            [str(PROBE_PURGE), *map(str, arguments)],
             capture_output=True,
             text=True,
-            env={**os.environ, "HOME": str(self.home)},
+            env=self.environment(),
             check=False,
         )
+
+    def call_log(self) -> list[str]:
+        return self.calls.read_text().splitlines()
+
+    def add_codex(self, session: str, folder: str) -> None:
+        directory = self.home / ".codex" / "sessions" / "2026" / "12" / "18"
+        directory.mkdir(parents=True, exist_ok=True)
+        meta = {"type": "session_meta", "payload": {"cwd": folder}}
+        (directory / f"rollout-2026-12-18T00-00-00-{session}.jsonl").write_text(
+            json.dumps(meta) + "\n"
+        )
+
+    def add_grok(self, session: str, folder: str) -> None:
+        encoded = folder.replace("/", "%2F")
+        (self.home / ".grok" / "sessions" / encoded / session).mkdir(parents=True)
+
+    def open_tab(self, harness: str, arguments: list[str], block: str | None) -> None:
+        program = self.root / "tab-programs" / harness / harness
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text("import time\ntime.sleep(300)\n")
+        environment = {
+            name: value for name, value in os.environ.items() if name != "REX_BLOCK"
+        }
+        if block is not None:
+            environment["REX_BLOCK"] = f"block:{block}"
+        tab = subprocess.Popen(
+            [sys.executable, str(program), *arguments],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.tabs.append(tab)
+        if block is not None:
+            (self.root / "tabs" / block).write_text(str(tab.pid))
+        time.sleep(0.3)
 
     def git_init(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -140,6 +213,88 @@ class ProbePurgeTest(unittest.TestCase):
         result = self.probe_purge(self.root / "empty")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("nothing to purge", result.stdout)
+
+    def test_deletes_a_codex_probe_and_closes_its_tab(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        self.open_tab("codex", ["resume", session], "tab-one")
+        tab = self.tabs[0]
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.call_log(),
+            [f"codex delete --force {session}", "rex block close block:tab-one"],
+        )
+        self.assertIn("has ended", result.stdout)
+        self.assertEqual(tab.wait(timeout=5), -signal.SIGTERM)
+
+    def test_deletes_a_grok_probe_and_closes_its_tab(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_grok(session, str(self.root / "probe"))
+        self.open_tab("grok", ["resume", session], "tab-two")
+        tab = self.tabs[0]
+        result = self.probe_purge("--grok", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.call_log(),
+            [f"grok sessions delete {session}", "rex block close block:tab-two"],
+        )
+        self.assertEqual(tab.wait(timeout=5), -signal.SIGTERM)
+
+    def test_closes_the_tab_of_a_session_already_deleted(self) -> None:
+        session = str(uuid.uuid4())
+        self.open_tab("codex", ["resume", session], "tab-three")
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already gone", result.stdout)
+        self.assertEqual(self.call_log(), ["rex block close block:tab-three"])
+
+    def test_leaves_a_tab_running_another_session(self) -> None:
+        session = str(uuid.uuid4())
+        other = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        self.open_tab("codex", ["resume", other], "tab-four")
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.call_log(), [f"codex delete --force {session}"])
+        self.assertIsNone(self.tabs[0].poll())
+
+    def test_refuses_a_session_that_started_outside_a_temporary_folder(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, "/Users/tyler/Code/agents")
+        self.open_tab("codex", ["resume", session], "tab-five")
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, REFUSED)
+        self.assertIn("working history, not a probe", result.stderr)
+        self.assertEqual(self.call_log(), [])
+        self.assertIsNone(self.tabs[0].poll())
+
+    def test_reports_a_process_that_runs_in_no_rex_tab(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        self.open_tab("codex", ["resume", session], None)
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, REFUSED)
+        self.assertIn("is in no Rex tab", result.stderr)
+        self.assertIsNone(self.tabs[0].poll())
+
+    def test_reports_a_tab_that_survives_its_close(self) -> None:
+        session = str(uuid.uuid4())
+        self.open_tab("codex", ["resume", session], "tab-six")
+        self.fake("rex", 'echo "rex $*" >>"$CALLS"; exit 0')
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, REFUSED)
+        self.assertIn("still runs in pid", result.stderr)
+
+    def test_refuses_a_malformed_session_id(self) -> None:
+        result = self.probe_purge("--codex", "not-an-id")
+        self.assertEqual(result.returncode, REFUSED)
+        self.assertIn("is not a codex session id", result.stderr)
+
+    def test_prints_usage_for_a_harness_without_an_id(self) -> None:
+        result = self.probe_purge("--grok")
+        self.assertEqual(result.returncode, USAGE_ERROR)
+        self.assertIn("Usage: probe-purge", result.stderr)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 # recall's index and saved copies, ~/Backups), a path inside one or a folder holding one, by rm, mv, trash, find, fd,
 # rsync --delete, tar or zip moves, xargs, a shell string or path list in code, a deletion in code of a path named as a
 # store, or a temporary script the command runs; and deleting several sessions at once with a harness's own delete
-# command. A probe still deletes its own session by id, and probe-purge purges a probe's Claude folder. It reads a
+# command. A probe's session is deleted by probe-purge, which also closes the Rex tab running it, and its Claude folder is purged by probe-purge too. It reads a
 # command line by line and never cuts or rewrites the whole text, since bash 3.2's pattern substitutions take
 # seconds on a long command.
 
@@ -85,8 +85,11 @@ check_session_stores() {
 
   # Denies the command with the FIX that leads it, then gives the route for a deletion Tyler wants.
   deny_deletion() {
-    local reason="$1 If Tyler wants it gone, give him the command to run after ! or in his terminal, saying what and how much it deletes."
-    reason=${reason//[\"\\]/}
+    deny_with "$1 If Tyler wants it gone, give him the command to run after ! or in his terminal, saying what and how much it deletes."
+  }
+
+  deny_with() {
+    local reason=${1//[\"\\]/}
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "${reason//[[:cntrl:]]/}"
     exit 0
   }
@@ -130,12 +133,14 @@ check_session_stores() {
     local id=${2//[\"\']/}
     session_folder=
     [[ $id =~ $session_id_shape ]] && session_started_in "$1" "$id"
-    [[ $session_folder =~ $temporary_folder ]] && return
+    if [[ $session_folder =~ $temporary_folder ]]; then
+      deny_with "Delete a probe's $1 session with probe-purge --$1 $id, not $1 itself: it also closes the Rex tab still running it."
+    fi
     if [[ -n $session_folder ]]; then
       shorten "${session_folder/#"$HOME"/\~}" 30
       deny_deletion "Leave $1 ${id:0:8} alone: it started in $shown, so it is working history, not a probe."
     fi
-    deny_deletion "Leave $1 ${id:0:8} alone: only a probe started in a temporary folder may be deleted, by its literal id."
+    deny_deletion "Leave $1 ${id:0:8} alone: only a probe started in a temporary folder may be deleted, with probe-purge --$1 and its literal id."
   }
 
   shorten() {
