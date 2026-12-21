@@ -33,11 +33,7 @@ jobs:
           ln -s "$PWD/.config/ruff" ../../.config/ruff
           ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
       - name: Check lint
-        run: |
-          ruff check .
-          ruff format --check scripts/kid_trackpad.py tests/kid_trackpad.py scripts/ci tests/ci_rerun.py tests/ci_upstream_report.py tests/ci_cancel_superseded.py
-          pyrefly check
-          (cd .agents/skills/recall && pyrefly check)
+        run: scripts/ci/lint.sh
 
   scripts:
     runs-on: macos-26
