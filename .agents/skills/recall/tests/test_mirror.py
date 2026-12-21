@@ -3,6 +3,7 @@
 A fake rex on PATH stands in for the other Mac. It runs the commands recall would run there against a fake home
 directory, and copies files out of that home for `rex cp`.
 """
+
 from __future__ import annotations
 
 import io
@@ -108,10 +109,15 @@ class Mirror(unittest.TestCase):
         (rex_bin / "rex").chmod(0o755)
         self.config = self.tmp / "rex" / "config.json"
         self.config.parent.mkdir()
-        environ = {"PATH": f"{rex_bin}:{os.environ['PATH']}", "FAKE_REX": str(self.config)}
+        environ = {
+            "PATH": f"{rex_bin}:{os.environ['PATH']}",
+            "FAKE_REX": str(self.config),
+        }
         self.enterContext(mock.patch.dict(os.environ, environ))
         self.enterContext(mock.patch.object(recall, "this_mac", return_value=THIS_MAC))
-        self.enterContext(mock.patch.object(mirror.socket, "gethostname", return_value=THIS_MAC))
+        self.enterContext(
+            mock.patch.object(mirror.socket, "gethostname", return_value=THIS_MAC)
+        )
         state = self.tmp / "state"
         for module, name, value in (
             (mirror, "MIRROR_DIR", self.corpus.mirror),
@@ -122,15 +128,30 @@ class Mirror(unittest.TestCase):
             self.enterContext(mock.patch.object(module, name, value))
 
     def write_config(self) -> None:
-        self.config.write_text(json.dumps({
-            "hosts": HOSTS,
-            "homes": {"air": str(self.air_home), "self": str(self.tmp / "self-home")},
-            "unreachable": self.unreachable,
-            "windows": ["gaming"],
-        }))
+        self.config.write_text(
+            json.dumps(
+                {
+                    "hosts": HOSTS,
+                    "homes": {
+                        "air": str(self.air_home),
+                        "self": str(self.tmp / "self-home"),
+                    },
+                    "unreachable": self.unreachable,
+                    "windows": ["gaming"],
+                }
+            )
+        )
 
-    def air_session(self, text: str, session_id: str = SESSION, mode: str = "a") -> Path:
-        path = self.air_home / ".claude" / "projects" / "-Users-tyler-Code" / f"{session_id}.jsonl"
+    def air_session(
+        self, text: str, session_id: str = SESSION, mode: str = "a"
+    ) -> Path:
+        path = (
+            self.air_home
+            / ".claude"
+            / "projects"
+            / "-Users-tyler-Code"
+            / f"{session_id}.jsonl"
+        )
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open(mode, encoding="utf-8") as handle:
             handle.write(json.dumps(claude_entry(text, cwd="/Users/tyler/Code")) + "\n")
@@ -145,7 +166,11 @@ class Mirror(unittest.TestCase):
         sys.argv = ["recall.py", *argv]
         out = io.StringIO()
         try:
-            with pointed_at(self.corpus, self.db), redirect_stdout(out), redirect_stderr(io.StringIO()):
+            with (
+                pointed_at(self.corpus, self.db),
+                redirect_stdout(out),
+                redirect_stderr(io.StringIO()),
+            ):
                 try:
                     recall.main()
                 except SystemExit as error:
@@ -157,10 +182,20 @@ class Mirror(unittest.TestCase):
     def copied_files(self) -> list[str]:
         copies = self.config.parent / "copies"
         lines = copies.read_text().splitlines() if copies.exists() else []
-        sources = [source for line in lines for source in cast("list[str]", json.loads(line)[1])]
-        return [source for source in sources if source.startswith(":") and "/export/" not in source]
+        sources = [
+            source
+            for line in lines
+            for source in cast("list[str]", json.loads(line)[1])
+        ]
+        return [
+            source
+            for source in sources
+            if source.startswith(":") and "/export/" not in source
+        ]
 
-    def test_a_session_only_the_other_mac_has_is_found_while_it_is_unreachable(self) -> None:
+    def test_a_session_only_the_other_mac_has_is_found_while_it_is_unreachable(
+        self,
+    ) -> None:
         self.air_session("tribal wifi debugging knowledge")
         self.assertEqual(self.mirror_air().copied, 1)
         self.unreachable.append("air")
@@ -190,7 +225,9 @@ class Mirror(unittest.TestCase):
         out, _ = self.search("sandpaper")
         self.assertIn(SESSION, out)
 
-    def test_a_file_that_grew_is_appended_to_and_only_its_new_bytes_travel(self) -> None:
+    def test_a_file_that_grew_is_appended_to_and_only_its_new_bytes_travel(
+        self,
+    ) -> None:
         path = self.air_session("first " * 50)
         _ = self.mirror_air()
         before = self.copied_files()
@@ -238,21 +275,29 @@ class Mirror(unittest.TestCase):
         database = self.air_home / ".local" / "share" / "opencode" / "opencode.db"
         database.parent.mkdir(parents=True)
         conn = sqlite3.connect(database)
-        conn.execute("CREATE TABLE session (id TEXT, time_updated INTEGER, time_created INTEGER)")
+        conn.execute(
+            "CREATE TABLE session (id TEXT, time_updated INTEGER, time_created INTEGER)"
+        )
         conn.execute("INSERT INTO session VALUES ('ses_air', 5, 5)")
         conn.commit()
         conn.close()
         self.assertEqual(self.mirror_air().copied, 1)
-        copy = self.corpus.mirror / "air" / ".local" / "share" / "opencode" / "opencode.db"
+        copy = (
+            self.corpus.mirror / "air" / ".local" / "share" / "opencode" / "opencode.db"
+        )
         again = sqlite3.connect(copy)
-        self.assertEqual(again.execute("SELECT id FROM session").fetchall(), [("ses_air",)])
+        self.assertEqual(
+            again.execute("SELECT id FROM session").fetchall(), [("ses_air",)]
+        )
         again.close()
 
     def test_a_windows_host_and_this_mac_are_skipped(self) -> None:
         self.write_config()
         self.assertIn("Windows", mirror.mirror_host("gaming").note)
         (self.tmp / "self-home").mkdir()
-        with mock.patch.object(mirror.socket, "gethostname", return_value=os.uname().nodename):
+        with mock.patch.object(
+            mirror.socket, "gethostname", return_value=os.uname().nodename
+        ):
             self.assertIn("this Mac", mirror.mirror_host("self").note)
 
     def test_an_unreachable_host_is_reported_as_not_reached(self) -> None:
@@ -262,14 +307,25 @@ class Mirror(unittest.TestCase):
             _ = mirror.mirror_host("air")
 
     def test_a_manifest_path_that_leaves_the_copy_is_refused(self) -> None:
-        rows = {"hostname": "Air", "entries": [{"destination": "../escape", "source": "x", "size": 1, "mtime_ns": 1}]}
+        rows = {
+            "hostname": "Air",
+            "entries": [
+                {"destination": "../escape", "source": "x", "size": 1, "mtime_ns": 1}
+            ],
+        }
         with self.assertRaises(HostError):
             _ = mirror.entries_from(json.dumps(rows), "air")
 
-    def test_a_live_search_of_a_reachable_host_does_not_list_its_copied_sessions_twice(self) -> None:
+    def test_a_live_search_of_a_reachable_host_does_not_list_its_copied_sessions_twice(
+        self,
+    ) -> None:
         path = f"/Users/air/.local/state/recall/hosts/{THIS_MAC}/.claude/projects/x/y.jsonl"
-        result = recall.Result(SESSION, "claude", path, "/p", "", 1_796_400_000_000, "shared words", -1.0)
-        listing = recall.Listing("Air", "Found", 1, 1, [recall.Shown(result, transcript_gone=False)], "", 0)
+        result = recall.Result(
+            SESSION, "claude", path, "/p", "", 1_796_400_000_000, "shared words", -1.0
+        )
+        listing = recall.Listing(
+            "Air", "Found", 1, 1, [recall.Shown(result, transcript_gone=False)], "", 0
+        )
         self.assertEqual(recall.without_copies_of(listing, None).shown, [])
 
 

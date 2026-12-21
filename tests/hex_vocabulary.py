@@ -60,26 +60,47 @@ class Mac:
         self.live = root / host_name / "live"
         self.fakes = root / host_name / "fakes"
         self.private = self.home / "Code/dotfiles-private"
-        for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin", self.repo / "scripts/setup"):
+        for folder in (
+            self.home,
+            self.live,
+            self.fakes,
+            self.repo / "scripts/sync",
+            self.repo / "scripts/bin",
+            self.repo / "scripts/setup",
+        ):
             folder.mkdir(parents=True)
         for script in REPOSITORY.glob("scripts/sync/*.py"):
             shutil.copy(script, self.repo / "scripts/sync" / script.name)
-        shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
+        shutil.copy(
+            REPOSITORY / "scripts/bin/machine-role.sh",
+            self.repo / "scripts/bin/machine-role.sh",
+        )
         (self.repo / "scripts/setup/machines.conf").write_text(f"{host_name} {role}\n")
-        for name, body in (("hex", FAKE_HEX), ("scutil", f"#!/bin/bash\necho {host_name}\n")):
+        for name, body in (
+            ("hex", FAKE_HEX),
+            ("scutil", f"#!/bin/bash\necho {host_name}\n"),
+        ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
 
     def clone_private(self) -> None:
         self.private.mkdir(parents=True)
 
-    def run_sync(self, *arguments: str, **environment: str) -> subprocess.CompletedProcess[str]:
+    def run_sync(
+        self, *arguments: str, **environment: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(self.repo / "scripts/sync/sync-hex.py"), *arguments],
             capture_output=True,
             text=True,
             check=False,
-            env={"PATH": f"{self.fakes}:/usr/bin:/bin", "HOME": str(self.home), "LIVE": str(self.live), "PYTHONDONTWRITEBYTECODE": "1", **environment},
+            env={
+                "PATH": f"{self.fakes}:/usr/bin:/bin",
+                "HOME": str(self.home),
+                "LIVE": str(self.live),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                **environment,
+            },
         )
 
     def sync(self, *arguments: str) -> None:
@@ -88,13 +109,21 @@ class Mac:
             raise AssertionError(result.stderr)
 
     def set_live(self, vocabulary: dict[str, list[str]]) -> None:
-        entries = [{"term": term} | ({"sounds_like": spellings} if len(spellings) > 0 else {}) for term, spellings in vocabulary.items()]
+        entries = [
+            {"term": term} | ({"sounds_like": spellings} if len(spellings) > 0 else {})
+            for term, spellings in vocabulary.items()
+        ]
         (self.live / "vocabulary.json").write_text(json.dumps(entries))
 
     def live_vocabulary(self) -> dict[str, list[str]]:
         path = self.live / "vocabulary.json"
-        entries: list[dict[str, str | list[str]]] = json.loads(path.read_text()) if path.exists() else []
-        return {str(entry["term"]): sorted(entry.get("sounds_like", [])) for entry in entries}
+        entries: list[dict[str, str | list[str]]] = (
+            json.loads(path.read_text()) if path.exists() else []
+        )
+        return {
+            str(entry["term"]): sorted(entry.get("sounds_like", []))
+            for entry in entries
+        }
 
     def repo_file(self) -> Path:
         return self.private / "hex/vocabulary.json"
@@ -128,7 +157,11 @@ class WithoutThePrivateRepoTest(unittest.TestCase):
             laptop.set_live({"Quillon": []})
             laptop.sync()
             self.assertIsNone(laptop.repo_vocabulary())
-            self.assertFalse((laptop.home / ".local/state/dotfiles-sync/hex-vocabulary.json").exists())
+            self.assertFalse(
+                (
+                    laptop.home / ".local/state/dotfiles-sync/hex-vocabulary.json"
+                ).exists()
+            )
 
 
 @final
@@ -148,7 +181,9 @@ class SettingsCompatibilityTest(VocabularyTest):
             self.assertEqual(live, {"indicator_position": "bottom"})
             self.assertEqual(repo_settings.read_text(), json.dumps(shared))
 
-        live_settings.write_text(json.dumps({"indicator_position": "bottom", "labs.airpods_stereo": False}))
+        live_settings.write_text(
+            json.dumps({"indicator_position": "bottom", "labs.airpods_stereo": False})
+        )
         self.host.sync()
         live = json.loads(live_settings.read_text())
         self.assertEqual(live, shared)
@@ -160,7 +195,9 @@ class OneMacTest(VocabularyTest):
     def test_its_vocabulary_goes_to_the_private_repo(self) -> None:
         self.laptop.set_live({"Quillon": [], "Codex": ["codecs"]})
         self.laptop.sync()
-        self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": [], "Codex": ["codecs"]})
+        self.assertEqual(
+            self.laptop.repo_vocabulary(), {"Quillon": [], "Codex": ["codecs"]}
+        )
 
     def test_a_term_it_adds_later_reaches_the_repo(self) -> None:
         self.laptop.set_live({"Quillon": []})
@@ -175,20 +212,29 @@ class TwoMacsTest(VocabularyTest):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.laptop.set_live({"Quillon": [], "Codex": ["codecs"], "dotfiles": [".files", "dot files"]})
+        self.laptop.set_live(
+            {"Quillon": [], "Codex": ["codecs"], "dotfiles": [".files", "dot files"]}
+        )
         self.laptop.sync()
         self.host.pull_from(self.laptop)
 
     def test_a_new_mac_takes_the_repos_terms_and_adds_its_own(self) -> None:
         self.host.set_live({"Ghostty": ["ghosty"]})
         self.host.sync()
-        expected: dict[str, list[str]] = {"Quillon": [], "Codex": ["codecs"], "Ghostty": ["ghosty"], "dotfiles": [".files", "dot files"]}
+        expected: dict[str, list[str]] = {
+            "Quillon": [],
+            "Codex": ["codecs"],
+            "Ghostty": ["ghosty"],
+            "dotfiles": [".files", "dot files"],
+        }
         self.assertEqual(self.host.live_vocabulary(), expected)
         self.assertEqual(self.host.repo_vocabulary(), expected)
 
     def test_a_term_added_on_the_other_mac_arrives(self) -> None:
         self.host.sync()
-        self.laptop.set_live({**self.laptop.live_vocabulary(), "Queenspawn": ["queen spawn"]})
+        self.laptop.set_live(
+            {**self.laptop.live_vocabulary(), "Queenspawn": ["queen spawn"]}
+        )
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         self.host.sync()
@@ -200,11 +246,15 @@ class TwoMacsTest(VocabularyTest):
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         self.host.sync()
-        self.assertEqual(self.host.live_vocabulary(), {"Quillon": [], "Codex": ["codecs"]})
+        self.assertEqual(
+            self.host.live_vocabulary(), {"Quillon": [], "Codex": ["codecs"]}
+        )
 
     def test_a_spelling_dropped_on_the_other_mac_goes(self) -> None:
         self.host.sync()
-        self.laptop.set_live({**self.laptop.live_vocabulary(), "dotfiles": ["dot files"]})
+        self.laptop.set_live(
+            {**self.laptop.live_vocabulary(), "dotfiles": ["dot files"]}
+        )
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         self.host.sync()
@@ -212,7 +262,9 @@ class TwoMacsTest(VocabularyTest):
 
     def test_a_change_on_either_mac_reaches_the_other(self) -> None:
         self.host.sync()
-        self.host.set_live({**self.host.live_vocabulary(), "Codex": ["codecs", "code X"], "Rex": []})
+        self.host.set_live(
+            {**self.host.live_vocabulary(), "Codex": ["codecs", "code X"], "Rex": []}
+        )
         self.host.sync()
         self.laptop.pull_from(self.host)
         self.laptop.sync()
@@ -221,9 +273,13 @@ class TwoMacsTest(VocabularyTest):
 
     def test_when_both_change_a_term_the_newer_change_wins_on_both(self) -> None:
         self.host.sync()
-        self.laptop.set_live({**self.laptop.live_vocabulary(), "Codex": ["codecs", "co decks"]})
+        self.laptop.set_live(
+            {**self.laptop.live_vocabulary(), "Codex": ["codecs", "co decks"]}
+        )
         self.laptop.sync()
-        self.host.set_live({**self.host.live_vocabulary(), "Codex": ["codecs", "code X"]})
+        self.host.set_live(
+            {**self.host.live_vocabulary(), "Codex": ["codecs", "code X"]}
+        )
         self.host.pull_from(self.laptop)
         self.host.sync()
         self.laptop.pull_from(self.host)
@@ -237,14 +293,20 @@ class TwoMacsTest(VocabularyTest):
         self.host.sync()
         shared = self.laptop.live_vocabulary()
         self.assertEqual(self.host.repo_vocabulary(), shared)
-        self.host.set_live({**self.host.live_vocabulary(), "Ghostty": ["ghosty", "ghost tea"]})
+        self.host.set_live(
+            {**self.host.live_vocabulary(), "Ghostty": ["ghosty", "ghost tea"]}
+        )
         self.host.sync()
-        self.assertEqual(self.host.repo_vocabulary(), {**shared, "Ghostty": ["ghost tea", "ghosty"]})
+        self.assertEqual(
+            self.host.repo_vocabulary(), {**shared, "Ghostty": ["ghost tea", "ghosty"]}
+        )
 
     def test_a_refused_term_fails_the_run_and_lands_on_the_next(self) -> None:
         result = self.host.run_sync(REFUSE_TERMS="Quillon")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("vocabulary term Quillon: not written: Hex refused Quillon", result.stderr)
+        self.assertIn(
+            "vocabulary term Quillon: not written: Hex refused Quillon", result.stderr
+        )
         self.assertNotIn("Quillon", self.host.live_vocabulary())
         self.host.sync()
         self.assertEqual(self.host.live_vocabulary()["Quillon"], [])

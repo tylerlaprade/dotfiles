@@ -87,7 +87,9 @@ EXIT_BROKEN_INDEX = 3
 EXIT_DEGRADED_INDEX = 4
 EXIT_TRANSCRIPT_GONE = 5
 
-type JSONValue = bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
+type JSONValue = (
+    bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
+)
 JSONObject = dict[str, JSONValue]
 parse_json: Callable[[str], JSONValue] = json.loads
 
@@ -113,15 +115,21 @@ def json_object(value: JSONValue) -> JSONObject:
     return value if isinstance(value, dict) else {}
 
 
-def fetch_all(conn: sqlite3.Connection, sql: str,
-              params: Sequence[SqlValue] | Mapping[str, SqlValue] = ()) -> list[Row]:
+def fetch_all(
+    conn: sqlite3.Connection,
+    sql: str,
+    params: Sequence[SqlValue] | Mapping[str, SqlValue] = (),
+) -> list[Row]:
     """Every row a query returns."""
     rows: list[Row] = conn.execute(sql, params).fetchall()
     return rows
 
 
-def fetch_one(conn: sqlite3.Connection, sql: str,
-              params: Sequence[SqlValue] | Mapping[str, SqlValue] = ()) -> Row | None:
+def fetch_one(
+    conn: sqlite3.Connection,
+    sql: str,
+    params: Sequence[SqlValue] | Mapping[str, SqlValue] = (),
+) -> Row | None:
     """The first row a query returns, or None."""
     rows: list[Row] = conn.execute(sql, params).fetchmany(1)
     return rows[0] if len(rows) > 0 else None
@@ -237,8 +245,12 @@ def create_schema(conn: sqlite3.Connection) -> None:
 # index costs seconds for every session read again. The table keeps each row's
 # columns in its content table, `messages_content`, as c0 (session_id), c1 and
 # c2, so an ordinary index there finds a session's rows by rowid instead.
-SESSION_INDEX_SQL = "CREATE INDEX IF NOT EXISTS messages_by_session ON messages_content(c0)"
-DELETE_SESSION_SQL = "DELETE FROM messages WHERE rowid IN (SELECT id FROM messages_content WHERE c0 = ?)"
+SESSION_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS messages_by_session ON messages_content(c0)"
+)
+DELETE_SESSION_SQL = (
+    "DELETE FROM messages WHERE rowid IN (SELECT id FROM messages_content WHERE c0 = ?)"
+)
 SESSION_MESSAGES_SQL = """
     SELECT role, text FROM messages
     WHERE rowid IN (SELECT id FROM messages_content WHERE c0 = ?)
@@ -265,7 +277,9 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     Rows keep byte_offset 0, so each session is read in full once more and
     picks up a resume point from then on. No rebuild needed.
     """
-    present = {sql_text(row[1]) for row in fetch_all(conn, "PRAGMA table_info(sessions)")}
+    present = {
+        sql_text(row[1]) for row in fetch_all(conn, "PRAGMA table_info(sessions)")
+    }
     for name, definition in ADDED_COLUMNS:
         if name not in present:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
@@ -292,8 +306,10 @@ def migrate_message_columns(conn: sqlite3.Connection) -> None:
     if schema is None or "role UNINDEXED" in sql_text(schema[0]):
         return
 
-    print("Rebuilding the message index so roles are no longer searchable...",
-          file=sys.stderr)
+    print(
+        "Rebuilding the message index so roles are no longer searchable...",
+        file=sys.stderr,
+    )
     # One transaction, opened explicitly. Left to itself sqlite3 commits each
     # DDL statement as it runs, and a run killed part way through would leave a
     # half-built table that every later run then died on.
@@ -307,8 +323,10 @@ def migrate_message_columns(conn: sqlite3.Connection) -> None:
                 tokenize='porter unicode61'
             )
         """)
-        conn.execute("INSERT INTO messages_rebuilt(session_id, role, text) "
-                     "SELECT session_id, role, text FROM messages")
+        conn.execute(
+            "INSERT INTO messages_rebuilt(session_id, role, text) "
+            "SELECT session_id, role, text FROM messages"
+        )
         conn.execute("DROP TABLE messages")
         conn.execute("ALTER TABLE messages_rebuilt RENAME TO messages")
         conn.execute(SESSION_INDEX_SQL)
@@ -374,7 +392,9 @@ def transcript_stem(path: str) -> str:
 
 def resumable(scanned: ScannedFile) -> bool:
     """Whether a session is read from where the last run left off: one only appended to, and not compressed."""
-    return scanned.source in APPEND_ONLY_SOURCES and not scanned.path.endswith(COMPRESSED)
+    return scanned.source in APPEND_ONLY_SOURCES and not scanned.path.endswith(
+        COMPRESSED
+    )
 
 
 def read_complete_lines(path: str, start: int = 0) -> Iterator[tuple[str, int]]:
@@ -438,7 +458,9 @@ def tail_hash_at(path: str, offset: int) -> str | None:
     return hashlib.sha256(data).hexdigest()
 
 
-def resume_offset(path: str, offset: int, tail_hash: str | None, parser_version: int) -> int:
+def resume_offset(
+    path: str, offset: int, tail_hash: str | None, parser_version: int
+) -> int:
     """Offset to resume parsing from, or 0 when the file must be read in full.
 
     A file that was only appended to still carries the bytes we hashed last
@@ -451,7 +473,12 @@ def resume_offset(path: str, offset: int, tail_hash: str | None, parser_version:
 
 
 TEXT_BLOCK_TYPES = {"text", "input_text", "output_text"}
-CODEX_SKIP_MARKERS = ("<user_instructions>", "<environment_context>", "<permissions instructions>", "# AGENTS.md instructions")
+CODEX_SKIP_MARKERS = (
+    "<user_instructions>",
+    "<environment_context>",
+    "<permissions instructions>",
+    "# AGENTS.md instructions",
+)
 GROK_SKIP_MARKERS = ("<user_info>", "<system-reminder>", "<git_status>")
 CONVERSATION_ROLES = ("user", "assistant")
 
@@ -483,13 +510,17 @@ def parse_iso_timestamp(ts_str: JSONValue) -> int | None:
             return None
         dt = datetime.fromisoformat(ts_str)
         return int(dt.timestamp() * 1000)
-    except (ValueError, TypeError, OverflowError):
+    except ValueError, TypeError, OverflowError:
         return None
 
 
 def earliest(current: int | None, candidate: int | None) -> int | None:
     """The earlier of two timestamps, where a missing or zero one never wins."""
-    if candidate is not None and candidate != 0 and (current is None or candidate < current):
+    if (
+        candidate is not None
+        and candidate != 0
+        and (current is None or candidate < current)
+    ):
         return candidate
     return current
 
@@ -503,7 +534,9 @@ def turn_role(entry_type: JSONValue) -> str | None:
     return None
 
 
-def turn_message(role: JSONValue, content: JSONValue, skip_markers: tuple[str, ...]) -> Message | None:
+def turn_message(
+    role: JSONValue, content: JSONValue, skip_markers: tuple[str, ...]
+) -> Message | None:
     """The (role, text) a turn contributes, or None when it says nothing indexable.
 
     Only user and assistant turns count, and text carrying one of the source's
@@ -577,7 +610,9 @@ def field_text(field: str, value: JSONValue) -> str:
     if isinstance(value, str):
         text = value
     elif isinstance(value, list) and field == "questions":
-        text = "\n".join(json_text(json_object(question).get("question")) for question in value)
+        text = "\n".join(
+            json_text(json_object(question).get("question")) for question in value
+        )
     elif isinstance(value, list) and all(isinstance(word, str) for word in value):
         text = " ".join(json_text(word) for word in value)
     else:
@@ -588,7 +623,11 @@ def field_text(field: str, value: JSONValue) -> str:
 def tool_call_row(name: str, tool_input: JSONValue) -> Message:
     """The row one tool call contributes: its name, then what it was asked to do."""
     fields = json_object(tool_input)
-    kept = [field_text(field, fields[field]) for field in TOOL_FIELDS.get(name, ()) if field in fields]
+    kept = [
+        field_text(field, fields[field])
+        for field in TOOL_FIELDS.get(name, ())
+        if field in fields
+    ]
     if len(kept) > 0:
         detail = "\n".join(kept)
     elif isinstance(tool_input, str):
@@ -629,6 +668,7 @@ class ParsedSession(NamedTuple):
 
 # — Claude Code session parser —————————————————————————————————————————————
 
+
 def claude_turn(entry: JSONObject) -> tuple[str, JSONValue] | None:
     """The role and content of a Claude Code entry, or None when it is not a turn.
 
@@ -638,7 +678,10 @@ def claude_turn(entry: JSONObject) -> tuple[str, JSONValue] | None:
     queued-command attachment, so that counts as a user turn too.
     """
     attachment = json_object(entry.get("attachment", {}))
-    if attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt":
+    if (
+        attachment.get("type") == "queued_command"
+        and attachment.get("commandMode") == "prompt"
+    ):
         return "user", attachment.get("prompt", "")
     role: str | None = None
     declared = entry.get("role", "")
@@ -673,15 +716,24 @@ def claude_tool_rows(entry: JSONObject) -> list[Message]:
         return []
     blocks = [json_object(block) for block in content]
     if role == "assistant":
-        return [tool_call_row(json_text(block.get("name")), block.get("input"))
-                for block in blocks if block.get("type") in CLAUDE_CALL_BLOCKS]
+        return [
+            tool_call_row(json_text(block.get("name")), block.get("input"))
+            for block in blocks
+            if block.get("type") in CLAUDE_CALL_BLOCKS
+        ]
     denial = json_text(entry.get("toolDenialKind"))
     outcome = f"denied: {denial}" if denial != "" else "error"
-    return [outcome_row("", outcome) for block in blocks
-            if block.get("type") == "tool_result" and (block.get("is_error") is True or denial != "")]
+    return [
+        outcome_row("", outcome)
+        for block in blocks
+        if block.get("type") == "tool_result"
+        and (block.get("is_error") is True or denial != "")
+    ]
 
 
-def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_claude_session(
+    path: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     """Parse a Claude Code JSONL session file.
 
     A file that cannot be read costs nothing: its (path, reason) goes into
@@ -697,8 +749,14 @@ def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSe
         for entry, offset in iter_entries(path, start):
             end_offset = offset
             project = first_text(project, json_text(entry.get("cwd", "")))
-            slug = first_text(slug, json_text(entry.get("slug", "")), json_text(entry.get("leafName", "")))
-            earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("timestamp")))
+            slug = first_text(
+                slug,
+                json_text(entry.get("slug", "")),
+                json_text(entry.get("leafName", "")),
+            )
+            earliest_ts = earliest(
+                earliest_ts, parse_iso_timestamp(entry.get("timestamp"))
+            )
             turn = claude_turn(entry)
             message = turn_message(*turn, ()) if turn is not None else None
             if message is not None:
@@ -708,8 +766,14 @@ def parse_claude_session(path: str, start: int, skipped: list[Skip]) -> ParsedSe
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(Path(path).stem, "claude", path, project, slug,
-                               0 if earliest_ts is None else earliest_ts)
+    metadata = SessionMetadata(
+        Path(path).stem,
+        "claude",
+        path,
+        project,
+        slug,
+        0 if earliest_ts is None else earliest_ts,
+    )
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -720,7 +784,9 @@ CODEX_CWD_RE = re.compile(r"Current working directory:\s*(.+)")
 
 def codex_session_id(entry_id: str, session_id: str) -> str:
     """Take the id a Codex session states over the one its rollout file name implies."""
-    return entry_id if entry_id != "" and session_id.startswith("rollout-") else session_id
+    return (
+        entry_id if entry_id != "" and session_id.startswith("rollout-") else session_id
+    )
 
 
 def codex_turn(entry: JSONObject) -> tuple[JSONValue, JSONValue]:
@@ -749,13 +815,27 @@ def legacy_codex_cwd(content: JSONValue) -> str:
 
 def is_legacy_codex_header(entry: JSONObject) -> bool:
     """The first entry of a legacy rollout, carrying its id and instructions."""
-    return entry.get("type", "") != "response_item" and "id" in entry and "instructions" in entry
+    return (
+        entry.get("type", "") != "response_item"
+        and "id" in entry
+        and "instructions" in entry
+    )
 
 
 # What a finished item reports beside the call itself: its identity, timing and output.
 CODEX_ITEM_BOOKKEEPING = {
-    "type", "id", "status", "aggregated_output", "result", "results", "stdout",
-    "stderr", "output", "exit_code", "duration", "durationMs",
+    "type",
+    "id",
+    "status",
+    "aggregated_output",
+    "result",
+    "results",
+    "stdout",
+    "stderr",
+    "output",
+    "exit_code",
+    "duration",
+    "durationMs",
 }
 CODEX_OUTCOMES = {"failed": "error", "declined": "denied"}
 
@@ -775,22 +855,39 @@ def codex_item_rows(item: JSONObject) -> list[Message]:
         case "CommandExecution":
             tool_input = {"command": item.get("command")}
         case "McpToolCall":
-            name = f"mcp__{json_text(item.get('server'))}__{json_text(item.get('tool'))}"
+            name = (
+                f"mcp__{json_text(item.get('server'))}__{json_text(item.get('tool'))}"
+            )
             tool_input = item.get("arguments")
         case "FileChange":
             tool_input = {"paths": [*json_object(item.get("changes"))]}
         case _:
-            tool_input = {field: value for field, value in item.items() if field not in CODEX_ITEM_BOOKKEEPING}
+            tool_input = {
+                field: value
+                for field, value in item.items()
+                if field not in CODEX_ITEM_BOOKKEEPING
+            }
     outcome = CODEX_OUTCOMES.get(json_text(item.get("status")))
-    return [tool_call_row(name, tool_input), *([] if outcome is None else [outcome_row(name, outcome)])]
+    return [
+        tool_call_row(name, tool_input),
+        *([] if outcome is None else [outcome_row(name, outcome)]),
+    ]
 
 
 def codex_tool_rows(entry: JSONObject) -> list[Message]:
     """The tool calls one Codex entry records, wrapped in a payload or not."""
     if entry.get("type") == "event_msg":
         payload = json_object(entry.get("payload"))
-        return codex_item_rows(json_object(payload.get("item"))) if payload.get("type") == "item_completed" else []
-    item = json_object(entry.get("payload")) if entry.get("type") == "response_item" else entry
+        return (
+            codex_item_rows(json_object(payload.get("item")))
+            if payload.get("type") == "item_completed"
+            else []
+        )
+    item = (
+        json_object(entry.get("payload"))
+        if entry.get("type") == "response_item"
+        else entry
+    )
     name = json_text(item.get("name"))
     match item.get("type"):
         case "function_call":
@@ -803,7 +900,9 @@ def codex_tool_rows(entry: JSONObject) -> list[Message]:
             return []
 
 
-def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_codex_session(
+    path: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     """Parse a Codex JSONL session file.
 
     A file that cannot be read costs nothing: its (path, reason) goes into
@@ -827,20 +926,26 @@ def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSes
             # Skip state snapshots (legacy format)
             if entry.get("record_type") == "state":
                 continue
-            earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("timestamp")))
+            earliest_ts = earliest(
+                earliest_ts, parse_iso_timestamp(entry.get("timestamp"))
+            )
             messages.extend(codex_tool_rows(entry))
             etype = entry.get("type", "")
 
             # Current format: {type: "session_meta", payload: {id, cwd, ...}}
             if etype == "session_meta":
                 payload = json_object(entry.get("payload", {}))
-                session_id = codex_session_id(json_text(payload.get("id", "")), session_id)
+                session_id = codex_session_id(
+                    json_text(payload.get("id", "")), session_id
+                )
                 project = first_text(project, json_text(payload.get("cwd", "")))
                 continue
             if etype in ("event_msg", "turn_context"):
                 continue
             if project == "" and is_legacy_codex_header(entry):
-                session_id = codex_session_id(json_text(entry.get("id", "")), session_id)
+                session_id = codex_session_id(
+                    json_text(entry.get("id", "")), session_id
+                )
                 continue
 
             role, content = codex_turn(entry)
@@ -853,12 +958,19 @@ def parse_codex_session(path: str, start: int, skipped: list[Skip]) -> ParsedSes
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(session_id, "codex", path, project, "",
-                               0 if earliest_ts is None else earliest_ts)
+    metadata = SessionMetadata(
+        session_id,
+        "codex",
+        path,
+        project,
+        "",
+        0 if earliest_ts is None else earliest_ts,
+    )
     return ParsedSession(metadata, messages, end_offset)
 
 
 # — Grok session parser ————————————————————————————————————————————————————
+
 
 class GrokSummary(NamedTuple):
     """The cwd, title, and start time Grok writes beside a session."""
@@ -878,14 +990,17 @@ def read_grok_summary(session_dir: Path) -> GrokSummary:
         return NO_GROK_SUMMARY
     try:
         summary = parse_json(summary_path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError):
+    except OSError, json.JSONDecodeError:
         return NO_GROK_SUMMARY
     if not isinstance(summary, dict):
         return NO_GROK_SUMMARY
     info = json_object(summary.get("info"))
     return GrokSummary(
         first_text(json_text(info.get("cwd")), json_text(summary.get("git_root_dir"))),
-        first_text(json_text(summary.get("generated_title")), json_text(summary.get("session_summary"))),
+        first_text(
+            json_text(summary.get("generated_title")),
+            json_text(summary.get("session_summary")),
+        ),
         parse_iso_timestamp(summary.get("created_at")),
     )
 
@@ -913,18 +1028,28 @@ def grok_tool_rows(entry: JSONObject) -> list[Message]:
     match entry.get("type"):
         case "assistant":
             calls = entry.get("tool_calls")
-            return [tool_call_row(json_text(json_object(call).get("name")), decoded(json_object(call).get("arguments")))
-                    for call in (calls if isinstance(calls, list) else [])]
+            return [
+                tool_call_row(
+                    json_text(json_object(call).get("name")),
+                    decoded(json_object(call).get("arguments")),
+                )
+                for call in (calls if isinstance(calls, list) else [])
+            ]
         case "backend_tool_call":
             kind = json_object(entry.get("kind"))
-            action = {field: value for field, value in json_object(kind.get("action")).items()
-                      if field not in GROK_BACKEND_RESULTS}
+            action = {
+                field: value
+                for field, value in json_object(kind.get("action")).items()
+                if field not in GROK_BACKEND_RESULTS
+            }
             return [tool_call_row(json_text(kind.get("tool_type")), action)]
         case _:
             return []
 
 
-def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_grok_session(
+    path: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     """Parse a Grok chat_history.jsonl.
 
     summary.json is re-read on every pass, since Grok fills in the generated
@@ -945,7 +1070,9 @@ def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
         for entry, offset in iter_entries(path, start):
             end_offset = offset
             turn = grok_turn(entry)
-            message = turn_message(*turn, GROK_SKIP_MARKERS) if turn is not None else None
+            message = (
+                turn_message(*turn, GROK_SKIP_MARKERS) if turn is not None else None
+            )
             if message is not None:
                 messages.append(message)
             messages.extend(grok_tool_rows(entry))
@@ -953,8 +1080,14 @@ def parse_grok_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(session_dir.name, "grok", path, project, summary.slug,
-                               0 if summary.timestamp is None else summary.timestamp)
+    metadata = SessionMetadata(
+        session_dir.name,
+        "grok",
+        path,
+        project,
+        summary.slug,
+        0 if summary.timestamp is None else summary.timestamp,
+    )
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -996,8 +1129,13 @@ def antigravity_tool_rows(entry: JSONObject) -> list[Message]:
     """
     calls = entry.get("tool_calls")
     rows = [
-        tool_call_row(json_text(json_object(call).get("name")),
-                      {field: decoded(value) for field, value in json_object(json_object(call).get("args")).items()})
+        tool_call_row(
+            json_text(json_object(call).get("name")),
+            {
+                field: decoded(value)
+                for field, value in json_object(json_object(call).get("args")).items()
+            },
+        )
         for call in (calls if isinstance(calls, list) else [])
     ]
     if json_text(entry.get("error")) != "":
@@ -1005,7 +1143,9 @@ def antigravity_tool_rows(entry: JSONObject) -> list[Message]:
     return rows
 
 
-def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_antigravity_session(
+    path: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     """Parse an Antigravity CLI transcript.
 
     Transcripts live in
@@ -1026,7 +1166,9 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
     try:
         for entry, offset in iter_entries(path, start):
             end_offset = offset
-            earliest_ts = earliest(earliest_ts, parse_iso_timestamp(entry.get("created_at")))
+            earliest_ts = earliest(
+                earliest_ts, parse_iso_timestamp(entry.get("created_at"))
+            )
             message = antigravity_message(entry)
             if message is not None:
                 messages.append(message)
@@ -1035,8 +1177,14 @@ def parse_antigravity_session(path: str, start: int, skipped: list[Skip]) -> Par
         skipped.append((path, str(e)))
         return None
 
-    metadata = SessionMetadata(session_id, "antigravity", path, "", "",
-                               0 if earliest_ts is None else earliest_ts)
+    metadata = SessionMetadata(
+        session_id,
+        "antigravity",
+        path,
+        "",
+        "",
+        0 if earliest_ts is None else earliest_ts,
+    )
     return ParsedSession(metadata, messages, end_offset)
 
 
@@ -1064,12 +1212,17 @@ def muse_tool_rows(entry: JSONObject) -> list[Message]:
         return []
     calls = event.get("tool_calls")
     return [
-        tool_call_row(json_text(json_object(call).get("name")), decoded(json_object(call).get("args")))
+        tool_call_row(
+            json_text(json_object(call).get("name")),
+            decoded(json_object(call).get("args")),
+        )
         for call in (calls if isinstance(calls, list) else [])
     ]
 
 
-def parse_muse_session(path: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_muse_session(
+    path: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     session_id = Path(path).parent.name
     project = ""
     earliest_ts: int | None = None
@@ -1096,12 +1249,19 @@ def parse_muse_session(path: str, start: int, skipped: list[Skip]) -> ParsedSess
     except OSError as e:
         skipped.append((path, str(e)))
         return None
-    metadata = SessionMetadata(first_text(canonical_id, session_id), "muse", path, project, "",
-                               0 if earliest_ts is None else earliest_ts)
+    metadata = SessionMetadata(
+        first_text(canonical_id, session_id),
+        "muse",
+        path,
+        project,
+        "",
+        0 if earliest_ts is None else earliest_ts,
+    )
     return ParsedSession(metadata, messages, end_offset)
 
 
 # — OpenCode session parser ————————————————————————————————————————————————
+
 
 def transcript_exists(path: str) -> bool:
     """Whether the file behind a result's File: path is still on disk."""
@@ -1172,7 +1332,9 @@ def opencode_messages(db_path: str, session_id: str, *, tools: bool) -> list[Mes
         if role not in CONVERSATION_ROLES:
             continue
         parts = [opencode_json(part_data) for _, _, part_data in grouped]
-        text = "\n".join(part_text for part_text in map(opencode_part_text, parts) if part_text != "")
+        text = "\n".join(
+            part_text for part_text in map(opencode_part_text, parts) if part_text != ""
+        )
         if text != "":
             messages.append((role, text))
         if tools:
@@ -1204,7 +1366,9 @@ def parse_opencode_session(path: str, skipped: list[Skip]) -> ParsedSession | No
         messages = opencode_messages(db_path, session_id, tools=True)
         directory, title, time_created = ("", "", 0) if row is None else row
         metadata = SessionMetadata(
-            session_id, "opencode", path,
+            session_id,
+            "opencode",
+            path,
             "" if directory is None else sql_text(directory),
             "" if title is None else sql_text(title),
             sql_int(time_created),
@@ -1234,7 +1398,9 @@ TOOL_ROW_READERS: dict[str, Callable[[JSONObject], list[Message]]] = {
 }
 
 
-def parse_session(path: str, source: str, start: int, skipped: list[Skip]) -> ParsedSession | None:
+def parse_session(
+    path: str, source: str, start: int, skipped: list[Skip]
+) -> ParsedSession | None:
     """Parse one session file with the parser for its source.
 
     `skipped` collects (path, reason) for files that could not be read, so
@@ -1246,6 +1412,7 @@ def parse_session(path: str, source: str, start: int, skipped: list[Skip]) -> Pa
 
 
 # — Indexing ———————————————————————————————————————————————————————————————
+
 
 def load_indexed_state(conn: sqlite3.Connection) -> dict[str, Indexed]:
     """What the index already knows, keyed by file path.
@@ -1260,12 +1427,26 @@ def load_indexed_state(conn: sqlite3.Connection) -> dict[str, Indexed]:
     )
     return {
         sql_text(file_path): Indexed(
-            sql_text(session_id), sql_optional_float(mtime), sql_int(byte_offset),
-            sql_optional_text(tail_hash), sql_int(parser_version),
-            sql_text(project), sql_text(slug), sql_int(timestamp),
+            sql_text(session_id),
+            sql_optional_float(mtime),
+            sql_int(byte_offset),
+            sql_optional_text(tail_hash),
+            sql_int(parser_version),
+            sql_text(project),
+            sql_text(slug),
+            sql_int(timestamp),
         )
-        for (file_path, session_id, mtime, byte_offset, tail_hash,
-             parser_version, project, slug, timestamp) in rows
+        for (
+            file_path,
+            session_id,
+            mtime,
+            byte_offset,
+            tail_hash,
+            parser_version,
+            project,
+            slug,
+            timestamp,
+        ) in rows
     }
 
 
@@ -1361,8 +1542,12 @@ def mirrored_roots(home: Path) -> SessionRoots:
 def session_roots() -> list[SessionRoots]:
     """This Mac's own files first, then the copy of each other Mac that mirror.py keeps."""
     own = SessionRoots(
-        CLAUDE_PROJECTS_DIR, CODEX_SESSIONS_DIR, GROK_SESSIONS_DIR,
-        ANTIGRAVITY_BRAIN_DIR, MUSE_SESSIONS_DIR, OPENCODE_DB,
+        CLAUDE_PROJECTS_DIR,
+        CODEX_SESSIONS_DIR,
+        GROK_SESSIONS_DIR,
+        ANTIGRAVITY_BRAIN_DIR,
+        MUSE_SESSIONS_DIR,
+        OPENCODE_DB,
     )
     copies = sorted(MIRROR_DIR.iterdir()) if MIRROR_DIR.is_dir() else []
     return [own, *(mirrored_roots(copy) for copy in copies if copy.is_dir())]
@@ -1390,8 +1575,13 @@ def scan_session_files(skipped: list[Skip]) -> list[ScannedFile]:
     return found
 
 
-def claim_session_id(conn: sqlite3.Connection, session_id: str, fpath: str,
-                     prior: Indexed | None, claimed_by: dict[str, str]) -> str:
+def claim_session_id(
+    conn: sqlite3.Connection,
+    session_id: str,
+    fpath: str,
+    prior: Indexed | None,
+    claimed_by: dict[str, str],
+) -> str:
     """Settle which file answers to `session_id`, recording it in `claimed_by`.
 
     Ids are derived from the file, and most are unique, but every workflow
@@ -1438,8 +1628,12 @@ def current_mtime(scanned: ScannedFile, skipped: list[Skip]) -> float | None:
         return None
 
 
-def record_tail_read(conn: sqlite3.Connection, prior: Indexed, metadata: SessionMetadata,
-                     resume_point: tuple[float, int, str | None]) -> None:
+def record_tail_read(
+    conn: sqlite3.Connection,
+    prior: Indexed,
+    metadata: SessionMetadata,
+    resume_point: tuple[float, int, str | None],
+) -> None:
     """Update a resumed session's row the way a full read would have set it.
 
     Only the tail was read, so the first non-empty value wins, and the
@@ -1451,39 +1645,69 @@ def record_tail_read(conn: sqlite3.Connection, prior: Indexed, metadata: Session
         "UPDATE sessions SET project = ?, slug = ?, timestamp = ?, "
         "mtime = ?, byte_offset = ?, tail_hash = ?, parser_version = ? "
         "WHERE session_id = ?",
-        (first_text(prior.project, metadata.project), first_text(prior.slug, metadata.slug),
-         min(stamps) if len(stamps) > 0 else 0,
-         mtime, end_offset, tail_hash, PARSER_VERSION, prior.session_id),
+        (
+            first_text(prior.project, metadata.project),
+            first_text(prior.slug, metadata.slug),
+            min(stamps) if len(stamps) > 0 else 0,
+            mtime,
+            end_offset,
+            tail_hash,
+            PARSER_VERSION,
+            prior.session_id,
+        ),
     )
 
 
-def record_full_read(conn: sqlite3.Connection, session_id: str, metadata: SessionMetadata,
-                     resume_point: tuple[float, int, str | None]) -> None:
+def record_full_read(
+    conn: sqlite3.Connection,
+    session_id: str,
+    metadata: SessionMetadata,
+    resume_point: tuple[float, int, str | None],
+) -> None:
     """Write the row for a session that was read from the start."""
     mtime, end_offset, tail_hash = resume_point
     conn.execute(
         "INSERT OR REPLACE INTO sessions (session_id, source, file_path, project, slug, timestamp, mtime, byte_offset, tail_hash, parser_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (session_id, metadata.source, metadata.file_path,
-         metadata.project, metadata.slug, metadata.timestamp,
-         mtime, end_offset, tail_hash, PARSER_VERSION),
+        (
+            session_id,
+            metadata.source,
+            metadata.file_path,
+            metadata.project,
+            metadata.slug,
+            metadata.timestamp,
+            mtime,
+            end_offset,
+            tail_hash,
+            PARSER_VERSION,
+        ),
     )
 
 
-def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | None,
-               claimed_by: dict[str, str], skipped: list[Skip]) -> bool:
+def index_file(
+    conn: sqlite3.Connection,
+    scanned: ScannedFile,
+    prior: Indexed | None,
+    claimed_by: dict[str, str],
+    skipped: list[Skip],
+) -> bool:
     """Bring the index up to date with one session. True when it was read."""
     mtime = current_mtime(scanned, skipped)
     if mtime is None:
         return False
-    if prior is not None and prior.mtime == mtime and prior.parser_version == PARSER_VERSION:
+    if (
+        prior is not None
+        and prior.mtime == mtime
+        and prior.parser_version == PARSER_VERSION
+    ):
         return False
 
     # Read only what is new, where the source is one that only appends and
     # the bytes we left off after are still the ones we hashed.
     start = 0
     if prior is not None and resumable(scanned):
-        start = resume_offset(scanned.path, prior.byte_offset, prior.tail_hash,
-                              prior.parser_version)
+        start = resume_offset(
+            scanned.path, prior.byte_offset, prior.tail_hash, prior.parser_version
+        )
 
     result = parse_session(scanned.path, scanned.source, start, skipped)
     # A file that could not be read keeps whatever is already indexed for
@@ -1505,8 +1729,9 @@ def index_file(conn: sqlite3.Connection, scanned: ScannedFile, prior: Indexed | 
         session_id = prior.session_id
         record_tail_read(conn, prior, result.metadata, resume_point)
     else:
-        session_id = claim_session_id(conn, result.metadata.session_id, scanned.path,
-                                      prior, claimed_by)
+        session_id = claim_session_id(
+            conn, result.metadata.session_id, scanned.path, prior, claimed_by
+        )
         if prior is None:
             # An id can already carry messages without `prior` knowing: a
             # database upgraded from before file_path was stored has no
@@ -1559,7 +1784,10 @@ def save_gone_sessions(conn: sqlite3.Connection, on_disk: set[str]) -> int:
     The index is then the only copy of those sessions, and a rebuilt or lost
     index would take them with it. Nothing here deletes or rewrites a file.
     """
-    rows = fetch_all(conn, "SELECT session_id, source, file_path, project, slug, timestamp FROM sessions")
+    rows = fetch_all(
+        conn,
+        "SELECT session_id, source, file_path, project, slug, timestamp FROM sessions",
+    )
     saved = {entry.name for entry in GONE_DIR.iterdir()} if GONE_DIR.is_dir() else set()
     count = 0
     for row in rows:
@@ -1567,7 +1795,12 @@ def save_gone_sessions(conn: sqlite3.Connection, on_disk: set[str]) -> int:
         path = sql_text(file_path)
         if path in on_disk or (path != "" and transcript_exists(path)):
             continue
-        name = gone_file_name(sql_text(session_id), sql_text(source), sql_text(project), sql_int(timestamp))
+        name = gone_file_name(
+            sql_text(session_id),
+            sql_text(source),
+            sql_text(project),
+            sql_int(timestamp),
+        )
         if name in saved:
             continue
         old_umask = os.umask(0o077)
@@ -1672,8 +1905,11 @@ class Result(NamedTuple):
 
 def scope_params(scope: Scope) -> dict[str, SqlValue]:
     """Named parameters for the session filter, NULL where a filter is off."""
-    cutoff = (int((time.time() - scope.days * SECONDS_PER_DAY) * 1000)
-              if scope.days is not None and scope.days != 0 else None)
+    cutoff = (
+        int((time.time() - scope.days * SECONDS_PER_DAY) * 1000)
+        if scope.days is not None and scope.days != 0
+        else None
+    )
     return {
         "project": scope.project if scope.project != "" else None,
         "cutoff": cutoff,
@@ -1750,10 +1986,19 @@ def list_sessions(conn: sqlite3.Connection, scope: Scope) -> list[Result]:
     """
     params = {**scope_params(scope), "limit": scope.limit}
     return [
-        Result(sql_text(session_id), sql_text(source), sql_text(file_path),
-               sql_text(project), sql_text(slug), sql_int(timestamp), "", 0.0)
-        for session_id, source, file_path, project, slug, timestamp
-        in fetch_all(conn, LIST_SQL, params)
+        Result(
+            sql_text(session_id),
+            sql_text(source),
+            sql_text(file_path),
+            sql_text(project),
+            sql_text(slug),
+            sql_int(timestamp),
+            "",
+            0.0,
+        )
+        for session_id, source, file_path, project, slug, timestamp in fetch_all(
+            conn, LIST_SQL, params
+        )
     ]
 
 
@@ -1817,7 +2062,9 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
     params = {**filters, **roles, "query": query, "limit": scope.limit * 3}
 
     try:
-        ranked = fetch_all(conn, FILTERED_RANKED_SQL if filtered else RANKED_SQL, params)
+        ranked = fetch_all(
+            conn, FILTERED_RANKED_SQL if filtered else RANKED_SQL, params
+        )
     except sqlite3.OperationalError as e:
         print(f"Search error: {e}", file=sys.stderr)
         return []
@@ -1834,11 +2081,18 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
         if meta is None:
             continue
         source, file_path, project, slug, timestamp = meta
-        results.append(Result(
-            session_id, sql_text(source), sql_text(file_path), sql_text(project),
-            sql_text(slug), sql_int(timestamp), "",
-            blended_rank(sql_float(rank), sql_int(timestamp), now_ms),
-        ))
+        results.append(
+            Result(
+                session_id,
+                sql_text(source),
+                sql_text(file_path),
+                sql_text(project),
+                sql_text(slug),
+                sql_int(timestamp),
+                "",
+                blended_rank(sql_float(rank), sql_int(timestamp), now_ms),
+            )
+        )
 
     # Re-sort by blended rank and trim to requested limit.
     results.sort(key=lambda result: result.rank)
@@ -1849,14 +2103,17 @@ def search(conn: sqlite3.Connection, query: str, scope: Scope) -> list[Result]:
     # the reader cannot tell apart.
     return [
         result._replace(excerpt=excerpt_for(conn, query, result.session_id, roles))
-        for result in results[:scope.limit]
+        for result in results[: scope.limit]
     ]
 
 
-def excerpt_for(conn: sqlite3.Connection, query: str, session_id: str,
-                roles: Mapping[str, SqlValue]) -> str:
+def excerpt_for(
+    conn: sqlite3.Connection, query: str, session_id: str, roles: Mapping[str, SqlValue]
+) -> str:
     """A highlighted line from this session that matched the query, tagged [tool] when a tool call matched."""
-    row = fetch_one(conn, EXCERPT_SQL, {**roles, "query": query, "session_id": session_id})
+    row = fetch_one(
+        conn, EXCERPT_SQL, {**roles, "query": query, "session_id": session_id}
+    )
     if row is None:
         return ""
     role, snippet = sql_text(row[0]), sql_text(row[1])
@@ -1870,7 +2127,7 @@ def format_timestamp(ts_ms: float | None) -> str:
     try:
         ts = float(ts_ms) / 1000  # epoch ms to seconds
         return time.strftime("%Y-%m-%d", time.localtime(ts))
-    except (OSError, ValueError, TypeError):
+    except OSError, ValueError, TypeError:
         return "unknown"
 
 
@@ -1920,19 +2177,55 @@ class Arguments(argparse.Namespace):
 
 
 def parse_arguments() -> Arguments:
-    parser = argparse.ArgumentParser(description="Search past Claude Code, Codex, and Grok sessions")
-    parser.add_argument("query", nargs="?", help="Search query (FTS5 syntax: quotes for phrases, AND/OR/NOT). Omit to list recent sessions instead of searching.")
-    parser.add_argument("--project", help="Filter to sessions from a specific project path (prefix match)")
+    parser = argparse.ArgumentParser(
+        description="Search past Claude Code, Codex, and Grok sessions"
+    )
+    parser.add_argument(
+        "query",
+        nargs="?",
+        help="Search query (FTS5 syntax: quotes for phrases, AND/OR/NOT). Omit to list recent sessions instead of searching.",
+    )
+    parser.add_argument(
+        "--project",
+        help="Filter to sessions from a specific project path (prefix match)",
+    )
     parser.add_argument("--days", type=int, help="Only sessions from last N days")
-    parser.add_argument("--source", choices=SOURCES, help=f"Filter by source ({', '.join(SOURCES)})")
-    parser.add_argument("--limit", type=positive_int, default=10, help="Max results (default: 10)")
+    parser.add_argument(
+        "--source", choices=SOURCES, help=f"Filter by source ({', '.join(SOURCES)})"
+    )
+    parser.add_argument(
+        "--limit", type=positive_int, default=10, help="Max results (default: 10)"
+    )
     tool_rows = parser.add_mutually_exclusive_group()
-    tool_rows.add_argument("--no-tools", dest="tools", action="store_const", const=ToolRows.EXCLUDE, help="Search only what was said, leaving tool calls out")
-    tool_rows.add_argument("--tools-only", dest="tools", action="store_const", const=ToolRows.ONLY, help="Search only tool calls")
+    tool_rows.add_argument(
+        "--no-tools",
+        dest="tools",
+        action="store_const",
+        const=ToolRows.EXCLUDE,
+        help="Search only what was said, leaving tool calls out",
+    )
+    tool_rows.add_argument(
+        "--tools-only",
+        dest="tools",
+        action="store_const",
+        const=ToolRows.ONLY,
+        help="Search only tool calls",
+    )
     parser.set_defaults(tools=ToolRows.INCLUDE)
-    parser.add_argument("--reindex", action="store_true", help="Force full rebuild of the index")
-    parser.add_argument("--host", action="append", metavar="HOST", help=f"Also search a Rex host in its own index (rex hosts lists them); repeat for more, or give {ALL_HOSTS} for every Rex host")
-    parser.add_argument("--json", action="store_true", help="Print local results as one line of JSON, the form --host reads back")
+    parser.add_argument(
+        "--reindex", action="store_true", help="Force full rebuild of the index"
+    )
+    parser.add_argument(
+        "--host",
+        action="append",
+        metavar="HOST",
+        help=f"Also search a Rex host in its own index (rex hosts lists them); repeat for more, or give {ALL_HOSTS} for every Rex host",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print local results as one line of JSON, the form --host reads back",
+    )
     args = parser.parse_args(namespace=Arguments())
     if args.json and args.host is not None:
         parser.error("--json reports this Mac only, so it takes no --host")
@@ -2000,8 +2293,10 @@ def mirrored_from(file_path: str) -> str | None:
 def without_copies_of(listing: Listing, host: str | None) -> Listing:
     """A listing less its results from a copy of `host`'s files, or from any copy when `host` is None."""
     kept = [
-        shown for shown in listing.shown
-        if (copied := mirrored_from(shown.result.file_path)) is None or (host is not None and copied != host)
+        shown
+        for shown in listing.shown
+        if (copied := mirrored_from(shown.result.file_path)) is None
+        or (host is not None and copied != host)
     ]
     return listing._replace(shown=kept)
 
@@ -2020,11 +2315,16 @@ def search_here(args: Arguments) -> Listing:
         return Listing(this_mac(), "Found", 0, 0, [], "", EXIT_BROKEN_INDEX)
 
 
-def search_index(args: Arguments, conn: sqlite3.Connection, run: IndexRun, index_time: float) -> Listing:
+def search_index(
+    args: Arguments, conn: sqlite3.Connection, run: IndexRun, index_time: float
+) -> Listing:
     if run.indexed > 0:
         print(f"Indexed {run.indexed} sessions in {index_time:.1f}s", file=sys.stderr)
     if run.saved_gone > 0:
-        print(f"Saved {run.saved_gone} sessions whose transcripts are gone to {GONE_DIR}", file=sys.stderr)
+        print(
+            f"Saved {run.saved_gone} sessions whose transcripts are gone to {GONE_DIR}",
+            file=sys.stderr,
+        )
 
     # Skips make the index partial: whatever follows — results or their
     # absence — was drawn from it, so the exit code says so too.
@@ -2050,9 +2350,22 @@ def search_index(args: Arguments, conn: sqlite3.Connection, run: IndexRun, index
     # lock and only once we know there is a header to print.
     total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
     total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
-    shown = [Shown(result, result.file_path != "" and not transcript_exists(result.file_path)) for result in results]
+    shown = [
+        Shown(
+            result, result.file_path != "" and not transcript_exists(result.file_path)
+        )
+        for result in results
+    ]
     exit_code = EXIT_DEGRADED_INDEX if degraded else 0
-    return Listing(this_mac(), header_verb, total_sessions, total_messages, shown, nothing_found, exit_code)
+    return Listing(
+        this_mac(),
+        header_verb,
+        total_sessions,
+        total_messages,
+        shown,
+        nothing_found,
+        exit_code,
+    )
 
 
 def print_listing(listing: Listing, *, labeled: bool) -> None:
@@ -2063,15 +2376,21 @@ def print_listing(listing: Listing, *, labeled: bool) -> None:
     if listing.shown == []:
         print(f"{listing.nothing_found}{where}.")
         return
-    print(f"{listing.verb} {len(listing.shown)} sessions{where} (index: {listing.total_sessions} sessions, {listing.total_messages} messages):\n")
+    print(
+        f"{listing.verb} {len(listing.shown)} sessions{where} (index: {listing.total_sessions} sessions, {listing.total_messages} messages):\n"
+    )
 
     for i, (result, transcript_gone) in enumerate(listing.shown, 1):
         date = format_timestamp(result.timestamp)
         copied_from = mirrored_from(result.file_path)
         session_where = f" on {copied_from}" if copied_from is not None else where
         src_tag = f"[{result.source}{session_where}]" if result.source != "" else ""
-        proj_name = session_path(result.project).name if result.project != "" else "unknown"
-        print(f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}")
+        proj_name = (
+            session_path(result.project).name if result.project != "" else "unknown"
+        )
+        print(
+            f"[{i}] {date} | {first_text(result.slug, result.session_id[:12])} | {proj_name} {src_tag}"
+        )
         if result.project != "":
             print(f"    {result.project}")
         print(f"    ID: {result.session_id}")
@@ -2089,7 +2408,9 @@ def print_listing(listing: Listing, *, labeled: bool) -> None:
 
 def listing_json(listing: Listing) -> str:
     fields = listing._asdict()
-    fields["shown"] = [{**result._asdict(), "transcript_gone": gone} for result, gone in listing.shown]
+    fields["shown"] = [
+        {**result._asdict(), "transcript_gone": gone} for result, gone in listing.shown
+    ]
     return json.dumps(fields)
 
 
@@ -2143,11 +2464,20 @@ def tool_rows_flags(tools: ToolRows) -> list[str]:
 
 def remote_arguments(args: Arguments) -> list[str]:
     words: list[str] = [] if args.query is None else [args.query]
-    for flag, value in (("--project", args.project), ("--days", args.days), ("--source", args.source)):
+    for flag, value in (
+        ("--project", args.project),
+        ("--days", args.days),
+        ("--source", args.source),
+    ):
         if value is not None:
             words += [flag, str(value)]
-    words += ["--limit", str(args.limit), *tool_rows_flags(args.tools),
-              *(["--reindex"] if args.reindex else []), "--json"]
+    words += [
+        "--limit",
+        str(args.limit),
+        *tool_rows_flags(args.tools),
+        *(["--reindex"] if args.reindex else []),
+        "--json",
+    ]
     return words
 
 
@@ -2179,7 +2509,9 @@ def exit_with(code: int) -> None:
         sys.exit(code)
 
 
-MACHINES_CONF = Path(__file__).resolve().parents[4] / "scripts" / "setup" / "machines.conf"
+MACHINES_CONF = (
+    Path(__file__).resolve().parents[4] / "scripts" / "setup" / "machines.conf"
+)
 ALWAYS_ON_ROLE = "agent"
 
 
@@ -2187,8 +2519,12 @@ def machine_roles() -> dict[str, str]:
     """HostName to role for every Mac in dotfiles' machines.conf, which each Mac carries."""
     if not MACHINES_CONF.is_file():
         return {}
-    rows = [line.split() for line in MACHINES_CONF.read_text(encoding="utf-8").splitlines()]
-    return {row[0]: row[1] for row in rows if len(row) > 1 and not row[0].startswith("#")}
+    rows = [
+        line.split() for line in MACHINES_CONF.read_text(encoding="utf-8").splitlines()
+    ]
+    return {
+        row[0]: row[1] for row in rows if len(row) > 1 and not row[0].startswith("#")
+    }
 
 
 def always_on_machines() -> list[str]:
@@ -2223,17 +2559,29 @@ def main() -> None:
     listings = [here]
     unsearched = 0
     try:
-        hosts = always_on_hosts(machines) if implicit else hosts_named([] if args.host is None else args.host)
+        hosts = (
+            always_on_hosts(machines)
+            if implicit
+            else hosts_named([] if args.host is None else args.host)
+        )
     except HostError as error:
-        print(f"recall: could not find the always-on Mac to search, so its sessions are missing: {error}" if implicit
-              else f"recall: could not list the Rex hosts: {error}", file=sys.stderr)
+        print(
+            f"recall: could not find the always-on Mac to search, so its sessions are missing: {error}"
+            if implicit
+            else f"recall: could not list the Rex hosts: {error}",
+            file=sys.stderr,
+        )
         hosts: list[str] = []
         unsearched += 1
     for host in hosts:
         try:
             listing = search_on(host, args)
         except HostError as error:
-            said = f"{host}, the always-on Mac, could not be searched, so its sessions are missing from these results" if implicit else f"could not search {host}"
+            said = (
+                f"{host}, the always-on Mac, could not be searched, so its sessions are missing from these results"
+                if implicit
+                else f"could not search {host}"
+            )
             print(f"recall: {said}: {error}", file=sys.stderr)
             unsearched += 1
             continue

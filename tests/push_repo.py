@@ -20,7 +20,9 @@ SCRIPT = REPOSITORY / "scripts/sync/push-repo.sh"
 class PushRepoTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -166,7 +168,13 @@ class PushRepoTest(unittest.TestCase):
         transport = REPOSITORY / "scripts/sync/git-transport.gitconfig"
         self.assertTrue(transport.is_file())
         self.commit(self.checkout, "pending")
-        self.git(self.checkout, "remote", "set-url", "origin", "ssh://git@127.0.0.1:1/unreachable")
+        self.git(
+            self.checkout,
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@127.0.0.1:1/unreachable",
+        )
         for script, attempted_transfers in (
             (SCRIPT, ("git-receive-pack", "git-upload-pack")),
             (SCRIPT.with_name("pull-repo.sh"), ("git-upload-pack",)),

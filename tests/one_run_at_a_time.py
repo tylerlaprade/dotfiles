@@ -82,15 +82,26 @@ class OneRunAtATimeTest(unittest.TestCase):
 
     def test_a_command_run_through_it_takes_its_turn(self) -> None:
         gate = self.folder / "gate"
-        sync = self.script("sync.sh", f'echo "sync start" >>{self.log}\nuntil [[ -e {gate} ]]; do sleep 0.02; done\necho "sync end" >>{self.log}\n')
+        sync = self.script(
+            "sync.sh",
+            f'echo "sync start" >>{self.log}\nuntil [[ -e {gate} ]]; do sleep 0.02; done\necho "sync end" >>{self.log}\n',
+        )
         running = self.start(sync, "sync")
         self.wait_for("sync start")
         step_errors = self.folder / "step.err"
         with step_errors.open("w") as errors:
-            step = subprocess.Popen([str(HELPER), "/bin/bash", "-c", f'echo "step" >>{self.log}'], env=self.environment, stderr=errors, text=True)
+            step = subprocess.Popen(
+                [str(HELPER), "/bin/bash", "-c", f'echo "step" >>{self.log}'],
+                env=self.environment,
+                stderr=errors,
+                text=True,
+            )
         self.addCleanup(step.wait, TIMEOUT)
         self.addCleanup(step.kill)
-        self.wait_for("Waiting for install.sh or the daily sync, which is running, to finish...", step_errors)
+        self.wait_for(
+            "Waiting for install.sh or the daily sync, which is running, to finish...",
+            step_errors,
+        )
         self.assertEqual(self.logged(), ["sync start"])
         gate.touch()
         self.assertEqual((running.wait(TIMEOUT), step.wait(TIMEOUT)), (0, 0))
@@ -101,7 +112,7 @@ class OneRunAtATimeTest(unittest.TestCase):
         install = self.folder / "install.sh"
         install.write_text(
             f'#!/bin/bash\n"{HELPER}" /bin/bash -c \'echo "first step" >>{self.log}\'\n'
-            f'until [[ -e {answered} ]]; do sleep 0.02; done\n'
+            f"until [[ -e {answered} ]]; do sleep 0.02; done\n"
             f'"{HELPER}" /bin/bash -c \'echo "second step" >>{self.log}\'\n'
         )
         install.chmod(0o755)

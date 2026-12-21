@@ -19,7 +19,9 @@ BASH_SHEBANGS = ("#!/bin/bash", "#!/usr/bin/env bash")
 SET_FLAGS = re.compile(r"^\s*set\s+-([a-zA-Z]+)")
 EXIT_TRAP = re.compile(r"^\s*trap\s+(?!-\s).*\bEXIT\b")
 FLAG_CHECK = re.compile(r"\$status\b.*\$finished\b")
-EXIT_COMMAND = re.compile(r"(?:^|[;&|{]|\bthen\b|\belse\b|\bdo\b)\s*exit\b(?:[ \t]+([^\s;}]+))?")
+EXIT_COMMAND = re.compile(
+    r"(?:^|[;&|{]|\bthen\b|\belse\b|\bdo\b)\s*exit\b(?:[ \t]+([^\s;}]+))?"
+)
 NONZERO = re.compile(r"[1-9]\d*")
 
 
@@ -39,7 +41,9 @@ def bash_scripts() -> list[str]:
 
 
 def stops_on_unset_variables(lines: list[str]) -> bool:
-    flags = "".join(match.group(1) for line in lines if (match := SET_FLAGS.match(line)) is not None)
+    flags = "".join(
+        match.group(1) for line in lines if (match := SET_FLAGS.match(line)) is not None
+    )
     return "e" in flags and "u" in flags
 
 
@@ -54,7 +58,10 @@ def exits_without_the_flag(lines: list[str], after: int) -> list[str]:
             status = command.group(1)
             if status is not None and NONZERO.fullmatch(status) is not None:
                 continue
-            if "finished=yes" not in line[: command.start()] and previous != "finished=yes":
+            if (
+                "finished=yes" not in line[: command.start()]
+                and previous != "finished=yes"
+            ):
                 missing.append(f"line {number}: {line.strip()}")
         if line.strip() != "":
             previous = line.strip()
@@ -67,22 +74,40 @@ def exits_without_the_flag(lines: list[str], after: int) -> list[str]:
 
 @final
 class BashExitTrapTest(unittest.TestCase):
-    def test_each_script_stopped_by_set_eu_with_an_exit_trap_keeps_the_finished_flag(self) -> None:
+    def test_each_script_stopped_by_set_eu_with_an_exit_trap_keeps_the_finished_flag(
+        self,
+    ) -> None:
         guarded: list[str] = []
         for name in bash_scripts():
             lines = (REPOSITORY / name).read_text().splitlines()
-            trap = next((index for index, line in enumerate(lines) if EXIT_TRAP.match(line) is not None), None)
+            trap = next(
+                (
+                    index
+                    for index, line in enumerate(lines)
+                    if EXIT_TRAP.match(line) is not None
+                ),
+                None,
+            )
             if trap is None or not stops_on_unset_variables(lines):
                 continue
             guarded.append(name)
             with self.subTest(name):
                 starts = any(line.strip() == "finished=no" for line in lines[:trap])
                 self.assertTrue(starts, "finished=no before the trap")
-                self.assertTrue(any(FLAG_CHECK.search(line) is not None for line in lines), "a trap that checks finished")
-                self.assertEqual(exits_without_the_flag(lines, trap), [], "exits that can be 0 set finished=yes")
+                self.assertTrue(
+                    any(FLAG_CHECK.search(line) is not None for line in lines),
+                    "a trap that checks finished",
+                )
+                self.assertEqual(
+                    exits_without_the_flag(lines, trap),
+                    [],
+                    "exits that can be 0 set finished=yes",
+                )
         self.assertIn("install.sh", guarded)
 
-    def test_an_exit_that_can_be_0_needs_the_flag_and_one_that_cannot_does_not(self) -> None:
+    def test_an_exit_that_can_be_0_needs_the_flag_and_one_that_cannot_does_not(
+        self,
+    ) -> None:
         lines = [
             "trap clean_up EXIT",
             "[[ -d $app ]] && exit 0",
@@ -94,11 +119,22 @@ class BashExitTrapTest(unittest.TestCase):
             "finished=yes; exit",
             "exit",
         ]
-        self.assertEqual(exits_without_the_flag(lines, 1), ["line 2: [[ -d $app ]] && exit 0", "line 9: exit"])
+        self.assertEqual(
+            exits_without_the_flag(lines, 1),
+            ["line 2: [[ -d $app ]] && exit 0", "line 9: exit"],
+        )
 
     def test_a_script_that_ends_without_an_exit_sets_the_flag_last(self) -> None:
-        self.assertEqual(exits_without_the_flag(["trap clean_up EXIT", 'echo "done"'], 1), ['the end: echo "done"'])
-        self.assertEqual(exits_without_the_flag(["trap clean_up EXIT", 'echo "done"', "finished=yes", "}"], 1), [])
+        self.assertEqual(
+            exits_without_the_flag(["trap clean_up EXIT", 'echo "done"'], 1),
+            ['the end: echo "done"'],
+        )
+        self.assertEqual(
+            exits_without_the_flag(
+                ["trap clean_up EXIT", 'echo "done"', "finished=yes", "}"], 1
+            ),
+            [],
+        )
 
 
 if __name__ == "__main__":

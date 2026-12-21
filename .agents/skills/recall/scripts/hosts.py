@@ -46,8 +46,12 @@ def rex_binary() -> str:
 
 def rex(host: str | None, *arguments: str, check: bool = True) -> str:
     command = [rex_binary(), *(() if host is None else ("-S", host)), *arguments]
-    environment = {name: value for name, value in os.environ.items() if name not in REX_LOCATION}
-    done = subprocess.run(command, env=environment, capture_output=True, encoding="utf-8", check=False)
+    environment = {
+        name: value for name, value in os.environ.items() if name not in REX_LOCATION
+    }
+    done = subprocess.run(
+        command, env=environment, capture_output=True, encoding="utf-8", check=False
+    )
     if check and done.returncode != 0:
         where = "" if host is None else f" on {host}"
         said = done.stderr.strip() if done.stderr.strip() != "" else done.stdout.strip()
@@ -86,7 +90,11 @@ def listed_hosts() -> list[tuple[str, set[str]]]:
             continue
         label = cast("JSONObject", host).get("label")
         endpoints = set(strings(cast("JSONObject", host).get("endpoints")))
-        if not isinstance(label, str) or label == "" or not endpoints.isdisjoint(reached):
+        if (
+            not isinstance(label, str)
+            or label == ""
+            or not endpoints.isdisjoint(reached)
+        ):
             continue
         chosen.append((label, endpoints))
         reached |= endpoints
@@ -105,8 +113,10 @@ def hosts_called(machine: str) -> list[str]:
     """The Rex hosts whose label or endpoint names `machine`, a HostName such as Tylers-MacBook-Pro."""
     key = squashed(machine)
     return [
-        label for label, endpoints in listed_hosts()
-        if key in squashed(label) or any(key in squashed(endpoint) for endpoint in endpoints)
+        label
+        for label, endpoints in listed_hosts()
+        if key in squashed(label)
+        or any(key in squashed(endpoint) for endpoint in endpoints)
     ]
 
 
@@ -120,7 +130,9 @@ def hosts_named(names: list[str]) -> list[str]:
 
 
 def first_session(host: str) -> str:
-    listing = parse_object(rex(host, "session", "ls", "--json"), f"rex session ls on {host}")
+    listing = parse_object(
+        rex(host, "session", "ls", "--json"), f"rex session ls on {host}"
+    )
     sessions = objects(listing.get("sessions"))
     if sessions == []:
         raise HostError(f"{host} has no Rex session to run recall in")
@@ -128,8 +140,13 @@ def first_session(host: str) -> str:
 
 
 def is_windows(host: str) -> bool:
-    server = parse_object(rex(host, "server", "status", "--json"), f"rex server status on {host}")
-    return any(listener.get("transport") == "named_pipe" for listener in objects(server.get("listeners")))
+    server = parse_object(
+        rex(host, "server", "status", "--json"), f"rex server status on {host}"
+    )
+    return any(
+        listener.get("transport") == "named_pipe"
+        for listener in objects(server.get("listeners"))
+    )
 
 
 def run_in_block(host: str, session: str, command: list[str], *, windows: bool) -> Ran:
@@ -143,19 +160,40 @@ def run_in_block(host: str, session: str, command: list[str], *, windows: bool) 
             "exit": {"on_completion": False},
         },
     }
-    created = rex(host, "api", "call", "-s", session, "session.new_block", json.dumps(block))
+    created = rex(
+        host, "api", "call", "-s", session, "session.new_block", json.dumps(block)
+    )
     block_id = str(parse_object(created, f"the new block on {host}").get("block_id"))
     try:
         waited = rex(host, "wait", "-s", session, block_id, "--json", check=False)
-        status = parse_object(waited, f"rex wait on {host}").get("exit_code") if waited.strip() != "" else None
-        shown = rex(host, "capture", "-s", session, "-b", block_id, "--trim", "--unwrap")
+        status = (
+            parse_object(waited, f"rex wait on {host}").get("exit_code")
+            if waited.strip() != ""
+            else None
+        )
+        shown = rex(
+            host, "capture", "-s", session, "-b", block_id, "--trim", "--unwrap"
+        )
     finally:
-        rex(host, "api", "call", "-s", session, "block.close", json.dumps({"block_id": block_id}), check=False)
+        rex(
+            host,
+            "api",
+            "call",
+            "-s",
+            session,
+            "block.close",
+            json.dumps({"block_id": block_id}),
+            check=False,
+        )
     return Ran(status if isinstance(status, int) else None, shown)
 
 
 def run_on(host: str, arguments: list[str]) -> Ran:
     session = first_session(host)
     windows = is_windows(host)
-    command = ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL] if windows else [REMOTE_RECALL]
+    command = (
+        ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL]
+        if windows
+        else [REMOTE_RECALL]
+    )
     return run_in_block(host, session, [*command, *arguments], windows=windows)

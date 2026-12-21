@@ -45,20 +45,31 @@ class TrustBrewTapsTest(unittest.TestCase):
 
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.state = Path(folder.name)
         bin_folder = self.state / "bin"
         bin_folder.mkdir()
         brew = bin_folder / "brew"
-        brew.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -c \'{BREW}\' "{self.state}" "$@"\n')
+        brew.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" -I -c \'{BREW}\' "{self.state}" "$@"\n'
+        )
         brew.chmod(0o755)
         self.path = f"{bin_folder}:/usr/bin:/bin:/usr/sbin"
         (self.state / "trust.json").write_text(
-            json.dumps({"trustedtaps": ["tylerlaprade/tap", "withgraphite/tap"], "trustedformulae": ["clerk/stable/clerk"]})
+            json.dumps(
+                {
+                    "trustedtaps": ["tylerlaprade/tap", "withgraphite/tap"],
+                    "trustedformulae": ["clerk/stable/clerk"],
+                }
+            )
         )
-        (self.state / "taps").write_text("clerk/stable\nfilosottile/musl-cross\ngetsentry/tools\ntyler/pins\ntylerlaprade/tap\nwithgraphite/tap\n")
+        (self.state / "taps").write_text(
+            "clerk/stable\nfilosottile/musl-cross\ngetsentry/tools\ntyler/pins\ntylerlaprade/tap\nwithgraphite/tap\n"
+        )
         (self.state / "formulae").write_text(
             "git\nclerk/stable/clerk\nfilosottile/musl-cross/musl-cross\ngetsentry/tools/sentry\ntylerlaprade/tap/claude-title\nwithgraphite/tap/graphite\n"
         )
@@ -67,16 +78,22 @@ class TrustBrewTapsTest(unittest.TestCase):
         scripts = self.repo / "scripts" / "bin"
         scripts.mkdir(parents=True)
         (scripts / "machine-role.sh").write_text("#!/bin/sh\necho personal\n")
-        (scripts / "agent-ledger").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.state}/filed"\necho filed >> "{self.state}/filings"\n')
+        (scripts / "agent-ledger").write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.state}/filed"\necho filed >> "{self.state}/filings"\n'
+        )
         for script in scripts.iterdir():
             script.chmod(0o755)
         self.git("init", "--quiet")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        self.commit_brewfile('tap "tylerlaprade/tap"\nbrew "git"\nbrew "steipete/tap/peekaboo"\ncask "alt-tab"\n')
+        self.commit_brewfile(
+            'tap "tylerlaprade/tap"\nbrew "git"\nbrew "steipete/tap/peekaboo"\ncask "alt-tab"\n'
+        )
 
     def git(self, *arguments: str) -> None:
-        subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(self.repo), *arguments], check=True, capture_output=True
+        )
 
     def commit_brewfile(self, text: str) -> None:
         (self.repo / "Brewfile").write_text(text)
@@ -88,7 +105,12 @@ class TrustBrewTapsTest(unittest.TestCase):
             [str(SCRIPT)],
             capture_output=True,
             text=True,
-            env={**os.environ, "PATH": self.path, "HOME": str(self.state), "DOTFILES_DIR": str(self.repo)},
+            env={
+                **os.environ,
+                "PATH": self.path,
+                "HOME": str(self.state),
+                "DOTFILES_DIR": str(self.repo),
+            },
             check=False,
         )
         self.assertEqual((result.returncode, result.stderr), (0, ""))
@@ -98,18 +120,32 @@ class TrustBrewTapsTest(unittest.TestCase):
         path = self.state / name
         return path.read_text().splitlines() if path.exists() else []
 
-    def test_it_trusts_own_taps_whole_and_only_what_the_brewfile_names_from_others(self) -> None:
+    def test_it_trusts_own_taps_whole_and_only_what_the_brewfile_names_from_others(
+        self,
+    ) -> None:
         said = self.run_script().stdout
-        self.assertEqual(self.lines("calls"), ["trust --tap tyler/pins", "trust --formula steipete/tap/peekaboo"])
-        self.assertIn("Not trusted, since no committed Brewfile names it: formula filosottile/musl-cross/musl-cross", said)
-        self.assertIn("Not trusted, since no committed Brewfile names it: formula getsentry/tools/sentry", said)
+        self.assertEqual(
+            self.lines("calls"),
+            ["trust --tap tyler/pins", "trust --formula steipete/tap/peekaboo"],
+        )
+        self.assertIn(
+            "Not trusted, since no committed Brewfile names it: formula filosottile/musl-cross/musl-cross",
+            said,
+        )
+        self.assertIn(
+            "Not trusted, since no committed Brewfile names it: formula getsentry/tools/sentry",
+            said,
+        )
 
     def test_an_unlisted_install_is_filed_to_the_ledger_once(self) -> None:
         self.run_script()
         self.run_script()
         self.assertEqual(self.lines("filings"), ["filed"])
         filed = "\n".join(self.lines("filed"))
-        self.assertIn("formula filosottile/musl-cross/musl-cross\nformula getsentry/tools/sentry", filed)
+        self.assertIn(
+            "formula filosottile/musl-cross/musl-cross\nformula getsentry/tools/sentry",
+            filed,
+        )
         self.assertNotIn("graphite", filed)
 
     def test_a_second_run_trusts_nothing_more(self) -> None:
@@ -122,10 +158,14 @@ class TrustBrewTapsTest(unittest.TestCase):
         listed = 'tap "tylerlaprade/tap"\nbrew "filosottile/musl-cross/musl-cross"\n'
         (self.repo / "Brewfile").write_text(listed)
         self.run_script()
-        self.assertNotIn("trust --formula filosottile/musl-cross/musl-cross", self.lines("calls"))
+        self.assertNotIn(
+            "trust --formula filosottile/musl-cross/musl-cross", self.lines("calls")
+        )
         self.commit_brewfile(listed)
         self.run_script()
-        self.assertIn("trust --formula filosottile/musl-cross/musl-cross", self.lines("calls"))
+        self.assertIn(
+            "trust --formula filosottile/musl-cross/musl-cross", self.lines("calls")
+        )
 
 
 if __name__ == "__main__":

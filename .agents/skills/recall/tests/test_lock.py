@@ -5,6 +5,7 @@ indexing phase they all read the same resume points, all parse the same new
 bytes, and all insert them — the same message lands in the index more than
 once. The lock stops that, and must never turn a slow run into a hung one.
 """
+
 from __future__ import annotations
 
 import io
@@ -74,8 +75,12 @@ class LockBehavior(unittest.TestCase):
             # the suite needs to show.
             # The exit codes are the contract; these tests read stdout and the
             # database, not the code.
-            with pointed_at(self.corpus, self.db), redirect_stdout(buffer), \
-                    redirect_stderr(io.StringIO()), suppress(SystemExit):
+            with (
+                pointed_at(self.corpus, self.db),
+                redirect_stdout(buffer),
+                redirect_stderr(io.StringIO()),
+                suppress(SystemExit),
+            ):
                 recall.main()
         finally:
             sys.argv = saved
@@ -93,8 +98,9 @@ class LockBehavior(unittest.TestCase):
             self.assertTrue(have_lock)
 
     def test_a_waiter_gives_up_rather_than_hanging(self) -> None:
-        self.corpus.claude_session("11111111-1111-1111-1111-111111111111",
-                                   [claude_entry("a turn")])
+        self.corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111", [claude_entry("a turn")]
+        )
         with lock_held_elsewhere(self.lock):
             started = time.monotonic()
             with pointed_at(self.corpus, self.db), recall.index_lock() as have_lock:
@@ -105,8 +111,9 @@ class LockBehavior(unittest.TestCase):
 
     def test_a_waiter_that_gave_up_still_searches(self) -> None:
         """Degrading to a slightly stale index beats printing nothing."""
-        self.corpus.claude_session("22222222-2222-2222-2222-222222222222",
-                                   [claude_entry("findable text")])
+        self.corpus.claude_session(
+            "22222222-2222-2222-2222-222222222222", [claude_entry("findable text")]
+        )
         self.run_main("findable")
         with lock_held_elsewhere(self.lock):
             output = self.run_main("findable")
@@ -115,14 +122,20 @@ class LockBehavior(unittest.TestCase):
     def test_a_waiter_that_gave_up_does_not_index(self) -> None:
         """It also must not create or migrate the schema, which are writes the
         lock holder may have the database busy for."""
-        self.corpus.claude_session("33333333-3333-3333-3333-333333333333",
-                                   [claude_entry("a turn")])
+        self.corpus.claude_session(
+            "33333333-3333-3333-3333-333333333333", [claude_entry("a turn")]
+        )
         with lock_held_elsewhere(self.lock):
             self.run_main("turn")
         conn = sqlite3.connect(self.db)
         try:
-            tables = {row[0] for row in recall.fetch_all(
-                conn, "SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+            tables = {
+                row[0]
+                for row in recall.fetch_all(
+                    conn,
+                    "SELECT name FROM sqlite_master WHERE type IN ('table','view')",
+                )
+            }
         finally:
             conn.close()
         self.assertNotIn("sessions", tables)
@@ -130,8 +143,9 @@ class LockBehavior(unittest.TestCase):
     def test_reindex_does_not_rebuild_without_the_lock(self) -> None:
         """--reindex wipes both tables before refilling them. Doing that while
         another process is mid-index would leave the index in pieces."""
-        self.corpus.claude_session("44444444-4444-4444-4444-444444444444",
-                                   [claude_entry("a turn")])
+        self.corpus.claude_session(
+            "44444444-4444-4444-4444-444444444444", [claude_entry("a turn")]
+        )
         self.run_main("turn")
         before = self.session_count()
         with lock_held_elsewhere(self.lock):
@@ -142,8 +156,9 @@ class LockBehavior(unittest.TestCase):
         """The waiter re-reads the sessions table after it gets the lock, so a
         file the holder already indexed shows an unchanged mtime and is
         skipped. No signalling between the two is needed."""
-        self.corpus.claude_session("55555555-5555-5555-5555-555555555555",
-                                   [claude_entry("a turn")])
+        self.corpus.claude_session(
+            "55555555-5555-5555-5555-555555555555", [claude_entry("a turn")]
+        )
         self.run_main("turn")
         with pointed_at(self.corpus, self.db):
             conn = sqlite3.connect(self.db)
@@ -175,14 +190,16 @@ class ConcurrentIndexing(unittest.TestCase):
         conn = sqlite3.connect(self.db)
         try:
             row = recall.fetch_one(
-                conn, "SELECT COUNT(*) FROM messages WHERE text = ?", (marker,))
+                conn, "SELECT COUNT(*) FROM messages WHERE text = ?", (marker,)
+            )
             return recall.sql_int(row[0]) if row is not None else 0
         finally:
             conn.close()
 
     def test_two_locked_runs_do_not_double_index_the_same_append(self) -> None:
-        path = self.corpus.claude_session("55555555-5555-5555-5555-555555555555",
-                                          [claude_entry("opening turn")])
+        path = self.corpus.claude_session(
+            "55555555-5555-5555-5555-555555555555", [claude_entry("opening turn")]
+        )
         index(self.corpus, self.db)
         self.corpus.write(path, [claude_entry("appended once")])
 

@@ -5,6 +5,7 @@ whose files were deleted years ago. Upgrading it has to happen in place, with
 every existing row intact — rebuilding is not an option, and losing rows means
 losing the only surviving copy of those conversations.
 """
+
 from __future__ import annotations
 
 import io
@@ -26,7 +27,8 @@ class Schema(NamedTuple):
 
 
 # The schema as it stood before incremental indexing.
-SCHEMA_0_2_2 = Schema("""
+SCHEMA_0_2_2 = Schema(
+    """
     CREATE TABLE sessions (
         session_id TEXT PRIMARY KEY,
         source TEXT,
@@ -39,11 +41,14 @@ SCHEMA_0_2_2 = Schema("""
     CREATE VIRTUAL TABLE messages USING fts5(
         session_id UNINDEXED, role, text, tokenize='porter unicode61'
     );
-""", "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)")
+""",
+    "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+)
 
 # The schema before `source` and `file_path` were added, which the script has
 # always migrated from and still must.
-SCHEMA_0_1_0 = Schema("""
+SCHEMA_0_1_0 = Schema(
+    """
     CREATE TABLE sessions (
         session_id TEXT PRIMARY KEY,
         project TEXT,
@@ -54,7 +59,9 @@ SCHEMA_0_1_0 = Schema("""
     CREATE VIRTUAL TABLE messages USING fts5(
         session_id UNINDEXED, role, text, tokenize='porter unicode61'
     );
-""", "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)")
+""",
+    "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+)
 
 
 def columns(conn: sqlite3.Connection) -> set[str]:
@@ -82,7 +89,9 @@ class Migration(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.db = str(self.tmp / "old.db")
 
-    def build(self, schema: Schema, rows: tuple[tuple[SqlValue, ...], ...] = ()) -> sqlite3.Connection:
+    def build(
+        self, schema: Schema, rows: tuple[tuple[SqlValue, ...], ...] = ()
+    ) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db)
         conn.executescript(schema.create)
         conn.executemany(schema.insert, rows)
@@ -90,16 +99,21 @@ class Migration(unittest.TestCase):
         return conn
 
     def test_adds_the_incremental_columns_in_place(self) -> None:
-        conn = self.build(SCHEMA_0_2_2, (
-            ("sess-a", "claude", "/gone/a.jsonl", "/work", "slug-a", 1700, 1.0),
-            ("sess-b", "codex", "/gone/b.jsonl", "/work", "slug-b", 1800, 2.0),
-        ))
+        conn = self.build(
+            SCHEMA_0_2_2,
+            (
+                ("sess-a", "claude", "/gone/a.jsonl", "/work", "slug-a", 1700, 1.0),
+                ("sess-b", "codex", "/gone/b.jsonl", "/work", "slug-b", 1800, 2.0),
+            ),
+        )
         conn.execute("INSERT INTO messages VALUES ('sess-a', 'user', 'kept text')")
         conn.commit()
 
         recall.migrate_schema(conn)
 
-        self.assertLessEqual({"byte_offset", "tail_hash", "parser_version"}, columns(conn))
+        self.assertLessEqual(
+            {"byte_offset", "tail_hash", "parser_version"}, columns(conn)
+        )
         self.assertEqual(count_sessions(conn), 2)
         self.assertEqual(first_text(conn), "kept text")
         conn.close()
@@ -107,12 +121,21 @@ class Migration(unittest.TestCase):
     def test_existing_rows_start_without_a_resume_point(self) -> None:
         """They must be read in full once more rather than resumed from an
         offset nobody recorded."""
-        conn = self.build(SCHEMA_0_2_2, (
-            ("sess-a", "claude", "/gone/a.jsonl", "/work", "slug-a", 1700, 1.0),))
+        conn = self.build(
+            SCHEMA_0_2_2,
+            (("sess-a", "claude", "/gone/a.jsonl", "/work", "slug-a", 1700, 1.0),),
+        )
         recall.migrate_schema(conn)
         stored = recall.load_indexed_state(conn)["/gone/a.jsonl"]
-        self.assertEqual(recall.resume_offset("/gone/a.jsonl", stored.byte_offset,
-                                              stored.tail_hash, stored.parser_version), 0)
+        self.assertEqual(
+            recall.resume_offset(
+                "/gone/a.jsonl",
+                stored.byte_offset,
+                stored.tail_hash,
+                stored.parser_version,
+            ),
+            0,
+        )
         conn.close()
 
     def test_migrating_from_the_oldest_schema_adds_every_column(self) -> None:
@@ -120,7 +143,8 @@ class Migration(unittest.TestCase):
         recall.migrate_schema(conn)
         self.assertLessEqual(
             {"source", "file_path", "byte_offset", "tail_hash", "parser_version"},
-            columns(conn))
+            columns(conn),
+        )
         conn.close()
 
     def test_migrating_twice_changes_nothing(self) -> None:
@@ -138,22 +162,27 @@ class Migration(unittest.TestCase):
         conn.execute("ALTER TABLE sessions ADD COLUMN byte_offset INTEGER DEFAULT 0")
         conn.commit()
         recall.migrate_schema(conn)
-        self.assertLessEqual({"byte_offset", "tail_hash", "parser_version"}, columns(conn))
+        self.assertLessEqual(
+            {"byte_offset", "tail_hash", "parser_version"}, columns(conn)
+        )
         conn.close()
 
     def test_an_upgraded_database_indexes_incrementally_from_then_on(self) -> None:
         conn = self.build(SCHEMA_0_2_2)
         conn.close()
         corpus = Corpus(self.tmp / "corpus")
-        path = corpus.claude_session("11111111-1111-1111-1111-111111111111",
-                                     [claude_entry("first")])
+        path = corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111", [claude_entry("first")]
+        )
         index(corpus, self.db)
         corpus.write(path, [claude_entry("second")])
         index(corpus, self.db)
 
         conn = sqlite3.connect(self.db)
         try:
-            texts = [sql_text(row[0]) for row in fetch_all(conn, "SELECT text FROM messages")]
+            texts = [
+                sql_text(row[0]) for row in fetch_all(conn, "SELECT text FROM messages")
+            ]
             offset = recall.load_indexed_state(conn)[str(path)].byte_offset
         finally:
             conn.close()
@@ -162,7 +191,10 @@ class Migration(unittest.TestCase):
 
 
 def plan(conn: sqlite3.Connection, sql: str) -> str:
-    return "\n".join(sql_text(row[3]) for row in fetch_all(conn, f"EXPLAIN QUERY PLAN {sql}", ("s1",)))
+    return "\n".join(
+        sql_text(row[3])
+        for row in fetch_all(conn, f"EXPLAIN QUERY PLAN {sql}", ("s1",))
+    )
 
 
 class SessionIndex(unittest.TestCase):
@@ -178,13 +210,21 @@ class SessionIndex(unittest.TestCase):
         self.addCleanup(self.conn.close)
 
     def has_index(self) -> bool:
-        return fetch_one(self.conn, "SELECT 1 FROM sqlite_master WHERE name = 'messages_by_session'") is not None
+        return (
+            fetch_one(
+                self.conn,
+                "SELECT 1 FROM sqlite_master WHERE name = 'messages_by_session'",
+            )
+            is not None
+        )
 
     def test_a_new_index_finds_a_sessions_rows_without_a_scan(self) -> None:
         recall.create_schema(self.conn)
         for sql in (recall.DELETE_SESSION_SQL, recall.SESSION_MESSAGES_SQL):
             with self.subTest(sql=sql):
-                self.assertIn("USING COVERING INDEX messages_by_session", plan(self.conn, sql))
+                self.assertIn(
+                    "USING COVERING INDEX messages_by_session", plan(self.conn, sql)
+                )
 
     def test_an_index_built_before_it_gains_it(self) -> None:
         self.conn.executescript(SCHEMA_0_2_2.create)
@@ -201,11 +241,24 @@ class SessionIndex(unittest.TestCase):
 
     def test_deleting_a_session_leaves_the_others(self) -> None:
         recall.create_schema(self.conn)
-        self.conn.executemany("INSERT INTO messages VALUES (?, 'user', ?)",
-                              [("s1", "gone soon"), ("s2", "stays"), ("s1", "also gone")])
+        self.conn.executemany(
+            "INSERT INTO messages VALUES (?, 'user', ?)",
+            [("s1", "gone soon"), ("s2", "stays"), ("s1", "also gone")],
+        )
         recall.delete_messages(self.conn, "s1")
-        self.assertEqual([sql_text(row[0]) for row in fetch_all(self.conn, "SELECT text FROM messages")], ["stays"])
-        self.assertEqual(fetch_all(self.conn, "SELECT text FROM messages WHERE messages MATCH 'gone'"), [])
+        self.assertEqual(
+            [
+                sql_text(row[0])
+                for row in fetch_all(self.conn, "SELECT text FROM messages")
+            ],
+            ["stays"],
+        )
+        self.assertEqual(
+            fetch_all(
+                self.conn, "SELECT text FROM messages WHERE messages MATCH 'gone'"
+            ),
+            [],
+        )
 
 
 if __name__ == "__main__":

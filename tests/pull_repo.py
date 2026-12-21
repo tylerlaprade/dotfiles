@@ -19,7 +19,9 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/pull-repo.sh"
 class PullRepoTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -39,7 +41,13 @@ class PullRepoTest(unittest.TestCase):
 
     def git(self, repo: Path, *arguments: str, date: str | None = None) -> str:
         dated = {} if date is None else {"GIT_AUTHOR_DATE": date}
-        return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True, env={**os.environ, **dated}).stdout
+        return subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, **dated},
+        ).stdout
 
     def identify(self, repo: Path) -> None:
         self.git(repo, "config", "user.name", "Test")
@@ -52,7 +60,12 @@ class PullRepoTest(unittest.TestCase):
         self.git(self.author, "push", "--quiet")
 
     def pull(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([str(SCRIPT), str(self.checkout)], capture_output=True, text=True, check=False)
+        return subprocess.run(
+            [str(SCRIPT), str(self.checkout)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def head(self, repo: Path) -> str:
         return self.git(repo, "rev-parse", "HEAD").strip()
@@ -71,7 +84,13 @@ class PullRepoTest(unittest.TestCase):
         self.git(self.checkout, "config", "hook.snapshot.command", f"touch {fired}")
         self.commit_upstream("a.txt", "upstream\n")
         bare = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
-        result = subprocess.run([str(SCRIPT), str(self.checkout)], capture_output=True, text=True, check=False, env=bare)
+        result = subprocess.run(
+            [str(SCRIPT), str(self.checkout)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=bare,
+        )
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(self.head(self.checkout), self.head(self.author))
         self.assertTrue(fired.exists())
@@ -105,7 +124,9 @@ class PullRepoTest(unittest.TestCase):
         result = self.pull()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertIn("Auto-merging a.txt", result.stderr)
-        self.git(self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD")
+        self.git(
+            self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD"
+        )
 
     def test_a_checkout_with_its_own_commits_merges_the_upstream(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
@@ -116,7 +137,13 @@ class PullRepoTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         for commit in (local, self.head(self.author)):
             self.git(self.checkout, "merge-base", "--is-ancestor", commit, "HEAD")
-        self.assertEqual(((self.checkout / "a.txt").read_text(), (self.checkout / "b.txt").read_text()), ("upstream\n", "local\n"))
+        self.assertEqual(
+            (
+                (self.checkout / "a.txt").read_text(),
+                (self.checkout / "b.txt").read_text(),
+            ),
+            ("upstream\n", "local\n"),
+        )
 
     def test_upstream_commits_that_change_no_file_are_still_taken(self) -> None:
         original = (self.author / "a.txt").read_text()
@@ -126,7 +153,9 @@ class PullRepoTest(unittest.TestCase):
         self.git(self.checkout, "commit", "--quiet", "-am", "local")
         result = self.pull()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
-        self.git(self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD")
+        self.git(
+            self.checkout, "merge-base", "--is-ancestor", self.head(self.author), "HEAD"
+        )
 
     def test_a_conflicting_merge_is_undone_and_fails(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
@@ -152,7 +181,9 @@ class SettingsConflictTest(unittest.TestCase):
 
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -163,7 +194,11 @@ class SettingsConflictTest(unittest.TestCase):
         self.git(root, "clone", "--quiet", str(self.origin), str(self.other_mac))
         self.identify(self.other_mac)
         self.write(self.other_mac, self.DOMAIN_FILE, {"a": 1, "b": 1, "c": 1})
-        self.write(self.other_mac, self.LOGIN_ITEMS, [{"name": "Rex", "path": "/Applications/Rex.app"}])
+        self.write(
+            self.other_mac,
+            self.LOGIN_ITEMS,
+            [{"name": "Rex", "path": "/Applications/Rex.app"}],
+        )
         (self.other_mac / "notes.txt").write_text("base\n")
         self.git(self.other_mac, "add", ".")
         self.git(self.other_mac, "commit", "--quiet", "-m", "base", date="@1700000000")
@@ -173,7 +208,13 @@ class SettingsConflictTest(unittest.TestCase):
 
     def git(self, repo: Path, *arguments: str, date: str | None = None) -> str:
         dated = {} if date is None else {"GIT_AUTHOR_DATE": date}
-        return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=True, env={**os.environ, **dated}).stdout
+        return subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, **dated},
+        ).stdout
 
     def identify(self, repo: Path) -> None:
         self.git(repo, "config", "user.name", "Test")
@@ -192,12 +233,23 @@ class SettingsConflictTest(unittest.TestCase):
         self.git(repo, "commit", "--quiet", "-am", f"Synced {name}", date=date)
 
     def pull(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([str(SCRIPT), str(self.checkout)], capture_output=True, text=True, check=False)
+        return subprocess.run(
+            [str(SCRIPT), str(self.checkout)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-    def test_each_setting_takes_the_side_that_changed_it_and_the_newer_commit_when_both_did(self) -> None:
-        self.commit(self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 3}, "@1700001000")
+    def test_each_setting_takes_the_side_that_changed_it_and_the_newer_commit_when_both_did(
+        self,
+    ) -> None:
+        self.commit(
+            self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 3}, "@1700001000"
+        )
         self.git(self.other_mac, "push", "--quiet")
-        self.commit(self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 5, "c": 1}, "@1700002000")
+        self.commit(
+            self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 5, "c": 1}, "@1700002000"
+        )
         result = self.pull()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 4, "b": 5, "c": 3})
@@ -205,8 +257,12 @@ class SettingsConflictTest(unittest.TestCase):
         self.assertEqual(self.git(self.checkout, "status", "--porcelain"), "")
 
     def test_the_other_macs_newer_change_wins(self) -> None:
-        self.commit(self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 1, "c": 1}, "@1700001000")
-        self.commit(self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 1}, "@1700002000")
+        self.commit(
+            self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 1, "c": 1}, "@1700001000"
+        )
+        self.commit(
+            self.other_mac, self.DOMAIN_FILE, {"a": 2, "b": 1, "c": 1}, "@1700002000"
+        )
         self.git(self.other_mac, "push", "--quiet")
         self.assertEqual(self.pull().returncode, 0)
         self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 2, "b": 1, "c": 1})

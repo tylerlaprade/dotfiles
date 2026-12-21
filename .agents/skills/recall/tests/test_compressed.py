@@ -3,6 +3,7 @@
 Read as a missing .jsonl, every such session looked gone, and one compressed
 before it was ever indexed was never found at all.
 """
+
 from __future__ import annotations
 
 import os
@@ -50,17 +51,27 @@ class CompressedCodexRollouts(unittest.TestCase):
     def rollout(self) -> Path:
         return self.corpus.codex_session(
             SESSION,
-            [codex_meta(SESSION, cwd="/Users/tyler/Code/HandsFreeWeather"), codex_entry("make the radar loop smoother")],
+            [
+                codex_meta(SESSION, cwd="/Users/tyler/Code/HandsFreeWeather"),
+                codex_entry("make the radar loop smoother"),
+            ],
         )
 
     def test_a_rollout_compressed_before_it_was_indexed_is_found(self) -> None:
         compressed = compress_in_place(self.rollout())
         index(self.corpus, self.db)
         sessions, messages = contents(self.db)
-        self.assertEqual(sessions[str(compressed)][:3], (SESSION, "codex", "/Users/tyler/Code/HandsFreeWeather"))
-        self.assertEqual(list(messages[SESSION]), [("user", "make the radar loop smoother")])
+        self.assertEqual(
+            sessions[str(compressed)][:3],
+            (SESSION, "codex", "/Users/tyler/Code/HandsFreeWeather"),
+        )
+        self.assertEqual(
+            list(messages[SESSION]), [("user", "make the radar loop smoother")]
+        )
 
-    def test_a_rollout_compressed_after_it_was_indexed_moves_with_its_messages(self) -> None:
+    def test_a_rollout_compressed_after_it_was_indexed_moves_with_its_messages(
+        self,
+    ) -> None:
         index(self.corpus, self.db)
         compressed = compress_in_place(self.rollout())
         index(self.corpus, self.db)
@@ -71,7 +82,11 @@ class CompressedCodexRollouts(unittest.TestCase):
     def test_a_compressed_rollout_is_not_saved_as_gone(self) -> None:
         self.rollout()
         index(self.corpus, self.db)
-        compress_in_place(self.corpus.codex / "2026/01/01" / f"rollout-2026-01-01T00-00-00-{SESSION}.jsonl")
+        compress_in_place(
+            self.corpus.codex
+            / "2026/01/01"
+            / f"rollout-2026-01-01T00-00-00-{SESSION}.jsonl"
+        )
         index(self.corpus, self.db)
         self.assertFalse((self.corpus.root / "gone").exists())
 

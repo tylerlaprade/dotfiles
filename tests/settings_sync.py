@@ -36,12 +36,18 @@ class CiRunnerTest(SettingsTest):
     def test_it_takes_the_repos_settings_and_carries_none_of_its_own(self) -> None:
         before = self.host.working_copy()
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "runner"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN),
+            {"theme": "dark", "size": "18", "extra": "runner"},
+        )
         self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
         self.assertEqual(self.host.working_copy(), before)
         self.host.set_live(DOMAIN, extra="drifted", size="12")
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "extra": "drifted"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN),
+            {"theme": "dark", "size": "18", "extra": "drifted"},
+        )
         self.assertEqual(self.host.working_copy(), before)
 
 
@@ -69,7 +75,10 @@ class NewMacTest(SettingsTest):
         self.host.set_live("com.example.other", theme="light")
         self.host.set_login_items("Tailscale")
         self.host.sync()
-        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "extra": "local"})
+        self.assertEqual(
+            self.host.get_repo(DOMAIN),
+            {"theme": "dark", "size": "18", "extra": "local"},
+        )
         self.assertEqual(self.host.get_repo("com.example.other"), {"theme": "light"})
         self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
         self.assertEqual(self.host.repo_login_items(), ["Rex", "Tailscale"])
@@ -90,13 +99,22 @@ class NewMacTest(SettingsTest):
         conf.write_text("# rules\n")
         self.host.set_repo(DOMAIN, theme="dark", size="18", font="Mono")
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"})
-        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"}
+        )
+        self.assertEqual(
+            self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "font": "Mono"}
+        )
 
     def test_a_login_item_lands_once_its_app_is_installed(self) -> None:
         later = str(self.host.apps / "Later.app")
-        items = [{"name": "Rex", "path": self.host.app("Rex")}, {"name": "Later", "path": later}]
-        (self.host.repo / "scripts/setup/login-items.json").write_text(json.dumps(items))
+        items = [
+            {"name": "Rex", "path": self.host.app("Rex")},
+            {"name": "Later", "path": later},
+        ]
+        (self.host.repo / "scripts/setup/login-items.json").write_text(
+            json.dumps(items)
+        )
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.assertEqual(self.host.repo_login_items(), ["Rex", "Later"])
@@ -115,7 +133,10 @@ class NewMacTest(SettingsTest):
         self.host.set_repo("com.example.fresh", theme="dark")
         self.host.set_live("com.example.fresh", authToken="kept")
         self.host.sync()
-        self.assertEqual(self.host.get_live("com.example.fresh"), {"authToken": "kept", "theme": "dark"})
+        self.assertEqual(
+            self.host.get_live("com.example.fresh"),
+            {"authToken": "kept", "theme": "dark"},
+        )
 
     def test_an_installed_app_takes_its_settings_before_its_first_launch(self) -> None:
         self.host.install("Fresh", "com.example.fresh")
@@ -125,27 +146,43 @@ class NewMacTest(SettingsTest):
         self.assertEqual(self.host.get_live("com.example.fresh"), {"theme": "dark"})
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_apps_are_read_only_when_the_repo_has_settings_for_one_this_mac_may_lack(self) -> None:
-        info = Path(self.host.install("Blocks whoever reads it", "com.example.blocks")) / "Contents/Info.plist"
+    def test_apps_are_read_only_when_the_repo_has_settings_for_one_this_mac_may_lack(
+        self,
+    ) -> None:
+        info = (
+            Path(self.host.install("Blocks whoever reads it", "com.example.blocks"))
+            / "Contents/Info.plist"
+        )
         info.unlink()
         os.mkfifo(info)
         self.host.sync()
 
     def test_a_dry_run_previews_only_login_items_it_can_add(self) -> None:
         missing = str(self.host.apps / "Missing.app")
-        items = [{"name": "Rex", "path": self.host.app("Rex")}, {"name": "Missing", "path": missing}]
-        (self.host.repo / "scripts/setup/login-items.json").write_text(json.dumps(items))
+        items = [
+            {"name": "Rex", "path": self.host.app("Rex")},
+            {"name": "Missing", "path": missing},
+        ]
+        (self.host.repo / "scripts/setup/login-items.json").write_text(
+            json.dumps(items)
+        )
         output = self.host.sync("sync-macos-defaults.py", "--dry-run")
         self.assertIn("would add login item Rex", output)
         self.assertNotIn("Missing", output)
 
     def test_a_refused_login_item_change_is_named_and_retried(self) -> None:
-        self.assertIn("login item Rex: not added: refused", self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"))
+        self.assertIn(
+            "login item Rex: not added: refused",
+            self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"),
+        )
         self.assertEqual(self.host.login_items(), [])
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.set_repo_login_items("Chrome")
-        self.assertIn("login item Rex: not removed: refused", self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"))
+        self.assertIn(
+            "login item Rex: not removed: refused",
+            self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"),
+        )
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.sync()
         self.assertEqual(self.host.login_items(), ["Chrome"])
@@ -161,7 +198,10 @@ class NewMacTest(SettingsTest):
 
     def test_a_refused_write_is_named_and_retried(self) -> None:
         said = self.host.failing_sync(REFUSE_WRITES="theme")
-        self.assertIn(f"{DOMAIN} theme: defaults refused it: Could not write domain {DOMAIN}", said)
+        self.assertIn(
+            f"{DOMAIN} theme: defaults refused it: Could not write domain {DOMAIN}",
+            said,
+        )
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "light", "size": "18"})
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
@@ -211,46 +251,75 @@ class SeedTest(SettingsTest):
         self.host.sync("sync-macos-defaults.py", "--seed")
 
     def test_the_seed_changes_neither_side(self) -> None:
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"}
+        )
         self.assertEqual(self.host.working_copy(), self.before)
 
     def test_differences_from_before_the_seed_stay_as_they_are(self) -> None:
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN), {"theme": "dark", "size": "12", "own": "kept"}
+        )
         self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
         self.assertEqual(self.host.working_copy(), self.before)
 
     def test_a_change_made_here_after_the_seed_reaches_the_repo(self) -> None:
         self.host.set_live(DOMAIN, own="changed")
         self.host.sync()
-        self.assertEqual(self.host.get_repo(DOMAIN), {"theme": "dark", "size": "18", "own": "changed"})
-        self.assertFalse((self.host.repo / "scripts/setup/macos-defaults/com.example.other.json").exists())
+        self.assertEqual(
+            self.host.get_repo(DOMAIN),
+            {"theme": "dark", "size": "18", "own": "changed"},
+        )
+        self.assertFalse(
+            (
+                self.host.repo / "scripts/setup/macos-defaults/com.example.other.json"
+            ).exists()
+        )
 
     def test_a_change_from_the_other_mac_after_the_seed_lands(self) -> None:
         self.host.set_repo(DOMAIN, theme="dark", size="20")
         self.host.sync()
-        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "20", "own": "kept"})
+        self.assertEqual(
+            self.host.get_live(DOMAIN), {"theme": "dark", "size": "20", "own": "kept"}
+        )
 
 
 @final
 class PowerTest(SettingsTest):
-    def test_each_mac_takes_its_roles_power_settings_and_keeps_its_own_changes(self) -> None:
+    def test_each_mac_takes_its_roles_power_settings_and_keeps_its_own_changes(
+        self,
+    ) -> None:
         shared = POWER_TABLE["*"]
         no_settings: dict[str, str] = {}
-        for mac, role_settings in ((self.host, POWER_TABLE["agent"]), (self.laptop, no_settings)):
+        for mac, role_settings in (
+            (self.host, POWER_TABLE["agent"]),
+            (self.laptop, no_settings),
+        ):
             with self.subTest(mac.home.parent.name):
-                mac.set_power({"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"})
+                mac.set_power(
+                    {"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"}
+                )
                 mac.sync("sync-power.py")
                 self.assertEqual(mac.power(), {**shared, **role_settings})
                 mac.set_power({**mac.power(), "-c displaysleep": "20"})
                 mac.sync("sync-power.py")
-                self.assertEqual(mac.power(), {**shared, **role_settings, "-c displaysleep": "20"})
+                self.assertEqual(
+                    mac.power(), {**shared, **role_settings, "-c displaysleep": "20"}
+                )
 
     def test_a_mac_without_a_battery_skips_its_settings(self) -> None:
         self.host.set_power({"-c sleep": "1", "-c displaysleep": "2"})
         self.host.sync("sync-power.py")
         role_settings = {**POWER_TABLE["*"], **POWER_TABLE["agent"]}
-        self.assertEqual(self.host.power(), {key: value for key, value in role_settings.items() if not key.startswith("-b")})
+        self.assertEqual(
+            self.host.power(),
+            {
+                key: value
+                for key, value in role_settings.items()
+                if not key.startswith("-b")
+            },
+        )
 
     def test_the_daily_sync_leaves_power_alone(self) -> None:
         self.host.set_power({"-c sleep": "1"})
@@ -259,22 +328,31 @@ class PowerTest(SettingsTest):
 
     def test_power_settings_tyler_leaves_for_later_wait_for_the_next_run(self) -> None:
         needs_you = self.host.repo / "scripts/bin/needs-you.sh"
-        needs_you.write_text('#!/bin/bash\n[[ $1 == --where ]] && { echo tab; exit 0; }\nexit 75\n')
+        needs_you.write_text(
+            "#!/bin/bash\n[[ $1 == --where ]] && { echo tab; exit 0; }\nexit 75\n"
+        )
         needs_you.chmod(0o755)
         before = {"-c sleep": "1", "-c displaysleep": "2", "-b displaysleep": "3"}
         self.host.set_power(before)
         result = self.host.run_sync("sync-power.py", SUDO_ASKS="1")
         self.assertEqual(result.returncode, 75, result.stderr)
-        self.assertIn("you closed the tab that asked for sudo; the next run asks again", result.stderr)
+        self.assertIn(
+            "you closed the tab that asked for sudo; the next run asks again",
+            result.stderr,
+        )
         self.assertEqual(self.host.power(), before)
         self.host.sync("sync-power.py")
-        self.assertEqual(self.host.power(), {**POWER_TABLE["*"], **POWER_TABLE["agent"]})
+        self.assertEqual(
+            self.host.power(), {**POWER_TABLE["*"], **POWER_TABLE["agent"]}
+        )
 
     def test_a_power_setting_that_does_not_stick_is_named_and_retried(self) -> None:
         self.host.set_power(POWER_TABLE["*"])
         result = self.host.run_sync("sync-power.py", DROP_WRITES="disablesleep")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("power setting -a disablesleep: wrote 1, reads back 0", result.stderr)
+        self.assertIn(
+            "power setting -a disablesleep: wrote 1, reads back 0", result.stderr
+        )
         self.host.sync("sync-power.py")
         self.assertEqual(self.host.power()["-a disablesleep"], "1")
 
@@ -295,7 +373,10 @@ class BrowserTest(SettingsTest):
         self.write_chrome(self.laptop, saver=False)
         self.laptop.sync("sync-browser-local-state.py")
         exported = self.laptop.repo / "scripts/setup/browser-local-state/chrome.json"
-        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {BROWSER_SETTING: False})
+        self.assertEqual(
+            cast("dict[str, object]", json.loads(exported.read_text())),
+            {BROWSER_SETTING: False},
+        )
 
         self.host.pull_from(self.laptop)
         path = self.write_chrome(self.host, saver=True)
@@ -306,14 +387,23 @@ class BrowserTest(SettingsTest):
         self.host.sync("sync-browser-local-state.py")
         self.laptop.pull_from(self.host)
         self.laptop.sync("sync-browser-local-state.py")
-        self.assertEqual(self.read_chrome(self.laptop.home / "Library/Application Support/Google/Chrome/Local State"), True)
+        self.assertEqual(
+            self.read_chrome(
+                self.laptop.home
+                / "Library/Application Support/Google/Chrome/Local State"
+            ),
+            True,
+        )
         self.assertEqual(self.host.ledger(), [])
 
     def test_a_mac_starts_the_browser_file(self) -> None:
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
         exported = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
-        self.assertEqual(cast("dict[str, object]", json.loads(exported.read_text())), {BROWSER_SETTING: True})
+        self.assertEqual(
+            cast("dict[str, object]", json.loads(exported.read_text())),
+            {BROWSER_SETTING: True},
+        )
 
     def test_a_seeded_mac_keeps_a_setting_it_lacks_until_it_sets_one(self) -> None:
         repo_file = self.host.repo / "scripts/setup/browser-local-state/chrome.json"
@@ -326,7 +416,11 @@ class BrowserTest(SettingsTest):
         self.assertEqual(cast("object", json.loads(path.read_text())), {})
         self.write_chrome(self.host, saver=True)
         self.host.sync("sync-browser-local-state.py")
-        self.assertEqual(cast("dict[str, object]", json.loads(repo_file.read_text())), {BROWSER_SETTING: True})
+        self.assertEqual(
+            cast("dict[str, object]", json.loads(repo_file.read_text())),
+            {BROWSER_SETTING: True},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

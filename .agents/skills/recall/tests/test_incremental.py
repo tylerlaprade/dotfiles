@@ -4,6 +4,7 @@ One property matters more than the rest: an index built up a piece at a time
 must hold exactly what an index built in one pass holds. Everything else here
 is a way for that property to break.
 """
+
 from __future__ import annotations
 
 import io
@@ -78,22 +79,34 @@ class IndexingCase(unittest.TestCase):
     def texts(self, session_id: str) -> list[str]:
         conn = sqlite3.connect(self.db)
         try:
-            return [sql_text(row[0]) for row in fetch_all(
-                conn, "SELECT text FROM messages WHERE session_id = ?", (session_id,))]
+            return [
+                sql_text(row[0])
+                for row in fetch_all(
+                    conn,
+                    "SELECT text FROM messages WHERE session_id = ?",
+                    (session_id,),
+                )
+            ]
         finally:
             conn.close()
 
 
 class GrowingSessions(IndexingCase):
     def test_matches_a_full_rebuild_across_all_three_sources(self) -> None:
-        claude = self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
-            claude_entry("first claude turn", ts="2026-01-01T00:00:00.000Z"),
-            claude_entry("first claude reply", role="assistant"),
-        ])
-        codex = self.corpus.codex_session(CODEX_UUID, [
-            codex_meta(CODEX_UUID),
-            codex_entry("first codex turn"),
-        ])
+        claude = self.corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111",
+            [
+                claude_entry("first claude turn", ts="2026-01-01T00:00:00.000Z"),
+                claude_entry("first claude reply", role="assistant"),
+            ],
+        )
+        codex = self.corpus.codex_session(
+            CODEX_UUID,
+            [
+                codex_meta(CODEX_UUID),
+                codex_entry("first codex turn"),
+            ],
+        )
         grok = self.corpus.grok_session(GROK_UUID, [grok_entry("first grok turn")])
         self.index()
 
@@ -106,8 +119,10 @@ class GrowingSessions(IndexingCase):
         self.assert_matches_rebuild()
 
     def test_a_growing_session_gains_messages_without_duplicating_them(self) -> None:
-        path = self.corpus.claude_session("22222222-2222-2222-2222-222222222222", [
-            claude_entry("alpha"), claude_entry("bravo")])
+        path = self.corpus.claude_session(
+            "22222222-2222-2222-2222-222222222222",
+            [claude_entry("alpha"), claude_entry("bravo")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("charlie")])
         self.index()
@@ -115,16 +130,19 @@ class GrowingSessions(IndexingCase):
         self.assertEqual(sorted(texts), ["alpha", "bravo", "charlie"])
 
     def test_an_unchanged_file_is_not_read_again(self) -> None:
-        self.corpus.claude_session("33333333-3333-3333-3333-333333333333",
-                                   [claude_entry("only turn")])
+        self.corpus.claude_session(
+            "33333333-3333-3333-3333-333333333333", [claude_entry("only turn")]
+        )
         self.assertEqual(self.index(), 1)
         self.assertEqual(self.index(), 0)
 
     def test_claude_and_codex_store_a_resume_point(self) -> None:
-        claude = self.corpus.claude_session("44444444-4444-4444-4444-444444444444",
-                                            [claude_entry("turn")])
-        codex = self.corpus.codex_session(CODEX_UUID,
-                                          [codex_meta(CODEX_UUID), codex_entry("turn")])
+        claude = self.corpus.claude_session(
+            "44444444-4444-4444-4444-444444444444", [claude_entry("turn")]
+        )
+        codex = self.corpus.codex_session(
+            CODEX_UUID, [codex_meta(CODEX_UUID), codex_entry("turn")]
+        )
         self.index()
         for path in (claude, codex):
             row = self.session_row(path)
@@ -135,18 +153,23 @@ class GrowingSessions(IndexingCase):
 
 class PartialLines(IndexingCase):
     def test_a_half_written_line_is_picked_up_once_it_completes(self) -> None:
-        path = self.corpus.claude_session("55555555-5555-5555-5555-555555555555",
-                                          [claude_entry("complete turn")])
+        path = self.corpus.claude_session(
+            "55555555-5555-5555-5555-555555555555", [claude_entry("complete turn")]
+        )
         self.index()
         head = json.dumps(claude_entry("torn turn"))
         self.corpus.write_raw(path, head[: len(head) // 2])
         self.index()
-        self.assertEqual(self.texts(self.session_row(path).session_id), ["complete turn"])
+        self.assertEqual(
+            self.texts(self.session_row(path).session_id), ["complete turn"]
+        )
 
-        self.corpus.write_raw(path, head[len(head) // 2:] + "\n")
+        self.corpus.write_raw(path, head[len(head) // 2 :] + "\n")
         self.index()
-        self.assertEqual(sorted(self.texts(self.session_row(path).session_id)),
-                         ["complete turn", "torn turn"])
+        self.assertEqual(
+            sorted(self.texts(self.session_row(path).session_id)),
+            ["complete turn", "torn turn"],
+        )
         self.assert_matches_rebuild()
 
 
@@ -154,9 +177,12 @@ class Mutations(IndexingCase):
     """Session files are not always appended to. Each of these must be noticed
     and force the file to be read again, or the index quietly goes wrong."""
 
-    def claude_lines(self, count: int, name: str = "66666666-6666-6666-6666-666666666666") -> Path:
+    def claude_lines(
+        self, count: int, name: str = "66666666-6666-6666-6666-666666666666"
+    ) -> Path:
         return self.corpus.claude_session(
-            name, [claude_entry(f"turn {i}") for i in range(count)])
+            name, [claude_entry(f"turn {i}") for i in range(count)]
+        )
 
     def test_a_message_removed_from_the_middle_is_noticed(self) -> None:
         path = self.claude_lines(6)
@@ -197,12 +223,15 @@ class Mutations(IndexingCase):
         replacement = self.tmp / "replacement.jsonl"
         replacement.write_text(
             "".join(json.dumps(claude_entry(f"fresh {i}")) + "\n" for i in range(3)),
-            encoding="utf-8")
+            encoding="utf-8",
+        )
         replacement.replace(path)
         self.corpus.stamp(path)
         self.index()
-        self.assertEqual(sorted(self.texts(self.session_row(path).session_id)),
-                         ["fresh 0", "fresh 1", "fresh 2"])
+        self.assertEqual(
+            sorted(self.texts(self.session_row(path).session_id)),
+            ["fresh 0", "fresh 1", "fresh 2"],
+        )
         self.assert_matches_rebuild()
 
     def test_an_edit_inside_the_tail_window_is_noticed(self) -> None:
@@ -220,7 +249,9 @@ class GrokIsNeverResumed(IndexingCase):
     time it saves, so a byte offset into one means nothing."""
 
     def test_grok_rows_never_carry_a_resume_point(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [grok_entry("one"), grok_entry("two")])
+        path = self.corpus.grok_session(
+            GROK_UUID, [grok_entry("one"), grok_entry("two")]
+        )
         self.index()
         self.assertEqual(self.session_row(path).byte_offset, 0)
         self.corpus.write(path, [grok_entry("three")])
@@ -229,7 +260,8 @@ class GrokIsNeverResumed(IndexingCase):
 
     def test_a_rewritten_grok_history_is_reread_in_full(self) -> None:
         path = self.corpus.grok_session(
-            GROK_UUID, [grok_entry("kept"), grok_entry("dropped later")])
+            GROK_UUID, [grok_entry("kept"), grok_entry("dropped later")]
+        )
         self.index()
         replacement = self.tmp / "history.tmp"
         replacement.write_text(json.dumps(grok_entry("kept")) + "\n", encoding="utf-8")
@@ -247,13 +279,18 @@ class SessionIdCollisions(IndexingCase):
     def test_two_files_with_the_same_name_keep_their_own_messages(self) -> None:
         first = self.corpus.write(
             self.corpus.claude / "proj" / "workflows" / "run-a" / "journal.jsonl",
-            [claude_entry("from run a")])
+            [claude_entry("from run a")],
+        )
         second = self.corpus.write(
             self.corpus.claude / "proj" / "workflows" / "run-b" / "journal.jsonl",
-            [claude_entry("from run b")])
+            [claude_entry("from run b")],
+        )
         self.index()
 
-        first_id, second_id = self.session_row(first).session_id, self.session_row(second).session_id
+        first_id, second_id = (
+            self.session_row(first).session_id,
+            self.session_row(second).session_id,
+        )
         self.assertNotEqual(first_id, second_id)
         self.assertEqual(self.texts(first_id), ["from run a"])
         self.assertEqual(self.texts(second_id), ["from run b"])
@@ -262,24 +299,35 @@ class SessionIdCollisions(IndexingCase):
     def test_each_keeps_growing_independently(self) -> None:
         first = self.corpus.write(
             self.corpus.claude / "proj" / "workflows" / "run-a" / "journal.jsonl",
-            [claude_entry("a one")])
+            [claude_entry("a one")],
+        )
         second = self.corpus.write(
             self.corpus.claude / "proj" / "workflows" / "run-b" / "journal.jsonl",
-            [claude_entry("b one")])
+            [claude_entry("b one")],
+        )
         self.index()
         self.corpus.write(first, [claude_entry("a two")])
         self.corpus.write(second, [claude_entry("b two")])
         self.index()
 
-        self.assertEqual(sorted(self.texts(self.session_row(first).session_id)), ["a one", "a two"])
-        self.assertEqual(sorted(self.texts(self.session_row(second).session_id)), ["b one", "b two"])
+        self.assertEqual(
+            sorted(self.texts(self.session_row(first).session_id)), ["a one", "a two"]
+        )
+        self.assertEqual(
+            sorted(self.texts(self.session_row(second).session_id)), ["b one", "b two"]
+        )
         self.assert_matches_rebuild()
 
     def test_a_moved_file_inherits_its_id_instead_of_duplicating(self) -> None:
-        old = self.corpus.claude_session("77777777-7777-7777-7777-777777777777",
-                                         [claude_entry("carried over")], project="before")
+        old = self.corpus.claude_session(
+            "77777777-7777-7777-7777-777777777777",
+            [claude_entry("carried over")],
+            project="before",
+        )
         self.index()
-        new = self.corpus.claude / "after" / "77777777-7777-7777-7777-777777777777.jsonl"
+        new = (
+            self.corpus.claude / "after" / "77777777-7777-7777-7777-777777777777.jsonl"
+        )
         new.parent.mkdir(parents=True, exist_ok=True)
         old.replace(new)
         self.corpus.stamp(new)
@@ -295,8 +343,10 @@ class MetadataOnTheIncrementalPath(IndexingCase):
     has to survive in the row rather than being overwritten with nothing."""
 
     def test_the_earliest_timestamp_survives_later_writes(self) -> None:
-        path = self.corpus.claude_session("88888888-8888-8888-8888-888888888888", [
-            claude_entry("opening", ts="2026-01-01T00:00:00.000Z")])
+        path = self.corpus.claude_session(
+            "88888888-8888-8888-8888-888888888888",
+            [claude_entry("opening", ts="2026-01-01T00:00:00.000Z")],
+        )
         self.index()
         first = self.session_row(path).timestamp
         self.corpus.write(path, [claude_entry("later", ts="2026-06-01T00:00:00.000Z")])
@@ -304,8 +354,10 @@ class MetadataOnTheIncrementalPath(IndexingCase):
         self.assertEqual(self.session_row(path).timestamp, first)
 
     def test_a_slug_seen_only_at_the_head_is_kept(self) -> None:
-        path = self.corpus.claude_session("99999999-9999-9999-9999-999999999999", [
-            claude_entry("opening", slug="the-real-slug")])
+        path = self.corpus.claude_session(
+            "99999999-9999-9999-9999-999999999999",
+            [claude_entry("opening", slug="the-real-slug")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("later with no slug")])
         self.index()
@@ -314,8 +366,9 @@ class MetadataOnTheIncrementalPath(IndexingCase):
     def test_a_slug_that_arrives_late_is_still_picked_up(self) -> None:
         """Claude writes its generated title after the session has run, often
         after the session has already been indexed once."""
-        path = self.corpus.claude_session("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                                          [claude_entry("opening")])
+        path = self.corpus.claude_session(
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", [claude_entry("opening")]
+        )
         self.index()
         self.assertEqual(self.session_row(path).slug, "")
         self.corpus.write(path, [claude_entry("later", slug="named-afterwards")])
@@ -326,8 +379,10 @@ class MetadataOnTheIncrementalPath(IndexingCase):
     def test_the_first_slug_wins_over_a_later_one(self) -> None:
         """A full read keeps the first title it finds, so a tail read must not
         quietly replace it with a different one."""
-        path = self.corpus.claude_session("ffffffff-ffff-ffff-ffff-ffffffffffff",
-                                          [claude_entry("opening", slug="first-title")])
+        path = self.corpus.claude_session(
+            "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            [claude_entry("opening", slug="first-title")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("later", slug="second-title")])
         self.index()
@@ -337,8 +392,10 @@ class MetadataOnTheIncrementalPath(IndexingCase):
     def test_the_first_working_directory_wins(self) -> None:
         """A session can change directory part way through — /add-dir, or a
         resume somewhere else. A full read keeps the first one."""
-        path = self.corpus.claude_session("10101010-1010-1010-1010-101010101010",
-                                          [claude_entry("opening", cwd="/first/place")])
+        path = self.corpus.claude_session(
+            "10101010-1010-1010-1010-101010101010",
+            [claude_entry("opening", cwd="/first/place")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("later", cwd="/second/place")])
         self.index()
@@ -349,31 +406,39 @@ class MetadataOnTheIncrementalPath(IndexingCase):
         """Forked and compacted transcripts can carry entries out of order. The
         stored timestamp is the earliest anywhere in the file, not the earliest
         seen so far."""
-        path = self.corpus.claude_session("20202020-2020-2020-2020-202020202020",
-                                          [claude_entry("opening", ts="2026-06-01T00:00:00.000Z")])
+        path = self.corpus.claude_session(
+            "20202020-2020-2020-2020-202020202020",
+            [claude_entry("opening", ts="2026-06-01T00:00:00.000Z")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("older", ts="2026-01-01T00:00:00.000Z")])
         self.index()
-        self.assertEqual(self.session_row(path).timestamp,
-                         recall.parse_iso_timestamp("2026-01-01T00:00:00.000Z"))
+        self.assertEqual(
+            self.session_row(path).timestamp,
+            recall.parse_iso_timestamp("2026-01-01T00:00:00.000Z"),
+        )
         self.assert_matches_rebuild()
 
     def test_a_timestamp_arriving_after_none_at_all(self) -> None:
-        path = self.corpus.claude_session("30303030-3030-3030-3030-303030303030",
-                                          [claude_entry("opening")])
+        path = self.corpus.claude_session(
+            "30303030-3030-3030-3030-303030303030", [claude_entry("opening")]
+        )
         self.index()
         self.assertEqual(self.session_row(path).timestamp, 0)
         self.corpus.write(path, [claude_entry("later", ts="2026-03-01T00:00:00.000Z")])
         self.index()
-        self.assertEqual(self.session_row(path).timestamp,
-                         recall.parse_iso_timestamp("2026-03-01T00:00:00.000Z"))
+        self.assertEqual(
+            self.session_row(path).timestamp,
+            recall.parse_iso_timestamp("2026-03-01T00:00:00.000Z"),
+        )
         self.assert_matches_rebuild()
 
     def test_codex_keeps_the_id_from_its_first_line(self) -> None:
         """Codex puts the real session id in session_meta at the head, so a
         tail read must not fall back to the rollout file name."""
-        path = self.corpus.codex_session(CODEX_UUID,
-                                         [codex_meta(CODEX_UUID), codex_entry("opening")])
+        path = self.corpus.codex_session(
+            CODEX_UUID, [codex_meta(CODEX_UUID), codex_entry("opening")]
+        )
         self.index()
         self.assertEqual(self.session_row(path).session_id, CODEX_UUID)
         self.corpus.write(path, [codex_entry("later")])
@@ -386,8 +451,14 @@ class MetadataOnTheIncrementalPath(IndexingCase):
         path = self.corpus.grok_session(GROK_UUID, [grok_entry("opening")])
         self.index()
         (directory / "summary.json").write_text(
-            json.dumps({"info": {"cwd": "/work/project"},
-                        "generated_title": "titled afterwards"}), encoding="utf-8")
+            json.dumps(
+                {
+                    "info": {"cwd": "/work/project"},
+                    "generated_title": "titled afterwards",
+                }
+            ),
+            encoding="utf-8",
+        )
         self.corpus.write(path, [grok_entry("later")])
         self.index()
         self.assertEqual(self.session_row(path).slug, "titled afterwards")
@@ -395,8 +466,10 @@ class MetadataOnTheIncrementalPath(IndexingCase):
 
 class Reindex(IndexingCase):
     def test_reindex_rebuilds_without_duplicating(self) -> None:
-        path = self.corpus.claude_session("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-                                          [claude_entry("one"), claude_entry("two")])
+        path = self.corpus.claude_session(
+            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            [claude_entry("one"), claude_entry("two")],
+        )
         self.index()
         self.corpus.write(path, [claude_entry("three")])
         self.index()
@@ -405,8 +478,9 @@ class Reindex(IndexingCase):
         self.assertEqual(contents(self.db), before)
 
     def test_reindex_restores_resume_points(self) -> None:
-        path = self.corpus.claude_session("cccccccc-cccc-cccc-cccc-cccccccccccc",
-                                          [claude_entry("one")])
+        path = self.corpus.claude_session(
+            "cccccccc-cccc-cccc-cccc-cccccccccccc", [claude_entry("one")]
+        )
         self.index(force=True)
         row = self.session_row(path)
         self.assertEqual(row.byte_offset, path.stat().st_size)
@@ -416,12 +490,15 @@ class Reindex(IndexingCase):
     def test_automerge_is_left_switched_on(self) -> None:
         """It is turned off for the bulk insert. Leaving it off would let FTS5
         segments pile up until someone noticed searches getting slower."""
-        self.corpus.claude_session("dddddddd-dddd-dddd-dddd-dddddddddddd",
-                                   [claude_entry("one")])
+        self.corpus.claude_session(
+            "dddddddd-dddd-dddd-dddd-dddddddddddd", [claude_entry("one")]
+        )
         self.index()
         conn = sqlite3.connect(self.db)
         try:
-            value = fetch_one(conn, "SELECT v FROM messages_config WHERE k = 'automerge'")
+            value = fetch_one(
+                conn, "SELECT v FROM messages_config WHERE k = 'automerge'"
+            )
         finally:
             conn.close()
         self.assertEqual(value, (4,))
@@ -433,10 +510,12 @@ class VanishedFiles(IndexingCase):
     those conversations still exist."""
 
     def test_a_deleted_file_keeps_its_messages(self) -> None:
-        path = self.corpus.claude_session("40404040-4040-4040-4040-404040404040",
-                                          [claude_entry("worth keeping")])
-        self.corpus.claude_session("41414141-4141-4141-4141-414141414141",
-                                   [claude_entry("still here")])
+        path = self.corpus.claude_session(
+            "40404040-4040-4040-4040-404040404040", [claude_entry("worth keeping")]
+        )
+        self.corpus.claude_session(
+            "41414141-4141-4141-4141-414141414141", [claude_entry("still here")]
+        )
         self.index()
         session_id = self.session_row(path).session_id
         path.unlink()
@@ -446,10 +525,12 @@ class VanishedFiles(IndexingCase):
     def test_reindex_keeps_them_too(self) -> None:
         """A rebuild re-reads what it can. It is not an instruction to forget
         everything it cannot."""
-        path = self.corpus.claude_session("42424242-4242-4242-4242-424242424242",
-                                          [claude_entry("worth keeping")])
-        self.corpus.claude_session("43434343-4343-4343-4343-434343434343",
-                                   [claude_entry("still here")])
+        path = self.corpus.claude_session(
+            "42424242-4242-4242-4242-424242424242", [claude_entry("worth keeping")]
+        )
+        self.corpus.claude_session(
+            "43434343-4343-4343-4343-434343434343", [claude_entry("still here")]
+        )
         self.index()
         session_id = self.session_row(path).session_id
         path.unlink()
@@ -460,8 +541,10 @@ class VanishedFiles(IndexingCase):
     def test_an_unreadable_file_keeps_what_was_already_indexed(self) -> None:
         """A permission error, or a transcript rotated away mid-scan, must cost
         nothing that is already in the index."""
-        path = self.corpus.claude_session("44444444-4444-4444-4444-444444444444",
-                                          [claude_entry("indexed before the error")])
+        path = self.corpus.claude_session(
+            "44444444-4444-4444-4444-444444444444",
+            [claude_entry("indexed before the error")],
+        )
         self.index()
         session_id = self.session_row(path).session_id
 
@@ -478,17 +561,23 @@ class InterruptedRebuild(IndexingCase):
         """The deletes belong to the run's transaction. Committing them first
         would leave an empty index behind for as long as the rebuild takes,
         and for good if it never finishes."""
-        self.corpus.claude_session("50505050-5050-5050-5050-505050505050",
-                                   [claude_entry("survives")])
+        self.corpus.claude_session(
+            "50505050-5050-5050-5050-505050505050", [claude_entry("survives")]
+        )
         self.index()
         before = contents(self.db)
 
         with pointed_at(self.corpus, self.db):
             conn = connect(self.db)
             try:
-                with mock.patch.object(recall, "parse_session",
-                                       side_effect=KeyboardInterrupt("killed mid-rebuild")), \
-                        self.assertRaises(KeyboardInterrupt):
+                with (
+                    mock.patch.object(
+                        recall,
+                        "parse_session",
+                        side_effect=KeyboardInterrupt("killed mid-rebuild"),
+                    ),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
                     recall.index_sessions(conn, force=True)
                 conn.rollback()
             finally:
@@ -501,15 +590,27 @@ class MalformedInput(IndexingCase):
     def test_a_timestamp_that_is_not_a_number_costs_one_line(self) -> None:
         """Not the whole run. An uncaught error here would discard every
         session parsed before it, since nothing is committed until the end."""
-        path = self.corpus.claude_session("60606060-6060-6060-6060-606060606060",
-                                          [claude_entry("good line")])
+        path = self.corpus.claude_session(
+            "60606060-6060-6060-6060-606060606060", [claude_entry("good line")]
+        )
         self.corpus.write_raw(
-            path, '{"type":"user","timestamp":Infinity,"message":{"content":"bad line"}}\n')
+            path,
+            '{"type":"user","timestamp":Infinity,"message":{"content":"bad line"}}\n',
+        )
         self.index()
         self.assertIn("good line", self.texts(self.session_row(path).session_id))
 
     def test_parse_iso_timestamp_survives_anything(self) -> None:
-        values: tuple[JSONValue, ...] = (float("inf"), float("nan"), "not a date", "", None, [], {}, True)
+        values: tuple[JSONValue, ...] = (
+            float("inf"),
+            float("nan"),
+            "not a date",
+            "",
+            None,
+            [],
+            {},
+            True,
+        )
         for value in values:
             with self.subTest(value=value):
                 recall.parse_iso_timestamp(value)
@@ -517,8 +618,9 @@ class MalformedInput(IndexingCase):
 
 class ParserVersion(IndexingCase):
     def test_bumping_the_parser_version_forces_a_full_reread(self) -> None:
-        path = self.corpus.claude_session("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
-                                          [claude_entry("one")])
+        path = self.corpus.claude_session(
+            "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", [claude_entry("one")]
+        )
         self.index()
         self.corpus.write(path, [claude_entry("two")])
 
@@ -526,14 +628,17 @@ class ParserVersion(IndexingCase):
         with mock.patch.object(recall, "PARSER_VERSION", bumped):
             self.index()
             self.assertEqual(self.session_row(path).parser_version, bumped)
-            self.assertEqual(sorted(self.texts(self.session_row(path).session_id)), ["one", "two"])
+            self.assertEqual(
+                sorted(self.texts(self.session_row(path).session_id)), ["one", "two"]
+            )
 
     def test_a_bump_reaches_a_session_that_has_stopped_growing(self) -> None:
         """The point of the version is that a change to what the parsers keep
         applies to sessions already indexed. Skipping on mtime alone would
         leave every finished session parsed the old way for good."""
-        path = self.corpus.claude_session("70707070-7070-7070-7070-707070707070",
-                                          [claude_entry("written once")])
+        path = self.corpus.claude_session(
+            "70707070-7070-7070-7070-707070707070", [claude_entry("written once")]
+        )
         self.index()
         self.assertEqual(self.index(), 0)
 
@@ -541,7 +646,9 @@ class ParserVersion(IndexingCase):
         with mock.patch.object(recall, "PARSER_VERSION", bumped):
             self.assertEqual(self.index(), 1)
             self.assertEqual(self.session_row(path).parser_version, bumped)
-            self.assertEqual(self.texts(self.session_row(path).session_id), ["written once"])
+            self.assertEqual(
+                self.texts(self.session_row(path).session_id), ["written once"]
+            )
 
 
 class NothingIsDeletedBeforeItIsReadAgain(IndexingCase):
@@ -549,10 +656,12 @@ class NothingIsDeletedBeforeItIsReadAgain(IndexingCase):
     readable while it runs — and half of them have no file to re-read at all."""
 
     def test_reindex_keeps_a_session_that_becomes_unreadable_mid_run(self) -> None:
-        path = self.corpus.claude_session("80808080-8080-8080-8080-808080808080",
-                                          [claude_entry("must survive")])
-        self.corpus.claude_session("81818181-8181-8181-8181-818181818181",
-                                   [claude_entry("also here")])
+        path = self.corpus.claude_session(
+            "80808080-8080-8080-8080-808080808080", [claude_entry("must survive")]
+        )
+        self.corpus.claude_session(
+            "81818181-8181-8181-8181-818181818181", [claude_entry("also here")]
+        )
         self.index()
         session_id = self.session_row(path).session_id
 
@@ -563,8 +672,9 @@ class NothingIsDeletedBeforeItIsReadAgain(IndexingCase):
         self.assertEqual(self.texts(session_id), ["must survive"])
 
     def test_reindex_keeps_a_session_deleted_mid_run(self) -> None:
-        path = self.corpus.claude_session("82828282-8282-8282-8282-828282828282",
-                                          [claude_entry("must survive")])
+        path = self.corpus.claude_session(
+            "82828282-8282-8282-8282-828282828282", [claude_entry("must survive")]
+        )
         self.index()
         session_id = self.session_row(path).session_id
         path.unlink()
@@ -578,13 +688,17 @@ class AnIdIsNeverTakenFromASessionThatSurvives(IndexingCase):
         bare id ages out, the other must not inherit it by deleting it."""
         first = self.corpus.write(
             self.corpus.claude / "proj" / "run-a" / "journal.jsonl",
-            [claude_entry("from run a")])
+            [claude_entry("from run a")],
+        )
         second = self.corpus.write(
             self.corpus.claude / "proj" / "run-b" / "journal.jsonl",
-            [claude_entry("from run b")])
+            [claude_entry("from run b")],
+        )
         self.index()
-        kept = {self.session_row(first).session_id: "from run a",
-                self.session_row(second).session_id: "from run b"}
+        kept = {
+            self.session_row(first).session_id: "from run a",
+            self.session_row(second).session_id: "from run b",
+        }
 
         # Whichever holds the bare id, delete its file and re-read the other.
         bare = next(sid for sid in kept if "@" not in sid)
@@ -599,13 +713,16 @@ class AnIdIsNeverTakenFromASessionThatSurvives(IndexingCase):
 
 class MalformedJson(IndexingCase):
     def test_a_json_line_that_is_not_an_object_costs_one_line(self) -> None:
-        path = self.corpus.claude_session("83838383-8383-8383-8383-838383838383",
-                                          [claude_entry("good line")])
+        path = self.corpus.claude_session(
+            "83838383-8383-8383-8383-838383838383", [claude_entry("good line")]
+        )
         self.corpus.write_raw(path, '[1, 2, 3]\n42\n"a bare string"\nnull\n')
         self.corpus.write(path, [claude_entry("after the junk")])
         self.index()
-        self.assertEqual(sorted(self.texts(self.session_row(path).session_id)),
-                         ["after the junk", "good line"])
+        self.assertEqual(
+            sorted(self.texts(self.session_row(path).session_id)),
+            ["after the junk", "good line"],
+        )
 
     def test_a_grok_summary_that_is_not_an_object_is_ignored(self) -> None:
         directory = self.corpus.grok / "%2Fwork%2Fproject" / GROK_UUID
@@ -620,8 +737,9 @@ class RebuildingTheMessageIndexIsAllOrNothing(IndexingCase):
     def test_an_interrupted_rebuild_leaves_the_index_usable(self) -> None:
         """It used to commit each statement as it went, so a run killed part
         way through left a half-built table that every later run died on."""
-        self.corpus.claude_session("84848484-8484-8484-8484-848484848484",
-                                   [claude_entry("still findable")])
+        self.corpus.claude_session(
+            "84848484-8484-8484-8484-848484848484", [claude_entry("still findable")]
+        )
         self.index()
 
         conn = sqlite3.connect(self.db, factory=PatchableConnection)
@@ -636,28 +754,43 @@ class RebuildingTheMessageIndexIsAllOrNothing(IndexingCase):
 
             execute = conn.execute
 
-            def dies_part_way(sql: str, *parameters: tuple[SqlValue, ...]) -> sqlite3.Cursor:
+            def dies_part_way(
+                sql: str, *parameters: tuple[SqlValue, ...]
+            ) -> sqlite3.Cursor:
                 """Stands in for the process being killed mid-rebuild."""
                 if sql.strip().startswith("DROP TABLE messages"):
                     raise KeyboardInterrupt("killed mid-rebuild")
                 return execute(sql, *parameters)
 
-            with redirect_stderr(io.StringIO()), \
-                    mock.patch.object(conn, "execute", new=dies_part_way), \
-                    self.assertRaises(KeyboardInterrupt):
+            with (
+                redirect_stderr(io.StringIO()),
+                mock.patch.object(conn, "execute", new=dies_part_way),
+                self.assertRaises(KeyboardInterrupt),
+            ):
                 recall.migrate_message_columns(conn)
 
             leftovers = fetch_all(
-                conn, "SELECT name FROM sqlite_master WHERE name = 'messages_rebuilt'")
+                conn, "SELECT name FROM sqlite_master WHERE name = 'messages_rebuilt'"
+            )
             self.assertEqual(leftovers, [])
-            self.assertEqual(first_value(conn, "SELECT text FROM messages"), "still findable")
+            self.assertEqual(
+                first_value(conn, "SELECT text FROM messages"), "still findable"
+            )
 
             # And the next run completes it.
             with redirect_stderr(io.StringIO()):
                 recall.migrate_message_columns(conn)
-            self.assertIn("role UNINDEXED", sql_text(first_value(
-                conn, "SELECT sql FROM sqlite_master WHERE name = 'messages'")))
-            self.assertEqual(first_value(conn, "SELECT text FROM messages"), "still findable")
+            self.assertIn(
+                "role UNINDEXED",
+                sql_text(
+                    first_value(
+                        conn, "SELECT sql FROM sqlite_master WHERE name = 'messages'"
+                    )
+                ),
+            )
+            self.assertEqual(
+                first_value(conn, "SELECT text FROM messages"), "still findable"
+            )
         finally:
             conn.close()
 
@@ -667,38 +800,47 @@ class RealisticClaudeTranscripts(IndexingCase):
     of user and assistant turns never exercise the code that drops the rest."""
 
     def test_only_the_conversation_is_indexed(self) -> None:
-        path = self.corpus.claude_session("90909090-9090-9090-9090-909090909090",
-                                          [*claude_noise(), claude_entry("a real turn")])
+        path = self.corpus.claude_session(
+            "90909090-9090-9090-9090-909090909090",
+            [*claude_noise(), claude_entry("a real turn")],
+        )
         self.index()
         self.assertEqual(self.texts(self.session_row(path).session_id), ["a real turn"])
 
     def test_noise_between_turns_does_not_disturb_resuming(self) -> None:
-        path = self.corpus.claude_session("91919191-9191-9191-9191-919191919191",
-                                          [claude_entry("first turn")])
+        path = self.corpus.claude_session(
+            "91919191-9191-9191-9191-919191919191", [claude_entry("first turn")]
+        )
         self.index()
         self.corpus.write(path, [*claude_noise(), claude_entry("second turn")])
         self.index()
-        self.assertEqual(self.texts(self.session_row(path).session_id),
-                         ["first turn", "second turn"])
+        self.assertEqual(
+            self.texts(self.session_row(path).session_id), ["first turn", "second turn"]
+        )
         self.assert_matches_rebuild()
 
     def test_a_session_of_nothing_but_noise_indexes_no_messages(self) -> None:
-        path = self.corpus.claude_session("92929292-9292-9292-9292-929292929292",
-                                          claude_noise())
+        path = self.corpus.claude_session(
+            "92929292-9292-9292-9292-929292929292", claude_noise()
+        )
         self.index()
         self.assertEqual(self.texts(self.session_row(path).session_id), [])
 
     def test_grok_drops_its_own_non_conversational_entries(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID,
-                                        [*grok_noise(), grok_entry("a real turn")])
+        path = self.corpus.grok_session(
+            GROK_UUID, [*grok_noise(), grok_entry("a real turn")]
+        )
         self.index()
         self.assertEqual(self.texts(self.session_row(path).session_id), ["a real turn"])
 
     def test_grok_skips_synthetic_harness_entries(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [
-            {**grok_entry("injected context"), "synthetic_reason": "context"},
-            grok_entry("a real turn"),
-        ])
+        path = self.corpus.grok_session(
+            GROK_UUID,
+            [
+                {**grok_entry("injected context"), "synthetic_reason": "context"},
+                grok_entry("a real turn"),
+            ],
+        )
         self.index()
         self.assertEqual(self.texts(self.session_row(path).session_id), ["a real turn"])
 
@@ -711,33 +853,43 @@ class GrokSummaryFields(IndexingCase):
         return self.corpus.grok / "%2Fwork%2Fproject" / GROK_UUID
 
     def test_the_title_and_time_come_from_the_summary(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [grok_entry("a turn")], summary={
-            "info": {"cwd": "/srv/app"},
-            "generated_title": "the session title",
-            "created_at": "2026-05-01T12:00:00.000Z",
-        })
+        path = self.corpus.grok_session(
+            GROK_UUID,
+            [grok_entry("a turn")],
+            summary={
+                "info": {"cwd": "/srv/app"},
+                "generated_title": "the session title",
+                "created_at": "2026-05-01T12:00:00.000Z",
+            },
+        )
         self.index()
         row = self.session_row(path)
         self.assertEqual(row.project, "/srv/app")
         self.assertEqual(row.slug, "the session title")
-        self.assertEqual(row.timestamp,
-                         recall.parse_iso_timestamp("2026-05-01T12:00:00.000Z"))
+        self.assertEqual(
+            row.timestamp, recall.parse_iso_timestamp("2026-05-01T12:00:00.000Z")
+        )
 
     def test_the_git_root_stands_in_for_a_missing_cwd(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [grok_entry("a turn")],
-                                        summary={"git_root_dir": "/srv/repo"})
+        path = self.corpus.grok_session(
+            GROK_UUID, [grok_entry("a turn")], summary={"git_root_dir": "/srv/repo"}
+        )
         self.index()
         self.assertEqual(self.session_row(path).project, "/srv/repo")
 
     def test_the_session_summary_stands_in_for_a_missing_title(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [grok_entry("a turn")],
-                                        summary={"session_summary": "a summary line"})
+        path = self.corpus.grok_session(
+            GROK_UUID,
+            [grok_entry("a turn")],
+            summary={"session_summary": "a summary line"},
+        )
         self.index()
         self.assertEqual(self.session_row(path).slug, "a summary line")
 
     def test_without_a_summary_the_project_comes_from_the_directory_name(self) -> None:
-        path = self.corpus.grok_session(GROK_UUID, [grok_entry("a turn")],
-                                        cwd="/home/u/my project")
+        path = self.corpus.grok_session(
+            GROK_UUID, [grok_entry("a turn")], cwd="/home/u/my project"
+        )
         self.index()
         self.assertEqual(self.session_row(path).project, "/home/u/my project")
 
@@ -766,8 +918,9 @@ class DatabaseLocationMigration(IndexingCase):
             self.assertFalse(old.exists())
             self.assertEqual(Path(self.db).read_bytes(), b"the old index")
             for suffix in ("-wal", "-shm"):
-                self.assertEqual(Path(self.db + suffix).read_bytes(),
-                                 b"sidecar" + suffix.encode())
+                self.assertEqual(
+                    Path(self.db + suffix).read_bytes(), b"sidecar" + suffix.encode()
+                )
 
     def test_an_index_already_at_the_new_path_is_left_alone(self) -> None:
         with pointed_at(self.corpus, self.db):
@@ -805,12 +958,20 @@ class SessionScan(unittest.TestCase):
 
     def test_hidden_names_are_skipped_unless_spelled_out(self) -> None:
         kept = [
-            self.corpus.write(self.corpus.claude / "proj" / "s.jsonl", [claude_entry("kept")]),
+            self.corpus.write(
+                self.corpus.claude / "proj" / "s.jsonl", [claude_entry("kept")]
+            ),
             self.corpus.antigravity_session("traj", [claude_entry("kept")]),
         ]
-        self.corpus.write(self.corpus.claude / "proj" / ".s.jsonl", [claude_entry("hidden file")])
-        self.corpus.write(self.corpus.claude / ".proj" / "s.jsonl", [claude_entry("hidden dir")])
-        self.corpus.write(self.corpus.grok / ".old" / "chat_history.jsonl", [grok_entry("hidden dir")])
+        self.corpus.write(
+            self.corpus.claude / "proj" / ".s.jsonl", [claude_entry("hidden file")]
+        )
+        self.corpus.write(
+            self.corpus.claude / ".proj" / "s.jsonl", [claude_entry("hidden dir")]
+        )
+        self.corpus.write(
+            self.corpus.grok / ".old" / "chat_history.jsonl", [grok_entry("hidden dir")]
+        )
         self.corpus.antigravity_session(".traj", [claude_entry("hidden trajectory")])
 
         self.assertEqual(self.scanned(), {str(path) for path in kept})
@@ -820,7 +981,9 @@ class SessionScan(unittest.TestCase):
         self.corpus.write(elsewhere / "nested" / "s.jsonl", [claude_entry("linked")])
         (self.corpus.claude / "linked").symlink_to(elsewhere, target_is_directory=True)
 
-        self.assertEqual(self.scanned(), {str(self.corpus.claude / "linked" / "nested" / "s.jsonl")})
+        self.assertEqual(
+            self.scanned(), {str(self.corpus.claude / "linked" / "nested" / "s.jsonl")}
+        )
 
 
 if __name__ == "__main__":

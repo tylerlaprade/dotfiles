@@ -4,6 +4,7 @@ FTS5 reads a bare hyphen as NOT, so an ordinary search term like `claude-code`
 parses as `claude NOT code` and fails against a table with no column of that
 name. These cover the sanitizing that stops that, and prove it end to end.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -62,18 +63,23 @@ class SanitizeQuery(unittest.TestCase):
 
     def test_operators_are_untouched(self) -> None:
         self.assertEqual(recall.sanitize_fts_query("rust AND async"), "rust AND async")
-        self.assertEqual(recall.sanitize_fts_query("tauri OR electron"), "tauri OR electron")
+        self.assertEqual(
+            recall.sanitize_fts_query("tauri OR electron"), "tauri OR electron"
+        )
 
     def test_a_prefix_search_is_untouched(self) -> None:
         self.assertEqual(recall.sanitize_fts_query("buffer*"), "buffer*")
 
     def test_a_quoted_phrase_is_left_alone(self) -> None:
-        self.assertEqual(recall.sanitize_fts_query('"exactly this-phrase"'),
-                         '"exactly this-phrase"')
+        self.assertEqual(
+            recall.sanitize_fts_query('"exactly this-phrase"'), '"exactly this-phrase"'
+        )
 
     def test_punctuation_outside_a_quoted_phrase_is_still_quoted(self) -> None:
-        self.assertEqual(recall.sanitize_fts_query('pre-commit "left alone"'),
-                         '"pre-commit" "left alone"')
+        self.assertEqual(
+            recall.sanitize_fts_query('pre-commit "left alone"'),
+            '"pre-commit" "left alone"',
+        )
 
     def test_an_unbalanced_quote_is_closed_rather_than_left_dangling(self) -> None:
         self.assertEqual(recall.sanitize_fts_query('foo "bar'), 'foo "bar"')
@@ -96,12 +102,15 @@ class SearchEndToEnd(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.corpus = Corpus(self.tmp / "corpus")
         self.db = str(self.tmp / "index.db")
-        self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
-            claude_entry("we should look at the claude-code hooks docs"),
-            claude_entry("running a pre-commit check now", role="assistant"),
-            claude_entry("recall.py broke on CI/CD after v1.2.3, don't ask"),
-            claude_entry("unrelated conversation about gardening"),
-        ])
+        self.corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111",
+            [
+                claude_entry("we should look at the claude-code hooks docs"),
+                claude_entry("running a pre-commit check now", role="assistant"),
+                claude_entry("recall.py broke on CI/CD after v1.2.3, don't ask"),
+                claude_entry("unrelated conversation about gardening"),
+            ],
+        )
         index(self.corpus, self.db)
 
     def search(self, query: str, scope: Scope = DEFAULT_SCOPE) -> list[Result]:
@@ -144,15 +153,19 @@ class DatabasePermissions(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         corpus = Corpus(Path(tmp.name) / "corpus")
-        corpus.claude_session("22222222-2222-2222-2222-222222222222",
-                              [claude_entry("something private")])
+        corpus.claude_session(
+            "22222222-2222-2222-2222-222222222222", [claude_entry("something private")]
+        )
         db = Path(tmp.name) / "index.db"
 
         saved = sys.argv
         sys.argv = ["recall.py", "private"]
         try:
-            with pointed_at(corpus, str(db)), redirect_stdout(io.StringIO()), \
-                    redirect_stderr(io.StringIO()):
+            with (
+                pointed_at(corpus, str(db)),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
                 recall.main()
         finally:
             sys.argv = saved
@@ -182,8 +195,13 @@ class Ranking(unittest.TestCase):
         for i, age in enumerate(ages_in_days):
             self.corpus.claude_session(
                 f"{i:08d}-0000-0000-0000-000000000000",
-                [claude_entry("distinctivetoken and some padding words",
-                              ts=iso_days_ago(now_ms, age))])
+                [
+                    claude_entry(
+                        "distinctivetoken and some padding words",
+                        ts=iso_days_ago(now_ms, age),
+                    )
+                ],
+            )
         index(self.corpus, self.db)
 
     def search(self, query: str, scope: Scope = DEFAULT_SCOPE) -> list[Result]:
@@ -203,8 +221,10 @@ class Ranking(unittest.TestCase):
 
     def test_a_session_with_no_timestamp_is_treated_as_oldest(self) -> None:
         self.seed([1])
-        self.corpus.claude_session("99999999-9999-9999-9999-999999999999",
-                                   [claude_entry("distinctivetoken and some padding words")])
+        self.corpus.claude_session(
+            "99999999-9999-9999-9999-999999999999",
+            [claude_entry("distinctivetoken and some padding words")],
+        )
         index(self.corpus, self.db)
         results = self.search("distinctivetoken", Scope(limit=2))
         self.assertEqual(results[-1][5], 0)
@@ -225,12 +245,17 @@ class RolesAreNotSearchable(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.corpus = Corpus(self.tmp / "corpus")
         self.db = str(self.tmp / "index.db")
-        self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
-            claude_entry("a question about rust"),
-            claude_entry("an answer about rust", role="assistant"),
-        ])
-        self.corpus.claude_session("22222222-2222-2222-2222-222222222222",
-                                   [claude_entry("the word assistant appears here")])
+        self.corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111",
+            [
+                claude_entry("a question about rust"),
+                claude_entry("an answer about rust", role="assistant"),
+            ],
+        )
+        self.corpus.claude_session(
+            "22222222-2222-2222-2222-222222222222",
+            [claude_entry("the word assistant appears here")],
+        )
         index(self.corpus, self.db)
 
     def search(self, query: str) -> list[Result]:
@@ -263,19 +288,36 @@ class MessageColumnMigration(unittest.TestCase):
             CREATE VIRTUAL TABLE messages USING fts5(
                 session_id UNINDEXED, role, text, tokenize='porter unicode61');
         """)
-        conn.execute("INSERT INTO messages VALUES ('gone', 'assistant', 'irreplaceable text')")
+        conn.execute(
+            "INSERT INTO messages VALUES ('gone', 'assistant', 'irreplaceable text')"
+        )
         conn.commit()
-        self.assertEqual(count(
-            conn, "SELECT COUNT(*) FROM messages WHERE messages MATCH 'assistant'"), 1)
+        self.assertEqual(
+            count(
+                conn, "SELECT COUNT(*) FROM messages WHERE messages MATCH 'assistant'"
+            ),
+            1,
+        )
 
         with redirect_stderr(io.StringIO()):
             recall.migrate_message_columns(conn)
 
-        self.assertEqual(first_text(conn, "SELECT text FROM messages"), "irreplaceable text")
-        self.assertEqual(count(
-            conn, "SELECT COUNT(*) FROM messages WHERE messages MATCH 'assistant'"), 0)
-        self.assertEqual(count(
-            conn, "SELECT COUNT(*) FROM messages WHERE messages MATCH 'irreplaceable'"), 1)
+        self.assertEqual(
+            first_text(conn, "SELECT text FROM messages"), "irreplaceable text"
+        )
+        self.assertEqual(
+            count(
+                conn, "SELECT COUNT(*) FROM messages WHERE messages MATCH 'assistant'"
+            ),
+            0,
+        )
+        self.assertEqual(
+            count(
+                conn,
+                "SELECT COUNT(*) FROM messages WHERE messages MATCH 'irreplaceable'",
+            ),
+            1,
+        )
         conn.close()
 
     def test_an_already_migrated_index_is_left_alone(self) -> None:
@@ -306,12 +348,17 @@ class Filters(unittest.TestCase):
         self.corpus = Corpus(self.tmp / "corpus")
         self.db = str(self.tmp / "index.db")
         now_ms = time.time() * 1000
-        for i, (project, age) in enumerate((("/work/alpha", 2),
-                                            ("/work/alphabet", 2),
-                                            ("/work/beta", 90))):
+        for i, (project, age) in enumerate(
+            (("/work/alpha", 2), ("/work/alphabet", 2), ("/work/beta", 90))
+        ):
             self.corpus.claude_session(
                 f"{i:08d}-0000-0000-0000-000000000000",
-                [claude_entry("sharedtoken here", cwd=project, ts=iso_days_ago(now_ms, age))])
+                [
+                    claude_entry(
+                        "sharedtoken here", cwd=project, ts=iso_days_ago(now_ms, age)
+                    )
+                ],
+            )
         index(self.corpus, self.db)
 
     def search(self, scope: Scope = DEFAULT_SCOPE) -> list[Result]:
@@ -331,26 +378,33 @@ class Filters(unittest.TestCase):
     def test_project_matches_by_prefix(self) -> None:
         """A prefix, not an exact match — searching a parent directory should
         find the work done under it."""
-        self.assertEqual(self.projects(self.search(Scope(project="/work/alpha"))),
-                         ["/work/alpha", "/work/alphabet"])
+        self.assertEqual(
+            self.projects(self.search(Scope(project="/work/alpha"))),
+            ["/work/alpha", "/work/alphabet"],
+        )
 
     def test_project_excludes_what_it_should(self) -> None:
-        self.assertEqual(self.projects(self.search(Scope(project="/work/beta"))),
-                         ["/work/beta"])
+        self.assertEqual(
+            self.projects(self.search(Scope(project="/work/beta"))), ["/work/beta"]
+        )
 
     def test_project_matching_an_unknown_path_finds_nothing(self) -> None:
         self.assertEqual(self.search(Scope(project="/nowhere")), [])
 
     def test_days_keeps_only_recent_sessions(self) -> None:
-        self.assertEqual(self.projects(self.search(Scope(days=30))),
-                         ["/work/alpha", "/work/alphabet"])
+        self.assertEqual(
+            self.projects(self.search(Scope(days=30))),
+            ["/work/alpha", "/work/alphabet"],
+        )
 
     def test_days_wide_enough_keeps_everything(self) -> None:
         self.assertEqual(len(self.search(Scope(days=365))), 3)
 
     def test_filters_combine(self) -> None:
-        self.assertEqual(self.projects(self.search(Scope(project="/work/alpha", days=30))),
-                         ["/work/alpha", "/work/alphabet"])
+        self.assertEqual(
+            self.projects(self.search(Scope(project="/work/alpha", days=30))),
+            ["/work/alpha", "/work/alphabet"],
+        )
         self.assertEqual(self.search(Scope(project="/work/beta", days=30)), [])
 
     def test_limit_is_honored(self) -> None:
@@ -381,11 +435,14 @@ class ResultsAreReadable(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.corpus = Corpus(self.tmp / "corpus")
         self.db = str(self.tmp / "index.db")
-        self.corpus.claude_session("11111111-1111-1111-1111-111111111111", [
-            claude_entry("padding one", ts="2026-03-04T05:06:07.000Z"),
-            claude_entry("the distinctivetoken appears in this line"),
-            claude_entry("padding two"),
-        ])
+        self.corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111",
+            [
+                claude_entry("padding one", ts="2026-03-04T05:06:07.000Z"),
+                claude_entry("the distinctivetoken appears in this line"),
+                claude_entry("padding two"),
+            ],
+        )
         index(self.corpus, self.db)
 
     def test_the_excerpt_shows_the_matching_line_highlighted(self) -> None:
@@ -401,8 +458,11 @@ class ResultsAreReadable(unittest.TestCase):
 
     def test_a_date_is_shown_rather_than_a_raw_number(self) -> None:
         self.assertEqual(
-            recall.format_timestamp(recall.parse_iso_timestamp("2026-03-04T05:06:07.000Z")),
-            "2026-03-04")
+            recall.format_timestamp(
+                recall.parse_iso_timestamp("2026-03-04T05:06:07.000Z")
+            ),
+            "2026-03-04",
+        )
 
     def test_a_session_with_no_timestamp_says_so(self) -> None:
         self.assertEqual(recall.format_timestamp(0), "unknown")
@@ -417,15 +477,19 @@ class CorruptLines(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         corpus = Corpus(Path(tmp.name) / "corpus")
         db = str(Path(tmp.name) / "index.db")
-        path = corpus.claude_session("11111111-1111-1111-1111-111111111111",
-                                     [claude_entry("before the corruption")])
+        path = corpus.claude_session(
+            "11111111-1111-1111-1111-111111111111",
+            [claude_entry("before the corruption")],
+        )
         corpus.write_raw(path, '{"type": "user", "message": {"content": "trunca\n')
         corpus.write(path, [claude_entry("after the corruption")])
         index(corpus, db)
 
         conn = sqlite3.connect(db)
         try:
-            texts = sorted(sql_text(row[0]) for row in fetch_all(conn, "SELECT text FROM messages"))
+            texts = sorted(
+                sql_text(row[0]) for row in fetch_all(conn, "SELECT text FROM messages")
+            )
         finally:
             conn.close()
         self.assertEqual(texts, ["after the corruption", "before the corruption"])
@@ -447,12 +511,17 @@ class ListMode(unittest.TestCase):
         self.corpus = Corpus(self.tmp / "corpus")
         self.db = str(self.tmp / "index.db")
         now_ms = time.time() * 1000
-        for i, (project, age) in enumerate((("/work/alpha", 1),
-                                            ("/work/beta", 5),
-                                            ("/work/gamma", 200))):
+        for i, (project, age) in enumerate(
+            (("/work/alpha", 1), ("/work/beta", 5), ("/work/gamma", 200))
+        ):
             self.corpus.claude_session(
                 f"{i:08d}-0000-0000-0000-000000000000",
-                [claude_entry("nothing in common", cwd=project, ts=iso_days_ago(now_ms, age))])
+                [
+                    claude_entry(
+                        "nothing in common", cwd=project, ts=iso_days_ago(now_ms, age)
+                    )
+                ],
+            )
         index(self.corpus, self.db)
 
     def listed(self, scope: Scope = DEFAULT_SCOPE) -> list[Result]:
@@ -465,8 +534,10 @@ class ListMode(unittest.TestCase):
 
     def test_lists_every_session_newest_first(self) -> None:
         results = self.listed()
-        self.assertEqual([row.project for row in results],
-                         ["/work/alpha", "/work/beta", "/work/gamma"])
+        self.assertEqual(
+            [row.project for row in results],
+            ["/work/alpha", "/work/beta", "/work/gamma"],
+        )
 
     def test_matches_no_text_at_all(self) -> None:
         """Sessions with nothing in common still all come back."""
@@ -485,10 +556,14 @@ class ListMode(unittest.TestCase):
         self.assertEqual(listed[0][:6], searched[0][:6])
 
     def test_the_filters_apply(self) -> None:
-        self.assertEqual([row.project for row in self.listed(Scope(days=30))],
-                         ["/work/alpha", "/work/beta"])
-        self.assertEqual([row.project for row in self.listed(Scope(project="/work/beta"))],
-                         ["/work/beta"])
+        self.assertEqual(
+            [row.project for row in self.listed(Scope(days=30))],
+            ["/work/alpha", "/work/beta"],
+        )
+        self.assertEqual(
+            [row.project for row in self.listed(Scope(project="/work/beta"))],
+            ["/work/beta"],
+        )
         self.assertEqual(self.listed(Scope(source="codex")), [])
 
     def test_the_limit_applies(self) -> None:
@@ -502,8 +577,11 @@ class ListMode(unittest.TestCase):
         sys.argv = ["recall.py", "--limit", "2"]
         out = io.StringIO()
         try:
-            with pointed_at(self.corpus, self.db), redirect_stdout(out), \
-                    redirect_stderr(io.StringIO()):
+            with (
+                pointed_at(self.corpus, self.db),
+                redirect_stdout(out),
+                redirect_stderr(io.StringIO()),
+            ):
                 recall.main()
         finally:
             sys.argv = saved

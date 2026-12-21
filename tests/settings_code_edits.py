@@ -33,7 +33,9 @@ FILES = (
 class SettingsCodeEditsTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.repo = Path(directory.name)
@@ -47,21 +49,35 @@ class SettingsCodeEditsTest(unittest.TestCase):
         self.git("commit", "--quiet", "-m", "base")
 
     def git(self, *arguments: str) -> None:
-        subprocess.run(["git", "-C", str(self.repo), *arguments], capture_output=True, check=True)
+        subprocess.run(
+            ["git", "-C", str(self.repo), *arguments], capture_output=True, check=True
+        )
 
     def edit(self, *names: str) -> None:
         for name in names:
             (self.repo / name).write_text("in progress\n")
 
     def edits(self) -> list[str]:
-        result = subprocess.run([str(SCRIPT), str(self.repo)], capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            [str(SCRIPT), str(self.repo)], capture_output=True, text=True, check=True
+        )
         return result.stdout.splitlines()
 
     def test_a_clean_checkout_lists_nothing(self) -> None:
         self.assertEqual(self.edits(), [])
 
     def test_edits_to_the_settings_code_are_listed(self) -> None:
-        code = ["scripts/bin/machine-role.sh", "scripts/commit-own.sh", "scripts/setup/macos-defaults.conf", "scripts/setup/night-shift.swift", "scripts/sync/codex_app_server.py", "scripts/sync/merge-settings.py", "scripts/sync/sync-dotfiles.sh", "scripts/sync/sync-hex.py", "scripts/sync/threeway.py"]
+        code = [
+            "scripts/bin/machine-role.sh",
+            "scripts/commit-own.sh",
+            "scripts/setup/macos-defaults.conf",
+            "scripts/setup/night-shift.swift",
+            "scripts/sync/codex_app_server.py",
+            "scripts/sync/merge-settings.py",
+            "scripts/sync/sync-dotfiles.sh",
+            "scripts/sync/sync-hex.py",
+            "scripts/sync/threeway.py",
+        ]
         self.edit(*code)
         self.assertEqual(self.edits(), code)
 
@@ -71,7 +87,12 @@ class SettingsCodeEditsTest(unittest.TestCase):
         self.assertEqual(self.edits(), ["scripts/sync/threeway.py"])
 
     def test_settings_data_and_other_files_are_left_out(self) -> None:
-        self.edit("scripts/setup/night-shift.json", "scripts/setup/macos-defaults/com.apple.dock.json", "scripts/sync/prune-caches.sh", "AGENTS.md")
+        self.edit(
+            "scripts/setup/night-shift.json",
+            "scripts/setup/macos-defaults/com.apple.dock.json",
+            "scripts/sync/prune-caches.sh",
+            "AGENTS.md",
+        )
         self.assertEqual(self.edits(), [])
 
 

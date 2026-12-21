@@ -76,7 +76,9 @@ def opencode_entry(home: Path) -> list[Entry]:
             target.close()
     finally:
         source.close()
-    sizes = [signature(path) for path in (database, Path(f"{database}-wal")) if path.exists()]
+    sizes = [
+        signature(path) for path in (database, Path(f"{database}-wal")) if path.exists()
+    ]
     return [
         Entry(
             OPENCODE_DB_RELATIVE.as_posix(),
@@ -90,7 +92,9 @@ def opencode_entry(home: Path) -> list[Entry]:
 def session_entries(home: Path) -> list[Entry]:
     entries: list[Entry] = []
     for directory, pattern in MIRRORED_PATTERNS:
-        for path in sorted((home / directory).glob(str(pattern), recurse_symlinks=True)):
+        for path in sorted(
+            (home / directory).glob(str(pattern), recurse_symlinks=True)
+        ):
             if path.is_file():
                 size, mtime_ns = signature(path)
                 relative = path.relative_to(home).as_posix()
@@ -101,7 +105,10 @@ def session_entries(home: Path) -> list[Entry]:
 def write_export() -> None:
     home = Path.home()
     entries = [*session_entries(home), *opencode_entry(home)]
-    manifest = {"hostname": socket.gethostname(), "entries": [entry._asdict() for entry in entries]}
+    manifest = {
+        "hostname": socket.gethostname(),
+        "entries": [entry._asdict() for entry in entries],
+    }
     target = home / EXPORT_DIR_RELATIVE / MANIFEST_NAME
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(f".{os.getpid()}.partial")
@@ -110,7 +117,11 @@ def write_export() -> None:
 
 
 def stale(entries: list[Entry], record: dict[str, tuple[int, int]]) -> list[Entry]:
-    return [entry for entry in entries if record.get(entry.destination) != (entry.size, entry.mtime_ns)]
+    return [
+        entry
+        for entry in entries
+        if record.get(entry.destination) != (entry.size, entry.mtime_ns)
+    ]
 
 
 def prefix_digest(path: Path, length: int) -> str:
@@ -129,7 +140,10 @@ def prefix_digest(path: Path, length: int) -> str:
 def write_parts() -> None:
     home = Path.home()
     export = home / EXPORT_DIR_RELATIVE
-    requests = cast("list[dict[str, str | int]]", json.loads((export / REQUESTS_NAME).read_text(encoding="utf-8")))
+    requests = cast(
+        "list[dict[str, str | int]]",
+        json.loads((export / REQUESTS_NAME).read_text(encoding="utf-8")),
+    )
     parts = export / PARTS_NAME
     shutil.rmtree(parts, ignore_errors=True)
     parts.mkdir(parents=True)
@@ -144,7 +158,10 @@ def write_parts() -> None:
         )
         results[str(request["id"])] = matches
         if matches:
-            with path.open("rb") as source, (parts / str(request["id"])).open("wb") as target:
+            with (
+                path.open("rb") as source,
+                (parts / str(request["id"])).open("wb") as target,
+            ):
                 source.seek(offset)
                 shutil.copyfileobj(source, target)
     (export / RESULTS_NAME).write_text(json.dumps(results), encoding="utf-8")

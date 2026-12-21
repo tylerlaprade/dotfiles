@@ -112,11 +112,23 @@ def iter_messages(path: str, *, tools: bool = False) -> Iterator[Message]:
 def detect_format_from_entry(entry: JSONObject) -> str | None:
     """The format one entry gives away, or None when it could be any of them."""
     detected = (
-        ("muse", "retained_frame" in entry or ("payload_type" in entry and "stream" in entry)),
+        (
+            "muse",
+            "retained_frame" in entry
+            or ("payload_type" in entry and "stream" in entry),
+        ),
         ("codex", entry.get("record_type") == "state"),
         ("claude", "parentUuid" in entry or "message" in entry),
-        ("codex", ("id" in entry and "instructions" in entry) or entry.get("type") == "session_meta"),
-        ("grok", entry.get("type") in ("reasoning", "tool_result") or "synthetic_reason" in entry),
+        (
+            "codex",
+            ("id" in entry and "instructions" in entry)
+            or entry.get("type") == "session_meta",
+        ),
+        (
+            "grok",
+            entry.get("type") in ("reasoning", "tool_result")
+            or "synthetic_reason" in entry,
+        ),
     )
     return next((name for name, matched in detected if matched), None)
 
@@ -124,9 +136,15 @@ def detect_format_from_entry(entry: JSONObject) -> str | None:
 def detect_format(path: str) -> str:
     """Detect the harness that wrote a session file."""
     path_obj = session_path(path)
-    if path_obj.name == "chat_history.jsonl" or "/.grok/sessions/" in path_obj.as_posix():
+    if (
+        path_obj.name == "chat_history.jsonl"
+        or "/.grok/sessions/" in path_obj.as_posix()
+    ):
         return "grok"
-    if path_obj.name == "transcript.jsonl" or "/antigravity-cli/" in path_obj.as_posix():
+    if (
+        path_obj.name == "transcript.jsonl"
+        or "/antigravity-cli/" in path_obj.as_posix()
+    ):
         return "antigravity"
     for entry in iter_json_objects(path):
         fmt = detect_format_from_entry(entry)
@@ -142,14 +160,27 @@ class Arguments(argparse.Namespace):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Pretty-print a Claude Code, Codex, Grok, Antigravity, Muse Code, or OpenCode session transcript")
-    parser.add_argument("path", help="Path to a session .jsonl file, or <opencode.db>#<session id>")
-    parser.add_argument("--pretty", action="store_true", help="Human-readable output instead of JSON")
-    parser.add_argument("--tools", action="store_true", help="Also print each tool call, as recall indexes it, after the turn that made it")
+    parser = argparse.ArgumentParser(
+        description="Pretty-print a Claude Code, Codex, Grok, Antigravity, Muse Code, or OpenCode session transcript"
+    )
+    parser.add_argument(
+        "path", help="Path to a session .jsonl file, or <opencode.db>#<session id>"
+    )
+    parser.add_argument(
+        "--pretty", action="store_true", help="Human-readable output instead of JSON"
+    )
+    parser.add_argument(
+        "--tools",
+        action="store_true",
+        help="Also print each tool call, as recall indexes it, after the turn that made it",
+    )
     args = parser.parse_args(namespace=Arguments())
 
     if not transcript_exists(args.path):
-        print(f"Transcript gone: {args.path} no longer exists; only the search index remembers this session.", file=sys.stderr)
+        print(
+            f"Transcript gone: {args.path} no longer exists; only the search index remembers this session.",
+            file=sys.stderr,
+        )
         sys.exit(EXIT_TRANSCRIPT_GONE)
 
     if args.pretty:
@@ -158,7 +189,10 @@ def main() -> None:
             print(text[:500])
             print()
     else:
-        msgs = [{"role": role, "text": text} for role, text in iter_messages(args.path, tools=args.tools)]
+        msgs = [
+            {"role": role, "text": text}
+            for role, text in iter_messages(args.path, tools=args.tools)
+        ]
         print(json.dumps(msgs, indent=2))
 
 

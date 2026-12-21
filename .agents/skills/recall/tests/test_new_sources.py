@@ -6,6 +6,7 @@ harness blocks appended. OpenCode keeps every session as rows in one SQLite
 database rather than a file each, so it has no mtime of its own and no byte
 offset to resume from.
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -42,10 +43,13 @@ class AntigravityIndexing(unittest.TestCase):
         return messages.get(session_id, Counter())
 
     def test_keeps_the_request_and_drops_the_harness_blocks(self) -> None:
-        self.corpus.antigravity_session("traj-1", [
-            antigravity_entry("rewrite this tagline"),
-            antigravity_entry("Rewritten.", role="assistant"),
-        ])
+        self.corpus.antigravity_session(
+            "traj-1",
+            [
+                antigravity_entry("rewrite this tagline"),
+                antigravity_entry("Rewritten.", role="assistant"),
+            ],
+        )
         index(self.corpus, self.db)
 
         self.assertEqual(
@@ -54,31 +58,34 @@ class AntigravityIndexing(unittest.TestCase):
         )
 
     def test_tool_steps_and_system_bookkeeping_are_not_messages(self) -> None:
-        self.corpus.antigravity_session("traj-2",
-                                        [antigravity_entry("only turn"), *antigravity_noise()])
+        self.corpus.antigravity_session(
+            "traj-2", [antigravity_entry("only turn"), *antigravity_noise()]
+        )
         index(self.corpus, self.db)
 
-        self.assertEqual(set(self.indexed_messages("traj-2")),
-                         {("user", "only turn")})
+        self.assertEqual(set(self.indexed_messages("traj-2")), {("user", "only turn")})
 
     def test_a_session_carries_its_source_and_first_timestamp(self) -> None:
-        self.corpus.antigravity_session("traj-3", [
-            antigravity_entry("later", ts="2026-01-02T00:00:00Z"),
-            antigravity_entry("earlier", ts="2026-01-01T00:00:00Z"),
-        ])
+        self.corpus.antigravity_session(
+            "traj-3",
+            [
+                antigravity_entry("later", ts="2026-01-02T00:00:00Z"),
+                antigravity_entry("earlier", ts="2026-01-01T00:00:00Z"),
+            ],
+        )
         index(self.corpus, self.db)
 
         sessions, _ = contents(self.db)
-        (_, source, _, _, timestamp), = [
+        ((_, source, _, _, timestamp),) = [
             row for row in sessions.values() if row[0] == "traj-3"
         ]
         self.assertEqual(source, "antigravity")
-        self.assertEqual(timestamp,
-                         recall.parse_iso_timestamp("2026-01-01T00:00:00Z"))
+        self.assertEqual(timestamp, recall.parse_iso_timestamp("2026-01-01T00:00:00Z"))
 
-    def test_appended_steps_are_picked_up_without_duplicating_the_old_ones(self) -> None:
-        path = self.corpus.antigravity_session("traj-4",
-                                               [antigravity_entry("first")])
+    def test_appended_steps_are_picked_up_without_duplicating_the_old_ones(
+        self,
+    ) -> None:
+        path = self.corpus.antigravity_session("traj-4", [antigravity_entry("first")])
         index(self.corpus, self.db)
         self.corpus.write(path, [antigravity_entry("second")])
         index(self.corpus, self.db)
@@ -106,10 +113,13 @@ class OpenCodeIndexing(unittest.TestCase):
         return messages.get(session_id, Counter())
 
     def test_joins_a_message_from_its_parts_and_drops_reasoning(self) -> None:
-        self.corpus.opencode_session("ses_one", [
-            ("user", ["fix the tagline"]),
-            ("assistant", ["Done.", "Anything else?"]),
-        ])
+        self.corpus.opencode_session(
+            "ses_one",
+            [
+                ("user", ["fix the tagline"]),
+                ("assistant", ["Done.", "Anything else?"]),
+            ],
+        )
         index(self.corpus, self.db)
 
         self.assertEqual(
@@ -118,32 +128,42 @@ class OpenCodeIndexing(unittest.TestCase):
         )
 
     def test_a_session_carries_its_directory_title_and_source(self) -> None:
-        self.corpus.opencode_session("ses_two", [("user", ["hello"])],
-                                     cwd="/work/queenspawn", title="tagline work")
+        self.corpus.opencode_session(
+            "ses_two",
+            [("user", ["hello"])],
+            cwd="/work/queenspawn",
+            title="tagline work",
+        )
         index(self.corpus, self.db)
 
         sessions, _ = contents(self.db)
-        (_, source, project, slug, _), = [
+        ((_, source, project, slug, _),) = [
             row for row in sessions.values() if row[0] == "ses_two"
         ]
-        self.assertEqual((source, project, slug),
-                         ("opencode", "/work/queenspawn", "tagline work"))
+        self.assertEqual(
+            (source, project, slug), ("opencode", "/work/queenspawn", "tagline work")
+        )
 
     def test_sessions_in_one_database_are_indexed_separately(self) -> None:
         self.corpus.opencode_session("ses_a", [("user", ["first session"])])
         self.corpus.opencode_session("ses_b", [("user", ["second session"])])
         index(self.corpus, self.db)
 
-        self.assertEqual(set(self.indexed_messages("ses_a")),
-                         {("user", "first session")})
-        self.assertEqual(set(self.indexed_messages("ses_b")),
-                         {("user", "second session")})
+        self.assertEqual(
+            set(self.indexed_messages("ses_a")), {("user", "first session")}
+        )
+        self.assertEqual(
+            set(self.indexed_messages("ses_b")), {("user", "second session")}
+        )
 
-    def test_a_changed_session_is_re_read_without_duplicating_its_messages(self) -> None:
+    def test_a_changed_session_is_re_read_without_duplicating_its_messages(
+        self,
+    ) -> None:
         self.corpus.opencode_session("ses_grow", [("user", ["first"])])
         index(self.corpus, self.db)
-        self.corpus.opencode_session("ses_grow", [("user", ["first"]),
-                                                  ("assistant", ["second"])])
+        self.corpus.opencode_session(
+            "ses_grow", [("user", ["first"]), ("assistant", ["second"])]
+        )
         index(self.corpus, self.db)
 
         self.assertEqual(

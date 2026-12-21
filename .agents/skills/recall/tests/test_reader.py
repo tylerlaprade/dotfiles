@@ -4,6 +4,7 @@ These three decide how much of a session file gets read and whether it is safe
 to skip the part already indexed. Everything else in incremental indexing rests
 on the offsets they produce.
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -130,8 +131,10 @@ class TailHash(unittest.TestCase):
         self.size = size(self.path)
 
     def test_hash_is_stable_for_unchanged_bytes(self) -> None:
-        self.assertEqual(recall.tail_hash_at(self.path, self.size),
-                         recall.tail_hash_at(self.path, self.size))
+        self.assertEqual(
+            recall.tail_hash_at(self.path, self.size),
+            recall.tail_hash_at(self.path, self.size),
+        )
 
     def test_appending_does_not_disturb_an_earlier_offset(self) -> None:
         before = recall.tail_hash_at(self.path, self.size)
@@ -143,8 +146,9 @@ class TailHash(unittest.TestCase):
         big = self.tmp / "big.jsonl"
         big.write_bytes(b"z" * (recall.TAIL_WINDOW * 3) + b"\n")
         offset = size(big)
-        self.assertEqual(recall.tail_hash_at(str(big), offset),
-                         recall.tail_hash_at(str(big), offset))
+        self.assertEqual(
+            recall.tail_hash_at(str(big), offset), recall.tail_hash_at(str(big), offset)
+        )
 
     def test_offset_zero_has_no_hash(self) -> None:
         self.assertIsNone(recall.tail_hash_at(self.path, 0))
@@ -174,7 +178,9 @@ class ResumeOffset(unittest.TestCase):
         self.hash = recall.tail_hash_at(self.path, self.offset)
 
     def resume(self) -> int:
-        return recall.resume_offset(self.path, self.offset, self.hash, recall.PARSER_VERSION)
+        return recall.resume_offset(
+            self.path, self.offset, self.hash, recall.PARSER_VERSION
+        )
 
     def test_resumes_when_the_file_was_only_appended_to(self) -> None:
         with Path(self.path).open("a", encoding="utf-8") as handle:
@@ -212,10 +218,14 @@ class ResumeOffset(unittest.TestCase):
         self.assertEqual(self.resume(), 0)
 
     def test_refuses_without_a_stored_offset(self) -> None:
-        self.assertEqual(recall.resume_offset(self.path, 0, self.hash, recall.PARSER_VERSION), 0)
+        self.assertEqual(
+            recall.resume_offset(self.path, 0, self.hash, recall.PARSER_VERSION), 0
+        )
 
     def test_refuses_without_a_stored_hash(self) -> None:
-        self.assertEqual(recall.resume_offset(self.path, self.offset, None, recall.PARSER_VERSION), 0)
+        self.assertEqual(
+            recall.resume_offset(self.path, self.offset, None, recall.PARSER_VERSION), 0
+        )
 
     def test_an_edit_inside_the_window_is_caught(self) -> None:
         big = self.tmp / "big.jsonl"
@@ -226,7 +236,8 @@ class ResumeOffset(unittest.TestCase):
         data[offset - recall.TAIL_WINDOW] = ord("q")
         big.write_bytes(bytes(data))
         self.assertEqual(
-            recall.resume_offset(str(big), offset, stored, recall.PARSER_VERSION), 0)
+            recall.resume_offset(str(big), offset, stored, recall.PARSER_VERSION), 0
+        )
 
     def test_an_edit_just_outside_the_window_is_not(self) -> None:
         """The window is a deliberate boundary, not an oversight. Only the
@@ -241,13 +252,19 @@ class ResumeOffset(unittest.TestCase):
         data[offset - recall.TAIL_WINDOW - 1] = ord("q")
         big.write_bytes(bytes(data))
         self.assertEqual(
-            recall.resume_offset(str(big), offset, stored, recall.PARSER_VERSION), offset)
+            recall.resume_offset(str(big), offset, stored, recall.PARSER_VERSION),
+            offset,
+        )
 
     def test_refuses_when_the_parser_has_changed(self) -> None:
         """A parser that now keeps or drops different text must not be trusted
         with a prefix parsed by the old one."""
         self.assertEqual(
-            recall.resume_offset(self.path, self.offset, self.hash, recall.PARSER_VERSION - 1), 0)
+            recall.resume_offset(
+                self.path, self.offset, self.hash, recall.PARSER_VERSION - 1
+            ),
+            0,
+        )
 
 
 if __name__ == "__main__":

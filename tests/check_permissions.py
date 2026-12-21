@@ -29,7 +29,10 @@ def full_disk_access() -> bool:
 
 
 @final
-@unittest.skipUnless(full_disk_access(), "check-permissions reads a program's grants only with Full Disk Access")
+@unittest.skipUnless(
+    full_disk_access(),
+    "check-permissions reads a program's grants only with Full Disk Access",
+)
 class ClosedTabTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -49,7 +52,15 @@ class ClosedTabTest(unittest.TestCase):
 
     def check(self, tab_status: int) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["/bin/bash", str(self.script), "--for", "/usr/bin/true", "a test", "accessibility", "input-monitoring"],
+            [
+                "/bin/bash",
+                str(self.script),
+                "--for",
+                "/usr/bin/true",
+                "a test",
+                "accessibility",
+                "input-monitoring",
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -67,7 +78,10 @@ class ClosedTabTest(unittest.TestCase):
         result = self.check(75)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls.read_text(), "Turn on Accessibility for true\n")
-        self.assertIn('Skipped: you closed the tab for "Turn on Accessibility for true"', result.stdout)
+        self.assertIn(
+            'Skipped: you closed the tab for "Turn on Accessibility for true"',
+            result.stdout,
+        )
         listed = self.next_steps.read_text().splitlines()
         self.assertEqual(len(listed), 2, listed)
         self.assertTrue(all(line.startswith("Permissions:") for line in listed), listed)

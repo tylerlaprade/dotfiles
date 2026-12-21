@@ -14,7 +14,11 @@ from scripts.sync import settings_watch
 
 HOME = "/Users/someone"
 OTHER_FILES = [f"{HOME}/{file}" for file in settings_watch.OTHER_FILES]
-TEMPLATE = {"Label": settings_watch.LABEL, "ProgramArguments": ["/bin/bash", "-lc", "true"], "ThrottleInterval": 60}
+TEMPLATE = {
+    "Label": settings_watch.LABEL,
+    "ProgramArguments": ["/bin/bash", "-lc", "true"],
+    "ThrottleInterval": 60,
+}
 LAUNCHCTL = """#!/bin/bash
 printf '%s\\n' "$*" >> "$CALLS"
 case $1 in
@@ -26,7 +30,9 @@ esac
 
 
 def loaded(paths: list[str], *, running: bool) -> str:
-    listed = "".join(f'\t\t\t\t\t{index} = "{path}"\n' for index, path in enumerate(paths))
+    listed = "".join(
+        f'\t\t\t\t\t{index} = "{path}"\n' for index, path in enumerate(paths)
+    )
     pid = "\tpid = 4242\n" if running else ""
     return f"gui/502/{settings_watch.LABEL} = {{\n\tstate = running\n{pid}\tevent triggers = {{\n{listed}\t}}\n}}\n"
 
@@ -40,7 +46,12 @@ class SettingsWatchTest(unittest.TestCase):
         self.root = Path(folder.name)
         self.domains = self.root / "macos-defaults"
         self.domains.mkdir()
-        for name in ("com.apple.dock", "NSGlobalDomain", "com.apple.Photos", "org.example.Notes"):
+        for name in (
+            "com.apple.dock",
+            "NSGlobalDomain",
+            "com.apple.Photos",
+            "org.example.Notes",
+        ):
             _ = (self.domains / f"{name}.json").write_text("{}\n")
         self.template = self.root / "template.plist"
         _ = self.template.write_bytes(plistlib.dumps(TEMPLATE))
@@ -53,7 +64,9 @@ class SettingsWatchTest(unittest.TestCase):
     def installed_job(self) -> dict[str, object]:
         return cast("dict[str, object]", plistlib.loads(self.installed.read_bytes()))
 
-    def test_each_domain_gets_its_preferences_file_then_the_other_settings_files(self) -> None:
+    def test_each_domain_gets_its_preferences_file_then_the_other_settings_files(
+        self,
+    ) -> None:
         self.assertEqual(
             settings_watch.watch_paths(self.domains, HOME),
             [
@@ -69,14 +82,25 @@ class SettingsWatchTest(unittest.TestCase):
         for name in ("ByHost.com.apple.screensaver", "com.superlogical.rex"):
             _ = (self.domains / f"{name}.json").write_text("{}\n")
         watched = settings_watch.watch_paths(self.domains, HOME)
-        self.assertFalse(any("screensaver" in path or "com.superlogical.rex" in path for path in watched))
+        self.assertFalse(
+            any(
+                "screensaver" in path or "com.superlogical.rex" in path
+                for path in watched
+            )
+        )
 
     def test_this_macs_copy_gets_the_watch_paths_and_replaces_a_link(self) -> None:
         self.installed.symlink_to(self.template)
         self.assertTrue(self.install())
         self.assertFalse(self.installed.is_symlink())
-        self.assertEqual(self.installed_job(), {**TEMPLATE, "WatchPaths": settings_watch.watch_paths(self.domains, HOME)})
-        self.assertEqual(cast("dict[str, object]", plistlib.loads(self.template.read_bytes())), TEMPLATE)
+        self.assertEqual(
+            self.installed_job(),
+            {**TEMPLATE, "WatchPaths": settings_watch.watch_paths(self.domains, HOME)},
+        )
+        self.assertEqual(
+            cast("dict[str, object]", plistlib.loads(self.template.read_bytes())),
+            TEMPLATE,
+        )
         self.assertFalse(self.install())
 
     def test_a_newly_carried_domain_is_watched_and_a_dropped_one_is_not(self) -> None:
@@ -89,9 +113,15 @@ class SettingsWatchTest(unittest.TestCase):
         self.assertNotIn(f"{HOME}/Library/Preferences/com.apple.dock.plist", watched)
 
     def test_the_repos_plist_keeps_no_watch_paths(self) -> None:
-        job = cast("dict[str, object]", plistlib.loads(settings_watch.TEMPLATE.read_bytes()))
+        job = cast(
+            "dict[str, object]", plistlib.loads(settings_watch.TEMPLATE.read_bytes())
+        )
         self.assertNotIn("WatchPaths", job)
-        self.assertTrue(cast("list[str]", job["ProgramArguments"])[-1].endswith('sync-dotfiles.sh" --settings-only'))
+        self.assertTrue(
+            cast("list[str]", job["ProgramArguments"])[-1].endswith(
+                'sync-dotfiles.sh" --settings-only'
+            )
+        )
         self.assertGreater(cast("int", job["ThrottleInterval"]), 0)
 
     def run_reload(self, printed: str, *, written: bool) -> list[str]:
@@ -110,15 +140,25 @@ class SettingsWatchTest(unittest.TestCase):
             "UNLOADED": str(self.root / "unloaded"),
         }
         with mock.patch.dict(os.environ, environment):
-            self.assertIsNone(settings_watch.reload_if_stale(self.installed, written=written))
+            self.assertIsNone(
+                settings_watch.reload_if_stale(self.installed, written=written)
+            )
         return calls.read_text().splitlines()
 
     def test_an_idle_agent_is_loaded_again_when_its_copy_changed(self) -> None:
         _ = self.install()
         current = cast("list[str]", self.installed_job()["WatchPaths"])
         target = f"gui/{os.getuid()}/{settings_watch.LABEL}"
-        reloaded = [f"print {target}", f"bootout {target}", f"print {target}", f"bootstrap gui/{os.getuid()} {self.installed}"]
-        for printed, written in ((loaded(current[1:], running=False), False), (loaded(current, running=False), True)):
+        reloaded = [
+            f"print {target}",
+            f"bootout {target}",
+            f"print {target}",
+            f"bootstrap gui/{os.getuid()} {self.installed}",
+        ]
+        for printed, written in (
+            (loaded(current[1:], running=False), False),
+            (loaded(current, running=False), True),
+        ):
             with self.subTest(written=written):
                 self.assertEqual(self.run_reload(printed, written=written), reloaded)
 
@@ -126,9 +166,14 @@ class SettingsWatchTest(unittest.TestCase):
         _ = self.install()
         current = cast("list[str]", self.installed_job()["WatchPaths"])
         target = f"gui/{os.getuid()}/{settings_watch.LABEL}"
-        for printed, written in ((loaded(current[1:], running=True), True), (loaded(current, running=False), False)):
+        for printed, written in (
+            (loaded(current[1:], running=True), True),
+            (loaded(current, running=False), False),
+        ):
             with self.subTest(written=written):
-                self.assertEqual(self.run_reload(printed, written=written), [f"print {target}"])
+                self.assertEqual(
+                    self.run_reload(printed, written=written), [f"print {target}"]
+                )
 
 
 if __name__ == "__main__":

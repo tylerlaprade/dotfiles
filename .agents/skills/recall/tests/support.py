@@ -10,6 +10,7 @@ Session files are written through Corpus, which bumps each file's mtime by a
 fixed step on every write. The indexer decides what to look at by mtime, and
 tests run faster than the clock ticks, so the step is what makes them repeatable.
 """
+
 from __future__ import annotations
 
 import json
@@ -33,8 +34,13 @@ if TYPE_CHECKING:
 BASE_MTIME = 1_800_000_000  # a fixed point in time; tests only care about order
 
 
-def claude_entry(text: str, role: str = "user", cwd: str = "/work/project",
-                 slug: str | None = None, ts: str | None = None) -> JSONObject:
+def claude_entry(
+    text: str,
+    role: str = "user",
+    cwd: str = "/work/project",
+    slug: str | None = None,
+    ts: str | None = None,
+) -> JSONObject:
     """One line of a Claude Code transcript."""
     entry: JSONObject = {"type": role, "cwd": cwd, "message": {"content": text}}
     if slug is not None and slug != "":
@@ -44,46 +50,90 @@ def claude_entry(text: str, role: str = "user", cwd: str = "/work/project",
     return entry
 
 
-def claude_tool_use(name: str, tool_input: JSONObject, tool_id: str = "toolu_1",
-                    cwd: str = "/work/project") -> JSONObject:
+def claude_tool_use(
+    name: str,
+    tool_input: JSONObject,
+    tool_id: str = "toolu_1",
+    cwd: str = "/work/project",
+) -> JSONObject:
     """An assistant entry making one tool call, as Claude Code writes each call."""
-    return {"type": "assistant", "cwd": cwd, "message": {"role": "assistant", "content": [
-        {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}]}}
+    return {
+        "type": "assistant",
+        "cwd": cwd,
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
+            ],
+        },
+    }
 
 
-def claude_tool_result(output: str, tool_id: str = "toolu_1", *, is_error: bool = False,
-                       denial: str = "", cwd: str = "/work/project") -> JSONObject:
+def claude_tool_result(
+    output: str,
+    tool_id: str = "toolu_1",
+    *,
+    is_error: bool = False,
+    denial: str = "",
+    cwd: str = "/work/project",
+) -> JSONObject:
     """The user entry carrying one tool's result, and the denial kind when one stopped it."""
-    entry: JSONObject = {"type": "user", "cwd": cwd, "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error}]}}
+    entry: JSONObject = {
+        "type": "user",
+        "cwd": cwd,
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tool_id,
+                    "content": output,
+                    "is_error": is_error,
+                }
+            ],
+        },
+    }
     if denial != "":
         entry["toolDenialKind"] = denial
     return entry
 
 
-def codex_meta(session_uuid: str, cwd: str = "/work/project",
-               ts: str = "2026-01-01T00:00:00.000Z") -> JSONObject:
+def codex_meta(
+    session_uuid: str, cwd: str = "/work/project", ts: str = "2026-01-01T00:00:00.000Z"
+) -> JSONObject:
     """The session_meta line Codex writes first, carrying the real session id."""
-    return {"timestamp": ts, "type": "session_meta",
-            "payload": {"id": session_uuid, "cwd": cwd}}
+    return {
+        "timestamp": ts,
+        "type": "session_meta",
+        "payload": {"id": session_uuid, "cwd": cwd},
+    }
 
 
 def codex_entry(text: str, role: str = "user", ts: str | None = None) -> JSONObject:
     """One conversational line of a Codex rollout."""
-    return {"timestamp": ts if ts is not None and ts != "" else "2026-01-01T00:01:00.000Z",
-            "type": "response_item",
-            "payload": {"role": role, "content": [{"type": "input_text", "text": text}]}}
+    return {
+        "timestamp": ts if ts is not None and ts != "" else "2026-01-01T00:01:00.000Z",
+        "type": "response_item",
+        "payload": {"role": role, "content": [{"type": "input_text", "text": text}]},
+    }
 
 
 def codex_response(payload: JSONObject) -> JSONObject:
     """A response_item line of a Codex rollout: a call the model made, or its output."""
-    return {"timestamp": "2026-01-01T00:01:00.000Z", "type": "response_item", "payload": payload}
+    return {
+        "timestamp": "2026-01-01T00:01:00.000Z",
+        "type": "response_item",
+        "payload": payload,
+    }
 
 
 def codex_item(item: JSONObject) -> JSONObject:
     """The event Codex writes when an item, such as one command a code-mode script ran, finishes."""
-    return {"timestamp": "2026-01-01T00:01:00.000Z", "type": "event_msg",
-            "payload": {"type": "item_completed", "item": item}}
+    return {
+        "timestamp": "2026-01-01T00:01:00.000Z",
+        "type": "event_msg",
+        "payload": {"type": "item_completed", "item": item},
+    }
 
 
 def grok_entry(text: str, role: str = "user") -> JSONObject:
@@ -91,54 +141,98 @@ def grok_entry(text: str, role: str = "user") -> JSONObject:
     return {"type": role, "content": text}
 
 
-def grok_tool_call(name: str, arguments: JSONObject, call_id: str = "call-1") -> JSONObject:
+def grok_tool_call(
+    name: str, arguments: JSONObject, call_id: str = "call-1"
+) -> JSONObject:
     """A Grok assistant turn making one tool call, its arguments a string of JSON."""
-    return {"type": "assistant", "content": "", "tool_calls": [
-        {"id": call_id, "name": name, "arguments": json.dumps(arguments)}]}
+    return {
+        "type": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": call_id, "name": name, "arguments": json.dumps(arguments)}
+        ],
+    }
 
 
-def antigravity_tool_call(name: str, args: JSONObject, ts: str = "2026-01-01T00:00:00Z") -> JSONObject:
+def antigravity_tool_call(
+    name: str, args: JSONObject, ts: str = "2026-01-01T00:00:00Z"
+) -> JSONObject:
     """An Antigravity planner step making one tool call, each argument a string of JSON."""
-    return {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": ts,
-            "tool_calls": [{"name": name, "args": {field: json.dumps(value) for field, value in args.items()}}]}
+    return {
+        "source": "MODEL",
+        "type": "PLANNER_RESPONSE",
+        "created_at": ts,
+        "tool_calls": [
+            {
+                "name": name,
+                "args": {field: json.dumps(value) for field, value in args.items()},
+            }
+        ],
+    }
 
 
-def antigravity_entry(text: str, role: str = "user", ts: str = "2026-01-01T00:00:00Z") -> JSONObject:
+def antigravity_entry(
+    text: str, role: str = "user", ts: str = "2026-01-01T00:00:00Z"
+) -> JSONObject:
     """One step of an Antigravity transcript.
 
     A user step arrives wrapped in <USER_REQUEST> with harness blocks after
     it; the parser keeps only the request.
     """
     if role == "user":
-        return {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": ts,
-                "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n"
-                           "<ADDITIONAL_METADATA>\nThe current local time is: "
-                           "2026-01-01T00:00:00-05:00.\n</ADDITIONAL_METADATA>"}
-    return {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": ts,
-            "content": text}
+        return {
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "created_at": ts,
+            "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n"
+            "<ADDITIONAL_METADATA>\nThe current local time is: "
+            "2026-01-01T00:00:00-05:00.\n</ADDITIONAL_METADATA>",
+        }
+    return {
+        "source": "MODEL",
+        "type": "PLANNER_RESPONSE",
+        "created_at": ts,
+        "content": text,
+    }
 
 
 # Steps Antigravity writes that are not turns: system bookkeeping and the tool
 # calls that make up most of a trajectory.
 ANTIGRAVITY_NON_MESSAGE_STEPS = (
-    ("SYSTEM", "CONVERSATION_HISTORY"), ("SYSTEM", "CHECKPOINT"),
-    ("MODEL", "VIEW_FILE"), ("MODEL", "LIST_DIRECTORY"),
-    ("MODEL", "GENERIC"), ("MODEL", "INVOKE_SUBAGENT"),
+    ("SYSTEM", "CONVERSATION_HISTORY"),
+    ("SYSTEM", "CHECKPOINT"),
+    ("MODEL", "VIEW_FILE"),
+    ("MODEL", "LIST_DIRECTORY"),
+    ("MODEL", "GENERIC"),
+    ("MODEL", "INVOKE_SUBAGENT"),
 )
 
 
 def antigravity_noise(ts: str = "2026-01-01T00:00:00Z") -> list[JSONObject]:
     """Real text in steps that are dropped for their source and type alone."""
-    return [{"source": source, "type": kind, "created_at": ts,
-             "content": f"{kind} payload text"}
-            for source, kind in ANTIGRAVITY_NON_MESSAGE_STEPS]
+    return [
+        {
+            "source": source,
+            "type": kind,
+            "created_at": ts,
+            "content": f"{kind} payload text",
+        }
+        for source, kind in ANTIGRAVITY_NON_MESSAGE_STEPS
+    ]
 
 
 # Entry types Claude Code writes alongside the conversation. Real transcripts
 # are largely made of these, and none of them is a message.
 CLAUDE_NON_MESSAGE_TYPES = (
-    "last-prompt", "mode", "permission-mode", "attachment", "agent-name",
-    "system", "custom-title", "file-history-snapshot", "summary",
+    "last-prompt",
+    "mode",
+    "permission-mode",
+    "attachment",
+    "agent-name",
+    "system",
+    "custom-title",
+    "file-history-snapshot",
+    "summary",
 )
 
 # Entry types Grok writes that are not turns.
@@ -151,15 +245,18 @@ def claude_noise(cwd: str = "/work/project") -> list[JSONObject]:
     They carry text where the parser looks for it, so only the entry type
     stops them being indexed. Fixtures without that prove nothing.
     """
-    return [{"type": kind, "cwd": cwd,
-             "message": {"content": f"{kind} payload text"}}
-            for kind in CLAUDE_NON_MESSAGE_TYPES]
+    return [
+        {"type": kind, "cwd": cwd, "message": {"content": f"{kind} payload text"}}
+        for kind in CLAUDE_NON_MESSAGE_TYPES
+    ]
 
 
 def grok_noise() -> list[JSONObject]:
     """The same, for Grok: real text, dropped only because of the type."""
-    return [{"type": kind, "content": f"{kind} payload text"}
-            for kind in GROK_NON_MESSAGE_TYPES]
+    return [
+        {"type": kind, "content": f"{kind} payload text"}
+        for kind in GROK_NON_MESSAGE_TYPES
+    ]
 
 
 class Corpus:
@@ -174,7 +271,13 @@ class Corpus:
         self.muse: Path = self.root / "muse" / "sessions"
         self.opencode_db: Path = self.root / "opencode" / "opencode.db"
         self.mirror: Path = self.root / "hosts"
-        for directory in (self.claude, self.codex, self.grok, self.antigravity, self.muse):
+        for directory in (
+            self.claude,
+            self.codex,
+            self.grok,
+            self.antigravity,
+            self.muse,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
         self.opencode_db.parent.mkdir(parents=True, exist_ok=True)
         self._tick: int = 0
@@ -186,7 +289,9 @@ class Corpus:
         self._tick += 1
         os.utime(path, (BASE_MTIME + self._tick, BASE_MTIME + self._tick))
 
-    def write(self, path: Path | str, entries: Iterable[JSONObject], mode: str = "a") -> Path:
+    def write(
+        self, path: Path | str, entries: Iterable[JSONObject], mode: str = "a"
+    ) -> Path:
         """Write JSONL entries to `path`, creating parents as needed."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,29 +316,46 @@ class Corpus:
 
     # — one call per source ——————————————————————————————————————————————————
 
-    def claude_session(self, session_id: str, entries: Iterable[JSONObject],
-                       project: str = "proj") -> Path:
+    def claude_session(
+        self, session_id: str, entries: Iterable[JSONObject], project: str = "proj"
+    ) -> Path:
         return self.write(self.claude / project / f"{session_id}.jsonl", entries)
 
-    def codex_session(self, session_uuid: str, entries: Iterable[JSONObject],
-                      day: str = "2026/01/01") -> Path:
+    def codex_session(
+        self, session_uuid: str, entries: Iterable[JSONObject], day: str = "2026/01/01"
+    ) -> Path:
         name = f"rollout-2026-01-01T00-00-00-{session_uuid}.jsonl"
         return self.write(self.codex / day / name, entries)
 
-    def grok_session(self, session_uuid: str, entries: Iterable[JSONObject],
-                     cwd: str = "/work/project", summary: JSONObject | None = None) -> Path:
+    def grok_session(
+        self,
+        session_uuid: str,
+        entries: Iterable[JSONObject],
+        cwd: str = "/work/project",
+        summary: JSONObject | None = None,
+    ) -> Path:
         directory = self.grok / quote(cwd, safe="") / session_uuid
         directory.mkdir(parents=True, exist_ok=True)
         if summary is not None:
-            (directory / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            (directory / "summary.json").write_text(
+                json.dumps(summary), encoding="utf-8"
+            )
         return self.write(directory / "chat_history.jsonl", entries)
 
-    def antigravity_session(self, session_uuid: str, entries: Iterable[JSONObject]) -> Path:
+    def antigravity_session(
+        self, session_uuid: str, entries: Iterable[JSONObject]
+    ) -> Path:
         directory = self.antigravity / session_uuid / ".system_generated" / "logs"
         return self.write(directory / "transcript.jsonl", entries)
 
-    def opencode_session(self, session_id: str, messages: list[tuple[str, list[str | JSONObject]]],
-                         *, cwd: str = "/work/project", title: str = "a session") -> str:
+    def opencode_session(
+        self,
+        session_id: str,
+        messages: list[tuple[str, list[str | JSONObject]]],
+        *,
+        cwd: str = "/work/project",
+        title: str = "a session",
+    ) -> str:
         """Write one OpenCode session, its messages, and their parts.
 
         `messages` is a list of (role, [part, ...]) — a message's text arrives
@@ -257,27 +379,38 @@ class Corpus:
             self._tick += 1
             conn.execute(
                 "INSERT OR REPLACE INTO session VALUES (?, ?, ?, ?, ?)",
-                (session_id, cwd, title, created,
-                 created + self._tick * 1000),
+                (session_id, cwd, title, created, created + self._tick * 1000),
             )
             for m, (role, parts) in enumerate(messages):
                 message_id = f"{session_id}-msg{m}"
                 conn.execute(
                     "INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?)",
-                    (message_id, session_id, created + m,
-                     json.dumps({"role": role})),
+                    (message_id, session_id, created + m, json.dumps({"role": role})),
                 )
                 for p, part in enumerate(parts):
                     conn.execute(
                         "INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?)",
-                        (f"{message_id}-part{p}", message_id, session_id, created + p,
-                         json.dumps({"type": "text", "text": part} if isinstance(part, str) else part)),
+                        (
+                            f"{message_id}-part{p}",
+                            message_id,
+                            session_id,
+                            created + p,
+                            json.dumps(
+                                {"type": "text", "text": part}
+                                if isinstance(part, str)
+                                else part
+                            ),
+                        ),
                     )
                 conn.execute(
                     "INSERT OR REPLACE INTO part VALUES (?, ?, ?, ?, ?)",
-                    (f"{message_id}-reasoning", message_id, session_id,
-                     created + 900,
-                     json.dumps({"type": "reasoning", "text": "thinking out loud"})),
+                    (
+                        f"{message_id}-reasoning",
+                        message_id,
+                        session_id,
+                        created + 900,
+                        json.dumps({"type": "reasoning", "text": "thinking out loud"}),
+                    ),
                 )
             conn.commit()
         finally:
@@ -348,7 +481,9 @@ def index(corpus: Corpus, db_path: Path | str, *, force: bool = False) -> int:
 SessionRow = tuple[str, str, str, str, int]
 
 
-def contents(db_path: Path | str) -> tuple[dict[str, SessionRow], dict[str, Counter[Message]]]:
+def contents(
+    db_path: Path | str,
+) -> tuple[dict[str, SessionRow], dict[str, Counter[Message]]]:
     """Everything the index holds, in a form two databases can be compared by.
 
     Messages come back as a multiset per session, because FTS5 rowid order is
@@ -357,27 +492,42 @@ def contents(db_path: Path | str) -> tuple[dict[str, SessionRow], dict[str, Coun
     conn = sqlite3.connect(str(db_path))
     try:
         sessions = {
-            sql_text(file_path): (sql_text(session_id), sql_text(source), sql_text(project),
-                                  sql_text(slug), sql_int(timestamp))
+            sql_text(file_path): (
+                sql_text(session_id),
+                sql_text(source),
+                sql_text(project),
+                sql_text(slug),
+                sql_int(timestamp),
+            )
             for file_path, session_id, source, project, slug, timestamp in fetch_all(
                 conn,
                 "SELECT file_path, session_id, source, project, slug, timestamp FROM sessions",
             )
         }
         messages: dict[str, Counter[Message]] = {}
-        for session_id, role, text in fetch_all(conn, "SELECT session_id, role, text FROM messages"):
-            messages.setdefault(sql_text(session_id), Counter())[(sql_text(role), sql_text(text))] += 1
+        for session_id, role, text in fetch_all(
+            conn, "SELECT session_id, role, text FROM messages"
+        ):
+            messages.setdefault(sql_text(session_id), Counter())[
+                (sql_text(role), sql_text(text))
+            ] += 1
         return sessions, messages
     finally:
         conn.close()
 
 
-def assert_matches_full_rebuild(test: unittest.TestCase, corpus: Corpus,
-                                incremental_db: Path | str, rebuild_db: Path | str) -> None:
+def assert_matches_full_rebuild(
+    test: unittest.TestCase,
+    corpus: Corpus,
+    incremental_db: Path | str,
+    rebuild_db: Path | str,
+) -> None:
     """The whole point: an index built up in pieces holds what one built at
     once holds. Any difference here is silent data loss or duplication."""
     index(corpus, rebuild_db, force=True)
     inc_sessions, inc_messages = contents(incremental_db)
     full_sessions, full_messages = contents(rebuild_db)
-    test.assertEqual(inc_sessions, full_sessions, "session rows differ from a full rebuild")
+    test.assertEqual(
+        inc_sessions, full_sessions, "session rows differ from a full rebuild"
+    )
     test.assertEqual(inc_messages, full_messages, "messages differ from a full rebuild")

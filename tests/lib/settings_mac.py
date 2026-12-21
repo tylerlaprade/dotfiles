@@ -18,7 +18,10 @@ from urllib.parse import quote, unquote
 REPOSITORY = Path(__file__).resolve().parents[2]
 APPLE_PYTHON = "/usr/bin/python3"
 DOMAIN = "com.example.app"
-POWER_TABLE = {"*": {"-c sleep": "4", "-c displaysleep": "6", "-b displaysleep": "8"}, "agent": {"-a disablesleep": "1"}}
+POWER_TABLE = {
+    "*": {"-c sleep": "4", "-c displaysleep": "6", "-b displaysleep": "8"},
+    "agent": {"-a disablesleep": "1"},
+}
 BROWSER_SETTING = "example_mode.enabled"
 BYTECODE = tempfile.TemporaryDirectory()
 _ = atexit.register(BYTECODE.cleanup)
@@ -210,12 +213,21 @@ class Mac:
         self.live = root / host_name / "live"
         self.apps = root / "Applications"
         self.fakes = root / host_name / "fakes"
-        for folder in (self.home, self.live, self.fakes, self.repo / "scripts/sync", self.repo / "scripts/bin"):
+        for folder in (
+            self.home,
+            self.live,
+            self.fakes,
+            self.repo / "scripts/sync",
+            self.repo / "scripts/bin",
+        ):
             folder.mkdir(parents=True)
         setup = self.repo / "scripts/setup"
         for script in REPOSITORY.glob("scripts/sync/*.py"):
             shutil.copy(script, self.repo / "scripts/sync" / script.name)
-        shutil.copy(REPOSITORY / "scripts/bin/machine-role.sh", self.repo / "scripts/bin/machine-role.sh")
+        shutil.copy(
+            REPOSITORY / "scripts/bin/machine-role.sh",
+            self.repo / "scripts/bin/machine-role.sh",
+        )
         ledger = self.repo / "scripts/bin/agent-ledger"
         ledger.write_text(FAKE_AGENT_LEDGER)
         ledger.chmod(0o755)
@@ -226,7 +238,11 @@ class Mac:
         temporary.mkdir()
         (setup / "browser-local-state").mkdir()
         (setup / "macos-defaults.conf").write_text("# rules\n")
-        power_lines = [f"{role} {key} {value}" for role, settings in POWER_TABLE.items() for key, value in settings.items()]
+        power_lines = [
+            f"{role} {key} {value}"
+            for role, settings in POWER_TABLE.items()
+            for key, value in settings.items()
+        ]
         (setup / "power-settings.conf").write_text("\n".join(power_lines) + "\n")
         (setup / "browser-local-state.conf").write_text(BROWSER_SETTING + "\n")
         (setup / "machines.conf").write_text(f"{host_name} {role}\n")
@@ -245,13 +261,24 @@ class Mac:
             ("built-night-shift.swift", FAKE_NIGHT_SHIFT),
             ("getconf", f"#!/bin/bash\necho {temporary}\n"),
             ("pmset", FAKE_PMSET),
-            ("launchctl", '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n'),
-            ("sudo", '#!/bin/bash\nif [[ $1 == -n ]]; then\n  [[ -z ${SUDO_ASKS:-} ]] || exit 1\n  shift\nfi\nexec "$@"\n'),
+            (
+                "launchctl",
+                '#!/bin/bash\n[[ $1 == managername ]] && echo "${SESSION_KIND:-Aqua}"\n',
+            ),
+            (
+                "sudo",
+                '#!/bin/bash\nif [[ $1 == -n ]]; then\n  [[ -z ${SUDO_ASKS:-} ]] || exit 1\n  shift\nfi\nexec "$@"\n',
+            ),
         ):
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
 
-    def sync(self, script: str = "sync-macos-defaults.py", *arguments: str, **environment: str) -> str:
+    def sync(
+        self,
+        script: str = "sync-macos-defaults.py",
+        *arguments: str,
+        **environment: str,
+    ) -> str:
         result = self.run_sync(script, *arguments, **environment)
         if result.returncode != 0:
             raise AssertionError(result.stderr)
@@ -261,10 +288,14 @@ class Mac:
         """Runs the defaults sync where a change does not land, and returns what it says about it."""
         result = self.run_sync("sync-macos-defaults.py", *arguments, **environment)
         if result.returncode != 1:
-            raise AssertionError(f"expected exit status 1, got {result.returncode}: {result.stderr}")
+            raise AssertionError(
+                f"expected exit status 1, got {result.returncode}: {result.stderr}"
+            )
         return result.stderr
 
-    def run_sync(self, script: str, *arguments: str, **environment: str) -> subprocess.CompletedProcess[str]:
+    def run_sync(
+        self, script: str, *arguments: str, **environment: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [APPLE_PYTHON, str(self.repo / "scripts/sync" / script), *arguments],
             capture_output=True,
@@ -281,14 +312,22 @@ class Mac:
         )
 
     def set_live(self, domain: str, **values: object) -> None:
-        (self.live / f"{domain}.plist").write_bytes(plistlib.dumps({**self.get_live(domain), **values}))
+        (self.live / f"{domain}.plist").write_bytes(
+            plistlib.dumps({**self.get_live(domain), **values})
+        )
 
     def get_live(self, domain: str) -> dict[str, object]:
         path = self.live / f"{domain}.plist"
-        return cast("dict[str, object]", plistlib.loads(path.read_bytes())) if path.exists() else {}
+        return (
+            cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+            if path.exists()
+            else {}
+        )
 
     def set_repo(self, domain: str, **values: str) -> None:
-        entries = {key: {"type": "string", "value": value} for key, value in values.items()}
+        entries = {
+            key: {"type": "string", "value": value} for key, value in values.items()
+        }
         path = self.repo / "scripts/setup/macos-defaults" / f"{domain}.json"
         path.write_text(json.dumps(entries, indent=2) + "\n")
 
@@ -299,17 +338,26 @@ class Mac:
 
     def set_repo_login_items(self, *names: str) -> None:
         items = [{"name": name, "path": self.app(name)} for name in names]
-        (self.repo / "scripts/setup/login-items.json").write_text(json.dumps(items, indent=2) + "\n")
+        (self.repo / "scripts/setup/login-items.json").write_text(
+            json.dumps(items, indent=2) + "\n"
+        )
 
     def repo_login_items(self) -> list[str]:
-        items = cast("list[dict[str, str]]", json.loads((self.repo / "scripts/setup/login-items.json").read_text()))
+        items = cast(
+            "list[dict[str, str]]",
+            json.loads((self.repo / "scripts/setup/login-items.json").read_text()),
+        )
         return [item["name"] for item in items]
 
     def set_login_items(self, *names: str) -> None:
-        (self.live / "login-items").write_text("\n".join(self.app(name) for name in names))
+        (self.live / "login-items").write_text(
+            "\n".join(self.app(name) for name in names)
+        )
 
     def login_items(self) -> list[str]:
-        return sorted(Path(item).stem for item in (self.live / "login-items").read_text().split())
+        return sorted(
+            Path(item).stem for item in (self.live / "login-items").read_text().split()
+        )
 
     def app(self, name: str) -> str:
         path = self.apps / f"{name}.app"
@@ -319,20 +367,34 @@ class Mac:
     def install(self, name: str, bundle_id: str) -> str:
         contents = self.home / "Applications" / f"{name}.app" / "Contents"
         contents.mkdir(parents=True, exist_ok=True)
-        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle_id}))
+        (contents / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": bundle_id})
+        )
         return str(contents.parent)
 
     def set_repo_file(self, name: str, value: object) -> None:
-        (self.repo / "scripts/setup" / name).write_text(json.dumps(value, indent=2) + "\n")
+        (self.repo / "scripts/setup" / name).write_text(
+            json.dumps(value, indent=2) + "\n"
+        )
 
     def get_repo_file(self, name: str) -> object:
         return json.loads((self.repo / "scripts/setup" / name).read_text())
 
     def set_default_apps(self, **apps: str) -> None:
         """Keyed by URL scheme, or by file type when the name has a dot."""
-        path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
+        path = (
+            self.live
+            / "com.apple.LaunchServices"
+            / "com.apple.launchservices.secure.plist"
+        )
         path.parent.mkdir(exist_ok=True)
-        handlers = [{"LSHandlerContentType" if "." in name else "LSHandlerURLScheme": name, "LSHandlerRoleAll": app} for name, app in apps.items()]
+        handlers = [
+            {
+                "LSHandlerContentType" if "." in name else "LSHandlerURLScheme": name,
+                "LSHandlerRoleAll": app,
+            }
+            for name, app in apps.items()
+        ]
         path.write_bytes(plistlib.dumps({"LSHandlers": handlers}))
 
     def asked(self) -> list[str]:
@@ -343,25 +405,58 @@ class Mac:
     def ledger(self) -> list[str]:
         """The evidence of each report filed to the agent ledger."""
         path = self.live / "ledger"
-        reports = [cast("list[str]", json.loads(line)) for line in path.read_text().splitlines()] if path.exists() else []
+        reports = (
+            [
+                cast("list[str]", json.loads(line))
+                for line in path.read_text().splitlines()
+            ]
+            if path.exists()
+            else []
+        )
         return [report[report.index("--evidence") + 1] for report in reports]
 
     def default_apps(self) -> dict[str, str]:
-        path = self.live / "com.apple.LaunchServices" / "com.apple.launchservices.secure.plist"
-        handlers = cast("list[dict[str, str]]", plistlib.loads(path.read_bytes())["LSHandlers"])
+        path = (
+            self.live
+            / "com.apple.LaunchServices"
+            / "com.apple.launchservices.secure.plist"
+        )
+        handlers = cast(
+            "list[dict[str, str]]", plistlib.loads(path.read_bytes())["LSHandlers"]
+        )
         found: dict[str, str] = {}
         for handler in handlers:
-            target = handler["LSHandlerURLScheme"] if "LSHandlerURLScheme" in handler else handler["LSHandlerContentType"]
-            found[target] = next(app for key, app in handler.items() if key.startswith("LSHandlerRole"))
+            target = (
+                handler["LSHandlerURLScheme"]
+                if "LSHandlerURLScheme" in handler
+                else handler["LSHandlerContentType"]
+            )
+            found[target] = next(
+                app for key, app in handler.items() if key.startswith("LSHandlerRole")
+            )
         return found
 
     def set_dock(self, *paths: str) -> None:
-        tiles = [{"tile-data": {"file-data": {"_CFURLString": f"file://{quote(path)}/"}}, "tile-type": "file-tile"} for path in paths]
+        tiles = [
+            {
+                "tile-data": {"file-data": {"_CFURLString": f"file://{quote(path)}/"}},
+                "tile-type": "file-tile",
+            }
+            for path in paths
+        ]
         self.set_live("com.apple.dock", **{"persistent-apps": tiles})
 
     def dock(self) -> list[str]:
-        tiles = cast("list[dict[str, dict[str, dict[str, str]]]]", self.get_live("com.apple.dock")["persistent-apps"])
-        return [unquote(tile["tile-data"]["file-data"]["_CFURLString"]).removeprefix("file://").rstrip("/") for tile in tiles]
+        tiles = cast(
+            "list[dict[str, dict[str, dict[str, str]]]]",
+            self.get_live("com.apple.dock")["persistent-apps"],
+        )
+        return [
+            unquote(tile["tile-data"]["file-data"]["_CFURLString"])
+            .removeprefix("file://")
+            .rstrip("/")
+            for tile in tiles
+        ]
 
     def set_night_shift(self, **settings: object) -> None:
         (self.live / "night-shift.json").write_text(json.dumps(settings))
@@ -373,10 +468,16 @@ class Mac:
         (self.live / "power.json").write_text(json.dumps(values))
 
     def power(self) -> dict[str, str]:
-        return cast("dict[str, str]", json.loads((self.live / "power.json").read_text()))
+        return cast(
+            "dict[str, str]", json.loads((self.live / "power.json").read_text())
+        )
 
     def working_copy(self) -> dict[str, bytes]:
-        return {str(path.relative_to(self.repo)): path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
+        return {
+            str(path.relative_to(self.repo)): path.read_bytes()
+            for path in self.repo.rglob("*")
+            if path.is_file()
+        }
 
     def pull_from(self, other: Mac) -> None:
         """Takes the settings files the other Mac's syncs wrote, as the daily sync's pull does."""

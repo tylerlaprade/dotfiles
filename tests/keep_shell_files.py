@@ -41,7 +41,9 @@ class KeepShellFilesTest(unittest.TestCase):
 
     def assert_untouched(self) -> None:
         self.assertTrue((self.home / ".zshrc").is_symlink())
-        self.assertEqual((self.home / ".zshrc").resolve(), (self.repo / ".zshrc").resolve())
+        self.assertEqual(
+            (self.home / ".zshrc").resolve(), (self.repo / ".zshrc").resolve()
+        )
         self.assertEqual((self.repo / ".zshrc").read_text(), ZSHRC)
         self.assertEqual((self.home / ".profile").read_text(), "umask 022\n")
         self.assertFalse((self.home / ".bash_profile").exists())
@@ -53,20 +55,30 @@ class KeepShellFilesTest(unittest.TestCase):
         self.assert_untouched()
 
     def test_a_line_added_through_the_link_is_taken_out_of_the_repo(self) -> None:
-        result = self.guard('echo "export PATH=$HOME/.example/bin:$PATH" >> "$HOME/.zshrc"')
+        result = self.guard(
+            'echo "export PATH=$HOME/.example/bin:$PATH" >> "$HOME/.zshrc"'
+        )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Example's installer changed .zshrc in the home folder", result.stderr)
+        self.assertIn(
+            "Example's installer changed .zshrc in the home folder", result.stderr
+        )
         self.assert_untouched()
 
     def test_a_link_replaced_with_a_copy_is_linked_again(self) -> None:
-        result = self.guard('cp "$HOME/.zshrc" /dev/null; rm "$HOME/.zshrc"; printf "copy\\n" > "$HOME/.zshrc"')
+        result = self.guard(
+            'cp "$HOME/.zshrc" /dev/null; rm "$HOME/.zshrc"; printf "copy\\n" > "$HOME/.zshrc"'
+        )
         self.assertEqual(result.returncode, 1)
         self.assert_untouched()
 
     def test_new_and_changed_files_are_put_back_and_each_named(self) -> None:
-        result = self.guard('echo extra >> "$HOME/.profile"; echo new > "$HOME/.bash_profile"')
+        result = self.guard(
+            'echo extra >> "$HOME/.profile"; echo new > "$HOME/.bash_profile"'
+        )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("changed .bash_profile .profile in the home folder", result.stderr)
+        self.assertIn(
+            "changed .bash_profile .profile in the home folder", result.stderr
+        )
         self.assert_untouched()
 
     def test_a_removed_file_comes_back(self) -> None:

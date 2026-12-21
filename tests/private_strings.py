@@ -19,57 +19,93 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/private-strings.py"
 class PrivateStringsTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         self.repo = root / "dotfiles"
         self.private = root / "dotfiles-private"
         (self.private / "hex").mkdir(parents=True)
-        (self.private / "private-strings.txt").write_text("# Never committed to dotfiles\nZorblat\n")
-        vocabulary: dict[str, list[str]] = {"Quillon": [], "Zorblat": [], "Claude": [], "Zephyrine": ["zephyr een"]}
+        (self.private / "private-strings.txt").write_text(
+            "# Never committed to dotfiles\nZorblat\n"
+        )
+        vocabulary: dict[str, list[str]] = {
+            "Quillon": [],
+            "Zorblat": [],
+            "Claude": [],
+            "Zephyrine": ["zephyr een"],
+        }
         (self.private / "hex/vocabulary.json").write_text(json.dumps(vocabulary))
         self.git("init", "--quiet", str(self.repo), cwd=root)
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
-        (self.repo / "settings.json").write_text('{\n  "spelling": ["Zorblat"],\n  "app": "Claude"\n}\n')
+        (self.repo / "settings.json").write_text(
+            '{\n  "spelling": ["Zorblat"],\n  "app": "Claude"\n}\n'
+        )
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "base")
 
     def git(self, *arguments: str, cwd: Path | None = None) -> None:
         folder = self.repo if cwd is None else cwd
-        subprocess.run(["git", *arguments], cwd=folder, capture_output=True, text=True, check=True)
+        subprocess.run(
+            ["git", *arguments], cwd=folder, capture_output=True, text=True, check=True
+        )
 
     def check(self, *paths: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(SCRIPT), str(self.repo), str(self.private), *paths], capture_output=True, text=True, check=False
+            [str(SCRIPT), str(self.repo), str(self.private), *paths],
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def test_a_planted_family_name_is_found_with_its_file_and_line(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "note": "for zorblat"\n}\n')
+        (self.repo / "settings.json").write_text(
+            '{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "note": "for zorblat"\n}\n'
+        )
         result = self.check("settings.json")
-        self.assertEqual((result.returncode, result.stdout), (1, "settings.json:4: Zorblat\n"))
+        self.assertEqual(
+            (result.returncode, result.stdout), (1, "settings.json:4: Zorblat\n")
+        )
 
     def test_a_vocabulary_term_the_repo_does_not_use_is_private(self) -> None:
-        (self.repo / "dock.json").write_text('{\n  "folder": "Zephyrine\'s drawings"\n}\n')
+        (self.repo / "dock.json").write_text(
+            '{\n  "folder": "Zephyrine\'s drawings"\n}\n'
+        )
         result = self.check("dock.json")
-        self.assertEqual((result.returncode, result.stdout), (1, "dock.json:2: Zephyrine\n"))
+        self.assertEqual(
+            (result.returncode, result.stdout), (1, "dock.json:2: Zephyrine\n")
+        )
 
     def test_a_vocabulary_term_the_repo_already_uses_passes(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "editor": "Claude"\n}\n')
+        (self.repo / "settings.json").write_text(
+            '{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "editor": "Claude"\n}\n'
+        )
         self.assertEqual(self.check("settings.json").returncode, 0)
 
-    def test_a_private_string_already_committed_in_an_unchanged_line_passes(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "theme": "dark"\n}\n')
+    def test_a_private_string_already_committed_in_an_unchanged_line_passes(
+        self,
+    ) -> None:
+        (self.repo / "settings.json").write_text(
+            '{\n  "spelling": ["Zorblat"],\n  "app": "Claude",\n  "theme": "dark"\n}\n'
+        )
         self.assertEqual(self.check("settings.json").returncode, 0)
 
     def test_a_changed_line_that_already_held_a_private_string_is_found(self) -> None:
-        (self.repo / "settings.json").write_text('{\n  "spelling": ["Zorblat", "Smith"],\n  "app": "Claude"\n}\n')
+        (self.repo / "settings.json").write_text(
+            '{\n  "spelling": ["Zorblat", "Smith"],\n  "app": "Claude"\n}\n'
+        )
         result = self.check("settings.json")
-        self.assertEqual((result.returncode, result.stdout), (1, "settings.json:2: Zorblat\n"))
+        self.assertEqual(
+            (result.returncode, result.stdout), (1, "settings.json:2: Zorblat\n")
+        )
 
     def test_a_name_inside_a_longer_word_passes(self) -> None:
-        (self.repo / "browser.json").write_text('{\n  "label": "quillon-label",\n  "kind": "Tranquillon"\n}\n')
+        (self.repo / "browser.json").write_text(
+            '{\n  "label": "quillon-label",\n  "kind": "Tranquillon"\n}\n'
+        )
         self.assertEqual(self.check("browser.json").returncode, 0)
 
     def test_without_the_private_lists_it_cannot_check(self) -> None:

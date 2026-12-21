@@ -1035,7 +1035,10 @@ def read_live_login_items() -> dict[str, str] | None:
                 f"login item {name}: its app {app} is not on this Mac, so the sync leaves it out"
             )
             continue
-        if name in LOGIN_ITEMS_SKIP or Path(path).name.removesuffix(".app") in LOGIN_ITEMS_SKIP:
+        if (
+            name in LOGIN_ITEMS_SKIP
+            or Path(path).name.removesuffix(".app") in LOGIN_ITEMS_SKIP
+        ):
             continue
         tracked[path] = name
     return tracked

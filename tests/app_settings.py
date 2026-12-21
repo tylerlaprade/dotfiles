@@ -48,9 +48,13 @@ class Script(Protocol):
 
     def parse_jsonc(self, text: str, /) -> object: ...
 
-    def patch_json(self, text: str, changes: dict[tuple[str, ...], object], /) -> str | None: ...
+    def patch_json(
+        self, text: str, changes: dict[tuple[str, ...], object], /
+    ) -> str | None: ...
 
-    def patch_toml(self, text: str, changes: dict[tuple[str, ...], object], /) -> str | None: ...
+    def patch_toml(
+        self, text: str, changes: dict[tuple[str, ...], object], /
+    ) -> str | None: ...
 
     def replace_live(self, copy: Copy, text: str, read: str | None, /) -> bool: ...
 
@@ -83,7 +87,9 @@ class AppSettingsTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.use("zed.json", script.parse_jsonc, script.patch_json)
-        self.filed = self.enterContext(mock.patch.object(script, "file_to_ledger", return_value=True))
+        self.filed = self.enterContext(
+            mock.patch.object(script, "file_to_ledger", return_value=True)
+        )
         for target, name, value in (
             (threeway, "BASE_DIR", self.root / "state"),
             (threeway, "LOG_PATH", self.root / "sync.log"),
@@ -93,7 +99,11 @@ class AppSettingsTest(unittest.TestCase):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.enterContext(mock.patch.dict(os.environ, {"DOTFILES_SYNC_WRITTEN": str(self.root / "written")}))
+        self.enterContext(
+            mock.patch.dict(
+                os.environ, {"DOTFILES_SYNC_WRITTEN": str(self.root / "written")}
+            )
+        )
         self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
 
     def use(self, name: str, parse: Callable[[str], object], patch: Patch) -> None:
@@ -101,13 +111,18 @@ class AppSettingsTest(unittest.TestCase):
         self.live = self.root / "live" / name
         self.repo.parent.mkdir(exist_ok=True)
         self.live.parent.mkdir(exist_ok=True)
-        patcher = mock.patch.object(script, "COPIES", (script.Copy("app", self.repo, self.live, parse, patch),))
+        patcher = mock.patch.object(
+            script, "COPIES", (script.Copy("app", self.repo, self.live, parse, patch),)
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def sync(self, *arguments: str) -> str:
         said = io.StringIO()
-        with mock.patch.object(sys, "argv", ["sync-app-settings.py", *arguments]), redirect_stdout(said):
+        with (
+            mock.patch.object(sys, "argv", ["sync-app-settings.py", *arguments]),
+            redirect_stdout(said),
+        ):
             script.main()
         return said.getvalue()
 
@@ -118,7 +133,11 @@ class AppSettingsTest(unittest.TestCase):
 
     def written(self) -> list[str]:
         listed = self.root / "written"
-        return [line for line in listed.read_text().splitlines() if "/repo/" in line] if listed.exists() else []
+        return (
+            [line for line in listed.read_text().splitlines() if "/repo/" in line]
+            if listed.exists()
+            else []
+        )
 
     def test_the_switch_replaces_the_link_with_a_copy_of_the_repo_file(self) -> None:
         self.repo.write_text(ZED)
@@ -127,7 +146,9 @@ class AppSettingsTest(unittest.TestCase):
         self.assertFalse(self.live.is_symlink())
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED, ZED))
 
-    def test_a_ci_runner_takes_the_repo_file_and_carries_none_of_its_apps_changes(self) -> None:
+    def test_a_ci_runner_takes_the_repo_file_and_carries_none_of_its_apps_changes(
+        self,
+    ) -> None:
         self.agreed(ZED)
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         with mock.patch.object(threeway, "takes_only", return_value=True):
@@ -159,34 +180,52 @@ class AppSettingsTest(unittest.TestCase):
         self.repo.write_text(ZED.replace("false", "true"))
         self.sync("--live-only")
         both = ZED.replace('"light"', '"dark"').replace("false", "true")
-        self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, ZED.replace("false", "true")))
+        self.assertEqual(
+            (self.live.read_text(), self.repo.read_text()),
+            (both, ZED.replace("false", "true")),
+        )
         self.sync()
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
 
-    def test_a_key_changed_on_both_sides_takes_the_repos_value_and_says_what_the_app_gave_up(self) -> None:
+    def test_a_key_changed_on_both_sides_takes_the_repos_value_and_says_what_the_app_gave_up(
+        self,
+    ) -> None:
         self.agreed(ZED)
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.repo.write_text(ZED.replace('"light"', '"one"'))
         said = self.sync()
         given_up = 'theme: the app\'s "dark" gave way to the repo\'s "one"'
         self.assertEqual(said, f"app: {given_up}\n")
-        self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED.replace('"light"', '"one"'),) * 2)
+        self.assertEqual(
+            (self.live.read_text(), self.repo.read_text()),
+            (ZED.replace('"light"', '"one"'),) * 2,
+        )
         self.assertEqual(cast("list[str]", self.filed.call_args.args[1]), [given_up])
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.sync()
         self.filed.assert_called_once()
 
-    def test_json_whose_texts_cannot_merge_keeps_both_changes_in_its_formatting(self) -> None:
+    def test_json_whose_texts_cannot_merge_keeps_both_changes_in_its_formatting(
+        self,
+    ) -> None:
         self.use("claude.json", json.loads, script.patch_json)
         agreed = '{\n  "model": "opus",\n  "theme": "light",\n  "hooks": {\n    "Stop": []\n  }\n}\n'
         self.agreed(agreed)
-        self.live.write_text(agreed.replace('"opus"', '"fable"').replace('  "hooks"', '  "verbose": true,\n  "hooks"'))
-        self.repo.write_text(agreed.replace('"light"', '"dark"').replace("[]", '["chime"]'))
+        self.live.write_text(
+            agreed.replace('"opus"', '"fable"').replace(
+                '  "hooks"', '  "verbose": true,\n  "hooks"'
+            )
+        )
+        self.repo.write_text(
+            agreed.replace('"light"', '"dark"').replace("[]", '["chime"]')
+        )
         self.assertEqual(self.sync(), "")
         both = '{\n  "model": "fable",\n  "theme": "dark",\n  "hooks": {\n    "Stop": ["chime"]\n  },\n  "verbose": true\n}\n'
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
 
-    def test_an_apps_change_beside_a_sessions_edit_in_commented_json_both_stay(self) -> None:
+    def test_an_apps_change_beside_a_sessions_edit_in_commented_json_both_stay(
+        self,
+    ) -> None:
         self.agreed(ZED)
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.repo.write_text(ZED.replace("14", "16"))
@@ -195,26 +234,41 @@ class AppSettingsTest(unittest.TestCase):
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
         self.filed.assert_not_called()
 
-    def test_an_apps_change_beside_a_sessions_edit_in_toml_both_stay_with_their_comments(self) -> None:
+    def test_an_apps_change_beside_a_sessions_edit_in_toml_both_stay_with_their_comments(
+        self,
+    ) -> None:
         self.use("grok.toml", tomllib.loads, script.patch_toml)
-        commented = GROK.replace('theme = "auto"', 'theme = "auto"  # follows the system')
+        commented = GROK.replace(
+            'theme = "auto"', 'theme = "auto"  # follows the system'
+        )
         self.agreed(commented)
         self.live.write_text(commented.replace('"auto"', '"dark"'))
-        self.repo.write_text(commented.replace("compact_mode = true", "compact_mode = false"))
+        self.repo.write_text(
+            commented.replace("compact_mode = true", "compact_mode = false")
+        )
         self.assertEqual(self.sync(), "")
-        both = commented.replace('"auto"', '"dark"').replace("compact_mode = true", "compact_mode = false")
+        both = commented.replace('"auto"', '"dark"').replace(
+            "compact_mode = true", "compact_mode = false"
+        )
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
 
-    def test_an_apps_change_the_text_cannot_hold_is_filed_with_both_values(self) -> None:
+    def test_an_apps_change_the_text_cannot_hold_is_filed_with_both_values(
+        self,
+    ) -> None:
         self.use("grok.toml", tomllib.loads, script.patch_toml)
         noted = GROK + 'notes = """\nkept\n"""\n'
         self.agreed(noted)
         self.live.write_text(noted.replace('"auto"', '"dark"'))
-        self.repo.write_text(noted.replace("compact_mode = true", "compact_mode = false"))
+        self.repo.write_text(
+            noted.replace("compact_mode = true", "compact_mode = false")
+        )
         said = self.sync()
         given_up = 'ui.theme: the app\'s "dark" gave way to the repo\'s "auto"'
         self.assertEqual(said, f"app: {given_up}\n")
-        self.assertEqual(self.live.read_text(), noted.replace("compact_mode = true", "compact_mode = false"))
+        self.assertEqual(
+            self.live.read_text(),
+            noted.replace("compact_mode = true", "compact_mode = false"),
+        )
         self.assertEqual(cast("list[str]", self.filed.call_args.args[1]), [given_up])
 
     def test_toml_changes_on_both_sides_both_stay(self) -> None:
@@ -233,8 +287,13 @@ class AppSettingsTest(unittest.TestCase):
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         for arguments in ((), ("--live-only",)):
             said = self.sync(*arguments)
-            self.assertIn("app: left both files as they are, since one does not parse", said)
-            self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED.replace('"light"', '"dark"'), halfway))
+            self.assertIn(
+                "app: left both files as they are, since one does not parse", said
+            )
+            self.assertEqual(
+                (self.live.read_text(), self.repo.read_text()),
+                (ZED.replace('"light"', '"dark"'), halfway),
+            )
 
     def test_a_second_run_writes_nothing(self) -> None:
         self.agreed(ZED)
@@ -242,12 +301,21 @@ class AppSettingsTest(unittest.TestCase):
         self.repo.write_text(ZED.replace("false", "true"))
         self.sync("--live-only")
         self.sync()
-        files = [(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.live, self.repo)]
+        files = [
+            (path.stat().st_ino, path.stat().st_mtime_ns)
+            for path in (self.live, self.repo)
+        ]
         log = (self.root / "sync.log").read_text()
         (self.root / "written").unlink()
         self.assertEqual(self.sync(), "")
         self.assertEqual(self.sync("--live-only"), "")
-        self.assertEqual([(path.stat().st_ino, path.stat().st_mtime_ns) for path in (self.live, self.repo)], files)
+        self.assertEqual(
+            [
+                (path.stat().st_ino, path.stat().st_mtime_ns)
+                for path in (self.live, self.repo)
+            ],
+            files,
+        )
         self.assertEqual((self.root / "sync.log").read_text(), log)
         self.assertEqual(self.written(), [])
 
@@ -267,9 +335,14 @@ class AppSettingsTest(unittest.TestCase):
         self.sync("--live-only")
         self.assertEqual(self.live.read_text(), ZED.replace("14", "18"))
         self.assertEqual(self.sync(), "")
-        self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED.replace("14", "18"),) * 2)
+        self.assertEqual(
+            (self.live.read_text(), self.repo.read_text()),
+            (ZED.replace("14", "18"),) * 2,
+        )
 
-    def test_an_apps_change_waits_through_live_only_runs_until_the_daily_sync_carries_it(self) -> None:
+    def test_an_apps_change_waits_through_live_only_runs_until_the_daily_sync_carries_it(
+        self,
+    ) -> None:
         self.agreed(ZED)
         self.live.write_text(ZED.replace("false", "true"))
         self.repo.write_text(ZED.replace('"light"', '"one"'))
