@@ -8,8 +8,9 @@ someone might undo gets a test.
 
 It finds comments with a small lexer per language, so a `//` in a URL or a `#` in a string is no comment. A comment
 line is allowed when it sits before the file's first code, is a machine-read directive such as a shebang, or is a
-line the commit also removes, which covers a move or a rename. Suppression directives pass with a warning. Markdown,
-plain text, lockfiles, vendored paths and generated files are left alone.
+line the commit also removes, which covers a move or a rename. In a merge, only a line that no parent has counts as
+added. Suppression directives pass with a warning. Markdown, plain text, lockfiles, vendored paths and generated files
+are left alone.
 """
 
 from __future__ import annotations
@@ -546,7 +547,25 @@ class StagedChange:
     hunks: list[Hunk]
 
 
+def merged_parents() -> list[str]:
+    heads = Path(git("rev-parse", "--git-path", "MERGE_HEAD").decode().strip())
+    return heads.read_text().split() if heads.exists() else []
+
+
 def staged_change() -> StagedChange:
+    change = change_since()
+    for parent in merged_parents():
+        other = change_since(parent)
+        change.removed |= other.removed
+        change.added = {
+            path: kept
+            for path, lines in change.added.items()
+            if (kept := sorted(set(lines) & set(other.added.get(path, [])))) != []
+        }
+    return change
+
+
+def change_since(*revision: str) -> StagedChange:
     diff = git(
         "diff",
         "--cached",
@@ -557,6 +576,7 @@ def staged_change() -> StagedChange:
         "-U0",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        *revision,
     ).decode(errors="replace")
     change = StagedChange({}, set(), [])
     path: str | None = None

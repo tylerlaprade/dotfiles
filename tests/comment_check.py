@@ -300,6 +300,77 @@ class CommentCheckTest(unittest.TestCase):
         self.stage(path, content)
         self.git("commit", "--quiet", "-m", "base")
 
+    def start_merge(
+        self, ours: dict[str, str], theirs: dict[str, str], *, clean: bool = True
+    ) -> None:
+        self.commit_base("a.py", "x = 1\n\n\ny = 2\n")
+        self.git("switch", "--quiet", "--create", "other")
+        self.stage_each(theirs)
+        self.git("commit", "--quiet", "-m", "theirs")
+        self.git("switch", "--quiet", "-")
+        self.stage_each(ours)
+        self.git("commit", "--quiet", "-m", "ours")
+        merged = subprocess.run(
+            ["git", "merge", "--no-commit", "--no-ff", "other"],
+            cwd=self.repository,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(merged.returncode == 0, clean, merged.stdout)
+
+    def test_a_merge_passes_the_comments_the_merged_branch_already_has(self) -> None:
+        self.start_merge(
+            {"b.py": "z = 3\n"},
+            {"a.py": "x = 1\n# theirs\n\n\ny = 2\n", "c.py": "w = 4\n# theirs\n"},
+        )
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+
+    def test_a_merge_refuses_a_comment_neither_side_has(self) -> None:
+        self.start_merge({"b.py": "z = 3\n"}, {"c.py": "w = 4\n# theirs\n"})
+        self.stage("c.py", "w = 4\n# theirs\n# fresh\n")
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("c.py:3", result.stderr)
+        self.assertNotIn("c.py:2", result.stderr)
+
+    def test_a_conflict_resolved_by_moving_a_merged_comment_passes(self) -> None:
+        self.start_merge(
+            {"a.py": "x = 5\n\n\ny = 2\n"},
+            {"a.py": "# theirs\nx = 6\n\n\ny = 2\n"},
+            clean=False,
+        )
+        self.stage("a.py", "x = 5\n\n\n# theirs\ny = 2\n")
+        result = self.run_hook(AGENT_MESSAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_git_merge_itself_commits_a_branch_that_has_comments(self) -> None:
+        self.start_merge({"b.py": "z = 3\n"}, {"c.py": "w = 4\n# theirs\n"})
+        self.git("merge", "--abort")
+        merged = subprocess.run(
+            [
+                "git",
+                "-c",
+                "hook.comment-check.event=commit-msg",
+                "-c",
+                f"hook.comment-check.command={HOOK}",
+                "merge",
+                "--no-ff",
+                "-m",
+                AGENT_MESSAGE,
+                "other",
+            ],
+            cwd=self.repository,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+
     def test_a_doc_line_with_a_clause_removed_passes(self) -> None:
         self.commit_base(
             "a.rs", "fn a() {}\n/// Opens the door, because history.\nfn b() {}\n"
