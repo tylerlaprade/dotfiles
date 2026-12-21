@@ -1,0 +1,3 @@
+[hook "check-fixtures"]
+	event = pre-push
+	command = python3 tools/check_fixtures.py

@@ -17,7 +17,6 @@ APP_SETTINGS = (
     ".gemini/antigravity-cli/settings.json",
     ".grok/config.toml",
 )
-GITCONFIG = REPOSITORY / ".config" / "git" / "agents.gitconfig"
 
 
 @final
@@ -79,37 +78,39 @@ class WaitingConnectionTest(unittest.TestCase):
 
 
 @final
-class AgentsHookTest(unittest.TestCase):
-    def test_agents_runs_push_tests_before_each_push(self) -> None:
-        def configured(name: str) -> list[str]:
-            return subprocess.run(
-                ["git", "config", "--file", str(GITCONFIG), "--get-all", name],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.split("\n")[:-1]
-
-        self.assertEqual(configured("hook.push-tests.event"), ["pre-push"])
-        self.assertEqual(
-            configured("hook.push-tests.command"),
-            ["~/.local/share/dotfiles/current/scripts/push-tests.py"],
-        )
-
-    def test_the_global_config_includes_it_for_agents(self) -> None:
-        included = subprocess.run(
-            [
-                "git",
-                "config",
-                "--file",
-                str(REPOSITORY / ".gitconfig"),
-                "--get",
-                "includeif.gitdir:~/Code/agents/.path",
-            ],
+class PushHookTest(unittest.TestCase):
+    def configured(self, config: Path, key: str) -> list[str]:
+        return subprocess.run(
+            ["git", "config", "--file", str(config), "--get-all", key],
             check=True,
             capture_output=True,
             text=True,
-        ).stdout.strip()
-        self.assertEqual(included, "~/Code/dotfiles/.config/git/agents.gitconfig")
+        ).stdout.splitlines()
+
+    def test_push_hooks(self) -> None:
+        for repo, hook, command in (
+            (
+                "agents",
+                "push-tests",
+                "~/.local/share/dotfiles/current/scripts/push-tests.py",
+            ),
+            ("go2rust", "check-fixtures", "python3 tools/check_fixtures.py"),
+        ):
+            with self.subTest(repo=repo):
+                config = REPOSITORY / ".config" / "git" / f"{repo}.gitconfig"
+                self.assertEqual(
+                    self.configured(
+                        REPOSITORY / ".gitconfig",
+                        f"includeif.gitdir:~/Code/{repo}/.path",
+                    ),
+                    [f"~/Code/dotfiles/.config/git/{repo}.gitconfig"],
+                )
+                self.assertEqual(
+                    self.configured(config, f"hook.{hook}.event"), ["pre-push"]
+                )
+                self.assertEqual(
+                    self.configured(config, f"hook.{hook}.command"), [command]
+                )
 
 
 if __name__ == "__main__":
