@@ -18,6 +18,9 @@ FAKE_HEX = f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
 arguments = sys.argv[1:]
+if "HEX_CLOSED" in os.environ:
+    print("hex: Hex is not running; run `hex start`", file=sys.stderr)
+    sys.exit(3)
 if arguments[0] == "settings":
     settings_path = Path(os.environ["LIVE"]) / "settings.json"
     settings = json.loads(settings_path.read_text()) if settings_path.exists() else {{}}
@@ -33,6 +36,8 @@ path = Path(os.environ["LIVE"]) / "vocabulary.json"
 entries = json.loads(path.read_text()) if path.exists() else []
 command = arguments[1]
 if command == "list":
+    if "LIST_FAILS" in os.environ:
+        sys.exit("Hex didn't answer in time")
     print(json.dumps({{"version": 6, "status": "vocabulary", "entries": entries}}))
     sys.exit()
 term = arguments[2]
@@ -205,6 +210,26 @@ class OneMacTest(VocabularyTest):
         self.laptop.set_live({"Quillon": [], "Muse": []})
         self.laptop.sync()
         self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": [], "Muse": []})
+
+    def test_a_closed_hex_is_skipped_quietly_and_merged_once_open(self) -> None:
+        self.laptop.set_live({"Quillon": []})
+        self.laptop.sync()
+        self.laptop.set_live({"Quillon": [], "Muse": []})
+        result = self.laptop.run_sync(HEX_CLOSED="1")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": []})
+        self.laptop.sync()
+        self.assertEqual(self.laptop.repo_vocabulary(), {"Quillon": [], "Muse": []})
+
+    def test_a_running_hex_that_gives_no_list_is_reported(self) -> None:
+        result = self.laptop.run_sync(LIST_FAILS="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("gave no list", result.stderr)
+
+    def test_seeding_from_a_closed_hex_fails(self) -> None:
+        result = self.laptop.run_sync("--seed", HEX_CLOSED="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("nothing was seeded", result.stderr)
 
 
 @final

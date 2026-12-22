@@ -10,7 +10,8 @@ The vocabulary names people, so it lives in the private dotfiles-private repo
 as hex/vocabulary.json, and syncs only on a Mac that has that repo cloned.
 Every vocabulary change written to Hex is read back; one that did not land is
 listed, stays out of the recorded state so the next run tries it again, and
-makes the script exit 1.
+makes the script exit 1. While Hex is closed nothing syncs, and the next run
+with Hex open merges what changed.
 Called by sync-dotfiles.sh.
   --seed  record this Mac's settings and vocabulary and the repos' as they
           stand as the base, changing neither, so only changes made after it
@@ -37,8 +38,13 @@ SECRET_RE = re.compile(r"token|secret|passw|credential|api[_-]?key", re.IGNORECA
 PRIVATE_REPOSITORY = Path.home() / "Code" / "dotfiles-private"
 VOCABULARY_PATH = PRIVATE_REPOSITORY / "hex" / "vocabulary.json"
 VOCABULARY_BASE_NAME = "hex-vocabulary"
+NOT_RUNNING_STATUS = 3
 
 type Vocabulary = dict[str, list[str]]
+
+
+class HexNotRunningError(Exception):
+    pass
 
 
 def read_live(hex_command: str) -> threeway.JSONObject | None:
@@ -112,6 +118,8 @@ def read_vocabulary(hex_command: str) -> Vocabulary | None:
         text=True,
         check=False,
     )
+    if result.returncode == NOT_RUNNING_STATUS:
+        raise HexNotRunningError
     if result.returncode != 0:
         return None
     reply = threeway.parse_json(result.stdout)
@@ -254,7 +262,12 @@ def main() -> None:
     if hex_command is None:
         return
     sync_settings(hex_command, seed=options.seed)
-    not_landed = sync_vocabulary(hex_command, seed=options.seed)
+    try:
+        not_landed = sync_vocabulary(hex_command, seed=options.seed)
+    except HexNotRunningError:
+        if options.seed:
+            sys.exit("Hex is not running, so nothing was seeded; run `hex start`")
+        return
     if len(not_landed) > 0:
         print(
             f"{len(not_landed)} Hex changes did not land; the next run tries each again:",
