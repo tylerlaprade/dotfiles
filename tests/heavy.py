@@ -731,7 +731,16 @@ class Gate(unittest.TestCase):
 
     def test_idle_sleep_is_held_only_while_the_job_runs_and_is_not_paused(self) -> None:
         record = self.slots / f"slot-{os.getpid()}"
+        finish = self.slots / "finish"
         seen: dict[str, bool] = {}
+
+        def comes_to_hold(*, expected: bool) -> bool:
+            deadline = time.monotonic() + REPLY_SECONDS
+            while self.holds_idle_sleep_assertion() != expected:
+                if time.monotonic() > deadline:
+                    return not expected
+                time.sleep(0.05)
+            return expected
 
         def sample() -> None:
             group: int | None = None
@@ -739,18 +748,19 @@ class Gate(unittest.TestCase):
                 with suppress(OSError, ValueError, KeyError):
                     group = cast("int", json.loads(record.read_text())["group"])
                 time.sleep(0.01)
-            seen["running"] = self.holds_idle_sleep_assertion()
+            seen["running"] = comes_to_hold(expected=True)
             os.killpg(group, signal.SIGSTOP)
-            time.sleep(0.3)
-            seen["paused"] = self.holds_idle_sleep_assertion()
+            seen["paused"] = comes_to_hold(expected=False)
             os.killpg(group, signal.SIGCONT)
-            time.sleep(0.3)
-            seen["resumed"] = self.holds_idle_sleep_assertion()
+            seen["resumed"] = comes_to_hold(expected=True)
+            finish.touch()
 
         sampler = threading.Thread(target=sample, daemon=True)
         sampler.start()
         with redirect_stderr(io.StringIO()):
-            status = run([sys.executable, "-I", "-c", "import time; time.sleep(1.5)"])
+            status = run(
+                ["/bin/sh", "-c", 'until [ -e "$0" ]; do sleep 0.1; done', str(finish)]
+            )
         sampler.join()
         self.assertEqual(status, 0)
         self.assertEqual(seen, {"running": True, "paused": False, "resumed": True})
