@@ -1652,7 +1652,11 @@ class SpawnSessionTest(unittest.TestCase):
             'printf "%s\\n" "$@" >> "$CALLS.codex-runtime"\n'
             'case "$1" in\n'
             '  --create) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'
-            '  --event-file) [ -r "$4" ] || exit 3; echo "accepted $2 event" ;;\n'
+            '  --event-file) [ -r "$4" ] || exit 3\n'
+            '    kept="$CALLS.events/$2/$3"; mkdir -p "${kept%/*}"\n'
+            '    [ ! -e "$kept" ] || cmp -s "$4" "$kept" || { echo "Event key already has a different message" >&2; exit 75; }\n'
+            '    [ -e "$kept" ] || cat "$4" >> "$CALLS.delivered"\n'
+            '    cp "$4" "$kept"; echo "accepted $2 event" ;;\n'
             '  --client) echo "{}" ;;\n'
             '  --effort) echo "{}" ;;\n'
             "  *) exit 2 ;;\n"
@@ -1680,9 +1684,7 @@ class SpawnSessionTest(unittest.TestCase):
         runtime = self.recorded("codex-runtime").splitlines()
         self.assertEqual(runtime[:3], ["--create", str(self.folder), "Decision queue"])
         self.assertEqual(runtime[3:5], ["--client", thread])
-        self.assertEqual(
-            runtime[5:8], ["--event-file", thread, f"spawn-brief/{thread}"]
-        )
+        self.assertEqual(runtime[5:7], ["--event-file", thread])
         self.assertEqual(
             (self.briefs() / f"{thread}.md").read_text(), "Do the thing.\n"
         )
@@ -1919,6 +1921,29 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         _, *arguments = shlex.split(self.recorded("osascript").splitlines()[2])
         self.assertEqual(arguments[arguments.index("--effort") + 1], "xhigh")
+
+    def test_every_brief_to_a_resumed_codex_session_is_delivered(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        briefs = (
+            "Start here.\n",
+            "Now do this instead.\n",
+            "Carry on.\n",
+            "Carry on.\n",
+        )
+        for text in briefs:
+            _ = self.brief.write_text(text)
+            result = self.run_command(
+                "spawn-session",
+                str(self.folder),
+                str(self.brief),
+                "--harness",
+                "codex",
+                "--resume",
+                "worker-session",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.recorded("delivered"), "".join(briefs))
 
     def test_a_new_claude_worker_without_a_model_is_refused(self) -> None:
         self.install_rex(self.bin / "rex")

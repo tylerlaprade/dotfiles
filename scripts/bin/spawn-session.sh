@@ -274,7 +274,9 @@ spawn_codex() {
       (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":.local/state/agents/briefs/$session_id.md") || return
       printf -v saved '%s/.local/state/agents/briefs/%s.md' '~' "$session_id"
     fi
-    "${provider[@]}" --event-file "$session_id" "spawn-brief/$session_id" "$saved" >&2
+    local delivery
+    delivery=$(uuidgen) || return
+    "${provider[@]}" --event-file "$session_id" "spawn-brief/$session_id/$delivery" "$saved" >&2
   fi
 }
 
