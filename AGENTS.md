@@ -290,7 +290,10 @@
   Checks succeeds even when a check in it failed. A commit GitHub never
   ran takes the result of the nearest newer push that contains it, and a run a
   newer push cancelled takes the result of the same workflow's run for such a
-  push. `ci-wait` names the commit each result is for.
+  push. `ci-wait` names the commit each result is for. The account's hourly
+  GitHub limit is shared by every session and the agent ledger, so `ci-wait`
+  asks only for what changed, which GitHub does not count, and waits out a
+  spent limit. Use it rather than a loop of your own.
 - GitHub gives Tyler's account five Mac jobs at once, shared by every repo, so
   a push asks for a Mac only for what this Mac could not have told it. Each
   push runs Checks, one job on one Linux machine, which runs

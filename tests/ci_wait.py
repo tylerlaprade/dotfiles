@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import override
@@ -17,22 +18,45 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci-wait.py"
 COMMIT = "a" * 40
 OTHER = "b" * 40
 GH = """
-import json, sys
+import json, sys, time
 from pathlib import Path
 state = Path(sys.argv[1])
 arguments = sys.argv[2:]
-if arguments[:2] == ["repo", "view"]:
-    print("tylerlaprade/dotfiles")
-    sys.exit(0)
-if arguments[:2] != ["run", "list"]:
+if arguments[:2] != ["api", "--include"]:
     sys.exit(f"unexpected gh {arguments}")
+path = arguments[-1]
+condition = arguments[3] if arguments[2] == "--header" else None
+def answer(status, headers, body):
+    print(f"HTTP/2.0 {status} Said", *headers, "", json.dumps(body), sep="\\r\\n")
+    sys.exit(status >= 300)
+if "/actions/workflows?" in path:
+    names = ["Checks", "Checks of a commit", "Offline Mac of a commit"]
+    answer(200, [], {"workflows": [{"id": name, "name": name} for name in names]})
+if "/jobs?" in path:
+    steps = json.loads((state / "steps.json").read_text())
+    answer(200, [], {"jobs": [{"steps": steps}]})
 queue = json.loads((state / "listings.json").read_text())
 listing = queue.pop(0) if len(queue) > 1 else queue[0]
 (state / "listings.json").write_text(json.dumps(queue))
+if isinstance(listing, dict):
+    answer(403, [f"{name}: {value}" for name, value in listing.items()], {})
 if isinstance(listing, str):
     sys.exit(listing)
-print(json.dumps(listing))
+tag = json.dumps(str(hash(json.dumps(listing))))
+with (state / "reads").open("a") as reads:
+    print("unchanged" if condition == f"If-None-Match: {tag}" else "read", file=reads)
+if condition == f"If-None-Match: {tag}":
+    answer(304, [], None)
+answer(200, [f"ETag: {tag}"], {"workflow_runs": listing})
 """
+START_CHECKS = {
+    "name": "Start Checks of a commit, which fails naming what failed here",
+    "conclusion": "success",
+}
+START_MAC = {
+    "name": "Start Offline Mac of a commit in place of the runs still waiting",
+    "conclusion": "success",
+}
 
 
 def run(
@@ -43,13 +67,14 @@ def run(
     title: str = "A change",
 ) -> dict[str, str]:
     return {
-        "databaseId": "1",
-        "displayTitle": title,
-        "headSha": sha,
+        "id": f"{workflow} {sha}",
+        "display_title": title,
+        "head_sha": sha,
         "status": status,
         "conclusion": conclusion,
-        "workflowName": workflow,
-        "url": f"https://github.com/tylerlaprade/dotfiles/actions/runs/{workflow}",
+        "name": title if COMMIT in title else workflow,
+        "workflow_id": workflow,
+        "html_url": f"https://github.com/tylerlaprade/dotfiles/actions/runs/{workflow}",
     }
 
 
@@ -81,19 +106,24 @@ class CiWaitTest(unittest.TestCase):
         bin_folder.mkdir()
         gh = bin_folder / "gh"
         gh.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" -I -c \'{GH}\' "{self.state}" "$@"\n'
+            f'#!/bin/sh\nexec "{sys.executable}" -c \'{GH}\' "{self.state}" "$@"\n'
         )
         gh.chmod(0o755)
-        self.environment = os.environ | {"PATH": f"{bin_folder}:/usr/bin:/bin"}
+        self.environment = os.environ | {
+            "PATH": f"{bin_folder}:/usr/bin:/bin",
+            "PYTHONHASHSEED": "0",
+        }
 
     def wait_given(
         self,
-        listings: list[list[dict[str, str]] | str],
+        listings: list[list[dict[str, str]] | dict[str, str] | str],
         timeout: str = "5",
         commit: str = COMMIT,
         options: tuple[str, ...] = (),
+        steps: tuple[dict[str, str], ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         _ = (self.state / "listings.json").write_text(json.dumps(listings))
+        _ = (self.state / "steps.json").write_text(json.dumps(steps))
         return subprocess.run(
             [
                 sys.executable,
@@ -341,6 +371,65 @@ class CiWaitTest(unittest.TestCase):
         done = self.wait_given([[push_run(), dispatched("in_progress")]], timeout="0")
         self.assertEqual(done.returncode, 2)
         self.assertIn("unfinished runs", done.stderr)
+
+    def test_a_run_the_push_run_started_is_awaited_before_github_lists_it(self) -> None:
+        done = self.wait_given(
+            [
+                [push_run()],
+                [push_run()],
+                [push_run(), dispatched("queued")],
+                [push_run(), dispatched("completed", "failure")],
+            ],
+            steps=(START_CHECKS,),
+        )
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(f"Checks of a commit of {COMMIT[:7]} failure", done.stdout)
+
+    def test_a_started_run_github_never_lists_is_no_pass(self) -> None:
+        done = self.wait_given([[push_run()]], timeout="0", steps=(START_CHECKS,))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("started but not listed yet", done.stderr)
+
+    def test_a_skipped_start_and_a_started_mac_run_hold_nothing(self) -> None:
+        skipped = START_CHECKS | {"conclusion": "skipped"}
+        done = self.wait_given([[push_run()]], steps=(skipped, START_MAC))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_unchanged_answer_is_asked_for_by_its_tag(self) -> None:
+        waiting = [push_run(), dispatched("in_progress")]
+        done = self.wait_given(
+            [
+                waiting,
+                waiting,
+                waiting,
+                [push_run(), dispatched("completed", "success")],
+            ]
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            (self.state / "reads").read_text().split(),
+            ["read", "unchanged", "unchanged", "read"],
+        )
+
+    def test_a_spent_limit_is_waited_out_past_the_timeout_and_is_no_failure(
+        self,
+    ) -> None:
+        spent = {
+            "X-Ratelimit-Remaining": "0",
+            "X-Ratelimit-Reset": str(int(time.time()) + 1),
+        }
+        briefly_refused = {"Retry-After": "0"}
+        done = self.wait_given(
+            [spent, briefly_refused, spent, spent, [push_run()]], timeout="0"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("It resets at ", done.stderr)
+        self.assertNotIn("couldn't read", done.stderr)
+
+    def test_a_refusal_that_is_not_the_limit_is_a_failed_read(self) -> None:
+        done = self.wait_given([{"X-Ratelimit-Remaining": "4000"}])
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("couldn't read GitHub", done.stderr)
 
 
 if __name__ == "__main__":

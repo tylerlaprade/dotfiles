@@ -19,8 +19,14 @@ the tests that cover the change before the push. So the wait ends without such a
 the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
 includes those runs, for a change to the setup itself.
 
-A GitHub read that fails is said on stderr with gh's own message and tried again at the next interval. The third
-failure in a row ends the wait.
+A push run's step whose name begins with Start and a workflow's name ending in "of a commit", such as Start Checks of a
+commit, starts that workflow's run, which GitHub can list a moment later. So once such a step has run, the wait does not
+end until that run is listed.
+
+Each read of the runs sends the tag of the last answer, and GitHub counts no request whose answer has not changed
+against the hourly limit every session and the agent ledger share. When that limit is spent, the wait says when it
+resets, sleeps until then, and does not count that time toward the timeout. Any other GitHub read that fails is said on
+stderr with gh's own message and tried again at the next interval. The third failure in a row ends the wait.
 
 It exits 1 when a run did not succeed, and 2 when it is misused, when GitHub can't be read, when no run covers the
 commit within the timeout, or when a run is still going at the timeout.
@@ -34,16 +40,22 @@ import re
 import subprocess
 import sys
 import time
-from functools import cache
-from typing import cast
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import cast, final
 
 NOT_SUCCESS = 1
 UNFINISHED = 2
 PASSING = {"success", "neutral", "skipped"}
 CANCELLED = "cancelled"
 FAILURE = "failure"
-RUN_FIELDS = "databaseId,displayTitle,headSha,status,conclusion,workflowName,url"
-RUNS_LISTED = 100
+RUNS = "repos/{owner}/{repo}/actions/runs"
+WORKFLOWS = "repos/{owner}/{repo}/actions/workflows?per_page=100"
+LISTED = f"{RUNS}?per_page=100&exclude_pull_requests=true"
+NOT_MODIFIED = 304
+OVER_THE_LIMIT = {403, 429}
+RESET_MARGIN_SECONDS = 1.0
+STARTS = re.compile(r"Start (.+? of a commit)\b")
 READ_ATTEMPTS = 3
 NEEDS_A_MAC = re.compile(r"\bMac\b")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -64,44 +76,106 @@ class UnreadableError(Exception):
     pass
 
 
-def gh(*arguments: str) -> str:
+@final
+class LimitError(Exception):
+    def __init__(self, resets_at: float) -> None:
+        super().__init__()
+        self.resets_at = resets_at
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    headers: dict[str, str]
+    body: str
+
+
+def answer_in(said: str) -> Answer | None:
+    head, _, body = said.replace("\r\n", "\n").partition("\n\n")
+    first, *lines = head.split("\n")
+    status = re.match(r"HTTP/\S+ (\d+)", first)
+    if status is None:
+        return None
+    headers = {
+        name.lower(): value.strip()
+        for name, _, value in (line.partition(":") for line in lines)
+    }
+    return Answer(int(status[1]), headers, body)
+
+
+def limit_reset(answer: Answer) -> float | None:
+    if answer.status not in OVER_THE_LIMIT:
+        return None
+    if "retry-after" in answer.headers:
+        return time.time() + float(answer.headers["retry-after"])
+    if answer.headers.get("x-ratelimit-remaining") == "0":
+        return float(answer.headers["x-ratelimit-reset"])
+    return None
+
+
+def read(path: str, tag: str | None = None) -> Answer:
+    condition = [] if tag is None else ["--header", f"If-None-Match: {tag}"]
     done = subprocess.run(
-        ["gh", *arguments], capture_output=True, text=True, check=False
+        ["gh", "api", "--include", *condition, path],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    if done.returncode != 0:
+    answer = answer_in(done.stdout)
+    if answer is not None:
+        if answer.status == NOT_MODIFIED:
+            return answer
+        resets_at = limit_reset(answer)
+        if resets_at is not None:
+            raise LimitError(resets_at)
+    if done.returncode != 0 or answer is None:
         said = done.stderr.strip()
         raise UnreadableError(said if said != "" else f"exit {done.returncode}")
-    return done.stdout
+    return answer
 
 
-@cache
-def repository_name() -> str:
-    return gh(
-        "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
-    ).strip()
+@dataclass
+class GitHub:
+    tag: str | None = None
+    runs: list[JSON] = field(default_factory=list)
+    workflows: dict[object, object] = field(default_factory=dict)
+    started: dict[object, list[str]] = field(default_factory=dict)
 
+    def listed_runs(self) -> list[JSON]:
+        answer = read(LISTED, self.tag)
+        if answer.status != NOT_MODIFIED:
+            runs = cast("list[JSON]", json.loads(answer.body)["workflow_runs"])
+            self.runs = [run | {"name": self.workflow_of(run)} for run in runs]
+            self.tag = answer.headers.get("etag")
+        return self.runs
 
-def listed_runs() -> list[JSON]:
-    return cast(
-        "list[JSON]",
-        json.loads(
-            gh(
-                "run",
-                "list",
-                "--repo",
-                repository_name(),
-                "--limit",
-                str(RUNS_LISTED),
-                "--json",
-                RUN_FIELDS,
+    def workflow_of(self, run: JSON) -> object:
+        number = run.get("workflow_id")
+        if number not in self.workflows:
+            named = cast("list[JSON]", json.loads(read(WORKFLOWS).body)["workflows"])
+            self.workflows |= {each.get("id"): each.get("name") for each in named}
+        return self.workflows.setdefault(number, run.get("name"))
+
+    def workflows_started_by(self, run: JSON) -> list[str]:
+        number = run.get("id")
+        if number not in self.started:
+            jobs = cast(
+                "list[JSON]",
+                json.loads(read(f"{RUNS}/{number}/jobs?per_page=100").body)["jobs"],
             )
-        ),
-    )
+            self.started[number] = [
+                started[1]
+                for job in jobs
+                for step in cast("list[JSON]", job.get("steps", []))
+                if step.get("conclusion") == "success"
+                and (started := STARTS.match(str(step.get("name")))) is not None
+            ]
+        return self.started[number]
 
 
 def checked_by(run: JSON) -> str:
-    named = re.search(rf"\b{FULL_SHA.pattern}\b", str(run.get("displayTitle")))
-    return str(run.get("headSha")) if named is None else named[0]
+    named = re.search(rf"\b{FULL_SHA.pattern}\b", str(run.get("display_title")))
+    return str(run.get("head_sha")) if named is None else named[0]
 
 
 def contains(newer: str, commit: str) -> bool:
@@ -123,8 +197,7 @@ def replacing(run: JSON, newer: list[JSON]) -> list[JSON]:
     same_workflow = [
         other
         for other in newer
-        if other.get("workflowName") == run.get("workflowName")
-        and not is_cancelled(other)
+        if other.get("name") == run.get("name") and not is_cancelled(other)
     ]
     if len(same_workflow) > 0:
         return same_workflow[:1]
@@ -155,8 +228,21 @@ def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
     return covered, decided
 
 
-def needs_a_mac(run: JSON) -> bool:
-    return NEEDS_A_MAC.search(str(run.get("workflowName"))) is not None
+def needs_a_mac(workflow: object) -> bool:
+    return NEEDS_A_MAC.search(str(workflow)) is not None
+
+
+def started_but_unlisted(
+    github: GitHub, runs: list[JSON], listed: list[JSON], *, mac: bool
+) -> list[str]:
+    known = {(run.get("name"), checked_by(run)) for run in listed}
+    return [
+        f"{workflow} of {checked_by(run)[:7]} started but not listed yet"
+        for run in runs
+        for workflow in github.workflows_started_by(run)
+        if (mac or not needs_a_mac(workflow))
+        and (workflow, checked_by(run)) not in known
+    ]
 
 
 def describe(run: JSON) -> str:
@@ -166,7 +252,9 @@ def describe(run: JSON) -> str:
         if isinstance(conclusion, str) and conclusion != ""
         else run.get("status")
     )
-    return f"{run.get('workflowName')} of {checked_by(run)[:7]} {outcome}: {run.get('url')}"
+    return (
+        f"{run.get('name')} of {checked_by(run)[:7]} {outcome}: {run.get('html_url')}"
+    )
 
 
 def head_of(revision: str) -> str:
@@ -177,13 +265,77 @@ def head_of(revision: str) -> str:
     ).stdout.strip()
 
 
-def trouble(commit: str, runs: list[JSON], timeout: float) -> str:
-    found = (
-        "unfinished runs: " + "; ".join(map(describe, runs))
-        if len(runs) > 0
-        else "no run"
-    )
+def trouble(commit: str, runs: list[str], timeout: float) -> str:
+    found = "unfinished runs: " + "; ".join(runs) if len(runs) > 0 else "no run"
     return f"ci-wait: {commit[:7]} had {found} after {timeout:g} seconds"
+
+
+def wait_for_the_limit(resets_at: float) -> float:
+    waited = max(0.0, resets_at - time.time()) + RESET_MARGIN_SECONDS
+    resets = datetime.fromtimestamp(resets_at).astimezone()
+    print(
+        f"ci-wait: GitHub's request limit for this account is spent, which says nothing about the commit. It resets at {resets:%-I:%M:%S %p}, and this waits until then.",
+        file=sys.stderr,
+        flush=True,
+    )
+    time.sleep(waited)
+    return waited
+
+
+@dataclass(frozen=True)
+class Look:
+    covered: str
+    runs: list[JSON]
+    unfinished: list[str]
+    not_awaited: list[JSON]
+
+    def is_final(self) -> bool:
+        return len(self.runs) > 0 and len(self.unfinished) == 0
+
+
+def look(github: GitHub, commit: str, *, mac: bool) -> Look:
+    listed = github.listed_runs()
+    on_macs = [run for run in listed if not mac and needs_a_mac(run.get("name"))]
+    covered, runs = covering(commit, [run for run in listed if run not in on_macs])
+    unfinished = [describe(run) for run in runs if run.get("status") != "completed"]
+    if len(unfinished) == 0:
+        unfinished = started_but_unlisted(github, runs, listed, mac=mac)
+    return Look(
+        covered,
+        runs,
+        unfinished,
+        [run for run in on_macs if checked_by(run) == covered],
+    )
+
+
+def final_look(commit: str, options: Options) -> Look | None:
+    deadline = time.monotonic() + options.timeout
+    github, covered, failures = GitHub(), commit, 0
+    while True:
+        try:
+            seen = look(github, commit, mac=options.mac)
+        except LimitError as limit:
+            deadline += wait_for_the_limit(limit.resets_at)
+            continue
+        except UnreadableError as error:
+            failures += 1
+            print(f"ci-wait: gh couldn't read GitHub: {error}", file=sys.stderr)
+            if failures == READ_ATTEMPTS:
+                return None
+            time.sleep(options.interval)
+            continue
+        failures = 0
+        if seen.covered not in {commit, covered}:
+            print(
+                f"No run checked {commit[:7]}, so this waits on {seen.covered[:7]}, a newer push that contains it."
+            )
+        covered = seen.covered
+        if seen.is_final():
+            return seen
+        if time.monotonic() >= deadline:
+            print(trouble(covered, seen.unfinished, options.timeout), file=sys.stderr)
+            return None
+        time.sleep(options.interval)
 
 
 def main() -> int:
@@ -194,45 +346,21 @@ def main() -> int:
     _ = parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS)
     options = parser.parse_args(namespace=Options())
     commit = head_of("HEAD" if options.commit is None else options.commit)
-    deadline = time.monotonic() + options.timeout
-    covered, failures = commit, 0
-    while True:
-        try:
-            listed = listed_runs()
-        except UnreadableError as error:
-            failures += 1
-            print(f"ci-wait: gh couldn't read GitHub: {error}", file=sys.stderr)
-            if failures == READ_ATTEMPTS:
-                return UNFINISHED
-            time.sleep(options.interval)
-            continue
-        failures = 0
-        on_macs = [] if options.mac else list(filter(needs_a_mac, listed))
-        now_covered, runs = covering(
-            commit, [run for run in listed if run not in on_macs]
-        )
-        if now_covered not in {commit, covered}:
-            print(
-                f"No run checked {commit[:7]}, so this waits on {now_covered[:7]}, a newer push that contains it."
-            )
-        covered = now_covered
-        if len(runs) > 0 and all(run.get("status") == "completed" for run in runs):
-            break
-        if time.monotonic() >= deadline:
-            print(trouble(covered, runs, options.timeout), file=sys.stderr)
-            return UNFINISHED
-        time.sleep(options.interval)
-    not_awaited = [run for run in on_macs if checked_by(run) == covered]
-    failed_already = [run for run in not_awaited if run.get("conclusion") == FAILURE]
-    for run in runs + failed_already:
+    seen = final_look(commit, options)
+    if seen is None:
+        return UNFINISHED
+    failed_already = [
+        run for run in seen.not_awaited if run.get("conclusion") == FAILURE
+    ]
+    for run in seen.runs + failed_already:
         print(describe(run))
-    for run in not_awaited:
+    for run in seen.not_awaited:
         if run.get("status") != "completed":
             print(f"Not waited for, since it needs a Mac: {describe(run)}")
     return (
         NOT_SUCCESS
         if len(failed_already) > 0
-        or any(run.get("conclusion") not in PASSING for run in runs)
+        or any(run.get("conclusion") not in PASSING for run in seen.runs)
         else 0
     )
 
