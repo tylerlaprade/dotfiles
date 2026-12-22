@@ -451,6 +451,12 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual({module}.VALUE, 1)
 """
 
+LINT = """#!/bin/sh
+cd "$(dirname "$0")" || exit
+grep -q good ../../.config/ruff/ruff.toml || exit 2
+! git grep --untracked -n bad -- notes.md
+"""
+
 
 @final
 class AgentsPushTestsTest(ScratchPush):
@@ -467,6 +473,18 @@ class AgentsPushTestsTest(ScratchPush):
                 "AGENTS.md": "Notes\n",
             }
         )
+
+    def test_a_push_that_fails_lint_under_dotfiles_policy_is_refused(self) -> None:
+        policy = self.home / "Code/dotfiles/.config/ruff/ruff.toml"
+        policy.parent.mkdir(parents=True)
+        _ = policy.write_text("good\n")
+        self.start({"lint": LINT, "notes.md": "good\n"})
+        commit = self.commit({"notes.md": "bad\n"})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("notes.md:1:bad\n", pushed.stderr)
+        self.assertIn("the push is refused because lint failed", pushed.stderr)
+        self.assertFalse(self.remote_has(commit))
 
     def test_a_library_change_that_breaks_a_test_is_refused_naming_the_test(
         self,
