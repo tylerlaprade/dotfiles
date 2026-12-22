@@ -435,8 +435,9 @@
   --line-buffered`, since each line wakes the session.
 - Code that Sonnet or Haiku wrote is committed only after an Opus or Fable
   session or subagent has reviewed it with `approve-code <path>...`, in every
-  repository. The reviewer reads the change the command prints and runs the
-  approval line at its end. The commit-msg hook (`scripts/comment-check.sh`)
+  repository. The reviewer reads the change the command prints, runs the code the
+  way it will be used, with long and awkward input, then runs the approval line
+  at its end. The hook can prove the approval, not the trial. The commit-msg hook (`scripts/comment-check.sh`)
   finds such a commit by its `Co-Authored-By` line, looks the approval up in
   the reviewer's own transcript, and adds an `Agent-Review` line naming the
   model and session. Prose and media need no review, and an edit after the

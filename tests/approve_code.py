@@ -174,7 +174,9 @@ class ApproveCodeTest(unittest.TestCase):
         for agent in (None, "a1b2"):
             with self.subTest(agent=agent):
                 self.stage("app.py", f"changed = '{agent}'\n")
-                self.assertIn(f"+changed = '{agent}'", self.review(agent=agent))
+                shown = self.review(agent=agent)
+                self.assertIn(f"+changed = '{agent}'", shown)
+                self.assertIn("run it the way it will be used", shown)
                 self.assert_committed(BY_SONNET)
                 self.assertIn(
                     f"\nAgent-Review: {OPUS} {REVIEWER}\n",

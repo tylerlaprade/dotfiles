@@ -191,7 +191,8 @@ def show(paths: list[str]) -> int:
     for change in changes:
         print(change.text.encode("utf-8", "surrogateescape").decode(errors="replace"))
     print(
-        "If any of this is wrong, don't approve it: say what to fix. If all of it is right, approve exactly this change:"
+        "Reading this isn't enough: run it the way it will be used, with long text, line breaks and odd input wherever it takes any."
+        " If any of it is wrong, don't approve it: say what to fix. If all of it is right, approve exactly this change:"
     )
     print(f"approve-code --approve {review}")
     return 0
