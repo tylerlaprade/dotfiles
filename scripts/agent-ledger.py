@@ -545,10 +545,27 @@ def last_seen(issue: JSON, checked_times: JSON) -> datetime:
     )
 
 
+def latest_note(issue: JSON) -> str | None:
+    comments = cast("list[JSON]", issue.get("comments", []))
+    for comment in reversed(comments):
+        body = str(comment.get("body", ""))
+        for raw in body.splitlines():
+            line = raw.strip()
+            if line == "" or line.startswith((CHECK, OWNER_MARKER, "— ")):
+                continue
+            if line == "<!-- ask-check-answer -->":
+                continue
+            if (
+                OWNER_MARKER in body
+                and re.fullmatch(r"From .+, in /.*\.", line) is not None
+            ):
+                continue
+            return line
+    return None
+
+
 def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
-    comments = cast("list[JSON]", issue.get("comments", []))
-    latest = str(comments[-1].get("body", "")).strip() if len(comments) > 0 else ""
     ownership = owner_identity(issue, labeled(labels, OWNER))
     return {
         "number": issue["number"],
@@ -561,7 +578,7 @@ def entry(issue: JSON) -> JSON:
         "status": status_of(labels),
         "project": labeled(labels, PROJECT),
         "updated": issue["updatedAt"],
-        "latest": latest.splitlines()[0] if latest != "" else None,
+        "latest": latest_note(issue),
         "check": latest_check(issue),
         "check_by": latest_check_author(issue),
     }

@@ -230,6 +230,43 @@ class Listing(unittest.TestCase):
         )
         self.assertEqual(item["check"], "#6")
         self.assertEqual(item["check_by"], "Flint")
+        self.assertEqual(item["latest"], "Moved")
+
+    def test_a_checked_update_lists_the_note_and_the_source_separately(self) -> None:
+        item = entry(
+            self.issue(
+                "owner:Hex",
+                "waiting",
+                comments=[
+                    "Check: #5\n\nWaiting for the first draft.",
+                    "Check: #6\nCheck: #7\n\nWaiting for the second draft.\nMore detail.\n\n— Hex",
+                ],
+            )
+        )
+        self.assertEqual(item["latest"], "Waiting for the second draft.")
+        self.assertEqual(item["check"], "#6")
+        text = describe(item, datetime(2026, 12, 1, 12, tzinfo=UTC))
+        self.assertIn("latest: Waiting for the second draft.", text)
+        self.assertEqual(text.count("#6"), 1)
+
+    def test_an_ownership_receipt_does_not_hide_the_last_progress_note(self) -> None:
+        marker = '<!-- agent-owner {"kind":"owner","name":"Flint","id":"s","harness":"codex"} -->'
+        receipts = [
+            "Check: #8",
+            marker,
+            f"From Flint, Codex thread s, in /tmp/work.\n\n{marker}",
+        ]
+        item = entry(
+            self.issue("owner:Flint", comments=["The draft is ready.", *receipts])
+        )
+        self.assertEqual(item["latest"], "The draft is ready.")
+        self.assertEqual(item["owner_session"], "s")
+        self.assertEqual(item["check"], "#8")
+        self.assertIsNone(entry(self.issue(comments=receipts))["latest"])
+
+    def test_a_plain_note_that_opens_with_from_survives(self) -> None:
+        text = "From the editor, the second preview is easier to use."
+        self.assertEqual(entry(self.issue(comments=[text]))["latest"], text)
 
     def test_an_item_with_no_source_says_nobody_can_check_it(self) -> None:
         item = entry(self.issue("owner:Hex", comments=["Tyler will look later"]))
@@ -433,9 +470,10 @@ class NativeOwnershipTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 75, "", "not on this Mac")
             self.assertEqual(command[1:], ["sessions", "--hosts"])
             there = {"sessionId": "air-thread", "harness": "codex"}
+            local_records: dict[str, object] = {}
             hosts = {
                 "nodes": [
-                    {"host": "local", "records": {}},
+                    {"host": "local", "records": local_records},
                     {"host": "air", "records": {"air-thread": there}},
                 ],
                 "degraded": [{"host": "mini", "error": "timed out"}],
