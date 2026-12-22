@@ -6,7 +6,7 @@ description: the skills in ~/.claude/skills (the synced ones as anthropic-skills
 agents of each plugin that ~/.claude/settings.json enables. Each row gives the
 description's length and a token estimate (four characters to a token), ranked
 by that cost, with two flags. UNUSED means the recall index (~/.recall.db) shows
-no Skill call and no slash command for it in the last N days (default 30).
+no Skill call, Agent call or slash command for it in the last N days (default 30).
 DUPLICATE names another entry whose description shares at least RATIO of its
 words (default 0.6). Skills in ~/.agents/skills load in Codex and Grok, not
 Claude Code, so they are left out. Nothing is removed or disabled.
@@ -69,7 +69,7 @@ def frontmatter_fields(text: str) -> dict[str, str]:
 def entry_from(path: Path, kind: str, owner: str, fallback: str) -> Entry | None:
     fields = frontmatter_fields(path.read_text())
     description = fields.get("description")
-    if description is None:
+    if description is None or fields.get("disable-model-invocation") == "true":
         return None
     name = fields.get("name", fallback)
     return Entry(f"{owner}:{name}" if owner != "" else name, kind, owner, description)
@@ -121,7 +121,7 @@ def recent_uses(days: int) -> set[str]:
                 """
             SELECT m.c1, m.c2 FROM messages_content m
             JOIN sessions s ON s.session_id = m.c0
-            WHERE s.timestamp >= ? AND (m.c2 LIKE 'Skill: %' OR m.c2 LIKE '%<command-name>/%')
+            WHERE s.timestamp >= ? AND (m.c2 LIKE 'Skill: %' OR m.c2 LIKE 'Agent: %' OR m.c2 LIKE '%<command-name>/%')
             """,
                 (since,),
             ).fetchall(),
@@ -130,6 +130,8 @@ def recent_uses(days: int) -> set[str]:
     for role, text in rows:
         if role == "tool" and text.startswith("Skill: "):
             used.add(text.removeprefix("Skill: ").split()[0].lower())
+        if role == "tool" and text.startswith("Agent: "):
+            used.add(text.removeprefix("Agent: ").splitlines()[0].lower())
         used.update(match.group(1).lower() for match in COMMAND_NAME.finditer(text))
     return used
 
