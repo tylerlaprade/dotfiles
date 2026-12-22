@@ -192,15 +192,6 @@ sync_settings() {
   # people.
   reported_step "Hex settings" "$DOTFILES/scripts/sync/sync-hex.py"
   if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
-    codex_model_change=$(reported_step "Codex model" "$DOTFILES/scripts/sync/sync-codex-model.py")
-    if [[ -n $codex_model_change ]]; then
-      echo "$codex_model_change"
-      host=$(scutil --get LocalHostName)
-      report_once "Codex model changed" "The daily sync on $host moved Codex to its newest model" \
-        "$codex_model_change"$'\n\n'"Codex ranks its models in ~/.codex/models_cache.json and the sync follows the first one it lists. The reasoning effort that was set for the old model is removed, so the new model's own default applies; a lead can choose an effort for the new model in ~/.codex/config.toml."
-    else
-      report_cleared "Codex model changed"
-    fi
     reported_step "Codex settings" "$DOTFILES/scripts/sync/sync-codex-settings.py"
     local macos_args=()
     [[ $settings_only -eq 1 ]] && macos_args+=(--watch-run)

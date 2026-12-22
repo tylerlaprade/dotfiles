@@ -13,6 +13,7 @@ from typing import cast, final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SYNC = "scripts/sync/sync-codex-settings.py"
+CARRIED = "scripts/setup/codex-settings.json"
 
 type Setting = bool | int | str | list[str] | dict[str, Setting]
 type Settings = dict[str, Setting]
@@ -285,6 +286,10 @@ class CodexSettingsTest(unittest.TestCase):
 
 @final
 class CarriedTest(CodexSettingsTest):
+    def test_no_model_is_named_so_codex_uses_its_newest(self) -> None:
+        carried = cast("Settings", json.loads((REPOSITORY / CARRIED).read_text()))
+        self.assertNotIn("model", carried)
+
     def test_a_setting_no_code_names_reaches_the_other_mac_and_leaves_it_again(
         self,
     ) -> None:
