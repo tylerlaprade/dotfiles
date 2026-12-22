@@ -5,7 +5,8 @@
 # one, so a transcript gone at the source stays in the copy. The daily sync runs it on the personal Mac both ways,
 # since only the agent Mac takes SSH: the personal Mac's history to the agent Mac, and the agent Mac's back. When the
 # other Mac can't be reached, as when the personal Mac is away from home, it waits for a later run, and fails only once
-# its last copy is more than a week old. A copy into this Mac that would leave its disk with less than 10 GB free is
+# its last copy is more than a week old. A copy that breaks off while the other Mac still answers is tried once more,
+# and rsync sends only what is left; one that breaks off because it no longer answers waits the same way. A copy into this Mac that would leave its disk with less than 10 GB free is
 # refused before it starts.
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
 # make the run read the wrong lines.
@@ -29,7 +30,11 @@ done
 remote=
 [[ $source_home == *:* ]] && remote=${source_home%%:*}
 [[ $destination == *:* ]] && remote=${destination%%:*}
-if [[ -n $remote ]] && ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$remote" true 2>/dev/null; then
+wait_if_unreachable() {
+  if [[ -z $remote ]] || ssh -o BatchMode=yes -o ConnectTimeout=10 "$remote" true 2>/dev/null; then
+    return 0
+  fi
+  local copied_at now copied_on
   copied_at=$(cat "$last_copied" 2>/dev/null || echo 0)
   now=$(date +%s)
   copied_on=$(date -r "$copied_at" '+%F %R')
@@ -39,7 +44,9 @@ if [[ -n $remote ]] && ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$remote" tru
   fi
   echo "$remote is not reachable over SSH; the last copy at $destination is from $copied_on."
   exit 0
-fi
+}
+
+wait_if_unreachable
 
 copy=(rsync --archive --relative --mkpath --ignore-missing-args --rsync-path=/opt/homebrew/bin/rsync "${sources[@]}" "$destination")
 
@@ -54,7 +61,14 @@ if [[ $destination != *:* ]]; then
   fi
 fi
 
-"${copy[@]}"
+if [[ -n $remote ]]; then
+  "${copy[@]}" || {
+    wait_if_unreachable
+    "${copy[@]}"
+  }
+else
+  "${copy[@]}"
+fi
 date +%s >"$last_copied"
 exit
 }

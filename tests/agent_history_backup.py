@@ -47,12 +47,16 @@ class AgentHistoryBackupTest(unittest.TestCase):
         return self.home / ".local/state/agent-history-backup" / name
 
     def run_backup(
-        self, destination: str, source_home: Path | str | None = None
+        self,
+        destination: str,
+        source_home: Path | str | None = None,
+        tools: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         source = self.home if source_home is None else source_home
+        path = os.environ["PATH"] if tools is None else f"{tools}:{os.environ['PATH']}"
         return subprocess.run(
             [SCRIPT, str(source), destination],
-            env={**os.environ, "HOME": str(self.home)},
+            env={**os.environ, "HOME": str(self.home), "PATH": path},
             capture_output=True,
             text=True,
             check=False,
@@ -146,6 +150,48 @@ class AgentHistoryBackupTest(unittest.TestCase):
         result = self.run_backup(UNREACHABLE)
         self.assertEqual(result.returncode, 1)
         self.assertIn("has not been reachable over SSH for a week", result.stderr)
+
+    def copy_that_breaks_off(
+        self, *, copies_that_break: int, answers_after: bool
+    ) -> tuple[subprocess.CompletedProcess[str], int]:
+        tools = self.home / "tools"
+        tools.mkdir()
+        tried = tools / "tried"
+        answers = "exit 0" if answers_after else f"[ ! -e {tried} ]"
+        for name, body in (
+            ("ssh", answers),
+            (
+                "rsync",
+                f"echo x >> {tried}\n[ $(wc -l < {tried}) -gt {copies_that_break} ] || exit 12",
+            ),
+        ):
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        self.last_copied(UNREACHABLE).parent.mkdir(parents=True)
+        self.last_copied(UNREACHABLE).write_text(f"{int(time.time()) - DAY}\n")
+        result = self.run_backup(UNREACHABLE, tools=tools)
+        return result, len(tried.read_text().splitlines())
+
+    def test_a_copy_that_breaks_off_is_tried_once_more(self) -> None:
+        result, tries = self.copy_that_breaks_off(
+            copies_that_break=1, answers_after=True
+        )
+        self.assertEqual((result.returncode, tries), (0, 2))
+        copied_at = int(self.last_copied(UNREACHABLE).read_text())
+        self.assertAlmostEqual(copied_at, time.time(), delta=60)
+
+    def test_a_copy_that_breaks_off_twice_fails(self) -> None:
+        result, tries = self.copy_that_breaks_off(
+            copies_that_break=2, answers_after=True
+        )
+        self.assertEqual((result.returncode, tries), (12, 2))
+
+    def test_a_copy_cut_off_by_the_host_going_away_waits_for_a_later_run(self) -> None:
+        result, tries = self.copy_that_breaks_off(
+            copies_that_break=1, answers_after=False
+        )
+        self.assertEqual((result.returncode, tries), (0, 1))
+        self.assertIn("is not reachable over SSH; the last copy at", result.stdout)
 
     def test_an_unreachable_source_mac_is_handled_the_same_way(self) -> None:
         result = self.run_backup(f"{self.backup}/", "unreachable.invalid:")
