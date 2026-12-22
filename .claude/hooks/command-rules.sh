@@ -600,7 +600,7 @@ deny_worker_run_watch() {
     lead_of_event "$1"
     [[ -z $named_lead ]] || return 0
   fi
-  deny_command "Run ci-wait <commit> instead of gh run watch: a push starts several runs, and watching one, such as dotfiles' push run Checks, reports green before the others ran. ci-wait waits for every run and exits 0 only if each succeeded."
+  deny_command "Run ci-wait <commit> instead of gh run watch: a push starts several runs, and watching one, such as dotfiles' push run Checks, can report green though a check failed. ci-wait waits for every run and exits 0 only if each succeeded."
 }
 
 deny_lead_ci_watch() {

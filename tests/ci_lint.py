@@ -1,4 +1,5 @@
-"""Runs scripts/ci/lint.sh with stand-ins for ruff and pyrefly, and reads the workflow that calls it."""
+"""Runs scripts/ci/lint.sh with stand-ins for ruff and pyrefly, scripts/ci/shell-lint.sh with the real ShellCheck, and
+reads the scripts and workflows that lead to both."""
 
 from __future__ import annotations
 
@@ -68,12 +69,51 @@ class LintTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertNotIn("pyrefly", self.log.read_text())
 
-    def test_checks_of_a_commit_runs_this_script_through_the_quick_checks(self) -> None:
-        workflow = (REPOSITORY / ".github/workflows/checks-commit.yml").read_text()
+    def test_both_workflows_reach_both_lints_through_the_quick_checks(self) -> None:
+        for name in ("checks.yml", "checks-commit.yml"):
+            workflow = (REPOSITORY / ".github/workflows" / name).read_text()
+            self.assertIn("run: scripts/ci/linux-checks.sh", workflow)
+        checks = (REPOSITORY / "scripts/ci/linux-checks.sh").read_text()
+        self.assertIn("if ! scripts/ci/quick-checks.sh; then\n", checks)
         quick_checks = (REPOSITORY / "scripts/ci/quick-checks.sh").read_text()
-        self.assertIn("run: scripts/ci/quick-checks.sh\n", workflow)
         self.assertIn("\nscripts/ci/lint.sh || failed=1\n", quick_checks)
-        self.assertNotIn("ruff format --check", workflow)
+        self.assertIn("\nscripts/ci/shell-lint.sh &\n", quick_checks)
+        self.assertIn('\nwait "$shell_lint" || failed=1\n', quick_checks)
+
+
+@final
+class ShellLintTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.script = self.checkout / "scripts/ci/shell-lint.sh"
+        self.script.parent.mkdir(parents=True)
+        _ = shutil.copy(REPOSITORY / "scripts/ci/shell-lint.sh", self.script)
+        _ = shutil.copy(REPOSITORY / ".shellcheckrc", self.checkout)
+        _ = subprocess.run(["git", "init", "--quiet", self.checkout], check=True)
+
+    def lint_with(self, first_line: str) -> subprocess.CompletedProcess[str]:
+        (self.checkout / "a script").write_text(f"{first_line}\nrm $unquoted\n")
+        _ = subprocess.run(["git", "-C", self.checkout, "add", "--all"], check=True)
+        return subprocess.run(
+            [self.script], check=False, capture_output=True, text=True
+        )
+
+    def test_a_finding_in_any_script_shellcheck_reads_fails_the_lint(self) -> None:
+        for first_line in (
+            "#!/bin/bash",
+            "#!/bin/sh",
+            "#!/usr/bin/env bash",
+            "# shellcheck shell=bash",
+        ):
+            with self.subTest(first_line):
+                linted = self.lint_with(first_line)
+                self.assertNotEqual(linted.returncode, 0)
+                self.assertIn("SC2086", linted.stdout)
+
+    def test_a_zsh_script_is_left_out(self) -> None:
+        linted = self.lint_with("#!/bin/zsh")
+        self.assertEqual(linted.returncode, 0, linted.stdout + linted.stderr)
 
 
 if __name__ == "__main__":

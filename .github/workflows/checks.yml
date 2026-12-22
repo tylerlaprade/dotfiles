@@ -8,27 +8,26 @@ permissions:
   contents: read
 
 jobs:
-  start:
+  linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
       actions: write
       contents: read
     env:
-      GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.sha }}
       BRANCH: ${{ github.ref_name }}
     steps:
-      - name: Start Checks of a commit for this commit
-        run: gh workflow run checks-commit.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
       - name: Get the code and its history
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Get the latest Python
         uses: actions/setup-python@v7
         with:
           python-version: '3.x'
+          check-latest: true
       - name: Find what this push needs from a Mac
         id: mac
         env:
@@ -38,11 +37,39 @@ jobs:
           python3 scripts/ci/mac-work.py "$BEFORE" "$SHA" >> "$GITHUB_OUTPUT"
       - name: Start Offline Mac of a commit in place of the runs still waiting for a Mac
         if: ${{ steps.mac.outputs.offline_mac == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/ci/cancel-superseded.py offline-mac.yml "$BRANCH" "$SHA"
           gh workflow run offline-mac.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
       - name: Start Mac tests of a commit pushed without our git hooks
         if: ${{ steps.mac.outputs.tests != '' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           TESTS: ${{ steps.mac.outputs.tests }}
         run: gh workflow run mac-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA" -f tests="$TESTS"
+      - name: Get the tools the checks call
+        id: tools
+        continue-on-error: true
+        timeout-minutes: 5
+        run: scripts/ci/get-linux-tools.sh
+      - name: Check the commit
+        id: checks
+        if: ${{ steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        run: scripts/ci/linux-checks.sh | tee "$RUNNER_TEMP/checks.log"
+      - name: Start Checks of a commit, which fails naming what failed here, or checks it all when the tools did not come
+        if: ${{ steps.checks.outcome != 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ steps.checks.outcome }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          failed=
+          if [ "$CHECKS" = failure ]; then
+            named=$(sed -n 's/^::error:://p' "$RUNNER_TEMP/checks.log" | paste -sd ';' -)
+            failed="${named:-the checks stopped before naming what failed}, in $RUN"
+          fi
+          gh workflow run checks-commit.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA" -f failed="$failed"

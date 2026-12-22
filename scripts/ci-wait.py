@@ -4,8 +4,8 @@
 Waits for the GitHub Actions runs that check COMMIT (default: this repo's HEAD) in this repo's GitHub repository to
 finish, and exits 0 only when each one succeeded. A run whose title names a commit checks that commit, as dotfiles'
 Checks of a commit does, whatever commit was the newest when it started; any other run checks the commit it was started
-for. Dotfiles' push run, Checks, succeeds as soon as it has started the runs that check it, so watching the push run alone reports
-green before any check has run. A push's runs all exist once its push run has finished, so the wait
+for. Dotfiles' push run, Checks, succeeds even when a check in it failed, and starts Checks of a commit to fail in its
+place, so watching the push run alone reports green. A push's runs all exist once its push run has finished, so the wait
 ends when every run it found has finished.
 
 GitHub starts one run for a push of several commits, for the newest of them, so when COMMIT has no run, the wait moves

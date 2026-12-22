@@ -7,6 +7,9 @@ on:
       sha:
         description: The commit to check
         required: true
+      failed:
+        description: What already failed in the push's own run, which this run then only reports
+        default: ''
 
 permissions:
   contents: read
@@ -18,6 +21,13 @@ jobs:
     outputs:
       status: ${{ job.status }}
     steps:
+      - name: Report what failed in the push's own run
+        if: ${{ inputs.failed != '' }}
+        env:
+          FAILED: ${{ inputs.failed }}
+        run: |
+          echo "::error::$FAILED"
+          exit 1
       - name: Get the code
         uses: actions/checkout@v7
         with:
@@ -28,28 +38,9 @@ jobs:
           python-version: '3.x'
           check-latest: true
       - name: Get the tools the checks call
-        run: |
-          python3 -m pip install ruff pyrefly
-          npm install --global bun
-          sudo apt-get update -q
-          sudo apt-get install -y -q zsh ripgrep shfmt
-      - name: Link the tools where the scripts name them on a Mac
-        run: |
-          sudo mkdir -p /opt/homebrew/bin
-          for tool in python3 ruff pyrefly bun zsh rg shfmt; do
-            sudo ln -s "$(command -v "$tool")" "/opt/homebrew/bin/$tool"
-          done
-      - name: Link the shared lint policy where the project configs extend it
-        run: ln -s "$PWD/.config" ../../.config
-      - name: Check lint, the generated hooks and the property lists
-        run: scripts/ci/quick-checks.sh
-      - name: Check every test in tests/ that runs on Linux
-        if: ${{ !cancelled() }}
-        run: scripts/ci/run-tests.sh
-      - name: Check the recall skill
-        if: ${{ !cancelled() }}
-        working-directory: .agents/skills/recall
-        run: PYTHONPATH=scripts python3 -m unittest discover tests
+        run: scripts/ci/get-linux-tools.sh
+      - name: Check the commit
+        run: scripts/ci/linux-checks.sh
 
   rerun:
     needs: [linux]

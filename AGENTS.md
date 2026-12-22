@@ -287,17 +287,20 @@
   run that needs a Mac without waiting for it, unless given `--mac`; if that run
   fails, the stuck scan tells the lead whose push it checked. A session
   that pushed here, or to agents, waits on its CI with it, because the push run
-  Checks succeeds as soon as it has started the real ones. A commit GitHub never
+  Checks succeeds even when a check in it failed. A commit GitHub never
   ran takes the result of the nearest newer push that contains it, and a run a
   newer push cancelled takes the result of the same workflow's run for such a
   push. `ci-wait` names the commit each result is for.
 - GitHub gives Tyler's account five Mac jobs at once, shared by every repo, so
   a push asks for a Mac only for what this Mac could not have told it. Each
-  push runs Checks, whose one job starts Checks of a commit, all on Linux:
-  `scripts/ci/quick-checks.sh`, the tests in `tests/` that run there
-  (`scripts/ci/run-tests.sh`, which lists the ones that need a Mac) and the
-  recall skill's tests. `scripts/ci/mac-work.py` then says what the push needs
-  from a Mac. Offline Mac of a commit starts when the push changes a file the
+  push runs Checks, one job on one Linux machine, which runs
+  `scripts/ci/linux-checks.sh`: `scripts/ci/quick-checks.sh`, the tests in
+  `tests/` that run there (`scripts/ci/run-tests.sh`, which lists the ones that
+  need a Mac) and the recall skill's tests. A failed push run would notify Tyler,
+  so when a check fails, that run stays green and starts Checks of a commit,
+  which fails naming what failed. When the tools did not download, Checks of a
+  commit runs the checks itself, on another machine. `scripts/ci/mac-work.py`
+  says what the push needs from a Mac. Offline Mac of a commit starts when the push changes a file the
   setup may use, which is every file except the ones
   `scripts/ci/offline-mac/setup_files.py` lists. The check replaces each file
   on the unused list with one that fails the run and names itself, so a file
@@ -350,7 +353,7 @@
   refuses the push when one fails, printing the test's output. Before the
   tests, a push of this repo runs `scripts/ci/quick-checks.sh` on a copy of the
   pushed commit, whatever it changes: lint, the generated hooks and the
-  property lists, in about a second. A test covers a
+  property lists, in about four seconds. A test covers a
   script that it or a helper it uses from `tests/lib` names by path, basename or command name, and a data file only where
   it joins the file's path to its repository root (`REPOSITORY /` or
   `parents[1] /` in Python, `$repo_root/` or `${0:A:h:h}/` in zsh), so a test
