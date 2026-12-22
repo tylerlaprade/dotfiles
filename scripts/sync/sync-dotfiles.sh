@@ -367,7 +367,6 @@ fi
 # Gemini CLI home at ~/.gemini and still reads GEMINI.md there.
 mkdir -p "$HOME/.gemini"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
-link "$DOTFILES/.gemini/settings.json" "$HOME/.gemini/settings.json"
 mkdir -p "$HOME/.gemini/config"
 link "$DOTFILES/.gemini/config/hooks.json" "$HOME/.gemini/config/hooks.json"
 mkdir -p "$HOME/.config/opencode/plugins"
