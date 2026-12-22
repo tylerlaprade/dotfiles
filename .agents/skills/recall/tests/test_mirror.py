@@ -83,6 +83,7 @@ HOSTS = [
 ]
 THIS_MAC = "This-Mac"
 SESSION = "22222222-2222-2222-2222-222222222222"
+OTHER_SESSION = "33333333-3333-3333-3333-333333333333"
 
 
 class Mirror(unittest.TestCase):
@@ -249,6 +250,35 @@ class Mirror(unittest.TestCase):
         copy = self.corpus.mirror / "air" / path.relative_to(self.air_home)
         self.assertEqual(copy.read_bytes(), path.read_bytes())
         self.assertEqual(len(self.copied_files()), len(before) + 1)
+
+    def test_a_transcript_rewritten_at_the_source_keeps_the_copy_it_replaces(
+        self,
+    ) -> None:
+        path = self.air_session("the whole conversation " * 50)
+        copy = self.corpus.mirror / "air" / path.relative_to(self.air_home)
+        earlier: set[bytes] = set()
+        for text in ("cut short", "started over " * 90):
+            _ = self.mirror_air()
+            earlier.add(copy.read_bytes())
+            _ = self.air_session(text, mode="w")
+        self.assertEqual(self.mirror_air().copied, 1)
+        self.assertEqual(copy.read_bytes(), path.read_bytes())
+        kept = [each for each in copy.parent.iterdir() if each != copy]
+        self.assertEqual({each.read_bytes() for each in kept}, earlier)
+        self.assertEqual([each for each in kept if each.suffix == ".jsonl"], [])
+
+    def test_one_file_that_cannot_be_read_does_not_stop_the_others(self) -> None:
+        locked = self.air_session("private " * 50)
+        other = self.air_session("open " * 50, OTHER_SESSION)
+        _ = self.mirror_air()
+        _ = self.air_session("more")
+        _ = self.air_session("a later turn", OTHER_SESSION)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o600)
+        with self.assertRaisesRegex(mirror.HostError, "1 folders did not copy"):
+            _ = self.mirror_air()
+        copy = self.corpus.mirror / "air" / other.relative_to(self.air_home)
+        self.assertEqual(copy.read_bytes(), other.read_bytes())
 
     def test_the_total_to_copy_is_printed_before_copying(self) -> None:
         self.air_session("first " * 50)

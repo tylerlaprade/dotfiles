@@ -151,17 +151,17 @@ def write_parts() -> None:
     for request in requests:
         path = home / str(request["source"])
         offset = int(request["offset"])
-        matches = (
-            path.is_file()
-            and path.stat().st_size >= offset
-            and prefix_digest(path, offset) == request["sha256"]
-        )
+        try:
+            with path.open("rb") as source:
+                matches = (
+                    path.stat().st_size >= offset
+                    and prefix_digest(path, offset) == request["sha256"]
+                )
+                if matches:
+                    source.seek(offset)
+                    with (parts / str(request["id"])).open("wb") as target:
+                        shutil.copyfileobj(source, target)
+        except OSError:
+            matches = False
         results[str(request["id"])] = matches
-        if matches:
-            with (
-                path.open("rb") as source,
-                (parts / str(request["id"])).open("wb") as target,
-            ):
-                source.seek(offset)
-                shutil.copyfileobj(source, target)
     (export / RESULTS_NAME).write_text(json.dumps(results), encoding="utf-8")

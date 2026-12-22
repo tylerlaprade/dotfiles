@@ -13,6 +13,7 @@ import argparse
 import fcntl
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -121,11 +122,23 @@ def copy_group(host: str, directory: str, group: list[Entry]) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for start in range(0, len(group), COPY_BATCH):
         batch = group[start : start + COPY_BATCH]
+        for entry in batch:
+            keep_replaced(local_copy(host, entry), entry.size)
         rex(host, "cp", *[f":{entry.source}" for entry in batch], f"{target}/")
 
 
 def local_copy(host: str, entry: Entry) -> Path:
     return MIRROR_DIR / host / entry.destination
+
+
+def keep_replaced(copy: Path, size: int) -> None:
+    """Keep beside it, under a name no search reads, a transcript's copy that a rewritten source is about to replace."""
+    if copy.suffix != ".jsonl" or not copy.is_file():
+        return
+    held = copy.stat()
+    if held.st_size != size:
+        kept = copy.with_name(f"{copy.name}.replaced-{held.st_mtime_ns}")
+        shutil.copy2(copy, kept)
 
 
 def appendable(host: str, entry: Entry) -> bool:
