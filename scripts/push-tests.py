@@ -3,7 +3,7 @@
        push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
        push-tests --covering REPOSITORY COMMIT < changed paths
 
-Git's pre-push hook for ~/Code/dotfiles, agents, session-guard and claude-title (hook.push-tests in
+Git's pre-push hook for ~/Code/dotfiles, agents, session-guard, claude-title and cw (hook.push-tests in
 .config/git/NAME.gitconfig). Before a push goes out,
 it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
 instead of as a red CI run. Whatever a push changes, it first runs the commit's quick checks, dotfiles'
@@ -35,7 +35,7 @@ job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/ru
 --covering, it prints the tests that cover the paths it reads, which scripts/ci/mac-work.py asks for a push made without
 this hook.
 
-In session-guard and claude-title, a push that changes more than Markdown runs the repository's own check script
+In session-guard, claude-title and cw, a push that changes more than Markdown runs the repository's own check script
 instead, inside heavy, in the working tree, where Cargo's build is warm, and every push there checks the links in its
 Markdown files first. In every repository, a push that changes a workflow GitHub could not parse is refused. A pass counts for later pushes of the same
 content when nothing was uncommitted.
@@ -160,7 +160,7 @@ AGENTS = Repository(
     quick_checks="lint",
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
-CARGO_PROJECTS = {"claude-title", "session-guard"}
+CARGO_PROJECTS = {"claude-title", "cw", "session-guard"}
 CARGO_CHECK = "check"
 WORKFLOWS = PurePosixPath(".github/workflows")
 

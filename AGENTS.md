@@ -359,7 +359,7 @@
   "scripts/**/*.sh"`, and covers every script the glob matches. A push of code
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
-  In session-guard and claude-title, a push that changes more than Markdown
+  In session-guard, claude-title and cw, a push that changes more than Markdown
   runs that repository's own `./check` in its working tree instead, inside
   heavy: about a minute and a half in session-guard and half a minute in
   claude-title. Every push there first checks the links in its Markdown files.

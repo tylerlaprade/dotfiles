@@ -1,0 +1,3 @@
+[hook "push-tests"]
+	event = pre-push
+	command = ~/.local/share/dotfiles/current/scripts/push-tests.py

@@ -37,3 +37,5 @@
 	path = ~/Code/dotfiles/.config/git/session-guard.gitconfig
 [includeIf "gitdir:~/Code/claude-title/"]
 	path = ~/Code/dotfiles/.config/git/claude-title.gitconfig
+[includeIf "gitdir:~/Code/cw/"]
+	path = ~/Code/dotfiles/.config/git/cw.gitconfig
