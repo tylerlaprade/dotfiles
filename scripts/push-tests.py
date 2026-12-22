@@ -3,8 +3,8 @@
        push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
        push-tests --covering REPOSITORY COMMIT < changed paths
 
-Git's pre-push hook for ~/Code/dotfiles and ~/Code/agents (hook.push-tests in .config/git/dotfiles.gitconfig and
-agents.gitconfig). Before a push goes out,
+Git's pre-push hook for ~/Code/dotfiles, agents, session-guard and claude-title (hook.push-tests in
+.config/git/NAME.gitconfig). Before a push goes out,
 it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
 instead of as a red CI run. Whatever a push changes, it first runs the commit's quick checks, dotfiles'
 scripts/ci/quick-checks.sh or agents' lint, on a copy of the commit laid out as in ~/Code, where the shared lint policy
@@ -34,6 +34,10 @@ REPOSITORY, in FOLDER, three at a time, and prints the path of each one that fai
 job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/run-tests.sh runs it on GitHub. With
 --covering, it prints the tests that cover the paths it reads, which scripts/ci/mac-work.py asks for a push made without
 this hook.
+
+In session-guard and claude-title, a push that changes more than Markdown runs the repository's own check script
+instead, inside heavy, in the working tree, where Cargo's build is warm. A pass counts for later pushes of the same
+content when nothing was uncommitted.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
 it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
@@ -155,6 +159,8 @@ AGENTS = Repository(
     quick_checks="lint",
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
+CARGO_PROJECTS = {"claude-title", "session-guard"}
+CARGO_CHECK = "check"
 
 
 @dataclass(frozen=True)
@@ -500,6 +506,15 @@ def say(*lines: str) -> None:
     print(*lines, sep="\n", file=sys.stderr)
 
 
+def say_uncommitted(working_tree: Path) -> None:
+    uncommitted = uncommitted_files(working_tree)
+    if len(uncommitted) > 0:
+        say(
+            "push-tests: these ran in the working tree, whose uncommitted changes the push does not carry:",
+            *(f"  {path}" for path in uncommitted),
+        )
+
+
 def run_test(
     repository: Repository, folder: Path, test: PurePosixPath
 ) -> tuple[bool, list[str]]:
@@ -665,11 +680,8 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
                 f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in the working tree, since it has no snapshot"
             )
             status = run_in_heavy(repository, working_tree, list(map(str, tests)))
-            if status != 0 and len(uncommitted := uncommitted_files(working_tree)) > 0:
-                say(
-                    "push-tests: these ran in the working tree, whose uncommitted changes the push does not carry:"
-                )
-                say(*(f"  {path}" for path in uncommitted))
+            if status != 0:
+                say_uncommitted(working_tree)
             return status
         results = {
             test: result_of(repository, test, content)
@@ -688,6 +700,47 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
     finally:
         if lock is not None:
             os.close(lock)
+
+
+def is_as_committed(working_tree: Path, tree: str) -> bool:
+    return (
+        git("rev-parse", "HEAD^{tree}").strip() == tree
+        and len(uncommitted_files(working_tree)) == 0
+    )
+
+
+def check_cargo_push(commit: str, working_tree: Path) -> int:
+    if git("ls-tree", "--name-only", "--full-tree", commit, CARGO_CHECK) == "":
+        return 0
+    if all(path.suffix == ".md" for path in changed_files(commit)):
+        say(f"push-tests: {commit[:8]} changes only prose")
+        return 0
+    tree = git("rev-parse", f"{commit}^{{tree}}").strip()
+    result = Result(
+        Path.home() / ".local/state/push-tests" / working_tree.name / CARGO_CHECK / tree
+    )
+    if result.passed():
+        say(f"push-tests: ./{CARGO_CHECK} already passed on the same content")
+        return 0
+    before = is_as_committed(working_tree, tree)
+    say(f"push-tests: running ./{CARGO_CHECK} in the working tree")
+    status = subprocess.run(
+        [HEAVY, working_tree / CARGO_CHECK],
+        cwd=working_tree,
+        env=outside_git(),
+        check=False,
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr,
+    ).returncode
+    if status == 0:
+        if before and is_as_committed(working_tree, tree):
+            result.path.parent.mkdir(parents=True, exist_ok=True)
+            _ = result.path.write_text(PASSED)
+            result.drop_older()
+        return 0
+    refuse([PurePosixPath(CARGO_CHECK)])
+    say_uncommitted(working_tree)
+    return 1
 
 
 def is_behind(commit: str, remote_commit: str) -> bool:
@@ -737,7 +790,13 @@ def main() -> int:
             )
             return 1
     return max(
-        (check_push(repository, commit, working_tree) for commit in pushed), default=0
+        (
+            check_cargo_push(commit, working_tree)
+            if working_tree.name in CARGO_PROJECTS
+            else check_push(repository, commit, working_tree)
+            for commit in pushed
+        ),
+        default=0,
     )
 
 

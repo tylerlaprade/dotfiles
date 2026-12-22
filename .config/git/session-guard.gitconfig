@@ -4,3 +4,6 @@
 	event = pre-commit
 	event = commit-msg
 	command = ~/.local/share/agents/current/bossman/bin/leak-check
+[hook "push-tests"]
+	event = pre-push
+	command = ~/.local/share/dotfiles/current/scripts/push-tests.py

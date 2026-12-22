@@ -545,5 +545,58 @@ class AgentsPushTestsTest(ScratchPush):
         self.assertNotIn("tests/test_other.py", pushed.stderr)
 
 
+CHECK = """#!/bin/sh
+echo checked >>"$HOME/checks"
+! grep -n bad src/main.rs /dev/null
+"""
+
+
+@final
+class CargoPushTestsTest(ScratchPush):
+    repository_name = "session-guard"
+
+    def start_project(self) -> None:
+        self.start({"check": CHECK, "src/main.rs": "good\n", "README.md": "Notes\n"})
+
+    def checks(self) -> int:
+        log = self.home / "checks"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def test_a_push_that_fails_the_check_is_refused_and_a_mended_one_goes_out(
+        self,
+    ) -> None:
+        self.start_project()
+        commit = self.commit({"src/main.rs": "bad\n"})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("src/main.rs:1:bad", pushed.stderr)
+        self.assertIn("the push is refused because check failed", pushed.stderr)
+        self.assertFalse(self.remote_has(commit))
+        mended = self.commit({"src/main.rs": "mended\n"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertTrue(self.remote_has(mended))
+        self.assertEqual(len(self.heavy_runs()), 2)
+
+    def test_a_push_of_prose_runs_nothing(self) -> None:
+        self.start_project()
+        _ = self.commit({"README.md": "More\n"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(self.checks(), 0)
+
+    def test_a_lost_push_keeps_its_pass_unless_the_tree_held_uncommitted_work(
+        self,
+    ) -> None:
+        self.start_project()
+        for uncommitted, runs in ((False, 1), (True, 3)):
+            with self.subTest(uncommitted=uncommitted):
+                _ = self.commit({"src/main.rs": f"good, {uncommitted}\n"})
+                if uncommitted:
+                    self.write({"src/main.rs": "someone else's work\n"})
+                self.lose_the_next_push()
+                self.assertNotEqual(self.push().returncode, 0)
+                self.assertEqual(self.push().returncode, 0)
+                self.assertEqual(self.checks(), runs)
+
+
 if __name__ == "__main__":
     _ = unittest.main()
