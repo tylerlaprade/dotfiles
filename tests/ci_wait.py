@@ -38,7 +38,9 @@ if "/actions/workflows?" in path:
     answer(200, [], {"workflows": [{"id": name, "name": name} for name in names]})
 if "/jobs?" in path:
     steps = json.loads((state / "steps.json").read_text())
-    answer(200, [], {"jobs": [{"steps": steps}]})
+    answer(200, [], {"jobs": [{"id": 5, "steps": steps, "conclusion": "failure"}]})
+if path.endswith("/check-runs/5/annotations"):
+    answer(200, [], json.loads((state / "annotations.json").read_text()))
 queue = json.loads((state / "listings.json").read_text())
 listing = queue.pop(0) if len(queue) > 1 else queue[0]
 (state / "listings.json").write_text(json.dumps(queue))
@@ -98,9 +100,15 @@ def on_a_mac(status: str, conclusion: str = "") -> dict[str, str]:
     return run("Offline Mac of a commit", OTHER, status, conclusion, title)
 
 
+NO_MACHINE = (
+    "The job was not acquired by Runner of type hosted even after multiple attempts"
+)
+
+
 class CiWaitTest(unittest.TestCase):
     state: Path
     environment: dict[str, str]
+    annotation: str = "Process completed with exit code 1."
 
     @override
     def setUp(self) -> None:
@@ -127,6 +135,9 @@ class CiWaitTest(unittest.TestCase):
         options: tuple[str, ...] = (),
         steps: tuple[dict[str, str], ...] = (),
     ) -> subprocess.CompletedProcess[str]:
+        _ = (self.state / "annotations.json").write_text(
+            json.dumps([{"message": self.annotation}])
+        )
         _ = (self.state / "listings.json").write_text(json.dumps(listings))
         _ = (self.state / "steps.json").write_text(json.dumps(steps))
         return subprocess.run(
@@ -450,6 +461,53 @@ class CiWaitTest(unittest.TestCase):
         done = self.wait_given([{"X-Ratelimit-Remaining": "4000"}])
         self.assertEqual(done.returncode, 2)
         self.assertIn("couldn't read GitHub", done.stderr)
+
+    def test_a_run_no_mac_ever_took_is_not_a_failed_check(self) -> None:
+        self.annotation = NO_MACHINE
+        listing = [push_run(), on_a_mac("completed", "failure")]
+        done = self.wait_given([listing])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            f"Not a failed check, since no Mac ran it: Offline Mac of a commit of {COMMIT[:7]} got no machine",
+            done.stdout,
+        )
+
+    def test_a_wait_for_the_mac_goes_on_until_a_retry_gets_one(self) -> None:
+        self.annotation = NO_MACHINE
+        without = [push_run(), on_a_mac("completed", "failure")]
+        done = self.wait_given(
+            [without, without, [push_run(), on_a_mac("completed", "success")]],
+            options=("--mac",),
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"Offline Mac of a commit of {COMMIT[:7]} success", done.stdout)
+
+    def test_a_wait_for_a_mac_that_never_comes_ends_unfinished(self) -> None:
+        self.annotation = NO_MACHINE
+        done = self.wait_given(
+            [[push_run(), on_a_mac("completed", "failure")]],
+            timeout="0",
+            options=("--mac",),
+        )
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("got no machine", done.stderr)
+
+    def test_a_run_no_mac_took_gives_way_to_the_newer_one(self) -> None:
+        self.annotation = NO_MACHINE
+        older, newer = self.pushed_in_turn(2)
+        done = self.wait_given(
+            [
+                [
+                    run("Offline Mac", newer, "completed", "success"),
+                    run("Offline Mac", older, "completed", "failure"),
+                    run("Checks", older, "completed", "success"),
+                ]
+            ],
+            commit=older,
+            options=("--mac",),
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"Offline Mac of {newer[:7]} success", done.stdout)
 
 
 if __name__ == "__main__":

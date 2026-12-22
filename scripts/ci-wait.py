@@ -14,6 +14,10 @@ cancels the older push's run still waiting, so a cancelled run gives way to that
 commit that contains COMMIT. A cancelled run that no newer run covers counts as a failure, because nothing checked that
 commit.
 
+A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. It gives way
+to a newer run the same way. With none, its retry is still to come, so the wait goes on, or for a run that needs a Mac,
+ends without it and says so.
+
 A run whose workflow has the word Mac in its name can wait an hour for one of GitHub's Macs, and an agent's own Mac ran
 the tests that cover the change before the push. So the wait ends without such a run and names it. If it later fails,
 the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
@@ -49,7 +53,10 @@ UNFINISHED = 2
 PASSING = {"success", "neutral", "skipped"}
 CANCELLED = "cancelled"
 FAILURE = "failure"
+NO_MACHINE = "got no machine"
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted"
 RUNS = "repos/{owner}/{repo}/actions/runs"
+CHECK_RUNS = "repos/{owner}/{repo}/check-runs"
 WORKFLOWS = "repos/{owner}/{repo}/actions/workflows?per_page=100"
 LISTED = f"{RUNS}?per_page=100&exclude_pull_requests=true"
 NOT_MODIFIED = 304
@@ -140,6 +147,7 @@ class GitHub:
     runs: list[JSON] = field(default_factory=list)
     workflows: dict[object, object] = field(default_factory=dict)
     started: dict[object, list[str]] = field(default_factory=dict)
+    without_machine: dict[tuple[object, object], bool] = field(default_factory=dict)
 
     def listed_runs(self) -> list[JSON]:
         answer = read(LISTED, self.tag)
@@ -156,13 +164,36 @@ class GitHub:
             self.workflows |= {each.get("id"): each.get("name") for each in named}
         return self.workflows.setdefault(number, run.get("name"))
 
+    def jobs_of(self, run: JSON) -> list[JSON]:
+        answer = read(f"{RUNS}/{run.get('id')}/jobs?per_page=100")
+        return cast("list[JSON]", json.loads(answer.body)["jobs"])
+
+    def never_got_a_machine(self, job: JSON) -> bool:
+        answer = read(f"{CHECK_RUNS}/{job.get('id')}/annotations")
+        return any(
+            str(note.get("message")).startswith(NOT_ACQUIRED)
+            for note in cast("list[JSON]", json.loads(answer.body))
+        )
+
+    def judged(self, run: JSON) -> JSON:
+        if run.get("conclusion") != FAILURE:
+            return run
+        attempt = run.get("id"), run.get("run_attempt")
+        if attempt not in self.without_machine:
+            unpassed = [
+                job for job in self.jobs_of(run) if job.get("conclusion") not in PASSING
+            ]
+            self.without_machine[attempt] = len(unpassed) > 0 and all(
+                map(self.never_got_a_machine, unpassed)
+            )
+        return (
+            run | {"conclusion": NO_MACHINE} if self.without_machine[attempt] else run
+        )
+
     def workflows_started_by(self, run: JSON) -> list[str]:
         number = run.get("id")
         if number not in self.started:
-            jobs = cast(
-                "list[JSON]",
-                json.loads(read(f"{RUNS}/{number}/jobs?per_page=100").body)["jobs"],
-            )
+            jobs = self.jobs_of(run)
             self.started[number] = [
                 started[1]
                 for job in jobs
@@ -189,23 +220,29 @@ def contains(newer: str, commit: str) -> bool:
     )
 
 
-def is_cancelled(run: JSON) -> bool:
-    return run.get("status") == "completed" and run.get("conclusion") == CANCELLED
+def checked_nothing(run: JSON) -> bool:
+    return run.get("status") == "completed" and run.get("conclusion") in {
+        CANCELLED,
+        NO_MACHINE,
+    }
 
 
-def replacing(run: JSON, newer: list[JSON]) -> list[JSON]:
-    same_workflow = [
-        other
-        for other in newer
-        if other.get("name") == run.get("name") and not is_cancelled(other)
-    ]
-    if len(same_workflow) > 0:
-        return same_workflow[:1]
+def replacing(github: GitHub, run: JSON, newer: list[JSON]) -> list[JSON]:
+    same_workflow = next(
+        (
+            other
+            for other in map(github.judged, newer)
+            if other.get("name") == run.get("name") and not checked_nothing(other)
+        ),
+        None,
+    )
+    if same_workflow is not None:
+        return [same_workflow]
     unfinished = [other for other in newer if other.get("status") != "completed"]
     return unfinished if len(unfinished) > 0 else [run]
 
 
-def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
+def covering(github: GitHub, commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
     oldest_first = list(reversed(runs))
     checked = list(dict.fromkeys(map(checked_by, oldest_first)))
     covered = (
@@ -213,8 +250,8 @@ def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
         if commit in checked
         else next((newer for newer in checked if contains(newer, commit)), commit)
     )
-    own = [run for run in oldest_first if checked_by(run) == covered]
-    if not any(map(is_cancelled, own)):
+    own = [github.judged(run) for run in oldest_first if checked_by(run) == covered]
+    if not any(map(checked_nothing, own)):
         return covered, own
     containing = {
         newer for newer in checked if newer != covered and contains(newer, covered)
@@ -222,7 +259,9 @@ def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
     newer_runs = [run for run in oldest_first if checked_by(run) in containing]
     decided: list[JSON] = []
     for run in own:
-        for deciding in replacing(run, newer_runs) if is_cancelled(run) else [run]:
+        for deciding in (
+            replacing(github, run, newer_runs) if checked_nothing(run) else [run]
+        ):
             if deciding not in decided:
                 decided.append(deciding)
     return covered, decided
@@ -296,15 +335,21 @@ class Look:
 def look(github: GitHub, commit: str, *, mac: bool) -> Look:
     listed = github.listed_runs()
     on_macs = [run for run in listed if not mac and needs_a_mac(run.get("name"))]
-    covered, runs = covering(commit, [run for run in listed if run not in on_macs])
-    unfinished = [describe(run) for run in runs if run.get("status") != "completed"]
+    covered, runs = covering(
+        github, commit, [run for run in listed if run not in on_macs]
+    )
+    unfinished = [
+        describe(run)
+        for run in runs
+        if run.get("status") != "completed" or run.get("conclusion") == NO_MACHINE
+    ]
     if len(unfinished) == 0:
         unfinished = started_but_unlisted(github, runs, listed, mac=mac)
     return Look(
         covered,
         runs,
         unfinished,
-        [run for run in on_macs if checked_by(run) == covered],
+        [github.judged(run) for run in on_macs if checked_by(run) == covered],
     )
 
 
@@ -357,6 +402,8 @@ def main() -> int:
     for run in seen.not_awaited:
         if run.get("status") != "completed":
             print(f"Not waited for, since it needs a Mac: {describe(run)}")
+        elif run.get("conclusion") == NO_MACHINE:
+            print(f"Not a failed check, since no Mac ran it: {describe(run)}")
     return (
         NOT_SUCCESS
         if len(failed_already) > 0
