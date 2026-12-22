@@ -7,6 +7,7 @@
 set -euo pipefail
 
 app=/Applications/Rex.app
+partial=/Applications/Rex.app.installing
 team=AG92C3PT77
 feed=https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml
 
@@ -49,7 +50,9 @@ if [[ $signature != *"TeamIdentifier=$team"* ]] || ! codesign --verify --deep --
   echo "Rex.app is not signed by Rex's team ($team) and notarized, so it was not installed." >&2
   exit 1
 fi
-ditto "$mounted/Rex.app" "$app"
+rm -rf "$partial"
+ditto "$mounted/Rex.app" "$partial"
+mv "$partial" "$app"
 finished=yes
 exit
 }
