@@ -63,6 +63,9 @@
 # without an id name no session, so --workspace refuses them. On another host the
 # command typed there asks cw for the folder first. These options may come anywhere among Claude's
 # options, and Claude never sees them.
+# A new Claude worker needs --model, since without one it runs on Sonnet, which is only for steps already decided. A
+# Claude session that is already running on its host is not resumed, since both copies would write one transcript;
+# --fork-session still copies it.
 # --effort LEVEL sets a session's reasoning effort. Claude takes low, medium,
 # high, xhigh or max and gets its own --effort. Codex also takes ultra: once the
 # tab has attached, codex-send --effort moves the thread to that level, new or
@@ -141,9 +144,19 @@ refuse_ended() {
   exit 1
 }
 
+read_identity() {
+  identity=$("${host_leads[@]}" identity "$1" --harness "$2") || identity=
+}
+
+refuse_running() {
+  [[ -n "$identity" ]] && jq -e '.running == true' <<<"$identity" >/dev/null || return 0
+  echo "spawn-session: not resumed. Session $1 is already running $where, and two copies would write one transcript. Send it a message instead, or end it first." >&2
+  exit 1
+}
+
 classify_resumed() {
-  local identity="" name=""
-  if ! identity=$("${host_leads[@]}" identity "$1" --harness "$2"); then
+  local name=""
+  if [[ -z "$identity" ]]; then
     lead_reason="leads could not read session $1, so it may be a lead's"
     return
   fi
@@ -226,7 +239,8 @@ spawn_codex() {
     fi
   else
     refuse_ended "$resumed"
-    classify_resumed "$resumed" codex
+    read_identity "$resumed" codex
+    classify_resumed "$resumed"
     if [[ -n "$lead_reason" ]]; then
       caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
       require_lead_starter "$lead_reason" "$caller"
@@ -392,6 +406,7 @@ session_id=
 session_name=
 resumed=
 unnamed_resume=
+model=
 previous=
 for option in "$@"; do
   case $option in
@@ -401,11 +416,13 @@ for option in "$@"; do
     --session-id=*) session_id=${option#--session-id=} ;;
     --name=*) session_name=${option#--name=} ;;
     --effort=*) check_effort "${option#--effort=}" low medium high xhigh max ;;
+    --model=*) model=${option#--model=} ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
         --name | -n) session_name=$option ;;
         --effort) check_effort "$option" low medium high xhigh max ;;
+        --model) [[ "$option" == -* ]] || model=$option ;;
         --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
         *) ;;
       esac
@@ -421,12 +438,20 @@ worker=true
 if [[ -n "$session_name" ]]; then
   classify_worker "$session_name"
 fi
+if [[ -n "$fresh" && "$worker" == true && -z "$model" ]]; then
+  echo "spawn-session: a new Claude worker needs --model, such as --model opus. Without one it runs on Sonnet, which is only for steps already decided." >&2
+  exit 1
+fi
 [[ -z "$resumed" ]] || refuse_ended "$resumed"
 lead_reason=
+if [[ -n "$resumed" ]]; then
+  read_identity "$resumed" claude
+  [[ -n "$unnamed_resume" ]] || refuse_running "$resumed"
+fi
 if [[ "$worker" == false ]]; then
   lead_reason="$session_name is a lead's name"
 elif [[ -n "$resumed" ]]; then
-  classify_resumed "$resumed" claude
+  classify_resumed "$resumed"
 elif [[ -z "$fresh" ]]; then
   lead_reason="${unnamed_resume:---resume alone} names no session, so it may be a lead's"
 fi
