@@ -21,14 +21,19 @@ other Mac did not answer or iCloud has not delivered it yet; do not tell Tyler i
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
@@ -239,6 +244,14 @@ def for_an_agent(sources: list[Path], who: str) -> int:
     return 0
 
 
+@contextmanager
+def one_share_at_a_time() -> Generator[None]:
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "tyler.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def read_records() -> dict[str, dict[str, str]]:
     path = STATE / "tyler.json"
     if not path.exists():
@@ -323,16 +336,16 @@ def for_tyler(sources: list[Path]) -> int:
         )
     folder = ICLOUD_DRIVE / SHARED_FOLDER
     folder.mkdir(exist_ok=True)
-    records = read_records()
     said: list[str] = []
     placed: list[Placed] = []
-    with tempfile.TemporaryDirectory() as scratch:
+    with one_share_at_a_time(), tempfile.TemporaryDirectory() as scratch:
+        records = read_records()
         for source in sources:
             origin = f"{this_host()}:{source}"
             placed.append(
                 place(packed(source, Path(scratch)), origin, folder, records, said)
             )
-    write_records(records)
+            write_records(records)
     for line in said:
         print(line)
     names, verb = in_words([item.name for item in placed])

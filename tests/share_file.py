@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -335,6 +337,51 @@ class ForTylerTest(ShareFileTestCase):
         self.assertEqual(
             sorted(path.name for path in self.shared_folder().iterdir()),
             ["report.pdf"],
+        )
+
+    def test_two_sessions_sharing_at_once_both_keep_their_file(self) -> None:
+        first = self.source("report.pdf", "one", "first")
+        second = self.source("report.pdf", "two", "second")
+        copy = shutil.copyfile
+        copying = threading.Event()
+        started: list[subprocess.Popen[str]] = []
+
+        def share_in_the_middle(source: Path, target: Path) -> None:
+            _ = copy(source, target)
+            if not copying.is_set():
+                copying.set()
+                started.append(self.share_from_another_process(second))
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    _ = started[0].wait(timeout=2)
+
+        with mock.patch.object(shutil, "copyfile", share_in_the_middle):
+            status, _, _ = self.share(str(first), "tyler")
+        out, err = started[0].communicate(timeout=20)
+        self.assertEqual((status, started[0].returncode), (0, 0), err)
+        self.assertIn("saved as report 2.pdf", out)
+        folder = self.shared_folder()
+        self.assertEqual((folder / "report.pdf").read_text(), "one")
+        self.assertEqual((folder / "report 2.pdf").read_text(), "two")
+
+    def share_from_another_process(self, path: Path) -> subprocess.Popen[str]:
+        child = f"""
+import sys
+sys.path[:0] = {[str(REPOSITORY), str(REPOSITORY / "tests")]!r}
+from pathlib import Path
+import share_file as tests
+script = tests.load_script()
+script.ICLOUD_DRIVE = Path({str(self.script.ICLOUD_DRIVE)!r})
+script.STATE = Path({str(self.script.STATE)!r})
+script.this_host = lambda: tests.HERE
+tests.mac_in_use.survey = lambda: tests.mac_in_use.Survey([tests.mac(tests.PRO, 1, None)], [])
+sys.argv = ["share-file", {str(path)!r}, "tyler"]
+sys.exit(script.main())
+"""
+        return subprocess.Popen(
+            [sys.executable, "-c", child],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
 
     def test_a_folder_is_shared_as_one_zip(self) -> None:
