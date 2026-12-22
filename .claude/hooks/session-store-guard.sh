@@ -98,7 +98,8 @@ check_session_stores() {
     local target=${1//[\"\']/}
     [[ -z $target || $target == -* ]] && return
     locate "$target" "$base"
-    if [[ $folder == "$HOME/Code" && -n $pattern ]] || [[ -z $pattern && $folder == "$HOME"/Code/* && ${folder#"$HOME"/Code/} != */* ]]; then
+    if [[ $folder == "$HOME/Code" || $folder == "$HOME"/Code/*/.git ]] ||
+      [[ $folder == "$HOME"/Code/* && ${folder#"$HOME"/Code/} != */* && (-z $pattern || ${target##*/} == '*' || ${target##*/} == '.*') ]]; then
       shorten "${folder/#"$HOME"/\~}${pattern:+/$pattern}" 50
       deny_deletion "Move $shown to the Trash with trash instead of rm -r: a project folder deleted with rm can't be undone."
     fi

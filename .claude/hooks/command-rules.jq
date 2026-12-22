@@ -6,6 +6,7 @@
 #   approval <word>           a call of approve-install
 #   rule <name>               a command every session is denied: one of Tyler's command rules, or one that misleads
 #                             or interrupts him
+#   checkout <folder> <name>  a git checkout of one name, which discards edits when it names files, not a branch
 #   sound                     AppleScript that turns sound output on
 #   shell <base64 code>       code a shell runs from a string, which the caller parses in turn
 # $raw is the command's text, for the Brewfile entries a shell write adds.
@@ -324,13 +325,17 @@ def before_separator: (index("--") // length) as $end | .[:$end];
 
 def after_separator: (index("--")) as $at | if $at == null then [] else .[$at + 1:] end;
 
+def starts_a_branch: any(IN("--orphan", "--track", "-t") or startswith("--orphan=") or startswith("--track=") or test("^-[A-Za-z]*[bB]"));
+
+def checkout_operands: operands(["--conflict", "--pathspec-from-file"]);
+
 def discards_work($git):
   $git.rest as $rest
   | ($rest | before_separator) as $options
   | if $git.subcommand == "stash" then ($rest[0] // "") | IN("list", "show") | not
     elif $git.subcommand == "reset" then $options | any(IN("--hard", "--merge"))
     elif $git.subcommand == "checkout" then
-      (($rest | after_separator | length) > 0) or ($options | any(. == "." or IN("-f", "--force") or test("^-[A-Za-z]*f[A-Za-z]*$")))
+      (($rest | after_separator | length) > 0) or (($options | starts_a_branch | not) and ($options | checkout_operands | length) > 1) or ($options | any(. == "." or IN("-f", "--force") or test("^-[A-Za-z]*f[A-Za-z]*$")))
     elif $git.subcommand == "switch" then $options | any(IN("-f", "--force", "--discard-changes"))
     elif $git.subcommand == "restore" then ($options | any(IN("--staged", "-S"))) and ($options | any(IN("--worktree", "-W")) | not) | not
     elif $git.subcommand == "clean" then $options | any(IN("--dry-run") or test("^-[A-Za-z]*n[A-Za-z]*$")) | not
@@ -341,7 +346,7 @@ def reverses_a_diff:
     | range(1; $stages | length) as $at
     | select([$stages[:$at][] | first_words | select((.[0] // "" | base) == "git") | .[1:] | git_parts | select(.subcommand == "diff")] | length > 0)
     | $stages[$at] | first_words | select((.[0] // "" | base) == "git") | .[1:] | git_parts
-    | select(.subcommand == "apply" and (.rest | before_separator | any(. == "--reverse" or test("^-[A-Za-z]*R[A-Za-z]*$")))));
+    | select(.subcommand == "apply" and (.rest | before_separator | any(. == "--check") | not) and (.rest | before_separator | any(. == "--reverse" or test("^-[A-Za-z]*R[A-Za-z]*$")))));
 
 def git_rules:
   calls | select((.[0] | base) == "git") | .[1:] | git_parts as $git
@@ -354,6 +359,29 @@ def git_rules:
     (if $git.subcommand == "push" and ($git.rest | (index("--") // length) as $end | .[:$end] | any(test("^--no-veri(f|fy)?$"))) then finding("rule"; "no-verify"; "") else empty end),
     (if $git.subcommand == "config" and ($git.rest | writes_diff_external) then finding("rule"; "diff-external"; "") else empty end),
     (if discards_work($git) then finding("rule"; "discard"; "") else empty end);
+
+def fed_checkouts:
+  .. | objects | select(.Type? == "CallExpr") | words | select((.[0] // "" | base) == "xargs") | unwrapped
+  | select((.[0] // "" | base) == "git") | .[1:] | git_parts
+  | select(.subcommand == "checkout" and (.rest | starts_a_branch | not))
+  | finding("rule"; "discard"; "");
+
+def within($folder): if startswith("/") or startswith("~") or startswith("$") or $folder == "" then . else $folder + "/" + . end;
+
+def named_checkouts:
+  foreach calls as $call ({folder: "", found: null};
+    .found = null
+    | ($call[0] | base) as $name
+    | if $name | IN("cd", "pushd") then .folder as $folder | .folder = ($call[1:] | operands([]) | .[0] // "~" | within($folder))
+      elif $name == "git" then
+        ($call[1:] | git_parts) as $git
+        | ($git.rest | checkout_operands) as $operands
+        | if $git.subcommand == "checkout" and ($operands | length) == 1 and ($git.rest | (index("--") == null) and (starts_a_branch | not)) then
+            .folder as $folder
+            | .found = finding("checkout"; reduce ($git.global | option_values(["-C"])[]) as $into ($folder; . as $so_far | $into | within($so_far)); $operands[0])
+          else . end
+      else . end;
+    .found // empty);
 
 def reverse_diff_rules: reverses_a_diff | finding("rule"; "reverse-diff"; "");
 
@@ -424,6 +452,8 @@ def applescript_rules:
     (calls | select((.[0] | base) == "approve-install") | finding("approval"; ""; "")),
     interpreter_approvals,
     git_rules,
+    fed_checkouts,
+    named_checkouts,
     reverse_diff_rules,
     process_rules,
     trap_rules,

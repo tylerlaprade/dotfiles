@@ -6,6 +6,12 @@
 repo_root="${0:A:h:h}"
 source "$repo_root/tests/lib/guard-sessions.zsh"
 
+mkdir -p $project/sub
+print -r -- notes >$project/notes.txt
+print -r -- deep >$project/sub/deep.txt
+GIT_CONFIG_GLOBAL=/dev/null git init -q $project
+GIT_CONFIG_GLOBAL=/dev/null git -C $project add notes.txt sub
+
 # Every session's rules.
 for session in s-boss s-tyler s-worker; do
   check "Never commit with --no-verify" $session 'git commit --no-verify -m "x"'
@@ -55,6 +61,16 @@ for session in s-boss s-tyler s-worker; do
   check "erase another session's uncommitted edits" $session 'git switch -f main'
   check "erase another session's uncommitted edits" $session 'cd r && git restore a.txt'
   check "erase another session's uncommitted edits" $session 'git -C r checkout -f'
+  check "erase another session's uncommitted edits" $session 'git checkout HEAD a.txt'
+  check "erase another session's uncommitted edits" $session 'git checkout main a.txt b.txt'
+  check "erase another session's uncommitted edits" $session 'git -C r checkout HEAD~1 src/a.txt'
+  check "erase another session's uncommitted edits" $session 'git diff --name-only | xargs git checkout --'
+  check "erase another session's uncommitted edits" $session 'git diff --name-only | xargs git checkout'
+  check "erase another session's uncommitted edits" $session 'git checkout notes.txt'
+  check "erase another session's uncommitted edits" $session 'git checkout HEAD~0 2>/dev/null; git checkout ./sub/deep.txt'
+  check "erase another session's uncommitted edits" $session 'cd sub && git checkout deep.txt'
+  check "erase another session's uncommitted edits" $session 'git -C sub checkout deep.txt'
+  check "erase another session's uncommitted edits" $session 'git checkout sub'
   check "git diff piped into git apply -R" $session 'git diff --no-ext-diff -- a.txt | git apply -R'
   check "git diff piped into git apply -R" $session 'git -C r diff | git -C r apply --reverse'
   check "git diff piped into git apply -R" $session 'cd r && git diff HEAD -- a.txt b.txt | git apply -Rv -'
@@ -64,7 +80,7 @@ for session in s-boss s-tyler s-worker; do
   check "matches only a full 40-character SHA" $session 'gh run list --commit 2e9631d'
   check "matches only a full 40-character SHA" $session 'gh run list --repo tylerlaprade/dotfiles -c 2e9631d --json status'
   check "matches only a full 40-character SHA" $session 'cd repo && gh run ls --commit=2e9631dbf007'
-  for command in 'git stash list' 'git stash show -p' 'git -C r restore --staged a.txt' 'git clean -n' 'git clean -nd' 'git reset --soft HEAD~1' 'git reset a.txt' 'git status' 'git -C r diff' 'git checkout main' 'git log --oneline -- a.txt' 'git apply -R saved.patch' 'git apply --reverse saved.patch' 'git diff > saved.patch' 'git diff | git apply --check' 'git diff | git apply' 'git show HEAD | git apply -R' 'cat saved.patch | git apply -R'; do
+  for command in 'git stash list' 'git stash show -p' 'git -C r restore --staged a.txt' 'git clean -n' 'git clean -nd' 'git reset --soft HEAD~1' 'git reset a.txt' 'git status' 'git -C r diff' 'git checkout main' 'git checkout main --' 'git checkout -b notes.txt' 'git checkout -b topic main' 'git checkout -B topic origin/main' 'git checkout --orphan fresh main' 'git checkout -t origin/topic' 'git checkout main 2>/dev/null' 'git checkout "$branch"' 'cd sub && git checkout notes.txt' 'git checkout -' 'git diff | git apply --check -R' 'git log --oneline -- a.txt' 'git apply -R saved.patch' 'git apply --reverse saved.patch' 'git diff > saved.patch' 'git diff | git apply --check' 'git diff | git apply' 'git show HEAD | git apply -R' 'cat saved.patch | git apply -R'; do
     check allow $session $command
   done
   for command in 'gh run list --commit 2e9631dbf00784dd106e2c4bf0b108b65ac92e5b' 'gh run list --commit "$sha"' \

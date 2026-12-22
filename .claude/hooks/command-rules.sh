@@ -627,6 +627,18 @@ deny_monitor_stream() {
   deny_command "Each line a Monitor streams wakes this session and re-reads its whole context. Wait on one condition instead: a background Bash command, until <check>; do sleep N; done, ends with one notification, and anything under ten minutes runs in the foreground."
 }
 
+deny_discard() {
+  deny_command "This could erase another session's uncommitted edits in a shared working tree. Undo your own change by editing it back or git revert. git stash list, restore --staged and clean -n still run; Tyler runs the rest after !."
+}
+
+names_tracked_files() {
+  local folder=$1 name=$2
+  [[ $folder != \~* ]] || folder=$HOME${folder:1}
+  [[ $folder == /* ]] || folder=$event_cwd/$folder
+  ! git -C "$folder" rev-parse --verify --quiet "$name^{object}" >/dev/null 2>&1 &&
+    git -C "$folder" ls-files --error-unmatch -- "$name" >/dev/null 2>&1
+}
+
 # check_command_rules COMMAND INPUT: the hook's command, still JSON-escaped, and raw event. A command that may break a
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
@@ -663,7 +675,7 @@ check_command_rules() {
       ci-watch*) deny_lead_ci_watch "$input" watch ;;
       ci-call*) deny_lead_ci_watch "$input" call ;;
       stream*) deny_monitor_stream "$input" ;;
-      discard*) deny_command "This could erase another session's uncommitted edits in a shared working tree. Undo your own change by editing it back or git revert. git stash list, restore --staged and clean -n still run; Tyler runs the rest after !." ;;
+      discard*) deny_discard ;;
       reverse-diff*) deny_command "git diff piped into git apply -R reverses the file's whole difference, other sessions' unsaved edits too. Save your own change as a patch before making it and git apply -R that file, or undo only your edit with your editing tool." ;;
       codex-queue*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>' instead: it joins the thread's running turn, on either Mac, and names you. codex queue names no sender and waits for the turn to end, often too late." ;;
       review-tab*) deny_command "Run review-tab [-S host] <window> to move a tab to Review: it makes the session when missing and keeps it right after Needs you at the top of Rex's list, where Tyler sees it. A bare rex window move or rex new puts it at the bottom." ;;
@@ -671,9 +683,15 @@ check_command_rules() {
     esac
   done
   for line in "${findings[@]}"; do
+    [[ $line == checkout$'\t'* ]] || continue
+    line=${line#checkout$'\t'}
+    cwd_of_event "$input"
+    ! names_tracked_files "${line%%$'\t'*}" "${line#*$'\t'}" || deny_discard
+  done
+  for line in "${findings[@]}"; do
     case $line in
       install$'\t'*|dependency$'\t'*|run$'\t'*|manifest$'\t'*|approval$'\t'*|sound$'\t'*) worker_required=1 ;;
-      rule$'\t'*) ;;
+      rule$'\t'* | checkout$'\t'*) ;;
       *) deny_command "command-rules.jq reported an unknown worker-policy finding: $line" ;;
     esac
   done
@@ -706,7 +724,7 @@ check_command_rules() {
         read_role
         [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
         ;;
-      rule) ;;
+      rule | checkout) ;;
       *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
     esac
   done
