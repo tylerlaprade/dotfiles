@@ -636,16 +636,43 @@ def verified_owner(session_id: str, name: str, harness: str) -> Session:
         text=True,
         check=False,
     )
-    if result.returncode != 0:
-        raise LedgerError(
-            f"native owner {session_id} could not be resolved: {result.stderr.strip()}"
-        )
-    record = read_native_record(result.stdout)
+    record = (
+        read_native_record(result.stdout)
+        if result.returncode == 0
+        else session_on_another_mac(session_id, result.stderr.strip())
+    )
     if record.get("sessionId") != session_id or record.get("harness") != expected:
         raise LedgerError(
             "native owner lookup returned a different or incomplete session"
         )
     return Session(name, "", session_id, expected)
+
+
+def session_on_another_mac(session_id: str, unresolved: str) -> JSON:
+    listing = subprocess.run(
+        [str(LEADS), "sessions", "--hosts"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listing.returncode != 0:
+        raise LedgerError(
+            f"native owner {session_id} could not be resolved here: {unresolved}; "
+            f"listing the other Macs' sessions failed: {listing.stderr.strip()}"
+        )
+    hosts = read_native_record(listing.stdout)
+    for node in cast("list[JSON]", hosts["nodes"]):
+        record = cast("JSON", node["records"]).get(session_id)
+        if isinstance(record, dict):
+            return cast("JSON", record)
+    unread = "".join(
+        f"; {node['host']} could not be asked: {node['error']}"
+        for node in cast("list[JSON]", hosts["degraded"])
+    )
+    raise LedgerError(
+        f"native owner {session_id} could not be resolved here: {unresolved}; "
+        f"no Mac that answered runs it{unread}"
+    )
 
 
 def record_namespace(value: object) -> str | None:

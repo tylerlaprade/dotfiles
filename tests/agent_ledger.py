@@ -425,6 +425,40 @@ class NativeOwnershipTest(unittest.TestCase):
                 with self.assertRaisesRegex(failure, "different"):
                     ledger.verified_owner("native-root", "Bossman portability", "grok")
 
+    def test_an_owner_running_on_the_other_mac_is_verified_from_its_sessions(
+        self,
+    ) -> None:
+        def leads(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            if command[1] == "resolve":
+                return subprocess.CompletedProcess(command, 75, "", "not on this Mac")
+            self.assertEqual(command[1:], ["sessions", "--hosts"])
+            there = {"sessionId": "air-thread", "harness": "codex"}
+            hosts = {
+                "nodes": [
+                    {"host": "local", "records": {}},
+                    {"host": "air", "records": {"air-thread": there}},
+                ],
+                "degraded": [{"host": "mini", "error": "timed out"}],
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(hosts), "")
+
+        failure = cast(
+            "type[Exception]", vars(cast("ModuleType", ledger))["LedgerError"]
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "leads"
+            helper.touch()
+            with (
+                mock.patch.object(ledger, "LEADS", helper),
+                mock.patch("subprocess.run", side_effect=leads),
+            ):
+                owner = ledger.verified_owner("air-thread", "Game loop", "codex")
+                self.assertEqual((owner.id, owner.name), ("air-thread", "Game loop"))
+                with self.assertRaisesRegex(failure, "different"):
+                    ledger.verified_owner("air-thread", "Game loop", "claude")
+                with self.assertRaisesRegex(failure, "mini could not be asked"):
+                    ledger.verified_owner("gone", "Game loop", "codex")
+
     def test_current_native_root_keeps_401_despite_its_old_owner_label(self) -> None:
         root = "01a25b5d-9a20-78b0-aa79-5c96a8dd17de"
         session = self.session("Bossman Pro", root)
