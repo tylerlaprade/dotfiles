@@ -8,6 +8,7 @@ import plistlib
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -116,9 +117,9 @@ class RestartChangedAgentsTest(unittest.TestCase):
             if under_wrapper
             else [str(copy), "100"]
         )
-        process = subprocess.Popen(command)
+        process = subprocess.Popen(command, start_new_session=True)
         self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
+        self.addCleanup(os.killpg, process.pid, signal.SIGKILL)
         if under_wrapper:
             while (
                 subprocess.run(
