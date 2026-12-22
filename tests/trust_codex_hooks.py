@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Protocol, cast, override
 from unittest.mock import patch
 
-from scripts.sync.codex_app_server import control_transport
+from scripts.sync.codex_app_server import AppServer, AppServerError, control_transport
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -400,6 +400,50 @@ for line in sys.stdin:
                 self.assertFalse(self.started.exists())
                 if linked == "endpoint":
                     self.control.unlink()
+
+
+class EndpointEndsBeforeRequestTest(unittest.TestCase):
+    def test_a_server_gone_before_the_request_is_written_gives_the_same_message(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.dict(
+                os.environ,
+                {"CODEX_HOME": home, "PATH": f"{home}:{os.environ['PATH']}"},
+            ),
+        ):
+            stub = Path(home) / "codex"
+            _ = stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            server = AppServer()
+            _ = server.process.wait()
+            with self.assertRaisesRegex(
+                AppServerError, "ended before answering initialize"
+            ):
+                _ = server.request("initialize", {})
+            server.close()
+
+    def test_a_server_gone_before_a_notification_is_written_is_handled_too(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.dict(
+                os.environ,
+                {"CODEX_HOME": home, "PATH": f"{home}:{os.environ['PATH']}"},
+            ),
+        ):
+            stub = Path(home) / "codex"
+            _ = stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            server = AppServer()
+            _ = server.process.wait()
+            with self.assertRaisesRegex(
+                AppServerError, "ended before accepting initialized"
+            ):
+                server.notify("initialized")
+            server.close()
 
 
 if __name__ == "__main__":

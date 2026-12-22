@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, cast
 
@@ -91,16 +91,20 @@ class AppServer:
         self.next_id: int = 0
 
     def notify(self, method: str) -> None:
-        self.send({"jsonrpc": "2.0", "method": method})
+        self.send({"jsonrpc": "2.0", "method": method}, f"accepting {method}")
 
-    def send(self, message: JSON) -> None:
-        _ = self.stdin.write(json.dumps(message) + "\n")
-        self.stdin.flush()
+    def send(self, message: JSON, outcome: str) -> None:
+        try:
+            _ = self.stdin.write(json.dumps(message) + "\n")
+            self.stdin.flush()
+        except BrokenPipeError:
+            raise AppServerError(f"codex app-server ended before {outcome}") from None
 
     def request(self, method: str, params: JSON) -> JSON:
         self.next_id += 1
         self.send(
-            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
+            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params},
+            f"answering {method}",
         )
         for line in self.stdout:
             message = cast("JSON", parse_json(line))
@@ -129,6 +133,8 @@ class AppServer:
         )
 
     def close(self) -> None:
+        with suppress(BrokenPipeError):
+            self.stdin.close()
         self.process.terminate()
         _ = self.process.wait()
 
