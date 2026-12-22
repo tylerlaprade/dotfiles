@@ -160,7 +160,7 @@ class AgentTrailersTest(unittest.TestCase):
             "Fix the thing\n\nAgent-Session-Id: b627\nAgent-Harness: Claude Code\n",
         )
 
-    def test_session_guard_asks_for_no_names_and_checks_for_leaks(self) -> None:
+    def test_session_guard_asks_for_no_names_and_checks_for_leaks_and_its_own_check(self) -> None:
         shared = (REPOSITORY / ".gitconfig").read_text()
         self.assertIn(
             '[includeIf "gitdir:~/Code/session-guard/"]\n'
@@ -186,6 +186,8 @@ class AgentTrailersTest(unittest.TestCase):
                 "hook.leak-check.event=pre-commit",
                 "hook.leak-check.event=commit-msg",
                 "hook.leak-check.command=~/.local/share/agents/current/bossman/bin/leak-check",
+                "hook.push-tests.event=pre-push",
+                "hook.push-tests.command=~/.local/share/dotfiles/current/scripts/push-tests.py",
             ],
         )
 
