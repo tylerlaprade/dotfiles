@@ -103,6 +103,57 @@ class PrivateStringsCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("  commit message:3", result.stderr)
 
+    def assert_refused_at(self, place: str, message: str = "Add notes") -> None:
+        result = self.run_hook(f"{message}{AGENT_TRAILERS}")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"  {place}\n", result.stderr)
+        self.assertNotIn("zorblat", result.stderr.lower())
+
+    def test_a_private_string_after_an_odd_line_break_is_refused(self) -> None:
+        for mark in ("\r", "\f", "\v", "\x1c", "\x85", "\u2028"):
+            with self.subTest(mark=ascii(mark)):
+                (self.repository / "notes.txt").write_bytes(
+                    f"fine\none{mark}for Zorblat\n".encode()
+                )
+                self.git("add", "notes.txt")
+                self.assert_refused_at("notes.txt:2")
+
+    def test_a_private_string_in_a_new_file_name_is_refused(self) -> None:
+        self.stage("Zorblat party.txt", "fine\n")
+        self.assert_refused_at("the file name … party.txt")
+
+    def test_a_private_string_in_a_renamed_or_binary_file_name_is_refused(
+        self,
+    ) -> None:
+        self.git("mv", "base.txt", "zorblat.txt")
+        self.assert_refused_at("the file name ….txt")
+        self.git("mv", "zorblat.txt", "base.txt")
+        (self.repository / "Zorblat.png").write_bytes(b"\x89PNG\x00\x01")
+        self.git("add", ".")
+        self.assert_refused_at("the file name ….png")
+
+    def test_an_edit_to_a_file_already_named_with_a_private_string_is_allowed(
+        self,
+    ) -> None:
+        self.stage("zorblat.txt", "one\n")
+        self.git("commit", "--quiet", "-m", "old")
+        self.stage("zorblat.txt", "two\n")
+        self.assertEqual(self.run_hook(f"Edit{AGENT_TRAILERS}").returncode, 0)
+
+    def test_a_hit_names_its_file_when_the_name_is_odd(self) -> None:
+        for name in ("my notes.txt", "café.txt", "a\tb.txt", 'say "hi".txt'):
+            with self.subTest(name=name):
+                self.stage("aaa.txt", "fine\n")
+                self.stage(name, "for Zorblat\n")
+                self.assert_refused_at(f"{name}:1")
+                self.git("rm", "--quiet", "--cached", "--", name)
+
+    def test_a_private_string_in_any_line_of_the_message_is_refused(self) -> None:
+        self.stage("notes.txt", "fine\n")
+        for line in ("#12 is for Zorblat", "Agent-facing notes for Zorblat"):
+            with self.subTest(line=line):
+                self.assert_refused_at("commit message:3", f"Add notes\n\n{line}")
+
     def test_a_string_allowed_in_this_repository_passes_in_its_files_and_message(
         self,
     ) -> None:

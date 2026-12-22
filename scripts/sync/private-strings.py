@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import cast
 
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
+NAME_ESCAPE = re.compile(r"\\(?:[0-7]{3}|.)")
 
 
 def matcher(term: str) -> re.Pattern[str]:
@@ -90,26 +91,64 @@ def private_strings(repo: Path, private: Path, slug: str = "") -> list[str] | No
     return [string for string in strings if string not in allowed]
 
 
+def file_name(header: str) -> str:
+    name = header.removeprefix("+++ ").removesuffix("\t")
+    if name.startswith('"'):
+        name = NAME_ESCAPE.sub(
+            lambda escape: escape[0].encode().decode("unicode_escape"), name[1:-1]
+        )
+    return name.removeprefix("b/")
+
+
+def lines_added(repo: Path, *selection: str) -> list[tuple[str, int, str]]:
+    diff = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-U0",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            *selection,
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if diff.returncode != 0:
+        raise SystemExit(
+            f"git diff in {repo}: {diff.stderr.decode(errors='replace').strip()}"
+        )
+    lines: list[tuple[str, int, str]] = []
+    path = ""
+    number = 0
+    in_hunk = False
+    for line in diff.stdout.decode(errors="replace").split("\n"):
+        hunk = HUNK.match(line)
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif hunk is not None:
+            number = int(hunk[1])
+            in_hunk = True
+        elif not in_hunk and line.startswith("+++ "):
+            path = file_name(line)
+        elif in_hunk and line.startswith("+"):
+            lines.append((path, number, line[1:]))
+            number += 1
+    return lines
+
+
 def added_lines(repo: Path, path: str) -> list[tuple[int, str]]:
     if git(repo, "ls-files", "--error-unmatch", "--", path).returncode != 0:
         return list(
             enumerate((repo / path).read_text(errors="replace").splitlines(), start=1)
         )
-    diff = git(repo, "diff", "--no-ext-diff", "--no-color", "-U0", "HEAD", "--", path)
-    lines: list[tuple[int, str]] = []
-    number = 0
-    in_hunk = False
-    for line in diff.stdout.splitlines():
-        hunk = HUNK.match(line)
-        if hunk is not None:
-            number = int(hunk[1])
-            in_hunk = True
-        elif line.startswith("diff --git "):
-            in_hunk = False
-        elif in_hunk and line.startswith("+"):
-            lines.append((number, line[1:]))
-            number += 1
-    return lines
+    return [(number, line) for _, number, line in lines_added(repo, "HEAD", "--", path)]
 
 
 def main() -> None:

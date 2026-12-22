@@ -108,6 +108,17 @@ class PrivateStringsTest(unittest.TestCase):
         )
         self.assertEqual(self.check("browser.json").returncode, 0)
 
+    def test_a_private_string_after_an_odd_line_break_is_found(self) -> None:
+        settings = self.repo / "settings.json"
+        for mark in ("\r", "\f", "\u2028"):
+            with self.subTest(mark=ascii(mark)):
+                settings.write_bytes(f'{{"app": "Claude{mark}Quillon"}}\n'.encode())
+                result = self.check("settings.json")
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (1, "settings.json:1: Quillon\n"),
+                )
+
     def test_without_the_private_lists_it_cannot_check(self) -> None:
         (self.private / "private-strings.txt").unlink()
         (self.repo / "dock.json").write_text("{}\n")
