@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/python3
-"""Usage: ci-wait [--timeout SECONDS] [--interval SECONDS] [COMMIT]
+"""Usage: ci-wait [--mac] [--timeout SECONDS] [--interval SECONDS] [COMMIT]
 
-Waits for every GitHub Actions run that checks COMMIT (default: this repo's HEAD) in this repo's GitHub repository to
+Waits for the GitHub Actions runs that check COMMIT (default: this repo's HEAD) in this repo's GitHub repository to
 finish, and exits 0 only when each one succeeded. A run whose title names a commit checks that commit, as dotfiles'
 Checks of a commit does, whatever commit was the newest when it started; any other run checks the commit it was started
 for. Dotfiles' push run, Checks, succeeds as soon as it has started the runs that check it, so watching the push run alone reports
@@ -13,6 +13,11 @@ to the nearest newer commit that has runs and contains it, and says so. A newer 
 cancels the older push's run still waiting, so a cancelled run gives way to that workflow's run of the nearest newer
 commit that contains COMMIT. A cancelled run that no newer run covers counts as a failure, because nothing checked that
 commit.
+
+A run whose workflow has the word Mac in its name can wait an hour for one of GitHub's Macs, and an agent's own Mac ran
+the tests that cover the change before the push. So the wait ends without such a run and names it. If it later fails,
+the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
+includes those runs, for a change to the setup itself.
 
 A GitHub read that fails is said on stderr with gh's own message and tried again at the next interval. The third
 failure in a row ends the wait.
@@ -36,9 +41,11 @@ NOT_SUCCESS = 1
 UNFINISHED = 2
 PASSING = {"success", "neutral", "skipped"}
 CANCELLED = "cancelled"
+FAILURE = "failure"
 RUN_FIELDS = "databaseId,displayTitle,headSha,status,conclusion,workflowName,url"
 RUNS_LISTED = 100
 READ_ATTEMPTS = 3
+NEEDS_A_MAC = re.compile(r"\bMac\b")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_INTERVAL_SECONDS = 5.0
@@ -48,6 +55,7 @@ type JSON = dict[str, object]
 
 class Options(argparse.Namespace):
     commit: str | None = None
+    mac: bool = False
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     interval: float = DEFAULT_INTERVAL_SECONDS
 
@@ -147,6 +155,10 @@ def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
     return covered, decided
 
 
+def needs_a_mac(run: JSON) -> bool:
+    return NEEDS_A_MAC.search(str(run.get("workflowName"))) is not None
+
+
 def describe(run: JSON) -> str:
     conclusion = run.get("conclusion")
     outcome = (
@@ -177,6 +189,7 @@ def trouble(commit: str, runs: list[JSON], timeout: float) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="ci-wait", usage=__doc__)
     _ = parser.add_argument("commit", nargs="?")
+    _ = parser.add_argument("--mac", action="store_true")
     _ = parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     _ = parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS)
     options = parser.parse_args(namespace=Options())
@@ -194,7 +207,10 @@ def main() -> int:
             time.sleep(options.interval)
             continue
         failures = 0
-        now_covered, runs = covering(commit, listed)
+        on_macs = [] if options.mac else list(filter(needs_a_mac, listed))
+        now_covered, runs = covering(
+            commit, [run for run in listed if run not in on_macs]
+        )
         if now_covered not in {commit, covered}:
             print(
                 f"No run checked {commit[:7]}, so this waits on {now_covered[:7]}, a newer push that contains it."
@@ -206,10 +222,18 @@ def main() -> int:
             print(trouble(covered, runs, options.timeout), file=sys.stderr)
             return UNFINISHED
         time.sleep(options.interval)
-    for run in runs:
+    not_awaited = [run for run in on_macs if checked_by(run) == covered]
+    failed_already = [run for run in not_awaited if run.get("conclusion") == FAILURE]
+    for run in runs + failed_already:
         print(describe(run))
+    for run in not_awaited:
+        if run.get("status") != "completed":
+            print(f"Not waited for, since it needs a Mac: {describe(run)}")
     return (
-        NOT_SUCCESS if any(run.get("conclusion") not in PASSING for run in runs) else 0
+        NOT_SUCCESS
+        if len(failed_already) > 0
+        or any(run.get("conclusion") not in PASSING for run in runs)
+        else 0
     )
 
 

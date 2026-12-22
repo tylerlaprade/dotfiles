@@ -63,6 +63,11 @@ def dispatched(status: str, conclusion: str = "", sha: str = OTHER) -> dict[str,
     )
 
 
+def on_a_mac(status: str, conclusion: str = "") -> dict[str, str]:
+    title = f"Offline Mac of a commit {COMMIT}"
+    return run("Offline Mac of a commit", OTHER, status, conclusion, title)
+
+
 class CiWaitTest(unittest.TestCase):
     state: Path
     environment: dict[str, str]
@@ -86,6 +91,7 @@ class CiWaitTest(unittest.TestCase):
         listings: list[list[dict[str, str]] | str],
         timeout: str = "5",
         commit: str = COMMIT,
+        options: tuple[str, ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         _ = (self.state / "listings.json").write_text(json.dumps(listings))
         return subprocess.run(
@@ -94,6 +100,7 @@ class CiWaitTest(unittest.TestCase):
                 "-I",
                 str(SCRIPT),
                 commit,
+                *options,
                 "--interval",
                 "0",
                 "--timeout",
@@ -162,6 +169,29 @@ class CiWaitTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn(f"Checks of a commit of {COMMIT[:7]} failure", done.stdout)
 
+    def test_a_run_waiting_for_a_mac_is_named_and_does_not_hold_the_wait(self) -> None:
+        listing = [push_run(), dispatched("completed", "success"), on_a_mac("queued")]
+        done = self.wait_given([listing])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(
+            f"Not waited for, since it needs a Mac: Offline Mac of a commit of {COMMIT[:7]} queued",
+            done.stdout,
+        )
+        waited = self.wait_given(
+            [listing, [*listing[:2], on_a_mac("completed", "failure")]],
+            options=("--mac",),
+        )
+        self.assertEqual(waited.returncode, 1, waited.stdout)
+
+    def test_a_mac_run_that_already_failed_fails_the_wait(self) -> None:
+        done = self.wait_given([[push_run(), on_a_mac("completed", "failure")]])
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"Offline Mac of a commit of {COMMIT[:7]} failure", done.stdout)
+
+    def test_a_mac_run_alone_is_no_answer(self) -> None:
+        done = self.wait_given([[on_a_mac("completed", "success")]], timeout="0")
+        self.assertEqual(done.returncode, 2)
+
     def test_a_cancelled_run_is_a_failure_because_the_commit_was_not_checked(
         self,
     ) -> None:
@@ -229,6 +259,7 @@ class CiWaitTest(unittest.TestCase):
                         ]
                     ],
                     commit=older,
+                    options=("--mac",),
                 )
                 self.assertEqual(done.returncode, status, done.stdout + done.stderr)
                 self.assertIn(f"Offline Mac of {newest[:7]} {conclusion}", done.stdout)
@@ -249,6 +280,7 @@ class CiWaitTest(unittest.TestCase):
                 ],
             ],
             commit=older,
+            options=("--mac",),
         )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"Offline Mac of {newer[:7]} success", done.stdout)

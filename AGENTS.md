@@ -282,8 +282,10 @@
   A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
   `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
   took that test from 6 seconds to 28.
-- `ci-wait [COMMIT]` waits for every run that checks a commit, the ones the
-  push run started included, and exits 0 only when each succeeded. A session
+- `ci-wait [COMMIT]` waits for the runs that check a commit, the ones the
+  push run started included, and exits 0 only when each succeeded. It names a
+  run that needs a Mac without waiting for it, unless given `--mac`; if that run
+  fails, the stuck scan tells the lead whose push it checked. A session
   that pushed here, or to agents, waits on its CI with it, because the push run
   Checks succeeds as soon as it has started the real ones. A commit GitHub never
   ran takes the result of the nearest newer push that contains it, and a run a
