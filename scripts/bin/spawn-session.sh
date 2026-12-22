@@ -203,7 +203,9 @@ spawn_codex() {
       *) echo "spawn-session: unhandled Codex option $option" >&2; return 1 ;;
     esac
   done
-  [[ -z "$effort" ]] || check_effort "$effort" low medium high xhigh ultra max || return
+  if [[ -n "$effort" ]]; then
+    check_effort "$effort" low medium high xhigh ultra max
+  fi
   name=${name:-${folder##*/}}
   if [[ -z "$resumed" ]]; then
     caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
@@ -398,12 +400,12 @@ for option in "$@"; do
     --continue | -c | --fork-session) fresh=; unnamed_resume=$option ;;
     --session-id=*) session_id=${option#--session-id=} ;;
     --name=*) session_name=${option#--name=} ;;
-    --effort=*) check_effort "${option#--effort=}" low medium high xhigh max || exit 1 ;;
+    --effort=*) check_effort "${option#--effort=}" low medium high xhigh max ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
         --name | -n) session_name=$option ;;
-        --effort) check_effort "$option" low medium high xhigh max || exit 1 ;;
+        --effort) check_effort "$option" low medium high xhigh max ;;
         --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
         *) ;;
       esac

@@ -290,10 +290,10 @@ rate_usage_gradient() {
 # cell, and battery_color to that color. Sets variables instead of printing, so a render starts
 # no subshell.
 build_battery() {
-  local pct=$1 filled=$(( $1 * 10 / 100 )) transition=░ transition_percent=25 cell shade
+  local pct=$1 filled=$(( $1 * 10 / 100 )) transition=░ cell shade
   [[ "$filled" -gt 10 ]] && filled=10
   if [[ $(( pct * 10 % 100 )) -ge 50 ]]; then
-    transition=▒ transition_percent=50
+    transition=▒
   fi
   printf -v battery_color '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
   battery=$battery_color

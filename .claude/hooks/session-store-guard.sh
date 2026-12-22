@@ -126,6 +126,7 @@ check_session_stores() {
         done
         session_folder=$(sqlite3 -readonly "$HOME/.grok/sessions/session_search.sqlite" "select cwd from session_docs where session_id = '$2'" 2>/dev/null)
         ;;
+      *) deny_with "session-store-guard.sh has no way to look up where a $1 session started." ;;
     esac
   }
 

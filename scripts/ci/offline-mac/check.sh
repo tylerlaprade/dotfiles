@@ -162,9 +162,12 @@ run_on_the_fresh_mac() {
 }
 
 restart_universalaccessd_and_let_it_settle() {
+  local shown='' chosen=''
   killall universalaccessd
   for _ in {1..30}; do
-    [[ $(defaults read com.apple.Accessibility ReduceMotionEnabled) == "$(defaults read com.apple.universalaccess reduceMotion)" ]] && return
+    shown=$(defaults read com.apple.Accessibility ReduceMotionEnabled) || shown=''
+    chosen=$(defaults read com.apple.universalaccess reduceMotion) || chosen=''
+    [[ "$shown" == "$chosen" ]] && return
     sleep 1
   done
 }

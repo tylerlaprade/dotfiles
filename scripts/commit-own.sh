@@ -35,7 +35,9 @@ message_logs=()
 message_hashes=()
 for message_file in ${message_files[@]+"${message_files[@]}"}; do
   [[ -f "$message_file" ]] || continue
-  message_path="$(cd "$(dirname "$message_file")" && pwd -P)/$(basename "$message_file")"
+  message_folder=$(dirname "$message_file")
+  message_folder=$(cd "$message_folder" && pwd -P)
+  message_path="$message_folder/${message_file##*/}"
   message_path_hash=$(printf '%s' "$message_path" | shasum -a 256)
   message_log="$state_dir/${message_path_hash%% *}"
   message_hash=$(shasum -a 256 <"$message_file")
@@ -98,8 +100,10 @@ git commit "${message_args[@]}"
 
 if [[ ${#message_logs[@]} -gt 0 ]]; then
   mkdir -p "$state_dir"
+  repository=$(git rev-parse --show-toplevel)
+  made=$(git rev-parse --short HEAD)
   for index in "${!message_logs[@]}"; do
-    printf '%s\t%s\t%s\n' "${message_hashes[$index]}" "$(git rev-parse --show-toplevel)" "$(git rev-parse --short HEAD)" >>"${message_logs[$index]}"
+    printf '%s\t%s\t%s\n' "${message_hashes[$index]}" "$repository" "$made" >>"${message_logs[$index]}"
   done
 fi
 
