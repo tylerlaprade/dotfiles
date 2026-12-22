@@ -5,7 +5,8 @@ local needs_you = "Needs you"
 
 -- Rex stores a mute per session and window, so a tab moved to another session loses it.
 local applied = {}
-local failed = {}
+local unknown_windows = {}
+local unreachable = {}
 
 local function tab_key(session_id, window_id)
 	return session_id .. " " .. window_id
@@ -35,13 +36,16 @@ local function clients_by_session()
 end
 
 local function set_muted(client_id, session_id, window_id, muted)
+	if unreachable[client_id] then
+		return
+	end
 	applied[client_id] = applied[client_id] or {}
 	local key = tab_key(session_id, window_id)
 	if (applied[client_id][key] == true) == muted then
 		return
 	end
-	failed[client_id] = failed[client_id] or {}
-	if failed[client_id][key] then
+	unknown_windows[client_id] = unknown_windows[client_id] or {}
+	if unknown_windows[client_id][key] then
 		return
 	end
 	local _, err = rex.call("client.perform", {
@@ -52,11 +56,11 @@ local function set_muted(client_id, session_id, window_id, muted)
 	})
 	if err then
 		rex.log("error", "muting " .. window_id .. " in " .. client_id .. " failed: " .. tostring(err))
-		failed[client_id][key] = {
-			session_id = session_id,
-			window_id = window_id,
-			unknown_window = string.find(tostring(err), "window_not_found", 1, true) ~= nil,
-		}
+		if string.find(tostring(err), "window_not_found", 1, true) then
+			unknown_windows[client_id][key] = { session_id = session_id, window_id = window_id }
+		else
+			unreachable[client_id] = true
+		end
 		return
 	end
 	applied[client_id][key] = muted
@@ -80,13 +84,9 @@ local function sync_all()
 end
 
 local function window_known_to_clients(ctx, ev)
-	for _, tabs in pairs(failed) do
-		for key, failure in pairs(tabs) do
-			if
-				failure.unknown_window
-				and failure.session_id == ctx.session_id
-				and (ev.window_id == nil or failure.window_id == ev.window_id)
-			then
+	for _, tabs in pairs(unknown_windows) do
+		for key, tab in pairs(tabs) do
+			if tab.session_id == ctx.session_id and (ev.window_id == nil or tab.window_id == ev.window_id) then
 				tabs[key] = nil
 			end
 		end
@@ -95,7 +95,8 @@ local function window_known_to_clients(ctx, ev)
 end
 
 local function client_returned(_, ev)
-	failed[ev.client.client_id] = nil
+	unknown_windows[ev.client.client_id] = nil
+	unreachable[ev.client.client_id] = nil
 	sync_all()
 end
 
@@ -109,14 +110,15 @@ rex.on("window_closed", function(ctx, ev)
 	for _, tabs in pairs(applied) do
 		tabs[tab_key(ctx.session_id, ev.window_id)] = nil
 	end
-	for _, tabs in pairs(failed) do
+	for _, tabs in pairs(unknown_windows) do
 		tabs[tab_key(ctx.session_id, ev.window_id)] = nil
 	end
 	sync_all()
 end)
 rex.on("client_left", function(_, ev)
 	applied[ev.client_id] = nil
-	failed[ev.client_id] = nil
+	unknown_windows[ev.client_id] = nil
+	unreachable[ev.client_id] = nil
 end)
 
 -- session.view refuses a session the script is not attached to, and --all attaches only once this file has run.
