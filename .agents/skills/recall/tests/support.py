@@ -451,6 +451,7 @@ def pointed_at(corpus: Corpus, db_path: Path | str) -> Generator[None]:
             MUSE_SESSIONS_DIR=corpus.muse,
             OPENCODE_DB=corpus.opencode_db,
             GONE_DIR=corpus.root / "gone",
+            ENDED_DIR=corpus.root / "ended",
             MIRROR_DIR=corpus.mirror,
             MACHINES_CONF=corpus.root / "machines.conf",
         ):

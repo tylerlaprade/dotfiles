@@ -61,6 +61,11 @@ claude() {
     _previous=$_arg
   done
   if [[ -n $_session ]]; then
+    local _ended=~/.local/share/agents/current/ended/$_session
+    if [[ -f $_ended ]]; then
+      print -u2 -r -- "claude: not resumed. $(<$_ended)"
+      return 1
+    fi
     for _spawns in ~/.local/state/agents/spawned-sessions.jsonl(N) ~/.local/state/agents/bossman-deputies/*.spawns.jsonl(N); do
       [[ $(<$_spawns) == *"{\"session\":\"$_session\",\"worker\":true,"* ]] && local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
     done

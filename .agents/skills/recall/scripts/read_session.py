@@ -22,6 +22,7 @@ from recall import (
     antigravity_message,
     claude_turn,
     codex_turn,
+    ended_note,
     grok_turn,
     muse_message,
     open_transcript,
@@ -182,6 +183,10 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(EXIT_TRANSCRIPT_GONE)
+
+    ended = ended_note(args.path)
+    if ended is not None:
+        print(f"ENDED: {ended}", file=sys.stderr)
 
     if args.pretty:
         for role, text in iter_messages(args.path, tools=args.tools):

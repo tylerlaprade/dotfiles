@@ -67,4 +67,14 @@ for launch in '--resume lead-session' '--resume unrecorded-session' '-c'; do
     [[ $(<"$fixture/calls") != *window:* ]] || { print -u2 -- "A worker window for $launch"; exit 1; }
 done
 
-print 'Passed bare, resumed, and print launches without signing setup, and a worker window only for a recorded worker.'
+mkdir -p "$fixture/.local/share/agents/current/ended"
+print -r -- 'Tyler ended this one.' > "$fixture/.local/share/agents/current/ended/ended-session"
+for launch in '--resume ended-session' '--resume=ended-session' '-r ended-session'; do
+    : > "$fixture/calls"
+    refusal=$(WRAPPER_CALLS="$fixture/calls" PATH="$fixture/bin:$PATH" /bin/zsh -f -c 'source "$1"; shift; claude "$@"' \
+        wrapper-test "$fixture/wrapper.zsh" ${=launch} 2>&1)
+    [[ $? == 1 && $refusal == 'claude: not resumed. Tyler ended this one.' && ! -s "$fixture/calls" ]] ||
+        { print -u2 -- "An ended session started with $launch"; exit 1; }
+done
+
+print 'Passed bare, resumed, and print launches without signing setup, a worker window only for a recorded worker, and no resume of an ended session.'

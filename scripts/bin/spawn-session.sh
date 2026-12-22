@@ -134,6 +134,13 @@ classify_worker() {
 host_leads=("$HOME/.local/share/agents/current/bossman/bin/leads")
 [[ -z "$host" ]] || host_leads=("$HOME/.local/share/agents/current/bossman/bin/on-host" "$host" leads)
 
+refuse_ended() {
+  local ended="$HOME/.local/share/agents/current/ended/$1"
+  [[ -f "$ended" ]] || return 0
+  echo "spawn-session: not resumed. $(<"$ended")" >&2
+  exit 1
+}
+
 classify_resumed() {
   local identity="" name=""
   if ! identity=$("${host_leads[@]}" identity "$1" --harness "$2"); then
@@ -216,6 +223,7 @@ spawn_codex() {
         '{session: $session, worker: $worker, spawner: $spawner}' >>"$HOME/.local/state/agents/spawned-sessions.jsonl"
     fi
   else
+    refuse_ended "$resumed"
     classify_resumed "$resumed" codex
     if [[ -n "$lead_reason" ]]; then
       caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
@@ -411,6 +419,7 @@ worker=true
 if [[ -n "$session_name" ]]; then
   classify_worker "$session_name"
 fi
+[[ -z "$resumed" ]] || refuse_ended "$resumed"
 lead_reason=
 if [[ "$worker" == false ]]; then
   lead_reason="$session_name is a lead's name"

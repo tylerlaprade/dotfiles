@@ -1457,6 +1457,23 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(self.spawns(), [])
         self.assertFalse(Path(f"{self.calls}.osascript").exists())
 
+    def test_a_session_tyler_ended_is_never_resumed(self) -> None:
+        self.install_rex(self.bin / "rex")
+        self.codex_runtime()
+        ended = self.home / ".local/share/agents/current/ended"
+        ended.mkdir()
+        (ended / "ended-session").write_text("Tyler ended this one.\n")
+        for options in (
+            ("--resume", "ended-session"),
+            ("--resume=ended-session", "--name", "Queen"),
+            ("--resume", "ended-session", "--harness", "codex"),
+        ):
+            with self.subTest(options=options):
+                result = self.run_command("spawn-session", str(self.folder), *options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("not resumed. Tyler ended this one.", result.stderr)
+                self.assertFalse(Path(f"{self.calls}.rex").exists())
+
     def test_unreadable_brief_fails_before_anything_starts(self) -> None:
         result = self.run_command(
             "spawn-session", str(self.folder), str(self.root / "missing.md")

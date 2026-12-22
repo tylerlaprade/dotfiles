@@ -90,6 +90,21 @@ class ExitCodes(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f"File: {path}  (transcript gone)", out)
 
+    def test_a_result_from_an_ended_session_or_its_subagent_says_so(self) -> None:
+        session = "55555555-5555-5555-5555-555555555555"
+        path = self.corpus.claude_session(session, [claude_entry("an ended claim")])
+        ended = self.corpus.root / "ended"
+        ended.mkdir()
+        (ended / session).write_text("Tyler ended this one.\n")
+        out, _, _ = self.run_main("claim")
+        self.assertIn(f"File: {path}\n    ENDED: Tyler ended this one.\n", out)
+        with pointed_at(self.corpus, self.db):
+            subagent = path.with_suffix("") / "subagents" / "agent-1.jsonl"
+            self.assertEqual(
+                recall.ended_note("agent-1", str(subagent)), "Tyler ended this one."
+            )
+            self.assertIsNone(recall.ended_note("another", "/work/another.jsonl"))
+
     def test_a_present_transcript_is_not_marked_gone(self) -> None:
         path = self.corpus.claude_session(
             "44444444-4444-4444-4444-444444444444", [claude_entry("a lasting turn")]

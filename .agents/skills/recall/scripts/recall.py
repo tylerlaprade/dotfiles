@@ -69,6 +69,7 @@ OPENCODE_PATH_SEP = "#"
 # What the index holds for each session whose transcript is gone, one file a session. It lives on this Mac, beside
 # nothing that deletes transcripts, so it outlives the index too.
 GONE_DIR = Path.home() / ".local" / "share" / "recall" / "gone"
+ENDED_DIR = Path.home() / ".local" / "share" / "agents" / "current" / "ended"
 
 
 # Stop waiting for the indexer after this long and search the index as it stands.
@@ -2368,6 +2369,19 @@ def search_index(
     )
 
 
+def ended_note(*places: str) -> str | None:
+    if not ENDED_DIR.is_dir():
+        return None
+    return next(
+        (
+            ended.read_text().strip()
+            for ended in ENDED_DIR.iterdir()
+            if any(ended.name in place for place in places)
+        ),
+        None,
+    )
+
+
 def print_listing(listing: Listing, *, labeled: bool) -> None:
     """Print one Mac's results. When several Macs were searched, each header and source tag names its Mac."""
     where = f" on {listing.host}" if labeled else ""
@@ -2397,6 +2411,9 @@ def print_listing(listing: Listing, *, labeled: bool) -> None:
         if result.file_path != "":
             gone = "  (transcript gone)" if transcript_gone else ""
             print(f"    File: {result.file_path}{gone}")
+        ended = ended_note(result.session_id, result.file_path)
+        if ended is not None:
+            print(f"    ENDED: {ended}")
         if result.excerpt != "":
             # Clean up excerpt for display
             excerpt_clean = result.excerpt.replace("\n", " ").strip()
