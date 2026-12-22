@@ -229,6 +229,11 @@ class SpawnSessionTest(unittest.TestCase):
         for event, fields, outcome in (
             ("start", {"session_id": session, "source": first_start}, brief),
             ("start", {"session_id": session, "source": "compact"}, brief),
+            (
+                "start",
+                {"session_id": session, "source": "compact", "agent_id": "a1b2"},
+                (0, ""),
+            ),
             ("end", {"session_id": session, "reason": "clear"}, (0, "")),
             ("start", {"session_id": cleared, "source": "clear"}, brief),
             ("start", {"session_id": cleared, "source": "compact"}, brief),

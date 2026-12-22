@@ -9,6 +9,7 @@
 briefs=$HOME/.local/state/agents/briefs
 IFS= read -r -d '' input || :
 session_field='"session_id":[[:space:]]*"([^"]+)"'
+subagent_field='"agent_id":[[:space:]]*"[^"]+"'
 [[ $input =~ $session_field ]] || exit 0
 session=${BASH_REMATCH[1]}
 brief=$briefs/$session.md
@@ -19,6 +20,7 @@ case ${1:-} in
       mv "$cleared" "$brief"
     fi
     [[ -f $brief ]] || exit 0
+    [[ $input =~ $subagent_field ]] && exit 0
     IFS= read -r -d '' text <"$brief" || :
     printf '%s' "$text" >&2
     exit 2
@@ -32,7 +34,7 @@ case ${1:-} in
     fi
     ;;
   context)
-    [[ $input =~ \"agent_id\":[[:space:]]*\"[^\"]+\" ]] && exit 0
+    [[ $input =~ $subagent_field ]] && exit 0
     registration=
     if [[ $PWD -ef "$HOME/Code/agents/bossman" ]]; then
       supervisor=$HOME/.local/share/agents/current/bossman/bin/relief-alerts
