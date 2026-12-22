@@ -51,7 +51,7 @@ lead_named() {
 # Sets found_name and found_cwd to the name and folder of the live Claude session ID, or empty.
 session_name() {
   local record line name_field='"name":"(([^"\\]|\\.)*)"' cwd_field='"cwd":"(([^"\\]|\\.)*)"'
-  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_starter_harness='' found_owner='' found_role='' found_known='' found_worker='' found_session='' found_manager='' found_manager_session='' found_manager_harness=''
+  found_name='' found_cwd='' found_harness='' found_parent='' found_starter='' found_starter_harness='' found_owner='' found_role='' found_known='' found_worker='' found_session='' found_manager='' found_manager_session='' found_manager_harness='' found_management_only=''
   for record in "$HOME"/.claude/sessions/*.json; do
     [[ -z ${2:-} && ( -z ${3:-} || ${3:-} == claude ) ]] || break
     [[ -f $record ]] || continue
@@ -82,7 +82,7 @@ session_name() {
         else null end;
     select(type == "object" and (.harness | supported_harness) and (.sessionId | type == "string" and length > 0) and ($harness == "" or .harness == $harness) and ((.worker | type) == "boolean" or .worker == null) and ((.parentSessionId | type) == "string" or .parentSessionId == null) and (if $turn == "" then .sessionId == $id else .harness == "codex" and .hookScopeSessionId == $id and .hookTurnId == $turn end))
     | manager_identity as $manager
-    | {session: .sessionId, name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, starterHarness: .starterHarness, owner: .owner, worker: (if .worker == true then true elif .worker == false then "" else "unknown" end), role: .registeredLead, manager: $manager.registeredLead, managerSession: $manager.sessionId, managerHarness: $manager.harness}
+    | {session: .sessionId, name: .name, cwd: .cwd, harness: .harness, parent: .parentSessionId, starter: .starterSessionId, starterHarness: .starterHarness, owner: .owner, worker: (if .worker == true then true elif .worker == false then "" else "unknown" end), role: .registeredLead, manager: $manager.registeredLead, managerSession: $manager.sessionId, managerHarness: $manager.harness, managementOnly: (if .managementOnly == true then "true" else "" end)}
     | to_entries[] | [.key, (.value // "")] | @tsv') || return 0
   [[ -n $native_fields ]] || return 0
   found_known=1
@@ -101,6 +101,7 @@ session_name() {
       manager) found_manager=$value ;;
       managerSession) found_manager_session=$value ;;
       managerHarness) found_manager_harness=$value ;;
+      managementOnly) found_management_only=$value ;;
       *) deny_command "Native session resolution returned an unknown field: $field" ;;
     esac
   done <<<"$native_fields"
@@ -250,7 +251,7 @@ find_worker() {
       named_lead=$found_role
     fi
     if [[ -n $named_lead ]]; then
-      if [[ -n $native_worker && ( $named_lead != "$native_owner" || $id != "$native_manager_session" || $found_harness != "$native_manager_harness" ) ]]; then
+      if [[ -n $native_worker && ( $named_lead != "$native_owner" || ( -z $found_management_only && ( $id != "$native_manager_session" || $found_harness != "$native_manager_harness" ) ) ) ]]; then
         resolution_error="This native worker's resolved lead conflicts with its current manager, so install authority is unknown. Reconcile the exact manager record before approving installs."
         [[ ${5:-} != hook ]] || deny_command "$resolution_error"
         printf '%s\n' "$resolution_error" >&2

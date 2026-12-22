@@ -355,6 +355,34 @@ check allow $native_retired 'npm install verified-user-root-package' '' s-boss
 report allow "$(approve_as 7 --harness codex $native_nested above-lead-package | rg -q '^Approved' && print allow || print deny)" "verified lead above the current manager still approves the same-domain child"
 check allow $native_nested 'npm install above-lead-package'
 
+native_appointed=00000000-0000-4000-8000-000000000020
+native_appointed_worker=00000000-0000-4000-8000-000000000021
+cp $fake/native-sessions.json $fake/native-appointed-before.json
+jq --arg appointed $native_appointed --arg worker $native_appointed_worker '. + {
+    ($appointed):{sessionId:$appointed,name:"Off-duty peer",harness:"codex",owner:"Bossman Pro",worker:false,registeredLead:"Bossman Pro",managementOnly:true,managingLead:null,registration:{state:"retired"}},
+    ($worker):{sessionId:$worker,name:"Peer worker",harness:"codex",owner:"Bossman Pro",worker:true,parentSessionId:null,managingLead:{sessionId:"s-boss",harness:"claude",registeredLead:"Bossman Pro"}}
+  }' $fake/native-appointed-before.json >$fake/native-sessions.json
+jq --arg appointed $native_appointed --arg worker $native_appointed_worker 'reduce [$appointed,$worker][] as $id (. ; . + {("turn-"+$id):{scope:$id,session:$id}})' \
+  $fake/native-turns.json >$fake/native-turns-next.json
+mv $fake/native-turns-next.json $fake/native-turns.json
+cp $fake/.local/state/agents/spawned-sessions.jsonl $fake/native-appointed-spawns-before.jsonl
+jq -nc --arg worker $native_appointed_worker --arg starter $native_appointed '{session:$worker,worker:true,spawner:{sessionId:$starter,harness:"codex",name:"Off-duty peer",cwd:""}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+check "approve-install 'Peer worker' appointed-package" $native_appointed_worker 'npm install appointed-package'
+report allow "$(approve_native $native_appointed --harness codex $native_appointed_worker appointed-package | rg -q '^Approved' && print allow || print deny)" "a verified management appointment approves a worker of its own lead"
+check allow $native_appointed_worker 'npm install appointed-package'
+check "approve-install 'Peer worker' other-appointed-package" $native_appointed_worker 'npm install other-appointed-package'
+report allow "$(approve_as 3 --harness codex $native_appointed_worker managing-lead-package | rg -q '^Approved' && print allow || print deny)" "the worker's managing lead approves it past the appointed starter"
+report allow "$(approve_native $native_appointed_worker --harness codex $native_appointed_worker self-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "the appointed starter's worker cannot approve itself"
+cp $fake/native-sessions.json $fake/native-appointed-valid.json
+for change in 'del(.managementOnly)' '.managementOnly=false' '.managementOnly="true"' '.registeredLead="Queen"'; do
+  jq --arg appointed $native_appointed ".[\$appointed] |= ($change)" $fake/native-appointed-valid.json >$fake/native-sessions.json
+  check "resolved lead conflicts" $native_appointed_worker 'npm install appointed-package'
+  reject_native_grant $native_appointed_worker 'resolved lead conflicts' "a starter with $change still conflicts with the worker's manager"
+done
+mv $fake/native-appointed-before.json $fake/native-sessions.json
+mv $fake/native-appointed-spawns-before.jsonl $fake/.local/state/agents/spawned-sessions.jsonl
+rm $fake/native-appointed-valid.json
+
 cp $fake/native-sessions.json $fake/native-ancestor-before.json
 for malformed_ancestor in '{"worker":"false","parentSessionId":null}' '{"worker":true,"parentSessionId":17}'; do
   jq --arg child $native_child --argjson update "$malformed_ancestor" '.[$child] += $update' \
