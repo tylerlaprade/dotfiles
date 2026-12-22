@@ -25,6 +25,10 @@ arguments = sys.argv[2:]
 if arguments[:2] != ["api", "--include"]:
     sys.exit(f"unexpected gh {arguments}")
 path = arguments[-1]
+if path == "rate_limit":
+    (state / "asked-rate-limit").touch()
+    core = {"limit": 5000, "used": 0, "remaining": 5000, "reset": int(time.time()) + 3600}
+    answer(200, [], {"resources": {"core": core}})
 condition = arguments[3] if arguments[2] == "--header" else None
 def answer(status, headers, body):
     print(f"HTTP/2.0 {status} Said", *headers, "", json.dumps(body), sep="\\r\\n")
@@ -39,7 +43,8 @@ queue = json.loads((state / "listings.json").read_text())
 listing = queue.pop(0) if len(queue) > 1 else queue[0]
 (state / "listings.json").write_text(json.dumps(queue))
 if isinstance(listing, dict):
-    answer(403, [f"{name}: {value}" for name, value in listing.items()], {})
+    print("gh: API rate limit exceeded for user ID 1. (HTTP 403)", file=sys.stderr)
+    answer(403, [f"{name}: {value}" for name, value in listing.items()], {"status": "403"})
 if isinstance(listing, str):
     sys.exit(listing)
 tag = json.dumps(str(hash(json.dumps(listing))))
@@ -425,6 +430,21 @@ class CiWaitTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("It resets at ", done.stderr)
         self.assertNotIn("couldn't read", done.stderr)
+
+    def test_a_refusal_is_believed_though_rate_limit_shows_a_full_quota(self) -> None:
+        resets_at = int(time.time()) + 2
+        refusal_of_dec_22 = {
+            "X-Ratelimit-Limit": "5000",
+            "X-Ratelimit-Remaining": "0",
+            "X-Ratelimit-Reset": str(resets_at),
+            "X-Ratelimit-Resource": "core",
+            "X-Ratelimit-Used": "5000",
+        }
+        done = self.wait_given([refusal_of_dec_22, [push_run()]])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertGreater(time.time(), resets_at)
+        self.assertEqual(done.stderr.count("It resets at "), 1)
+        self.assertFalse((self.state / "asked-rate-limit").exists())
 
     def test_a_refusal_that_is_not_the_limit_is_a_failed_read(self) -> None:
         done = self.wait_given([{"X-Ratelimit-Remaining": "4000"}])
