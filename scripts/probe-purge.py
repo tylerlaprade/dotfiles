@@ -3,10 +3,14 @@
 
 --codex and --grok clean up a Codex or Grok probe: they delete its session the
 native way (codex delete --force, grok sessions delete), then close every Rex
-tab on this host whose process runs that session and wait for the process to
-end. The session must have started in a temporary folder; a probe whose
-session is already gone still gets its tabs closed. A process running the
-session outside a Rex tab is reported, never killed.
+tab on this host whose own program runs that session and wait for it to end.
+Session-guard's record says which session a process runs, a fork or one started
+without an id included; a process it does not know runs the session its command
+resumes, or, when its command names none, the probe whose folder it alone works
+in. The session must have started in a temporary folder. A probe whose
+session is already gone still gets its tabs closed, when its program works in a
+temporary folder. A process running the session anywhere else, such as one a
+tab's own program started, is reported, never killed.
 
 A FOLDER purges a throwaway Claude probe's Claude Code data: the transcripts of the sessions
 started in FOLDER, their task lists, debug logs and file history, FOLDER's
@@ -31,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from compression import zstd
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import unquote
@@ -67,6 +72,12 @@ LIBC = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 sysctl = cast("Callable[..., int]", LIBC.sysctl)
 proc_listallpids = cast("Callable[..., int]", LIBC.proc_listallpids)
 PID_HEADROOM = 64
+GUARD_RECORDS = Path(".config") / "session-guard" / "active-sessions.json"
+RESUMES = {
+    "codex": {"resume"},
+    "grok": {"-r", "--resume", "-s", "--session-id"},
+}
+FORKS = {"fork", "--fork", "--fork-session"}
 HARNESS_DELETE = {
     "codex": ["codex", "delete", "--force"],
     "grok": ["grok", "sessions", "delete"],
@@ -204,19 +215,38 @@ def read_arguments(pid: int) -> tuple[list[str], dict[str, str]]:
     return words[:count], environment
 
 
+def object_at(value: object, key: str) -> object:
+    return (
+        cast("dict[str, object]", value).get(key) if isinstance(value, dict) else None
+    )
+
+
+def first_line(rollout: Path) -> str:
+    if rollout.suffix == ".zst":
+        with zstd.open(rollout, "rt") as lines:
+            return lines.readline()
+    with rollout.open() as lines:
+        return lines.readline()
+
+
 def codex_folder(session: str) -> str | None:
     sessions = Path.home() / ".codex"
     rollouts = [
-        *sessions.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl"),
-        *sessions.glob(f"archived_sessions/rollout-*-{session}.jsonl"),
+        *sessions.glob(f"sessions/**/rollout-*-{session}.jsonl*"),
+        *sessions.glob(f"archived_sessions/rollout-*-{session}.jsonl*"),
     ]
-    for rollout in rollouts:
-        with rollout.open() as lines:
-            meta = parse_json(lines.readline())
-        payload = cast("dict[str, object]", meta).get("payload")
-        folder = cast("dict[str, object]", payload).get("cwd")
-        return folder if isinstance(folder, str) else None
-    return None
+    if len(rollouts) == 0:
+        return None
+    try:
+        meta = parse_json(first_line(rollouts[0]))
+    except json.JSONDecodeError, UnicodeDecodeError, zstd.ZstdError:
+        meta = None
+    folder = object_at(object_at(meta, "payload"), "cwd")
+    if not isinstance(folder, str):
+        raise PurgeError(
+            f"{rollouts[0]} names no folder, so nothing shows that codex session {session} is a probe."
+        )
+    return folder
 
 
 def grok_folder(session: str) -> str | None:
@@ -240,80 +270,159 @@ SESSION_FOLDER: dict[str, Callable[[str], str | None]] = {
 
 
 def check_probe(harness: str, session: str, folder: str) -> None:
-    path = Path(folder)
+    path = Path(folder).resolve()
     if not any(path.is_relative_to(root) and path != root for root in TEMPORARY_ROOTS):
         raise PurgeError(
             f"{harness} session {session} started in {folder}, not in a temporary folder, so it is working history, not a probe."
         )
 
 
-def session_processes(harness: str, session: str) -> list[tuple[int, str | None]]:
-    running: list[tuple[int, str | None]] = []
+def runs_harness(harness: str, words: list[str]) -> bool:
+    return any(Path(word).name == harness for word in words[:2])
+
+
+def resumes(harness: str, session: str, words: list[str]) -> bool:
+    if session not in words:
+        return False
+    before = set(words[: words.index(session)])
+    return len(before & RESUMES[harness]) > 0 and len(before & FORKS) == 0
+
+
+def guarded_sessions(harness: str) -> dict[int, str]:
+    records = Path.home() / GUARD_RECORDS
+    if not records.exists():
+        return {}
+    rows = cast("list[dict[str, object]]", parse_json(records.read_text()))
+    return {
+        cast("int", row["pid"]): cast("str", row["session_id"])
+        for row in rows
+        if row["tool"] == harness
+    }
+
+
+def works_in(pid: int, folder: str) -> bool:
+    listed = subprocess.run(
+        ["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return f"n{Path(folder).resolve()}" in listed.stdout.splitlines()
+
+
+def session_processes(
+    harness: str, session: str, folder: str | None
+) -> dict[int, str | None]:
+    guarded = guarded_sessions(harness)
+    running: dict[int, str | None] = {}
+    unnamed: dict[int, str | None] = {}
     for pid in all_pids():
         words, environment = read_arguments(pid)
-        runs_harness = any(Path(word).name == harness for word in words[:2])
-        if pid != os.getpid() and runs_harness and session in words:
-            running.append((pid, environment.get("REX_BLOCK")))
-    return running
+        if not runs_harness(harness, words):
+            continue
+        if (
+            guarded[pid] == session
+            if pid in guarded
+            else resumes(harness, session, words)
+        ):
+            running[pid] = environment.get("REX_BLOCK")
+        elif pid not in guarded and not any(map(SESSION_ID.match, words)):
+            unnamed[pid] = environment.get("REX_BLOCK")
+    if len(running) > 0 or folder is None:
+        return running
+    alone = {pid: block for pid, block in unnamed.items() if works_in(pid, folder)}
+    if len(alone) > 1:
+        raise PurgeError(
+            f"{harness} runs in pids {', '.join(map(str, sorted(alone)))} in {folder}, and nothing tells which runs {session}, so nothing was deleted or closed."
+        )
+    return alone
 
 
-def wait_for_end(harness: str, session: str) -> list[int]:
+def folder_in_front(pid: int, block: str) -> str | None:
+    """The working folder of PID when it is the Rex tab's own foreground program, or None when it is not."""
+    asked = subprocess.run(
+        ["rex", "block", "call", "-s", block, "-b", block, "process"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if asked.returncode != 0:
+        return None
+    foreground = object_at(parse_json(asked.stdout), "foreground")
+    folder = object_at(foreground, "cwd")
+    in_front = object_at(foreground, "pid") == pid
+    return folder if in_front and isinstance(folder, str) else None
+
+
+def wait_for_end(harness: str, pids: list[int]) -> list[int]:
     deadline = time.monotonic() + PROCESS_END_SECONDS
     while True:
-        alive = [pid for pid, _ in session_processes(harness, session)]
+        alive = [pid for pid in pids if runs_harness(harness, read_arguments(pid)[0])]
         if len(alive) == 0 or time.monotonic() >= deadline:
             return alive
         time.sleep(PROCESS_POLL_SECONDS)
 
 
-def close_tabs(harness: str, session: str) -> None:
-    running = session_processes(harness, session)
-    unreachable = [pid for pid, block in running if block is None]
-    blocks = sorted({block for _, block in running if block is not None})
-    for block in blocks:
-        result = subprocess.run(
-            ["rex", "block", "close", block],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise PurgeError(
-                f"could not close Rex tab {block} running {harness} {session}: {result.stderr.strip()}"
-            )
-        print(f"probe-purge: closed Rex tab {block}")
-    if len(unreachable) > 0:
+def close_tab(harness: str, session: str, block: str) -> None:
+    result = subprocess.run(
+        ["rex", "block", "close", "-s", block, block],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
         raise PurgeError(
-            f"{harness} {session} still runs in pid {unreachable[0]}, which is in no Rex tab; close it yourself."
+            f"could not close Rex tab {block} running {harness} {session}: {result.stderr.strip()}"
         )
-    alive = wait_for_end(harness, session)
-    if len(alive) > 0:
-        raise PurgeError(f"{harness} {session} still runs in pid {alive[0]}.")
-    if len(running) > 0:
-        print(f"probe-purge: {harness} {session} has ended")
+    print(f"probe-purge: closed Rex tab {block}")
+
+
+def delete_session(harness: str, session: str) -> None:
+    result = subprocess.run(
+        [*HARNESS_DELETE[harness], session],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PurgeError(
+            f"{' '.join(HARNESS_DELETE[harness])} {session} failed: {result.stderr.strip()}"
+        )
+    print(f"probe-purge: deleted {harness} session {session}")
 
 
 def purge_session(harness: str, session: str) -> None:
     if SESSION_ID.match(session) is None:
         raise PurgeError(f"{session} is not a {harness} session id")
     folder = SESSION_FOLDER[harness](session)
+    running = session_processes(harness, session, folder)
+    tabs: dict[int, str] = {}
+    for pid, block in running.items():
+        in_front = None if block is None else folder_in_front(pid, block)
+        if block is not None and in_front is not None:
+            tabs[pid] = block
+            if folder is None:
+                check_probe(harness, session, in_front)
     if folder is None:
         print(f"probe-purge: {harness} session {session} is already gone")
     else:
         check_probe(harness, session, folder)
-        result = subprocess.run(
-            [*HARNESS_DELETE[harness], session],
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            check=False,
+        delete_session(harness, session)
+    if len(running) == 0:
+        print("probe-purge: found no process running it")
+        return
+    for block in sorted(set(tabs.values())):
+        close_tab(harness, session, block)
+    elsewhere = sorted(running.keys() - tabs.keys())
+    if len(elsewhere) > 0:
+        raise PurgeError(
+            f"{harness} {session} still runs in pid {elsewhere[0]}, which is not a Rex tab's own program, so probe-purge left it running."
         )
-        if result.returncode != 0:
-            raise PurgeError(
-                f"{' '.join(HARNESS_DELETE[harness])} {session} failed: {result.stderr.strip()}"
-            )
-        print(f"probe-purge: deleted {harness} session {session}")
-    close_tabs(harness, session)
+    alive = wait_for_end(harness, list(running))
+    if len(alive) > 0:
+        raise PurgeError(f"{harness} {session} still runs in pid {alive[0]}.")
+    print(f"probe-purge: {harness} {session} has ended")
 
 
 def parse_targets(arguments: list[str]) -> list[tuple[str, str]] | None:
