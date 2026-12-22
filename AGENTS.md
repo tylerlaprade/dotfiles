@@ -433,6 +433,15 @@
   reports push failures and the worker that pushed watches its own CI, and it
   denies any session a Monitor that streams with `tail -f` or `grep
   --line-buffered`, since each line wakes the session.
+- Code that Sonnet or Haiku wrote is committed only after an Opus or Fable
+  session or subagent has reviewed it with `approve-code <path>...`, in every
+  repository. The reviewer reads the change the command prints and runs the
+  approval line at its end. The commit-msg hook (`scripts/comment-check.sh`)
+  finds such a commit by its `Co-Authored-By` line, looks the approval up in
+  the reviewer's own transcript, and adds an `Agent-Review` line naming the
+  model and session. Prose and media need no review, and an edit after the
+  review needs a new one. A worker can start the reviewer itself, as an Opus
+  subagent. A Codex or Grok session cannot approve.
 - Codex reads `~/.codex/hooks.json` as user hooks and any `.codex/hooks.json` in
   a trusted project as project hooks, and runs a command found in both twice
   (Codex hooks docs). Global hooks live in `.agents/hooks/global.json`. Each

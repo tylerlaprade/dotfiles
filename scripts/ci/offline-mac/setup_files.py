@@ -23,7 +23,7 @@ UNUSED = re.compile(
     | (?: .*/ )? [^/]+ \.md
     | \.claude/statusline\.sh
     | scripts/ (?:
-        agent-sweep | agent-trailers | ci-wait | claude-offers-seen | comment_check
+        agent-sweep | agent-trailers | approve-code | ci-wait | claude-offers-seen | comment_check
         | keychain-unlocked | latest_failed_command | mac_in_use | machine-facts | markdown-links | private_strings_check | probe-purge
         | push-tests | resume_schedule | rex-screenshot | share-file | skill-audit | tell-tyler
       ) \.py
@@ -39,7 +39,7 @@ UNUSED = re.compile(
       ) \.sh
     | scripts/bin/claudex-routes\.json
     | scripts/bin/ (?:
-        agent-send | agent-sweep | antigravity-hook | approve-install | ci-wait | claude-offers-seen
+        agent-send | agent-sweep | antigravity-hook | approve-code | approve-install | ci-wait | claude-offers-seen
         | commit-own | failed-command-guard | ios-install | machine-facts | probe-purge | rex-screenshot | share-file
         | skill-audit | tell-tyler
       )
