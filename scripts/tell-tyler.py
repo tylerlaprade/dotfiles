@@ -8,6 +8,8 @@ play the default sound.
 
 terminal-notifier gives the alerts one app identity in System Settings > Notifications. Set that app's alert style
 to Alerts once and every alert stays until dismissed. Clicking an alert does nothing. Exits 1 when no Mac posts it.
+terminal-notifier refuses a value that starts with a bracket, a dash or a quote, and drops one leading backslash from
+any value, so each value is sent with one.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ QUIET_ROLE = "agent"
 
 
 def post_command(mac: mac_in_use.Mac, title: str, message: str) -> list[str]:
-    command = [NOTIFIER, "-title", title, "-message", message]
+    command = [NOTIFIER, "-title", f"\\{title}", "-message", f"\\{message}"]
     if mac_in_use.role_of(mac.probe.host_name) != QUIET_ROLE:
         command += ["-sound", "default"]
     return command

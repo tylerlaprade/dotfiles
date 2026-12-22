@@ -85,10 +85,8 @@ class TellTylerTest(unittest.TestCase):
     def run_there(self, host: str, command: list[str]) -> str:
         return self.answer(host, command)
 
-    def tell(self) -> int:
-        with mock.patch.object(
-            sys, "argv", ["tell-tyler", "Credits", "Spending began"]
-        ):
+    def tell(self, title: str = "Credits", message: str = "Spending began") -> int:
+        with mock.patch.object(sys, "argv", ["tell-tyler", title, message]):
             return self.script.main()
 
     def test_the_mac_with_the_shorter_idle_time_gets_the_alert(self) -> None:
@@ -112,8 +110,23 @@ class TellTylerTest(unittest.TestCase):
         self.assertNotIn("-sound", silent)
         self.assertEqual(sounding[sounding.index("-sound") + 1], "default")
         for command in (silent, sounding):
-            self.assertEqual(command[command.index("-title") + 1], "Credits")
-            self.assertEqual(command[command.index("-message") + 1], "Spending began")
+            self.assertEqual(command[command.index("-title") + 1], "\\Credits")
+            self.assertEqual(command[command.index("-message") + 1], "\\Spending began")
+
+    def test_words_that_start_with_a_bracket_a_dash_or_a_backslash_are_posted(
+        self,
+    ) -> None:
+        self.idle = {None: (PRO, 600), "air": (AIR, 4)}
+        for title, message in (
+            ("[Queen]", "(2) builds are red"),
+            ("- a", '"quoted"'),
+            ("\\a", "{b}"),
+        ):
+            with self.subTest(title=title):
+                _ = self.tell(title, message)
+                _, command = self.posted[-1]
+                self.assertEqual(command[command.index("-title") + 1], f"\\{title}")
+                self.assertEqual(command[command.index("-message") + 1], f"\\{message}")
 
     def test_an_unreachable_other_mac_leaves_the_alert_here(self) -> None:
         self.idle = {None: (PRO, 900)}
