@@ -210,11 +210,14 @@
   waits instead: `scripts/sync/pull-repo.sh` leaves that work as it is, the
   run goes on with the checkout as it stands, and the agent ledger hears once
   which files it waits on. A running launch agent keeps the code it started
-  with, so after its pull the sync starts again each loaded agent whose
-  committed plist, or a repo file its program arguments name, was written
-  after the agent started, and loads again an idle agent whose plist the pull
-  changed (`scripts/sync/restart-changed-agents.py`). The sync's own job is
-  left to finish, and an agent Tyler would notice restarting, such as the Rex
+  with, so after its pull the sync starts again each running agent when a repo
+  file its program arguments name was written or committed after the agent
+  started, and loads again each agent whose committed plist differs from the
+  settings launchd holds for it, read from `launchctl print`
+  (`scripts/sync/restart-changed-agents.py`, `scripts/sync/launch_agents.py`).
+  A job on a schedule is never cut off while it runs. The daily sync's own job
+  is loaded again by the settings-only run, since it can't unload itself, and
+  an agent Tyler would notice restarting, such as the Rex
   server, Kanata or Hex (the script's NEVER_RESTARTED list), stays on its old
   code: the ledger hears once which, so Bossman can ask him first. Only
   committed code writes the settings both Macs

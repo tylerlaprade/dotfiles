@@ -124,7 +124,9 @@ class SettingsWatchTest(unittest.TestCase):
         )
         self.assertGreater(cast("int", job["ThrottleInterval"]), 0)
 
-    def run_reload(self, printed: str, *, written: bool) -> list[str]:
+    def run_reload(
+        self, printed: str, *, written: bool, holding_turn: bool = False
+    ) -> list[str]:
         bin_folder = self.root / "bin"
         bin_folder.mkdir(exist_ok=True)
         launchctl = bin_folder / "launchctl"
@@ -141,7 +143,9 @@ class SettingsWatchTest(unittest.TestCase):
         }
         with mock.patch.dict(os.environ, environment):
             self.assertIsNone(
-                settings_watch.reload_if_stale(self.installed, written=written)
+                settings_watch.reload_if_stale(
+                    self.installed, written=written, holding_turn=holding_turn
+                )
             )
         return calls.read_text().splitlines()
 
@@ -161,6 +165,25 @@ class SettingsWatchTest(unittest.TestCase):
         ):
             with self.subTest(written=written):
                 self.assertEqual(self.run_reload(printed, written=written), reloaded)
+
+    def test_a_job_waiting_for_the_daily_sync_is_loaded_again_and_started_again(
+        self,
+    ) -> None:
+        _ = self.install()
+        current = cast("list[str]", self.installed_job()["WatchPaths"])
+        target = f"gui/{os.getuid()}/{settings_watch.LABEL}"
+        self.assertEqual(
+            self.run_reload(
+                loaded(current[1:], running=True), written=False, holding_turn=True
+            ),
+            [
+                f"print {target}",
+                f"bootout {target}",
+                f"print {target}",
+                f"bootstrap gui/{os.getuid()} {self.installed}",
+                f"kickstart {target}",
+            ],
+        )
 
     def test_a_running_or_current_agent_is_left_alone(self) -> None:
         _ = self.install()

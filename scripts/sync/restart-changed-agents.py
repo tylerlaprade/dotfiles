@@ -1,20 +1,23 @@
 #!/opt/homebrew/bin/python3
 """Starts again each loaded launch agent running code older than its repo's, so a pulled or committed change reaches it.
 
-A running agent keeps the plist and program it started with. One whose plist, or a file in a git repo that its program
-arguments name, was written after the agent started and is committed as it stands, as a pull or checkout leaves it, is
-started again: its plist loaded again when that changed, since launchd reads a plist only when it loads it, and the job
-restarted otherwise. An edit not yet committed waits for its commit. An agent is also restarted when the program file
-running in its main process, or in any process under it, has been deleted from disk, as Homebrew does to the old build
-of Node.js or Python when it upgrades one; the running process is found by the file it was loaded from, not by the
-path it was started through, which a symlink may still serve. A loaded agent that isn't running starts its
-program fresh each time, so only its plist matters: it is loaded again when this run's pull changed it. --leave names
-the job running this, the daily sync, which restarting would end; the sync starts again from the pulled script itself.
-An agent in NEVER_RESTARTED is one Tyler would notice restarting, so it is only listed on stdout as waiting for its
-restart, which Bossman tells him about first; what was restarted goes to stderr. A link whose plist the pull removed is
-left for the sync's sweep of stale links.
+launchd reads a plist only when it loads it, so an agent whose committed plist differs from the settings launchd holds
+for it (launch_agents.py) is loaded again. A running agent also keeps the program it started with: one whose program
+arguments name a file in a git repo that changed after the agent started, and is committed as it stands, is restarted.
+A program run from a repo's snapshot changes when its commit lands, and any other when its file is written. An edit not
+yet committed waits for its commit. An agent is also restarted when the program file running in its main process, or in
+any process under it, has been deleted from disk, as Homebrew does to the old build of Node.js or Python when it
+upgrades one; the running process is found by the file it was loaded from, not by the path it was started through,
+which a symlink may still serve.
 
-  restart-changed-agents.py [--pulled REPO BEFORE] [--leave LABEL]   BEFORE is REPO's HEAD before this run's pull
+A job on a schedule starts its program fresh each time, so it is never cut off while it runs: only its plist matters,
+and a changed one waits for a run that finds the job idle. When loading an agent again fails after it was unloaded, the
+next run loads it. --leave names the job running this, the daily sync, which a restart would end; the settings-only run
+passes --only with that job, so it is loaded again from outside itself. An agent in NEVER_RESTARTED is one Tyler would
+notice restarting, so it is only listed on stdout as waiting for its restart, which Bossman tells him about first; what
+was restarted goes to stderr. A link whose plist is gone is left for the sync's sweep of stale links.
+
+  restart-changed-agents.py [--leave LABEL | --only LABEL]
 """
 
 from __future__ import annotations
@@ -32,12 +35,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
+import launch_agents
+
 AGENTS = Path.home() / "Library" / "LaunchAgents"
 SNAPSHOT_SOURCES = {
     Path.home() / ".local" / "share" / name: Path.home() / "Code" / name
     for name in ("agents", "dotfiles")
 }
 DOMAIN = f"gui/{os.getuid()}"
+UNLOADED = Path.home() / ".local/state/dotfiles-sync/unloaded-agents"
 DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 NAMED = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 TILDE = re.compile(r"(?<![\w/])~/")
@@ -60,13 +66,13 @@ PROC_PIDREGIONPATHINFO = 8
 PATH_BUFFER_SIZE = 4096
 REGION_INFO_SIZE = 1272
 REGION_PATH_OFFSET = 248
-UNLOAD_TRIES = 50
+UNLOAD_TRIES = 100
 UNLOAD_POLL_SECONDS = 0.1
 
 
 class Options(argparse.Namespace):
-    pulled: list[str] | None = None
     leave: str | None = None
+    only: str | None = None
 
 
 def never_restarted(label: str) -> str | None:
@@ -96,16 +102,17 @@ def expanded(text: str) -> str:
     )
 
 
-def source_of(path: Path) -> Path:
+def snapshot_source(path: Path) -> Path | None:
     """A program repo-snapshot extracted is its file in the repo it came from, as committed."""
     for snapshots, repository in SNAPSHOT_SOURCES.items():
         if path.is_relative_to(snapshots):
             _commit, *rest = path.relative_to(snapshots).parts
             return repository.joinpath(*rest)
-    return path
+    return None
 
 
-def program_files(job: dict[str, object]) -> set[Path]:
+def program_files(job: dict[str, object]) -> dict[Path, bool]:
+    """Each file the agent's command names, and whether it runs from its repo's snapshot."""
     arguments = job.get("ProgramArguments")
     words = (
         [str(argument) for argument in cast("list[object]", arguments)]
@@ -115,11 +122,13 @@ def program_files(job: dict[str, object]) -> set[Path]:
     program = job.get("Program")
     if isinstance(program, str):
         words.append(program)
-    named: set[Path] = set()
+    named: dict[Path, bool] = {}
     for argument in words:
         for word in WORD_BREAK.split(expanded(argument)):
             if word.startswith("/") and Path(word).is_file():
-                named.add(source_of(Path(word)).resolve())
+                source = snapshot_source(Path(word))
+                file = Path(word) if source is None else source
+                named[file.resolve()] = source is not None
     return named
 
 
@@ -128,22 +137,24 @@ def repo_of(path: Path) -> Path | None:
     return Path(top.stdout.strip()) if top.returncode == 0 else None
 
 
-def written_since(path: Path, started: datetime) -> bool:
+def committed(path: Path, repo: Path) -> bool:
+    changes = run("git", "-C", str(repo), "status", "--porcelain", "--", str(path))
+    return changes.returncode == 0 and changes.stdout == ""
+
+
+def committed_at(path: Path, repo: Path) -> float:
+    landed = run("git", "-C", str(repo), "log", "-1", "--format=%ct", "--", str(path))
+    return float(landed.stdout) if landed.stdout.strip() != "" else 0.0
+
+
+def changed_since(path: Path, started: datetime, *, in_snapshot: bool) -> bool:
     repo = repo_of(path)
-    if repo is None or path.stat().st_mtime <= started.timestamp():
+    if repo is None or not path.exists():
         return False
-    committed = run("git", "-C", str(repo), "status", "--porcelain", "--", str(path))
-    return committed.returncode == 0 and committed.stdout == ""
-
-
-def pulled_files(repo: Path, before: str) -> set[Path]:
-    listed = run("git", "-C", str(repo), "diff", "--name-only", "-z", before, "HEAD")
-    if listed.returncode != 0:
-        sys.exit(
-            f"restart-changed-agents: git could not list what the pull changed in {repo}: {listed.stderr.strip()}"
-        )
-    top = repo.resolve()
-    return {(top / name).resolve() for name in listed.stdout.split("\0") if name != ""}
+    newer = path.stat().st_mtime > started.timestamp() or (
+        in_snapshot and committed_at(path, repo) > started.timestamp()
+    )
+    return newer and committed(path, repo)
 
 
 def started_at(process: int) -> datetime | None:
@@ -191,7 +202,23 @@ def removed_programs(process: int) -> set[Path]:
     return found.union(*map(removed_programs, children_of(process)))
 
 
-def reload(label: str, plist: Path) -> str | None:
+def load(label: str, plist: Path, job: dict[str, object]) -> str | None:
+    loaded = run("launchctl", "bootstrap", DOMAIN, str(plist))
+    if loaded.returncode != 0:
+        return f"launchctl bootstrap {DOMAIN} {plist}: {loaded.stderr.strip()}"
+    (UNLOADED / label).unlink(missing_ok=True)
+    held = run("launchctl", "print", f"{DOMAIN}/{label}")
+    differs = launch_agents.outdated(job, held.stdout)
+    return (
+        None
+        if len(differs) == 0
+        else f"{label} was loaded again, and launchctl print still shows another {', '.join(differs)} than {plist}"
+    )
+
+
+def reload(label: str, plist: Path, job: dict[str, object]) -> str | None:
+    UNLOADED.mkdir(parents=True, exist_ok=True)
+    (UNLOADED / label).touch()
     unloaded = run("launchctl", "bootout", f"{DOMAIN}/{label}")
     if unloaded.returncode != 0:
         return f"launchctl bootout {DOMAIN}/{label}: {unloaded.stderr.strip()}"
@@ -199,12 +226,7 @@ def reload(label: str, plist: Path) -> str | None:
         if run("launchctl", "print", f"{DOMAIN}/{label}").returncode != 0:
             break
         time.sleep(UNLOAD_POLL_SECONDS)
-    loaded = run("launchctl", "bootstrap", DOMAIN, str(plist))
-    return (
-        None
-        if loaded.returncode == 0
-        else f"launchctl bootstrap {DOMAIN} {plist}: {loaded.stderr.strip()}"
-    )
+    return load(label, plist, job)
 
 
 def restart(label: str) -> str | None:
@@ -225,70 +247,83 @@ def reasons(changed: set[Path], removed: set[Path]) -> str:
     )
 
 
+def waiting_line(
+    label: str, noticed: str, plist: Path, changed: set[Path], removed: set[Path]
+) -> str:
+    files = ", ".join(sorted(map(str, changed)))
+    programs = ", ".join(sorted(map(str, removed)))
+    runs = " and ".join(
+        [
+            *([f"code older than {files}"] if len(changed) > 0 else []),
+            *([f"{programs}, removed"] if len(removed) > 0 else []),
+        ]
+    )
+    command = (
+        f"launchctl bootout {DOMAIN}/{label} && launchctl bootstrap {DOMAIN} {plist}"
+        if plist.resolve() in changed
+        else f"launchctl kickstart -k {DOMAIN}/{label}"
+    )
+    return f"{label}, {noticed}, runs {runs}; once Tyler agrees: {command}"
+
+
+def brought_up_to_date(
+    plist: Path, repo: Path, label: str, job: dict[str, object]
+) -> str | None:
+    status = run("launchctl", "print", f"{DOMAIN}/{label}")
+    if status.returncode != 0:
+        return load(label, plist, job) if (UNLOADED / label).exists() else None
+    (UNLOADED / label).unlink(missing_ok=True)
+    running = PROCESS_ID.search(status.stdout)
+    if running is not None and launch_agents.runs_on_a_schedule(job):
+        return None
+    changed: set[Path] = set()
+    if len(launch_agents.outdated(job, status.stdout)) > 0 and committed(
+        plist.resolve(), repo
+    ):
+        changed.add(plist.resolve())
+    removed: set[Path] = set()
+    started = None if running is None else started_at(int(running[1]))
+    if running is not None and started is not None:
+        removed = removed_programs(int(running[1]))
+        changed |= {
+            path
+            for path, in_snapshot in program_files(job).items()
+            if changed_since(path, started, in_snapshot=in_snapshot)
+        }
+    if len(changed) + len(removed) == 0:
+        return None
+    noticed = never_restarted(label)
+    if noticed is not None:
+        print(waiting_line(label, noticed, plist, changed, removed))
+        return None
+    replanned = plist.resolve() in changed
+    failure = reload(label, plist, job) if replanned else restart(label)
+    if failure is None:
+        verb = "loaded again" if replanned else "restarted"
+        print(f"{label} {verb}: {reasons(changed, removed)}", file=sys.stderr)
+    return failure
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--pulled", nargs=2, metavar=("REPO", "BEFORE"))
-    parser.add_argument("--leave")
+    chosen = parser.add_mutually_exclusive_group()
+    chosen.add_argument("--leave")
+    chosen.add_argument("--only")
     options = parser.parse_args(namespace=Options())
-    pulled = (
-        set()
-        if options.pulled is None
-        else pulled_files(Path(options.pulled[0]), options.pulled[1])
-    )
     failures: list[str] = []
     for plist in sorted(AGENTS.glob("*.plist")):
-        if not plist.exists() or repo_of(plist.resolve()) is None:
+        repo = repo_of(plist.resolve()) if plist.exists() else None
+        if repo is None:
             continue
         job = cast("dict[str, object]", plistlib.loads(plist.read_bytes()))
         label = str(job["Label"])
-        status = run("launchctl", "print", f"{DOMAIN}/{label}")
-        if status.returncode != 0 or label == options.leave:
+        if label == options.leave or options.only not in {None, label}:
             continue
-        running = PROCESS_ID.search(status.stdout)
-        started = None if running is None else started_at(int(running[1]))
-        removed: set[Path] = set()
-        if started is None:
-            changed = {plist.resolve()} & pulled
-        else:
-            removed = (
-                removed_programs(int(running[1])) if running is not None else set()
-            )
-            changed = {
-                path
-                for path in {plist.resolve(), *program_files(job)}
-                if written_since(path, started)
-            }
-        noticed = never_restarted(label)
-        if len(changed) + len(removed) > 0 and noticed is not None:
-            files = ", ".join(sorted(map(str, changed)))
-            programs = ", ".join(sorted(map(str, removed)))
-            runs = " and ".join(
-                [
-                    *([f"code older than {files}"] if len(changed) > 0 else []),
-                    *([f"{programs}, removed"] if len(removed) > 0 else []),
-                ]
-            )
-            command = (
-                f"launchctl bootout {DOMAIN}/{label} && launchctl bootstrap {DOMAIN} {plist}"
-                if plist.resolve() in changed
-                else f"launchctl kickstart -k {DOMAIN}/{label}"
-            )
-            print(f"{label}, {noticed}, runs {runs}; once Tyler agrees: {command}")
-            continue
-        if plist.resolve() in changed:
-            failure = reload(label, plist)
-            verb = "loaded again"
-        elif len(changed) + len(removed) > 0:
-            failure = restart(label)
-            verb = "restarted"
-        else:
-            continue
-        if failure is None:
-            print(
-                f"{label} {verb}: {reasons(changed, removed)}",
-                file=sys.stderr,
-            )
-        else:
+        try:
+            failure = brought_up_to_date(plist, repo, label, job)
+        except ValueError as error:
+            failure = f"{label}: {error}"
+        if failure is not None:
             failures.append(failure)
     if len(failures) > 0:
         sys.exit("restart-changed-agents: " + "; ".join(failures))

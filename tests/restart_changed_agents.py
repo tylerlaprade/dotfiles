@@ -10,6 +10,7 @@ import runpy
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,7 +19,11 @@ from pathlib import Path
 from typing import cast, final, override
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/restart-changed-agents.py"
+from scripts.sync import launch_agents
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+SCRIPT = REPOSITORY / "scripts/sync/restart-changed-agents.py"
+sys.path.insert(0, str(SCRIPT.parent))
 DOMAIN = f"gui/{os.getuid()}"
 NEVER_RESTARTED = cast(
     "dict[str, str]", runpy.run_path(str(SCRIPT), run_name="listed")["NEVER_RESTARTED"]
@@ -30,11 +35,63 @@ label=${2##*/}
 case $1 in
   print) [[ -f $STATE/loaded/$label ]] || exit 113; cat "$STATE/loaded/$label" ;;
   bootout) rm -f "$STATE/loaded/$label" ;;
+  bootstrap)
+    [[ ! -f $STATE/refuse ]] || { echo "Input/output error" >&2; exit 5; }
+    label=${3##*/}
+    label=${label%.plist}
+    cp "$STATE/next/$label" "$STATE/loaded/$label"
+    ;;
 esac
 """
 FAKE_PS = """#!/bin/bash
 cat "$STATE/started/$4"
 """
+
+
+def shown(job: dict[str, object], process: int | None) -> str:
+    """What launchctl print shows for a job, cut to the lines launch_agents.py reads, with their real layout."""
+    lines = ["gui/502/x = {", "\tstate = running"]
+    lines += ["\targuments = {"]
+    lines += [f"\t\t{word}" for word in cast("list[str]", job["ProgramArguments"])]
+    lines += ["\t}", ""]
+    if "StandardOutPath" in job:
+        lines += [f"\tstdout path = {job['StandardOutPath']}"]
+    lines += ["\tenvironment = {", "\t\tOSLogRateLimit => 64"]
+    variables = cast("dict[str, str]", job.get("EnvironmentVariables", {}))
+    lines += [f"\t\t{name} => {value}" for name, value in variables.items()]
+    lines += [f"\t\tXPC_SERVICE_NAME => {job['Label']}", "\t}", ""]
+    lines += [f"\tminimum runtime = {job.get('ThrottleInterval', 10)}"]
+    if process is not None:
+        lines += [f"\tpid = {process}"]
+    if "StartCalendarInterval" in job:
+        fields = cast("dict[str, int]", job["StartCalendarInterval"])
+        lines += ["\tevent triggers = {", f"\t\t{job['Label']}.268435479 => {{"]
+        lines += ["\t\t\tkeepalive = 0", "\t\t\tdescriptor = {"]
+        lines += [f'\t\t\t\t"{name}" => {value}' for name, value in fields.items()]
+        lines += ["\t\t\t}", "\t\t}", "\t}"]
+    if "WatchPaths" in job:
+        paths = cast("list[str]", job["WatchPaths"])
+        lines += ['\t\t\t\t"WatchPaths" => [']
+        lines += [f'\t\t\t\t\t{at} = "{path}"' for at, path in enumerate(paths)]
+        lines += ["\t\t\t\t]"]
+    if isinstance(job.get("KeepAlive"), dict):
+        kept = cast("dict[str, dict[str, bool]]", job["KeepAlive"])
+        lines += ['\t\t\t\t"PathState" => {']
+        lines += [
+            f'\t\t\t\t\t"{path}" => {"true" if there else "false"}'
+            for path, there in kept["PathState"].items()
+        ]
+        lines += ["\t\t\t\t}"]
+    lines += ["\tspawn type = daemon (3)"]
+    if "StartInterval" in job:
+        lines += [f"\trun interval = {job['StartInterval']} seconds"]
+    held = [
+        shown_as
+        for shown_as, key in (("keepalive", "KeepAlive"), ("runatload", "RunAtLoad"))
+        if job.get(key) is True
+    ]
+    lines += ["", f"\tproperties = {' | '.join([*held, 'inferred program'])}", "}"]
+    return "\n".join(lines) + "\n"
 
 
 @final
@@ -53,7 +110,7 @@ class RestartChangedAgentsTest(unittest.TestCase):
         self.repo = self.home / "repo"
         self.repo.mkdir()
         self.state = root / "state"
-        for folder in ("loaded", "started"):
+        for folder in ("loaded", "started", "next"):
             (self.state / folder).mkdir(parents=True)
         self.bin = root / "bin"
         self.bin.mkdir()
@@ -81,21 +138,25 @@ class RestartChangedAgentsTest(unittest.TestCase):
         loaded: bool = True,
         started: float | None = None,
         process: int | None = None,
+        settings: dict[str, object] | None = None,
     ) -> Path:
         program = self.repo / f"{label}.sh"
         program.write_text("#!/bin/bash\nsleep 1000\n")
         plist = self.repo / f"{label}.plist"
         arguments = ["/bin/bash", "-c", f'exec "$HOME/repo/{label}.sh"']
-        plist.write_bytes(
-            plistlib.dumps({"Label": label, "ProgramArguments": arguments})
-        )
+        job: dict[str, object] = {
+            "Label": label,
+            "ProgramArguments": arguments,
+            **(settings if settings is not None else {}),
+        }
+        plist.write_bytes(plistlib.dumps(job))
         (self.agents / plist.name).symlink_to(plist)
         self.processes += 1
         pid = self.processes if process is None else process
+        (self.state / "next" / label).write_text(shown(job, None))
         if loaded:
-            running = f"\tpid = {pid}\n" if started is not None else ""
             (self.state / "loaded" / label).write_text(
-                f"{DOMAIN}/{label} = {{\n\tstate = running\n{running}}}\n"
+                shown(job, pid if started is not None else None)
             )
         if started is not None:
             start = datetime.fromtimestamp(started, tz=UTC).astimezone()
@@ -131,6 +192,19 @@ class RestartChangedAgentsTest(unittest.TestCase):
             ):
                 time.sleep(0.02)
         return process.pid, copy
+
+    def replan(self, label: str, **settings: object) -> None:
+        plist = self.repo / f"{label}.plist"
+        job = cast("dict[str, object]", plistlib.loads(plist.read_bytes()))
+        job |= settings
+        plist.write_bytes(plistlib.dumps(job))
+        (self.state / "next" / label).write_text(shown(job, None))
+
+    def loaded_again(self, label: str) -> list[str]:
+        return [
+            f"bootout {DOMAIN}/{label}",
+            f"bootstrap {DOMAIN} {self.agents / f'{label}.plist'}",
+        ]
 
     def commit(self, message: str) -> str:
         self.git("add", ".")
@@ -179,9 +253,7 @@ class RestartChangedAgentsTest(unittest.TestCase):
         self.assertEqual(self.calls(), [f"kickstart -k {DOMAIN}/test.stale"])
         self.assertIn("test.stale restarted", result.stderr)
 
-    def test_an_agent_run_from_the_agents_snapshot_restarts_once_its_committed_file_is_newer(
-        self,
-    ) -> None:
+    def snapshot_agent(self, committed: float) -> Path:
         agents = self.home / "Code" / "agents"
         agents.mkdir(parents=True)
         for arguments in (
@@ -193,8 +265,11 @@ class RestartChangedAgentsTest(unittest.TestCase):
         program = agents / "watch.sh"
         program.write_text("#!/bin/bash\nsleep 1000\n")
         subprocess.run(["git", "-C", str(agents), "add", "."], check=True)
+        at = f"{int(committed)} +0000"
         subprocess.run(
-            ["git", "-C", str(agents), "commit", "--quiet", "-m", "watch"], check=True
+            ["git", "-C", str(agents), "commit", "--quiet", "-m", "watch"],
+            check=True,
+            env={**os.environ, "GIT_COMMITTER_DATE": at},
         )
         snapshots = self.home / ".local" / "share" / "agents"
         (snapshots / "abc123").mkdir(parents=True)
@@ -206,25 +281,48 @@ class RestartChangedAgentsTest(unittest.TestCase):
             "-c",
             'exec "$HOME/.local/share/agents/current/watch.sh"',
         ]
-        plist.write_bytes(
-            plistlib.dumps({"Label": "test.snapshot", "ProgramArguments": arguments})
-        )
+        job: dict[str, object] = {
+            "Label": "test.snapshot",
+            "ProgramArguments": arguments,
+        }
+        plist.write_bytes(plistlib.dumps(job))
         (self.agents / plist.name).symlink_to(plist)
         self.processes += 1
-        (self.state / "loaded" / "test.snapshot").write_text(
-            f"{DOMAIN}/test.snapshot = {{\n\tstate = running\n\tpid = {self.processes}\n}}\n"
-        )
+        (self.state / "loaded" / "test.snapshot").write_text(shown(job, self.processes))
         start = datetime.fromtimestamp(self.now - HOUR, tz=UTC).astimezone()
         (self.state / "started" / str(self.processes)).write_text(
             start.strftime("%a %b %d %H:%M:%S %Y\n")
         )
         self.commit("agent")
         self.written(plist, self.now - 2 * HOUR)
-        self.written(program, self.now)
+        return program
+
+    def test_an_agent_run_from_the_agents_snapshot_restarts_once_its_committed_file_is_newer(
+        self,
+    ) -> None:
+        for label, written, committed in (
+            ("pulled after it started", self.now, self.now - 2 * HOUR),
+            (
+                "saved before it started and committed after",
+                self.now - 2 * HOUR,
+                self.now,
+            ),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.written(self.snapshot_agent(committed), written)
+                result = self.restart()
+                self.assertEqual(
+                    self.calls(),
+                    [f"kickstart -k {DOMAIN}/test.snapshot"],
+                    result.stderr,
+                )
+
+    def test_an_agent_started_from_the_newest_snapshot_is_left_alone(self) -> None:
+        earlier = self.now - 2 * HOUR
+        self.written(self.snapshot_agent(earlier), earlier)
         result = self.restart()
-        self.assertEqual(
-            self.calls(), [f"kickstart -k {DOMAIN}/test.snapshot"], result.stderr
-        )
+        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
 
     def test_an_uncommitted_edit_waits_for_its_commit(self) -> None:
         program = self.agent("test.editing", started=self.now - HOUR)
@@ -239,48 +337,123 @@ class RestartChangedAgentsTest(unittest.TestCase):
             self.calls(), [f"kickstart -k {DOMAIN}/test.editing"], result.stderr
         )
 
-    def test_a_running_agent_whose_plist_is_newer_is_loaded_again(self) -> None:
-        self.agent("test.replanned", started=self.now - HOUR)
-        self.commit("agent")
-        self.written(self.repo / "test.replanned.sh", self.now - 2 * HOUR)
-        result = self.restart()
-        self.assertEqual(
-            self.calls(),
-            [
-                f"bootout {DOMAIN}/test.replanned",
-                f"bootstrap {DOMAIN} {self.agents / 'test.replanned.plist'}",
-            ],
-            result.stderr,
-        )
+    def test_an_agent_launchd_holds_with_other_settings_is_loaded_again(self) -> None:
+        cases: list[tuple[str, dict[str, object], dict[str, object]]] = [
+            ("test.hours", {"StartInterval": 60}, {"StartInterval": 90}),
+            (
+                "test.calendar",
+                {"StartCalendarInterval": {"Hour": 4, "Minute": 30}},
+                {"StartCalendarInterval": {"Hour": 4, "Minute": 45}},
+            ),
+            ("test.watch", {"WatchPaths": ["/a", "/b"]}, {"WatchPaths": ["/a"]}),
+            ("test.log", {"StandardOutPath": "/a"}, {"StandardOutPath": "/b"}),
+            ("test.command", {}, {"ProgramArguments": ["/bin/true"]}),
+            ("test.login", {}, {"RunAtLoad": True}),
+            (
+                "test.kept",
+                {"KeepAlive": {"PathState": {"/a": False}}},
+                {"KeepAlive": {"PathState": {"/a": True}}},
+            ),
+            ("test.pause", {}, {"ThrottleInterval": 30}),
+            (
+                "test.path",
+                {"EnvironmentVariables": {"PATH": "/bin"}},
+                {"EnvironmentVariables": {"PATH": "/usr/bin"}},
+            ),
+        ]
+        for label, before, after in cases:
+            with self.subTest(label):
+                self.setUp()
+                self.agent(label, settings=before)
+                self.commit("agent")
+                result = self.restart()
+                self.assertEqual(
+                    (result.returncode, self.calls()), (0, []), result.stderr
+                )
+                self.replan(label, **after)
+                result = self.restart()
+                self.assertEqual(self.calls(), [], "an uncommitted edit waits")
+                self.commit("plist")
+                result = self.restart()
+                self.assertEqual(self.calls(), self.loaded_again(label), result.stderr)
 
-    def test_an_idle_agent_is_loaded_again_only_when_the_pull_changed_its_plist(
+    def test_a_running_agent_kept_alive_is_loaded_again_when_its_plist_changed(
         self,
     ) -> None:
-        self.agent("test.daily")
-        before = self.commit("agent")
-        (self.repo / "test.daily.sh").write_text("#!/bin/bash\necho new\n")
-        self.commit("program only")
-        result = self.restart("--pulled", str(self.repo), before)
-        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
-        (self.repo / "test.daily.plist").write_bytes(
-            plistlib.dumps(
-                {
-                    "Label": "test.daily",
-                    "ProgramArguments": ["/bin/true"],
-                    "StartInterval": 60,
-                }
-            )
+        self.agent("test.kept", started=self.now - HOUR, settings={"KeepAlive": True})
+        self.replan("test.kept", ThrottleInterval=30)
+        self.commit("agent")
+        self.written(self.repo / "test.kept.sh", self.now - 2 * HOUR)
+        result = self.restart()
+        self.assertEqual(self.calls(), self.loaded_again("test.kept"), result.stderr)
+
+    def test_a_scheduled_job_is_not_cut_off_while_it_runs(self) -> None:
+        self.agent("test.code", started=self.now - HOUR, settings={"StartInterval": 60})
+        self.agent(
+            "test.plist", started=self.now - HOUR, settings={"StartInterval": 60}
         )
-        self.commit("plist")
-        result = self.restart("--pulled", str(self.repo), before)
+        self.replan("test.plist", StartInterval=90)
+        self.commit("agents")
+        result = self.restart()
+        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
+
+    def test_an_agent_left_unloaded_by_a_failed_load_is_loaded_on_the_next_run(
+        self,
+    ) -> None:
+        self.agent("test.daily", settings={"StartInterval": 60})
+        self.replan("test.daily", StartInterval=90)
+        self.commit("agent")
+        (self.state / "refuse").touch()
+        result = self.restart()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Input/output error", result.stderr)
+        (self.state / "refuse").unlink()
+        (self.state / "calls").unlink()
+        result = self.restart()
         self.assertEqual(
-            self.calls(),
-            [
-                f"bootout {DOMAIN}/test.daily",
-                f"bootstrap {DOMAIN} {self.agents / 'test.daily.plist'}",
-            ],
+            (result.returncode, self.calls()),
+            (0, self.loaded_again("test.daily")[1:]),
             result.stderr,
         )
+        (self.state / "calls").unlink()
+        self.assertEqual((self.restart().returncode, self.calls()), (0, []))
+
+    def test_an_agent_that_still_differs_once_loaded_again_fails_the_run(self) -> None:
+        self.agent("test.misread")
+        current = (self.state / "next/test.misread").read_text()
+        self.replan("test.misread", ThrottleInterval=30)
+        (self.state / "next/test.misread").write_text(current)
+        self.commit("agent")
+        result = self.restart()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("still shows another ThrottleInterval", result.stderr)
+
+    def test_an_agent_unloaded_by_hand_stays_unloaded(self) -> None:
+        self.agent("test.daily", settings={"StartInterval": 60})
+        self.replan("test.daily", StartInterval=90)
+        self.commit("agent")
+        self.assertEqual(self.restart().returncode, 0)
+        (self.state / "loaded/test.daily").unlink()
+        (self.state / "calls").unlink()
+        self.assertEqual((self.restart().returncode, self.calls()), (0, []))
+
+    def test_only_the_named_agent_is_looked_at(self) -> None:
+        for label in ("test.sync", "test.other"):
+            self.agent(label, settings={"StartInterval": 60})
+            self.replan(label, StartInterval=90)
+        self.commit("agents")
+        result = self.restart("--only", "test.sync")
+        self.assertEqual(self.calls(), self.loaded_again("test.sync"), result.stderr)
+
+    def test_every_agent_in_the_repo_has_only_settings_the_comparison_knows(
+        self,
+    ) -> None:
+        plists = list(REPOSITORY.glob("LaunchAgents/**/*.plist"))
+        self.assertGreater(len(plists), 0)
+        for plist in plists:
+            with self.subTest(plist.name):
+                job = cast("dict[str, object]", plistlib.loads(plist.read_bytes()))
+                self.assertGreater(len(launch_agents.outdated(job, "")), 0)
 
     def test_an_agent_tyler_would_notice_restarting_is_only_listed_as_waiting(
         self,
@@ -290,6 +463,7 @@ class RestartChangedAgentsTest(unittest.TestCase):
         ]
         for label in labels:
             self.agent(label, started=self.now - HOUR)
+        self.replan("com.tylerlaprade.kanata", ThrottleInterval=30)
         self.commit("agents")
         result = self.restart()
         self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
@@ -311,33 +485,15 @@ class RestartChangedAgentsTest(unittest.TestCase):
         result = self.restart("--leave", "test.sync")
         self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
 
-    def test_an_agent_the_pull_removed_is_left_for_the_link_sweep(self) -> None:
-        self.agent("test.gone", loaded=False)
-        self.agent("test.kept")
-        before = self.commit("agents")
+    def test_an_agent_whose_plist_left_the_repo_is_left_for_the_link_sweep(
+        self,
+    ) -> None:
+        self.agent("test.gone")
+        self.commit("agent")
         (self.repo / "test.gone.plist").unlink()
-        (self.repo / "test.kept.plist").write_bytes(
-            plistlib.dumps(
-                {
-                    "Label": "test.kept",
-                    "ProgramArguments": ["/bin/true"],
-                    "StartInterval": 60,
-                }
-            )
-        )
-        self.commit("remove one agent and change another")
-        result = self.restart("--pulled", str(self.repo), before)
-        self.assertEqual(
-            (result.returncode, self.calls()),
-            (
-                0,
-                [
-                    f"bootout {DOMAIN}/test.kept",
-                    f"bootstrap {DOMAIN} {self.agents / 'test.kept.plist'}",
-                ],
-            ),
-            result.stderr,
-        )
+        self.commit("remove it")
+        result = self.restart()
+        self.assertEqual((result.returncode, self.calls()), (0, []), result.stderr)
 
     def run_removed_program_agent(
         self, label: str, *, under_wrapper: bool, delete: bool

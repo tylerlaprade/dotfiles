@@ -126,16 +126,13 @@ keep_uncommitted_written() {
   done <<<"$listed"
   printf '%s' "$kept" >"$DOTFILES_SYNC_WRITTEN"
 }
-# The run starts again from the pulled script, so a change to this file applies the same day. DOTFILES_PULLED names
-# the commit the pull started from.
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
-  pulled_from=$(git -C "$DOTFILES" rev-parse HEAD)
   for ((seconds_waited = 0; seconds_waited < 60; seconds_waited += 5)); do
     github_answers && break
     sleep 5
   done
   github_step "dotfiles pull" pull_repo "$DOTFILES"
-  DOTFILES_PULLED=$pulled_from exec "$DOTFILES/scripts/sync/sync-dotfiles.sh" "$@"
+  DOTFILES_PULLED=1 exec "$DOTFILES/scripts/sync/sync-dotfiles.sh" "$@"
 fi
 
 # The snapshots come right after dotfiles' own pull, since the hooks, scripts and launch agents it just pulled run from
@@ -194,9 +191,13 @@ sync_settings() {
   if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
     reported_step "Codex settings" "$DOTFILES/scripts/sync/sync-codex-settings.py"
     local macos_args=()
-    [[ $settings_only -eq 1 ]] && macos_args+=(--watch-run)
+    local watch_args=(--holding-turn)
+    if [[ $settings_only -eq 1 ]]; then
+      macos_args+=(--watch-run)
+      watch_args=()
+    fi
     reported_step "macOS settings" "$DOTFILES/scripts/sync/sync-macos-defaults.py" "${macos_args[@]}"
-    reported_step "settings watch" "$DOTFILES/scripts/sync/sync-settings-watch.py"
+    reported_step "settings watch" "$DOTFILES/scripts/sync/sync-settings-watch.py" "${watch_args[@]}"
     # Browser-wide Chromium settings (Memory Saver etc.) live in Local State, which neither Brave Sync nor the defaults
     # snapshot covers.
     reported_step "browser settings" "$DOTFILES/scripts/sync/browser-settings.sh"
@@ -224,6 +225,8 @@ if [[ $settings_only -eq 1 ]]; then
   sync_settings
   carry_repos
   keep_uncommitted_written
+  reported_step "daily sync's launch agent" "$DOTFILES/scripts/sync/restart-changed-agents.py" \
+    --only com.tylerlaprade.sync-dotfiles
   exit
 fi
 
@@ -497,16 +500,9 @@ for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$ROLE"/*.p
   [[ ${plist##*/} != com.tylerlaprade.settings-watch.plist ]] || continue
   link "$plist" "$HOME/Library/LaunchAgents/$(basename "$plist")"
 done
-# A running launch agent keeps the code it started with, so one whose committed plist or program is newer is started
-# again, and an idle one whose plist the pull changed is loaded again. This run's own job is left to finish, and one
-# Tyler would notice restarting waits for his yes: the ledger hears once which, so Bossman can ask him.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
-  pulled=()
-  if git -C "$DOTFILES" rev-parse --quiet --verify "${DOTFILES_PULLED:-}^{commit}" >/dev/null; then
-    pulled=(--pulled "$DOTFILES" "$DOTFILES_PULLED")
-  fi
   waiting_agents=$(reported_step "launch agent restarts" "$DOTFILES/scripts/sync/restart-changed-agents.py" \
-    ${pulled[@]+"${pulled[@]}"} --leave com.tylerlaprade.sync-dotfiles)
+    --leave com.tylerlaprade.sync-dotfiles)
   if [[ -n $waiting_agents ]]; then
     echo "$waiting_agents"
     host=$(scutil --get LocalHostName)
