@@ -19,6 +19,12 @@ from tests.lib.scratch_push import (
     ScratchPush,
 )
 
+QUICK_CHECKS = """#!/bin/sh
+cd "$(dirname "$0")/../.." || exit
+grep -q good ../../.config/ruff/ruff.toml || exit 2
+! grep -n bad docs/notes.md /dev/null
+"""
+
 
 @final
 class PushTestsTest(ScratchPush):
@@ -48,6 +54,32 @@ class PushTestsTest(ScratchPush):
         )
         self.assertFalse(self.remote_has(commit))
         self.assertEqual(len(self.heavy_runs()), 1)
+
+    def test_a_push_that_fails_the_quick_checks_is_refused_whatever_it_changes(
+        self,
+    ) -> None:
+        self.start(
+            {
+                "scripts/ci/quick-checks.sh": QUICK_CHECKS,
+                ".config/ruff/ruff.toml": "good\n",
+                "docs/notes.md": "good\n",
+            }
+        )
+        commit = self.commit({"docs/notes.md": "bad\n"})
+        self.write({"docs/notes.md": "good\n"})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("docs/notes.md:1:bad\n", pushed.stderr)
+        self.assertIn(
+            f"the push is refused because scripts/ci/quick-checks.sh failed on {commit[:8]}",
+            pushed.stderr,
+        )
+        self.assertFalse(self.remote_has(commit))
+        mended = self.commit({"docs/notes.md": "good\n"})
+        self.write({"docs/notes.md": "bad\n"})
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertTrue(self.remote_has(mended))
 
     def test_a_push_the_remote_has_moved_past_is_refused_before_any_test_runs(
         self,

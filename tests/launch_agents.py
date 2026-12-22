@@ -29,6 +29,12 @@ class LaunchAgentTest(unittest.TestCase):
         self.assertEqual(set(schedule), {"Hour", "Minute"})
         self.assertNotIn("StartInterval", job)
 
+    def test_each_property_list_parses(self) -> None:
+        for path in sorted(REPOSITORY.glob("Launch*/**/*.plist")):
+            with self.subTest(path.relative_to(REPOSITORY).as_posix()):
+                job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+                self.assertIn("Label", job)
+
     def test_no_job_starts_from_a_program_an_installer_replaces(self) -> None:
         for path in sorted((REPOSITORY / "LaunchAgents").rglob("*.plist")):
             with self.subTest(path.relative_to(REPOSITORY).as_posix()):

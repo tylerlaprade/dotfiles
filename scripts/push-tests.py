@@ -1,11 +1,14 @@
 #!/opt/homebrew/bin/python3
 """Usage: push-tests REMOTE URL < git's pre-push ref lines
        push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
+       push-tests --covering REPOSITORY COMMIT < changed paths
 
 Git's pre-push hook for ~/Code/dotfiles and ~/Code/agents (hook.push-tests in .config/git/dotfiles.gitconfig and
 agents.gitconfig). Before a push goes out,
 it runs the tests that cover the files the push changes and refuses the push when one fails, so a break shows here
-instead of as a red CI run.
+instead of as a red CI run. Whatever a push changes, it first runs the commit's quick checks, dotfiles'
+scripts/ci/quick-checks.sh or agents' lint, on a copy of the commit laid out as in ~/Code, where the shared lint policy
+the configs extend resolves.
 
 A test covers a changed file when the test, or a helper in tests/lib that it or another of its helpers names, as the
 pushed commit has them, names the file. Code (an executable, a file
@@ -28,7 +31,9 @@ lock on its .in-use file so that a newer commit's snapshot never prunes it mid-r
 pushed, and other sessions' uncommitted edits play no part. When that snapshot is missing, they run in the working
 tree, and a failure there names the working tree's uncommitted files. With --run, it runs the tests it is given, of
 REPOSITORY, in FOLDER, three at a time, and prints the path of each one that failed; the hook runs that inside one heavy
-job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/run-tests.sh runs it on GitHub's Macs.
+job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/run-tests.sh runs it on GitHub. With
+--covering, it prints the tests that cover the paths it reads, which scripts/ci/mac-work.py asks for a push made without
+this hook.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
 it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
@@ -45,6 +50,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
@@ -107,13 +113,8 @@ class Suite:
         return [PYTHON, "-m", "unittest", str(test)]
 
     def environment(self) -> dict[str, str]:
-        outside_git = {
-            name: value
-            for name, value in os.environ.items()
-            if not name.startswith("GIT_")
-        }
         imports = {} if self.python_path is None else {"PYTHONPATH": self.python_path}
-        return {**outside_git, "PYTHONDONTWRITEBYTECODE": "1", **imports}
+        return {**outside_git(), "PYTHONDONTWRITEBYTECODE": "1", **imports}
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class Repository:
     name: str
     suites: tuple[Suite, ...]
     every_test_on_code: bool
+    quick_checks: str
 
     @property
     def snapshots(self) -> Path:
@@ -144,11 +146,13 @@ DOTFILES = Repository(
         ),
     ),
     every_test_on_code=False,
+    quick_checks="scripts/ci/quick-checks.sh",
 )
 AGENTS = Repository(
     "agents",
     (Suite(ROOT, "test_*.py", discovered=True),),
     every_test_on_code=True,
+    quick_checks="lint",
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 
@@ -601,7 +605,54 @@ def pass_each(
             return 1
 
 
+def outside_git() -> dict[str, str]:
+    return {
+        name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+    }
+
+
+def quick_checks_pass(repository: Repository, commit: str) -> bool:
+    script = repository.quick_checks
+    if git("ls-tree", "--name-only", "--full-tree", commit, script) == "":
+        return True
+    with tempfile.TemporaryDirectory() as home:
+        checkout = Path(home) / "Code" / repository.name
+        checkout.mkdir(parents=True)
+        archive = subprocess.run(
+            ["git", "archive", commit], check=True, capture_output=True
+        )
+        _ = subprocess.run(
+            ["tar", "-x", "-C", checkout], input=archive.stdout, check=True
+        )
+        dotfiles = checkout.with_name(DOTFILES.name)
+        if repository != DOTFILES:
+            dotfiles.symlink_to(Path.home() / "Code" / DOTFILES.name)
+        (Path(home) / ".config").symlink_to(dotfiles / ".config")
+        for listing in (["init", "--quiet"], ["add", "--all"]):
+            _ = subprocess.run(
+                ["git", "-C", checkout, *listing], env=outside_git(), check=True
+            )
+        checked = subprocess.run(
+            [checkout / script],
+            env=outside_git(),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    if checked.returncode == 0:
+        return True
+    say(
+        checked.stdout.replace(f"{checkout}/", "").rstrip("\n"),
+        f"push-tests: the push is refused because {script} failed on {commit[:8]}. Fix the failure and push again.",
+    )
+    return False
+
+
 def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
+    if not quick_checks_pass(repository, commit):
+        return 1
     lock = snapshot_lock(repository, commit)
     try:
         tree = commit_tree(repository, commit)
@@ -669,6 +720,12 @@ def main() -> int:
                 )
             ],
         )
+    if sys.argv[1:2] == ["--covering"]:
+        repository, commit = REPOSITORIES[sys.argv[2]], sys.argv[3]
+        changed = {PurePosixPath(line) for line in sys.stdin.read().splitlines()}
+        covering = covering_tests(repository, commit_tree(repository, commit), changed)
+        print(*covering, sep="\n")
+        return 0
     working_tree = Path(git("rev-parse", "--show-toplevel").strip())
     repository = REPOSITORIES.get(working_tree.name, DOTFILES)
     refs = [line.split() for line in sys.stdin]
