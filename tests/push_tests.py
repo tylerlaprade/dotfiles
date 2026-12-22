@@ -583,6 +583,18 @@ class CargoPushTestsTest(ScratchPush):
         self.assertEqual(self.push().returncode, 0)
         self.assertEqual(self.checks(), 0)
 
+    def test_a_push_whose_links_lead_nowhere_is_refused(self) -> None:
+        self.start_project()
+        _ = self.commit({"README.md": "[Setup](docs/setup.md#on-a-mac)\n"})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn(
+            "README.md: docs/setup.md#on-a-mac leads to no file", pushed.stderr
+        )
+        _ = self.commit({"docs/setup.md": "# On a Mac\n"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(self.checks(), 0)
+
     def test_a_lost_push_keeps_its_pass_unless_the_tree_held_uncommitted_work(
         self,
     ) -> None:

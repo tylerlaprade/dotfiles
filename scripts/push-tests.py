@@ -36,7 +36,8 @@ job, so the tests wait their turn instead of crowding the Mac, and scripts/ci/ru
 this hook.
 
 In session-guard and claude-title, a push that changes more than Markdown runs the repository's own check script
-instead, inside heavy, in the working tree, where Cargo's build is warm. A pass counts for later pushes of the same
+instead, inside heavy, in the working tree, where Cargo's build is warm, and every push there checks the links in its
+Markdown files first. A pass counts for later pushes of the same
 content when nothing was uncommitted.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
@@ -709,7 +710,21 @@ def is_as_committed(working_tree: Path, tree: str) -> bool:
     )
 
 
+def links_lead_somewhere(commit: str) -> bool:
+    links = subprocess.run(
+        [sys.executable, Path(__file__).with_name("markdown-links.py"), commit],
+        env=outside_git(),
+        check=False,
+        stdout=sys.stderr,
+    )
+    if links.returncode != 0:
+        refuse([PurePosixPath("markdown-links.py")])
+    return links.returncode == 0
+
+
 def check_cargo_push(commit: str, working_tree: Path) -> int:
+    if not links_lead_somewhere(commit):
+        return 1
     if git("ls-tree", "--name-only", "--full-tree", commit, CARGO_CHECK) == "":
         return 0
     if all(path.suffix == ".md" for path in changed_files(commit)):

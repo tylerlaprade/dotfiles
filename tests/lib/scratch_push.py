@@ -84,6 +84,7 @@ class ScratchPush(unittest.TestCase):
         tools = root / "tools" / "scripts"
         (tools / "bin").mkdir(parents=True)
         _ = shutil.copy(HOOK, tools / "push-tests.py")
+        _ = shutil.copy(HOOK.with_name("markdown-links.py"), tools)
         _ = (tools / "bin" / "heavy").write_text(FAKE_HEAVY)
         (tools / "bin" / "heavy").chmod(0o755)
         self.hook = tools / "push-tests.py"
