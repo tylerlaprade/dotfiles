@@ -55,6 +55,7 @@ def mac_tests(pushed: str, commit: str) -> list[str]:
         pushed,
     )
     covering = output(
+        sys.executable,
         ROOT / "scripts/push-tests.py",
         "--covering",
         "dotfiles",

@@ -33,6 +33,7 @@ class MacWorkTest(unittest.TestCase):
                 symlinks=True,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
+        (self.checkout / "scripts/push-tests.py").chmod(0o644)
         _ = self.git("init", "--quiet", "--initial-branch=master")
         _ = self.git("config", "user.name", "Test")
         _ = self.git("config", "user.email", "test@example.com")
