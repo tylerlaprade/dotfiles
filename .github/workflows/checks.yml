@@ -33,7 +33,9 @@ jobs:
         id: mac
         env:
           BEFORE: ${{ github.event.before }}
-        run: python3 scripts/ci/mac-work.py "$BEFORE" "$SHA" >> "$GITHUB_OUTPUT"
+        run: |
+          git remote set-head origin --auto
+          python3 scripts/ci/mac-work.py "$BEFORE" "$SHA" >> "$GITHUB_OUTPUT"
       - name: Start Offline Mac of a commit in place of the runs still waiting for a Mac
         if: ${{ steps.mac.outputs.offline_mac == 'true' }}
         run: |
