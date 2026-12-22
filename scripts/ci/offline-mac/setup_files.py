@@ -1,9 +1,11 @@
 #!/usr/bin/python3
 """Usage: setup_files.py REPO
 
-Names the files a Mac's setup never uses, so that a push of only those needs no offline Mac check, and proves it: with
-REPO, check.sh's copy of the repository, it replaces each of them with one that reports to the stand-ins when it runs.
-A file the setup starts using then fails that check until it leaves UNUSED. The settings data the syncs carry between
+Names the files the offline Mac check's setup never runs, so that a push of only those needs no such check, and proves
+it: with REPO, check.sh's copy of the repository, it replaces each of them with one that reports to the stand-ins when it
+runs. A file that setup starts running then fails the check until it leaves UNUSED. The setup of a real Mac also runs
+resume_schedule.py, once the Mac has the signing identity, and commit-own, for changes in dotfiles-private. The check has
+neither, so running it could say nothing about those two. The settings data the syncs carry between
 the Macs is used by the setup, but a push of it waits for the daily run.
 """
 
