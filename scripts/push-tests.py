@@ -37,7 +37,7 @@ this hook.
 
 In session-guard and claude-title, a push that changes more than Markdown runs the repository's own check script
 instead, inside heavy, in the working tree, where Cargo's build is warm, and every push there checks the links in its
-Markdown files first. A pass counts for later pushes of the same
+Markdown files first. In every repository, a push that changes a workflow GitHub could not parse is refused. A pass counts for later pushes of the same
 content when nothing was uncommitted.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
@@ -162,6 +162,7 @@ AGENTS = Repository(
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 CARGO_PROJECTS = {"claude-title", "session-guard"}
 CARGO_CHECK = "check"
+WORKFLOWS = PurePosixPath(".github/workflows")
 
 
 @dataclass(frozen=True)
@@ -758,6 +759,36 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
     return 1
 
 
+def workflows_parse(commit: str) -> bool:
+    changed = [str(path) for path in changed_files(commit) if WORKFLOWS in path.parents]
+    kept = [
+        path
+        for path in sorted(changed)
+        if git("ls-tree", "--name-only", "--full-tree", commit, path) != ""
+    ]
+    broken = [
+        PurePosixPath(path)
+        for path in kept
+        if subprocess.run(
+            [
+                "/usr/bin/ruby",
+                "-ryaml",
+                "-e",
+                "YAML.parse($stdin.read, filename: ARGV[0])",
+                path,
+            ],
+            input=git("show", f"{commit}:{path}"),
+            text=True,
+            check=False,
+            stdout=sys.stderr,
+        ).returncode
+        != 0
+    ]
+    if len(broken) > 0:
+        refuse(broken)
+    return len(broken) == 0
+
+
 def is_behind(commit: str, remote_commit: str) -> bool:
     return (
         remote_commit != NO_COMMIT
@@ -804,6 +835,8 @@ def main() -> int:
                 f"push-tests: the remote's {ref[2]} has commits this push lacks, so GitHub would reject it. Pull first, then push again; no test ran."
             )
             return 1
+    if not all(workflows_parse(commit) for commit in pushed):
+        return 1
     return max(
         (
             check_cargo_push(commit, working_tree)

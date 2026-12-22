@@ -366,6 +366,8 @@
   In agents a push that changes any code besides tests runs every test (about
   45 seconds under `heavy`), since its libraries and tools reach one another
   through imports and path loads a name search can't follow exactly.
+  In each of these repositories, a push that changes a workflow file GitHub
+  could not parse is refused.
   A push whose remote branch has commits it lacks is refused before any test
   runs, with a note to pull first.
   A test that passed in a snapshot is not run again for the same content, which

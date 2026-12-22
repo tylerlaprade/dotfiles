@@ -583,6 +583,17 @@ class CargoPushTestsTest(ScratchPush):
         self.assertEqual(self.push().returncode, 0)
         self.assertEqual(self.checks(), 0)
 
+    def test_a_push_of_a_workflow_that_does_not_parse_is_refused(self) -> None:
+        self.start_project()
+        job = "jobs:\n  lint:\n    if: ${{ contains(github.ref, 'Release%s') }}\n"
+        _ = self.commit({".github/workflows/ci.yml": job % ": "})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("because .github/workflows/ci.yml failed", pushed.stderr)
+        self.assertEqual(self.checks(), 0)
+        _ = self.commit({".github/workflows/ci.yml": job % ""})
+        self.assertEqual(self.push().returncode, 0)
+
     def test_a_push_whose_links_lead_nowhere_is_refused(self) -> None:
         self.start_project()
         _ = self.commit({"README.md": "[Setup](docs/setup.md#on-a-mac)\n"})
