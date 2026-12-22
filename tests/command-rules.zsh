@@ -35,6 +35,10 @@ for session in s-boss s-tyler s-worker; do
   check "Run review-tab" $session 'rex -S studio window move --to Review --focus'
   check "Run review-tab" $session 'rex new Review'
   check "Run review-tab" $session 'rex --autostart=false session new Review'
+  check "agent-send --harness codex" $session 'codex queue --thread "Go2Rust partner" --message "Hold test.sh"'
+  check "agent-send --harness codex" $session 'cd r && codex --enable steer queue --thread x --message y'
+  check allow $session 'codex queue --help'
+  check allow $session 'codex exec "drain the queue"'
   check "erase another session's uncommitted edits" $session 'git stash'
   check "erase another session's uncommitted edits" $session 'git stash push -u'
   check "erase another session's uncommitted edits" $session 'git stash pop'
@@ -165,6 +169,11 @@ check_edit allow s-worker Edit $project/Package.swift 'from: "1.5.0"' 'from: "1.
 check_edit "approve-install 'Worker one' fzf" s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "fzf"'
 check_edit allow s-worker Edit $project/Brewfile $'brew "jq"\n' ''
 check_edit allow s-worker Edit $project/README.md 'a' 'brew "fzf"'
+unknown_session_edit() {
+  decide $manifest_guard "$(edit_event s-worker Edit $1 'a' 'Regenerate package.json and Cargo.toml' | jq 'del(.session_id)')" s-worker
+}
+report allow "$(unknown_session_edit $project/README.md)" "a session nobody can identify names a manifest in a README"
+report 'no exact session ID' "$(unknown_session_edit $project/package.json)" "a session nobody can identify edits a manifest"
 check_edit "approve-install 'Worker one' tokio" c-codex Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"' s-worker
 
 patch=$'*** Begin Patch\n*** Update File: Cargo.toml\n@@\n [dependencies]\n serde = "1"\n+tokio = "1"\n mine = { path = "../mine" }\n*** End Patch'

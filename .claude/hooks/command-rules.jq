@@ -373,6 +373,7 @@ def trap_rules:
   calls | (.[0] | base) as $name | .[1:] as $arguments
   | if $name == "sfltool" and ($arguments | any(. == "dumpbtm")) then finding("rule"; "sfltool"; "")
     elif $name == "gh" and ($arguments[0:2] | IN(["run", "list"], ["run", "ls"])) and ($arguments | option_values(["--commit", "-c"]) | any(test("^[0-9a-fA-F]{4,39}$"))) then finding("rule"; "short-sha"; "")
+    elif $name == "codex" and ($arguments | operands(["-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env"]))[0] == "queue" and ($arguments | any(IN("-h", "--help")) | not) then finding("rule"; "codex-queue"; "")
     else empty end;
 
 def review_rules:
