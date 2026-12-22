@@ -20,6 +20,7 @@
   "desktop.git-pull-request-merge-method": "squash",
   "desktop.hotkey-window-projectless-default-enabled": true,
   "desktop.keepRemoteControlAwakeWhilePluggedIn": true,
+  "desktop.migratedFollowUpQueueToSteer": false,
   "desktop.notifications-turn-mode": "unfocused",
   "desktop.open-in-target-preferences.global": "ghostty",
   "desktop.preventSleepWhileRunning": true,
