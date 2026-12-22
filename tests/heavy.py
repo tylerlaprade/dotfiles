@@ -97,7 +97,9 @@ class Heavy(Protocol):
 
     def jobs_ahead(self, ticket: int, /, *, for_tyler: bool = False) -> int: ...
 
-    def wait_for_quiet(self, within: float | None, /) -> int | None: ...
+    def wait_for_quiet(
+        self, command: list[str], within: float | None, /
+    ) -> int | None: ...
 
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
@@ -309,6 +311,56 @@ class Gate(unittest.TestCase):
             r"waiting for `brew upgrade` in ~ since \d\d:\d\d, \d+ min ago, which runs alone, to finish",
         )
 
+    def log_after_waiting(self, seconds: float, *, behind: int = 0) -> str:
+        """What heavy logs for a job that a job running alone held back that long, behind that many others in line."""
+        holder = self.hold_lock(self.slots / "gate")
+        record = self.slots / "slot-1"
+        _ = record.write_text(
+            json.dumps(
+                {
+                    "gate": os.getpid(),
+                    "alone": True,
+                    "started": "2026-12-01T10:00:00+00:00",
+                    "command": "bash window.sh",
+                    "folder": "~/Code/go2rust",
+                }
+            )
+        )
+        ahead = [
+            self.hold_place(number, for_tyler=False) for number in range(1, behind + 1)
+        ]
+        clock = 1000.0
+
+        def benchmark_ends(_seconds: float) -> None:
+            nonlocal clock
+            clock += seconds
+            for process in (holder, *ahead):
+                process.kill()
+                _ = process.wait()
+            record.unlink(missing_ok=True)
+
+        log = self.slots / "logs" / "heavy.log"
+        with (
+            mock.patch.object(gate, "LOG", log),
+            mock.patch("time.monotonic", side_effect=lambda: clock),
+            mock.patch("time.sleep", side_effect=benchmark_ends),
+            redirect_stderr(io.StringIO()),
+        ):
+            os.close(wait_for_turn(["cargo", "test"]))
+        return log.read_text() if log.exists() else ""
+
+    def test_a_wait_over_a_minute_is_logged_with_the_job_that_ran_alone(self) -> None:
+        for behind in (0, 1):
+            with self.subTest(behind=behind):
+                self.assertRegex(
+                    self.log_after_waiting(540, behind=behind),
+                    r"^\S+ heavy: `cargo test` in \S+ waited 540s to start: 540s on `bash window.sh` in ~/Code/go2rust, which ran alone\n$",
+                )
+                (self.slots / "logs" / "heavy.log").unlink()
+
+    def test_a_wait_of_a_minute_or_less_is_not_logged(self) -> None:
+        self.assertEqual(self.log_after_waiting(60), "")
+
     def test_a_job_that_runs_alone_waits_for_a_quiet_moment_and_holds_back_no_one_meanwhile(
         self,
     ) -> None:
@@ -331,7 +383,7 @@ class Gate(unittest.TestCase):
             mock.patch("time.sleep", side_effect=an_arrival_starts_then_all_end),
             redirect_stderr(said),
         ):
-            held = gate.wait_for_quiet(None)
+            held = gate.wait_for_quiet(["brew", "upgrade"], None)
         self.assertIsNotNone(held)
         self.addCleanup(os.close, cast("int", held))
         self.assertIn(

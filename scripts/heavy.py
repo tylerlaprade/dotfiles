@@ -22,6 +22,10 @@ for memory, or for a job that runs alone, start in turn. A job that dies
 waiting, whether it is killed or its terminal closes, leaves its place
 unlocked, and the next job in line clears it.
 
+A job that waited over a minute to start leaves one line in
+~/Library/Logs/heavy.log: how long it waited, and how many seconds of that on
+each cause, naming the job and folder when one ran alone or was stopped.
+
 With --alone, a job waits for a moment when no heavy job runs, takes no place
 in line, so jobs that arrive meanwhile start as usual, and once it starts
 holds back each job that arrives until it ends. The Homebrew upgrade runs this
@@ -79,6 +83,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -105,6 +110,7 @@ CRITICAL_PRESSURE = 4
 SETTLE_SECONDS = 20
 BACKGROUND_NICENESS = 10
 POLL_SECONDS = 2
+LOGGED_WAIT_SECONDS = 60
 INSIDE_JOB = "HEAVY_JOB"
 WAITING_PREFIX = "waiting-"
 JOINING_PREFIX = "joining-"
@@ -249,6 +255,14 @@ def running_jobs(*, alone_only: bool = False) -> str:
     )
 
 
+def names(chosen: Callable[[JSON], bool]) -> str:
+    return "; ".join(
+        f"`{record.get('command')}` in {record.get('folder')}"
+        for record in running_records()
+        if chosen(record)
+    )
+
+
 def stopped_jobs() -> str:
     return "; ".join(
         described(record)
@@ -274,6 +288,44 @@ def settling_job() -> str:
         datetime.now(UTC) - datetime.fromisoformat(str(newest.get("started")))
     ).total_seconds()
     return described(newest) if age < SETTLE_SECONDS else ""
+
+
+@dataclass(frozen=True)
+class Hold:
+    """What keeps a job waiting: its kind, said once, the words for the session, and the cause the log names."""
+
+    kind: str
+    said: str
+    cause: str
+
+
+class Waited:
+    """How long a job has waited, and on what."""
+
+    def __init__(self) -> None:
+        self.since: float = time.monotonic()
+        self.seconds: dict[str, float] = {}
+
+    def on(self, cause: str) -> None:
+        now = time.monotonic()
+        self.seconds[cause] = self.seconds.get(cause, 0) + now - self.since
+        self.since = now
+
+    def log(self, command: list[str]) -> None:
+        total = sum(self.seconds.values())
+        if total <= LOGGED_WAIT_SECONDS:
+            return
+        record = job_record(command)
+        causes = "; ".join(
+            f"{seconds:.0f}s on {cause}"
+            for cause, seconds in sorted(
+                self.seconds.items(), key=lambda each: -each[1]
+            )
+        )
+        line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} heavy: `{record['command']}` in {record['folder']} waited {total:.0f}s to start: {causes}"
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as log:
+            _ = log.write(" ".join(line.split()) + "\n")
 
 
 def place_in_line(ticket: int) -> Path:
@@ -356,19 +408,20 @@ def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
     runs."""
     mark, ticket = join_line(command, for_tyler=for_tyler)
     try:
-        return wait_in_line(ticket, for_tyler=for_tyler)
+        return wait_in_line(command, ticket, for_tyler=for_tyler)
     finally:
         place_in_line(ticket).unlink(missing_ok=True)
         os.close(mark)
 
 
-def wait_for_quiet(within: float | None) -> int | None:
+def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     """Waits for a moment when no heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job
     holds while it runs, or None when no such moment came within that many seconds."""
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
     deadline = None if within is None else time.monotonic() + within
     said = False
+    waited = Waited()
     while not try_lock(gate, fcntl.LOCK_EX):
         if deadline is not None and time.monotonic() >= deadline:
             os.close(gate)
@@ -381,50 +434,81 @@ def wait_for_quiet(within: float | None) -> int | None:
                 flush=True,
             )
         time.sleep(POLL_SECONDS)
+        waited.on("a moment with no heavy job running")
+    waited.log(command)
     return gate
 
 
-def wait_in_line(ticket: int, *, for_tyler: bool) -> int:
+def holds_every_job() -> Hold | None:
+    if memory_pressure() == CRITICAL_PRESSURE:
+        return Hold(
+            "pressure",
+            "waiting while the kernel reports critical memory pressure",
+            "critical memory pressure",
+        )
+    stopped = stopped_jobs()
+    if stopped != "":
+        return Hold(
+            "stopped",
+            f"waiting while a heavy job is stopped: {stopped}",
+            f"{names(lambda record: isinstance(group := record.get('group'), int) and is_stopped(group))}, which was stopped",
+        )
+    return None
+
+
+def ran_alone() -> str | None:
+    alone = names(lambda record: record.get("alone") is True)
+    return None if alone == "" else f"{alone}, which ran alone"
+
+
+def hold_up(ahead: int, gate: int, *, for_tyler: bool) -> Hold | None:
+    """What keeps the job from starting now, or nothing, once it holds the gate."""
+    every = holds_every_job()
+    if ahead > 0:
+        alone = ran_alone()
+        if alone is not None:
+            behind = alone
+        elif every is not None:
+            behind = every.cause
+        else:
+            behind = "earlier jobs in line"
+        return Hold("line", f"waiting behind {ahead} earlier job(s)", behind)
+    if every is not None:
+        return every
+    settling = "" if for_tyler else settling_job()
+    if settling != "":
+        return Hold(
+            "settling",
+            f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first",
+            "the newest job to settle",
+        )
+    if try_lock(gate, fcntl.LOCK_SH):
+        return None
+    holder, alone = running_jobs(alone_only=True), ran_alone()
+    return Hold(
+        "alone",
+        f"waiting for {holder if holder != '' else 'a job'}, which runs alone, to finish",
+        "a job that ran alone" if alone is None else alone,
+    )
+
+
+def wait_in_line(command: list[str], ticket: int, *, for_tyler: bool) -> int:
     said: set[str] = set()
-
-    def say_once(reason: str, text: str) -> None:
-        if reason not in said:
-            said.add(reason)
-            print(f"heavy: {text}", file=sys.stderr, flush=True)
-
+    waited = Waited()
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
-    while True:
-        ahead = jobs_ahead(ticket, for_tyler=for_tyler)
-        critical = ahead == 0 and memory_pressure() == CRITICAL_PRESSURE
-        stopped = stopped_jobs() if ahead == 0 and not critical else ""
-        settling = (
-            settling_job()
-            if ahead == 0 and not critical and stopped == "" and not for_tyler
-            else ""
+    while (
+        hold := hold_up(
+            jobs_ahead(ticket, for_tyler=for_tyler), gate, for_tyler=for_tyler
         )
-        if ahead > 0:
-            say_once("line", f"waiting behind {ahead} earlier job(s)")
-        elif critical:
-            say_once(
-                "pressure", "waiting while the kernel reports critical memory pressure"
-            )
-        elif stopped != "":
-            say_once("stopped", f"waiting while a heavy job is stopped: {stopped}")
-        elif settling != "":
-            say_once(
-                "settling",
-                f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first",
-            )
-        elif try_lock(gate, fcntl.LOCK_SH):
-            return gate
-        else:
-            holder = running_jobs(alone_only=True)
-            say_once(
-                "alone",
-                f"waiting for {holder if holder != '' else 'a job'}, which runs alone, to finish",
-            )
+    ) is not None:
+        if hold.kind not in said:
+            said.add(hold.kind)
+            print(f"heavy: {hold.said}", file=sys.stderr, flush=True)
         time.sleep(POLL_SECONDS)
+        waited.on(hold.cause)
+    waited.log(command)
+    return gate
 
 
 def forward(group: int, signum: int) -> None:
@@ -781,7 +865,7 @@ def main() -> None:
     if not for_tyler:
         _ = os.nice(BACKGROUND_NICENESS)
     if alone:
-        gate = wait_for_quiet(0 if pending else None)
+        gate = wait_for_quiet(command, 0 if pending else None)
         if gate is None:
             since = leave_pending(command)
             print(
