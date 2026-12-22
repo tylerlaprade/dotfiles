@@ -18,7 +18,6 @@ from typing import cast, override
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "rerun-infrastructure.py"
-CANCELS = ROOT / "scripts" / "ci" / "cancel-superseded.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 RERUN_WORKFLOW = "rerun-runner-failures.yml"
 DISPATCH = re.compile(r"gh workflow run (?P<workflow>\S+\.yml)")
@@ -357,6 +356,45 @@ class RerunInfrastructureTest(StandInGitHub):
         self.assertEqual(reruns, [])
         self.assertIn("already on attempt 2", output)
 
+    def offline_mac_without_a_runner(self, *others: tuple[int, str | None]) -> None:
+        self.answer(
+            1,
+            [{"id": 18, "name": "a Mac", "conclusion": "cancelled", "steps": []}],
+            {18: [NOT_ACQUIRED]},
+        )
+        answers = cast("JSON", json.loads((self.state / "answers.json").read_text()))
+        [run] = cast(
+            "list[JSON]", answers["repos/tylerlaprade/dotfiles/actions/runs/7"]
+        )
+        run |= {
+            "path": ".github/workflows/offline-mac.yml",
+            "workflow_id": 70,
+            "head_branch": "master",
+            "run_number": 5,
+        }
+        answers[
+            "repos/tylerlaprade/dotfiles/actions/workflows/70/runs?branch=master&per_page=20"
+        ] = [
+            {
+                "workflow_runs": [
+                    {"id": 100 + number, "run_number": number, "conclusion": conclusion}
+                    for number, conclusion in (*others, (5, "failure"), (4, "success"))
+                ]
+            }
+        ]
+        (self.state / "answers.json").write_text(json.dumps(answers))
+
+    def test_an_offline_mac_run_gives_way_to_a_newer_one(self) -> None:
+        self.offline_mac_without_a_runner((6, None))
+        output, reruns = self.run_it()
+        self.assertEqual(reruns, [])
+        self.assertIn("Run 106 checks a newer commit", output)
+
+    def test_the_newest_offline_mac_run_runs_again(self) -> None:
+        self.offline_mac_without_a_runner((6, "cancelled"))
+        _, reruns = self.run_it()
+        self.assertEqual(reruns, ["7 --failed --repo tylerlaprade/dotfiles"])
+
 
 class ReachedFromBotRunsTest(StandInGitHub):
     def test_a_run_the_bot_started_reaches_the_rerun_when_github_gives_no_runner(
@@ -385,6 +423,17 @@ class ReachedFromBotRunsTest(StandInGitHub):
                 for recorded in ("reruns", "dispatches"):
                     (self.state / recorded).unlink(missing_ok=True)
                 self.follow(workflows[name], workflows[RERUN_WORKFLOW])
+
+    def test_a_newer_push_never_takes_the_place_of_the_run_first_in_line(self) -> None:
+        self.assertEqual(
+            parsed(WORKFLOWS / "offline-mac.yml")["concurrency"],
+            {
+                "group": "offline-mac-${{ github.ref_name }}",
+                "cancel-in-progress": False,
+            },
+        )
+        for path in WORKFLOWS.glob("*.yml"):
+            self.assertNotIn("run cancel", path.read_text(), path.name)
 
     def run_step(self, step: JSON, values: dict[str, str]) -> None:
         given = {
@@ -425,7 +474,6 @@ class ReachedFromBotRunsTest(StandInGitHub):
             self.assertEqual(jobs[last]["if"], f"${{{{ always() && {unpassed} }}}}")
             for name in needed:
                 self.assertEqual(jobs[name]["outputs"], {"status": "${{ job.status }}"})
-        self.assertIn(f'LAST_JOB = "{last}"', CANCELS.read_text())
         self.assertEqual(cast("JSON", jobs[last]["permissions"])["actions"], "write")
         title = filled(failing.get("run-name", failing["name"]), {"inputs.sha": COMMIT})
         values = {

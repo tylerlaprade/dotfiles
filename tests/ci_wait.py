@@ -59,7 +59,7 @@ START_CHECKS = {
     "conclusion": "success",
 }
 START_MAC = {
-    "name": "Start Offline Mac of a commit in place of the runs still waiting",
+    "name": "Start Offline Mac of a commit in place of any run behind the first in line",
     "conclusion": "success",
 }
 

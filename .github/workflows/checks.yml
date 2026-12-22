@@ -35,13 +35,11 @@ jobs:
         run: |
           git remote set-head origin --auto
           python3 scripts/ci/mac-work.py "$BEFORE" "$SHA" >> "$GITHUB_OUTPUT"
-      - name: Start Offline Mac of a commit in place of the runs still waiting for a Mac
+      - name: Start Offline Mac of a commit in place of any run behind the first in line
         if: ${{ steps.mac.outputs.offline_mac == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/cancel-superseded.py offline-mac.yml "$BRANCH" "$SHA"
-          gh workflow run offline-mac.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
+        run: gh workflow run offline-mac.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
       - name: Start Mac tests of a commit pushed without our git hooks
         if: ${{ steps.mac.outputs.tests != '' }}
         env:

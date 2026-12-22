@@ -316,9 +316,9 @@
   `GITHUB_TOKEN`, so each run's actor is github-actions[bot], GitHub sends
   Tyler no failed-run notice for it, and the stuck scan reports its failure to
   an agent for the commit it checked. One Offline Mac run per branch goes at a
-  time: before starting one, `scripts/ci/cancel-superseded.py` cancels an older
-  one whose jobs all still wait for a runner, never one with a job running or
-  failed. The agent Mac's daily sync runs `scripts/ci/daily-mac-result.py`,
+  time, through its workflow's `concurrency` group: the first in line keeps its
+  place, even while it waits for a runner, and a newer push replaces only the
+  run waiting behind it. The agent Mac's daily sync runs `scripts/ci/daily-mac-result.py`,
   which files to the agent ledger once when the newest Daily Mac checks here, or
   the newest daily Mac run of session-guard or claude-title, failed, got no Mac,
   or has not finished in 36 hours.

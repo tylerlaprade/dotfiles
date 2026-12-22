@@ -6,7 +6,8 @@ GitHub never gave the job a runner, its runner lost touch with GitHub, or it fai
 gets code or tools, whose name starts with "Get ". Such a failure says nothing about the code, so a run stays red only
 when a check failed. It first waits for that attempt to finish, since the run starts this itself from its last job and
 GitHub reruns only a finished run. A run on its last attempt stays as it is, and so does one that was cancelled or that
-someone already reran. A run whose jobs only lacked a runner gets more attempts than one whose jobs had a runner.
+someone already reran, and an Offline Mac run with a newer one on its branch, which checks its commit too: a retry would
+take the place in line of the newest. A run whose jobs only lacked a runner gets more attempts than one whose jobs had a runner.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ NOT_ACQUIRED = "The job was not acquired by Runner of type hosted"
 LOST_RUNNER = "The hosted runner lost communication with the server."
 SET_UP = "Set up job"
 GETS_TOOLS = "Get "
+ONE_IN_LINE = ".github/workflows/offline-mac.yml"
 USAGE_ERROR = 2
 ARGUMENTS = ("RUN_ID", "ATTEMPT")
 
@@ -79,6 +81,46 @@ def infrastructure_failure(job: JSON, annotations: list[str]) -> str | None:
     return None
 
 
+def newer_run(repo: str, run: JSON) -> JSON | None:
+    if run.get("path") != ONE_IN_LINE:
+        return None
+    runs = github(
+        f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?branch={run['head_branch']}&per_page=20"
+    )["workflow_runs"]
+    return next(
+        (
+            other
+            for other in cast("list[JSON]", runs)
+            if cast("int", other["run_number"]) > cast("int", run["run_number"])
+            and other["conclusion"] != "cancelled"
+        ),
+        None,
+    )
+
+
+def another_try(
+    repo: str, run: JSON, run_id: str, attempt: int, reasons: set[str]
+) -> tuple[str, bool]:
+    last_attempt = (
+        LAST_ATTEMPT_WITHOUT_RUNNER if reasons == {NO_RUNNER} else LAST_ATTEMPT
+    )
+    if attempt >= last_attempt:
+        return (
+            f"Run {run_id} is on attempt {attempt}, its last, so it stays red.",
+            False,
+        )
+    newer = newer_run(repo, run)
+    if newer is not None:
+        return (
+            f"Run {newer['id']} checks a newer commit, so run {run_id} gives way to it.",
+            False,
+        )
+    return (
+        f"None of this is the code's doing, so run {run_id} runs its failed jobs again.",
+        True,
+    )
+
+
 def verdict(repo: str, run_id: str, attempt: int) -> tuple[str, bool]:
     run = finished_run(repo, run_id, attempt)
     if run["run_attempt"] != attempt:
@@ -104,18 +146,7 @@ def verdict(repo: str, run_id: str, attempt: int) -> tuple[str, bool]:
             )
         print(f"{job.get('name')}: {reason}")
         reasons.append(reason)
-    last_attempt = (
-        LAST_ATTEMPT_WITHOUT_RUNNER if set(reasons) == {NO_RUNNER} else LAST_ATTEMPT
-    )
-    if attempt >= last_attempt:
-        return (
-            f"Run {run_id} is on attempt {attempt}, its last, so it stays red.",
-            False,
-        )
-    return (
-        f"None of this is the code's doing, so run {run_id} runs its failed jobs again.",
-        True,
-    )
+    return another_try(repo, run, run_id, attempt, set(reasons))
 
 
 def main() -> int:
