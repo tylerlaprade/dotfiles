@@ -38,7 +38,10 @@ printf '%s\\n' "$*" >> "$STATE/calls"
 [[ $1 == --autostart=false ]] && shift
 case "$1 ${2:-}" in
   "client ls") [[ -f $STATE/clients ]] || exit 1; cat "$STATE/clients" ;;
-  "ls --json") cat "$STATE/sessions" ;;
+  "ls --json")
+    if [[ -f $STATE/unlisted && -f $STATE/status ]]; then echo "timed out" >&2; exit 1; fi
+    cat "$STATE/sessions"
+    ;;
   "whoami --json") cat "$STATE/whoami" ;;
   "new "*|"window new")
     verb=$1
@@ -133,6 +136,15 @@ class NeedsYouTest(unittest.TestCase):
         self.assertEqual(self.where(), "nowhere")
         (self.state / "clients").unlink()
         self.assertEqual(self.where(), "nowhere")
+
+    def test_a_step_still_reports_when_rex_can_t_list_sessions_after_its_tab_opens(
+        self,
+    ) -> None:
+        (self.state / "unlisted").touch()
+        result = self.needs_you("Say hello", "/bin/echo", "hello")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.endswith("hello\n"), result.stdout)
+        self.assertIn("window close window:step", self.calls())
 
     def test_inside_a_needs_you_tab_a_step_runs_right_there(self) -> None:
         self.assertEqual(self.where(NEEDS_YOU_STEP="1"), "here")

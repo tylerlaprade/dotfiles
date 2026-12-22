@@ -26,7 +26,14 @@ if [[ -z "$review" ]]; then
   review=$(jq -er '.session_id' <<<"$created")
   empty_window=$(jq -er '.initial_windows[0].window_id' <<<"$created")
 fi
-"${rex_on_host[@]}" window move ${window_arguments[@]+"${window_arguments[@]}"} --to "$review" >/dev/null
+if ! "${rex_on_host[@]}" window move ${window_arguments[@]+"${window_arguments[@]}"} --to "$review" >/dev/null; then
+  if [[ -n "$empty_window" ]]; then
+    "${rex_on_host[@]}" window close "$empty_window" >/dev/null
+    windows=$("${rex_on_host[@]}" session inspect "$review" --json | jq '.windows | length')
+    [[ "$windows" != 0 ]] || "${rex_on_host[@]}" kill "$review" >/dev/null
+  fi
+  exit 1
+fi
 [[ -z "$empty_window" ]] || "${rex_on_host[@]}" window close "$empty_window" >/dev/null
 needs_you=$(jq -r --arg label "Needs you" "$session_id" <<<"$sessions")
 if [[ -n "$needs_you" ]]; then

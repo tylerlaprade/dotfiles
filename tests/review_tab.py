@@ -22,7 +22,9 @@ printf '%s\\n' "$*" >> "$STATE/calls"
 case "$1 ${2:-}" in
   "ls --json") cat "$STATE/sessions" ;;
   "new Review") echo '{"session_id":"session:made","initial_windows":[{"window_id":"window:empty"}]}' ;;
-  "window move"|"window close"|"session move") ;;
+  "window move") [[ "$*" != *window:gone* ]] || { echo "no window window:gone" >&2; exit 1; } ;;
+  "session inspect") cat "$STATE/inspected" ;;
+  "window close"|"session move"|"kill session:made") ;;
   *) echo "fake rex: no answer for $*" >&2; exit 9 ;;
 esac
 """
@@ -46,7 +48,9 @@ class ReviewTabTest(unittest.TestCase):
         rex_path.write_text(f"#!/bin/bash\necho {rex}\n")
         rex_path.chmod(0o755)
 
-    def review_tab(self, sessions: list[dict[str, str]], *arguments: str) -> list[str]:
+    def review_tab(
+        self, sessions: list[dict[str, str]], *arguments: str, status: int = 0
+    ) -> list[str]:
         (self.state / "sessions").write_text(json.dumps({"sessions": sessions}))
         result = subprocess.run(
             ["/bin/bash", str(REVIEW_TAB), *arguments],
@@ -60,7 +64,7 @@ class ReviewTabTest(unittest.TestCase):
                 "STATE": str(self.state),
             },
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, status, result.stderr)
         return (self.state / "calls").read_text().splitlines()
 
     def test_a_tab_moves_into_the_existing_review_session_which_goes_right_after_needs_you(
@@ -92,6 +96,23 @@ class ReviewTabTest(unittest.TestCase):
                 "session move session:made --after session:needs",
             ],
         )
+
+    def test_a_tab_that_can_t_move_leaves_no_empty_review_session(self) -> None:
+        (self.state / "inspected").write_text('{"windows": []}')
+        calls = self.review_tab([WORKERS, NEEDS_YOU], "window:gone", status=1)
+        self.assertEqual(
+            calls[3:],
+            [
+                "window close window:empty",
+                "session inspect session:made --json",
+                "kill session:made",
+            ],
+        )
+
+    def test_a_review_session_another_tab_joined_meanwhile_stays(self) -> None:
+        (self.state / "inspected").write_text('{"windows": [{"window_id": "w"}]}')
+        calls = self.review_tab([WORKERS], "window:gone", status=1)
+        self.assertNotIn("kill session:made", calls)
 
     def test_without_a_window_rex_uses_the_caller_s_own(self) -> None:
         calls = self.review_tab([WORKERS, REVIEW])

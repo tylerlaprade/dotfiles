@@ -100,7 +100,7 @@ fi
 put_first() {
   local review
   "$rex" session move "$session" --index 1 >/dev/null || echo "needs-you: could not move \"$session_label\" to the top of Rex's list" >&2
-  review=$("$rex" ls --json | jq -r --arg label "$review_label" 'first(.sessions[] | select(.label == $label) | .session_id) // empty')
+  review=$("$rex" ls --json | jq -r --arg label "$review_label" 'first(.sessions[] | select(.label == $label) | .session_id) // empty') || review=
   [[ -z $review ]] || "$rex" session move "$review" --after "$session" >/dev/null ||
     echo "needs-you: could not move \"$review_label\" below \"$session_label\"" >&2
 }
