@@ -14,20 +14,33 @@ jobs:
     permissions:
       actions: write
       contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+      BRANCH: ${{ github.ref_name }}
     steps:
-      - name: Get the code
+      - name: Start Checks of a commit for this commit
+        run: gh workflow run checks-commit.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
+      - name: Get the code and its history
         uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/ci
-      - name: Cancel the runs of Checks of a commit still waiting for a runner that this commit replaces
+          fetch-depth: 0
+      - name: Get the latest Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - name: Find what this push needs from a Mac
+        id: mac
         env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          BRANCH: ${{ github.ref_name }}
-        run: python3 scripts/ci/cancel-superseded.py checks-commit.yml "$BRANCH" "$SHA"
-      - name: Start Checks of a commit for this commit
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci/mac-work.py "$BEFORE" "$SHA" >> "$GITHUB_OUTPUT"
+      - name: Start Offline Mac of a commit in place of the runs still waiting for a Mac
+        if: ${{ steps.mac.outputs.offline_mac == 'true' }}
+        run: |
+          python3 scripts/ci/cancel-superseded.py offline-mac.yml "$BRANCH" "$SHA"
+          gh workflow run offline-mac.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
+      - name: Start Mac tests of a commit pushed without our git hooks
+        if: ${{ steps.mac.outputs.tests != '' }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          BRANCH: ${{ github.ref_name }}
-        run: gh workflow run checks-commit.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA"
+          TESTS: ${{ steps.mac.outputs.tests }}
+        run: gh workflow run mac-tests.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f sha="$SHA" -f tests="$TESTS"

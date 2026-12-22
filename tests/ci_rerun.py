@@ -73,7 +73,7 @@ def jobs_of(workflow: JSON) -> dict[str, JSON]:
 
 
 def commands(job: JSON) -> list[JSON]:
-    return [step for step in cast("list[JSON]", job["steps"]) if "run" in step]
+    return [step for step in cast("list[JSON]", job.get("steps", [])) if "run" in step]
 
 
 def dispatches(step: JSON) -> list[str]:
@@ -370,7 +370,16 @@ class ReachedFromBotRunsTest(StandInGitHub):
             for command in commands(job)
             for name in dispatches(command)
         } - {RERUN_WORKFLOW}
-        self.assertGreaterEqual(bot_started, {"checks-commit.yml", "upstream.yml"})
+        self.assertGreaterEqual(
+            bot_started,
+            {
+                "checks-commit.yml",
+                "daily-mac.yml",
+                "mac-tests.yml",
+                "offline-mac.yml",
+                "upstream.yml",
+            },
+        )
         for name in sorted(bot_started):
             with self.subTest(workflow=name):
                 for recorded in ("reruns", "dispatches"):

@@ -1,8 +1,9 @@
-name: Upstream schedule
+name: Daily
 
 on:
   schedule:
-    - cron: '17 9 * * *'
+    - cron: '17 7 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: write
@@ -13,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Start Daily Mac checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run daily-mac.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
       - name: Start Upstream
         env:
           GH_TOKEN: ${{ github.token }}

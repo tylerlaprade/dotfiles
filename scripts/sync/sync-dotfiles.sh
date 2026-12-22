@@ -232,6 +232,11 @@ fi
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
   github_step "recovery update check" "$SNAPSHOT/scripts/sync/check-recovery-updates.py"
+  if [[ $ROLE == agent ]]; then
+    github_step "daily Mac checks" "$SNAPSHOT/scripts/ci/daily-mac-result.py" tylerlaprade/dotfiles daily-mac.yml
+    github_step "session-guard's daily Mac checks" "$SNAPSHOT/scripts/ci/daily-mac-result.py" tylerlaprade/session-guard mac.yml
+    github_step "claude-title's daily Mac checks" "$SNAPSHOT/scripts/ci/daily-mac-result.py" tylerlaprade/claude-title mac.yml
+  fi
   reported_step "Xcode components" "$DOTFILES/scripts/sync/check-xcode-components.sh"
 fi
 settings_read_at=$(date +%s)

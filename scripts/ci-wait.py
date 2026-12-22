@@ -4,14 +4,15 @@
 Waits for every GitHub Actions run that checks COMMIT (default: this repo's HEAD) in this repo's GitHub repository to
 finish, and exits 0 only when each one succeeded. A run whose title names a commit checks that commit, as dotfiles'
 Checks of a commit does, whatever commit was the newest when it started; any other run checks the commit it was started
-for. Dotfiles' push run, Checks, succeeds as soon as it has started that run, so watching the push run alone reports
+for. Dotfiles' push run, Checks, succeeds as soon as it has started the runs that check it, so watching the push run alone reports
 green before any check has run. A push's runs all exist once its push run has finished, so the wait
 ends when every run it found has finished.
 
-GitHub starts one run for a push of several commits, for the newest of them, and a newer push cancels the run an older
-one still has waiting. So when COMMIT has no run, or a cancelled one and none that failed, the wait moves to the
-nearest newer commit that has runs and contains it, and says so. A cancelled run that no newer run covers counts as a
-failure, because nothing checked that commit.
+GitHub starts one run for a push of several commits, for the newest of them, so when COMMIT has no run, the wait moves
+to the nearest newer commit that has runs and contains it, and says so. A newer push that needs the same workflow
+cancels the older push's run still waiting, so a cancelled run gives way to that workflow's run of the nearest newer
+commit that contains COMMIT. A cancelled run that no newer run covers counts as a failure, because nothing checked that
+commit.
 
 A GitHub read that fails is said on stderr with gh's own message and tried again at the next interval. The third
 failure in a row ends the wait.
@@ -28,6 +29,7 @@ import re
 import subprocess
 import sys
 import time
+from functools import cache
 from typing import cast
 
 NOT_SUCCESS = 1
@@ -39,7 +41,7 @@ RUNS_LISTED = 100
 READ_ATTEMPTS = 3
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 DEFAULT_TIMEOUT_SECONDS = 900.0
-DEFAULT_INTERVAL_SECONDS = 15.0
+DEFAULT_INTERVAL_SECONDS = 5.0
 
 type JSON = dict[str, object]
 
@@ -64,8 +66,14 @@ def gh(*arguments: str) -> str:
     return done.stdout
 
 
+@cache
+def repository_name() -> str:
+    return gh(
+        "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"
+    ).strip()
+
+
 def listed_runs() -> list[JSON]:
-    repository = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
     return cast(
         "list[JSON]",
         json.loads(
@@ -73,7 +81,7 @@ def listed_runs() -> list[JSON]:
                 "run",
                 "list",
                 "--repo",
-                repository.strip(),
+                repository_name(),
                 "--limit",
                 str(RUNS_LISTED),
                 "--json",
@@ -99,27 +107,44 @@ def contains(newer: str, commit: str) -> bool:
     )
 
 
-def replaced(runs: list[JSON]) -> bool:
-    conclusions = {
-        run.get("conclusion") for run in runs if run.get("status") == "completed"
-    }
-    return len(runs) == 0 or (
-        CANCELLED in conclusions and conclusions <= PASSING | {CANCELLED}
-    )
+def is_cancelled(run: JSON) -> bool:
+    return run.get("status") == "completed" and run.get("conclusion") == CANCELLED
+
+
+def replacing(run: JSON, newer: list[JSON]) -> list[JSON]:
+    same_workflow = [
+        other
+        for other in newer
+        if other.get("workflowName") == run.get("workflowName")
+        and not is_cancelled(other)
+    ]
+    if len(same_workflow) > 0:
+        return same_workflow[:1]
+    unfinished = [other for other in newer if other.get("status") != "completed"]
+    return unfinished if len(unfinished) > 0 else [run]
 
 
 def covering(commit: str, runs: list[JSON]) -> tuple[str, list[JSON]]:
-    checking: dict[str, list[JSON]] = {}
-    for run in reversed(runs):
-        checking.setdefault(checked_by(run), []).append(run)
-    own = checking.pop(commit, [])
-    covered, covered_runs = commit, own
-    for newer, newer_runs in checking.items():
-        if not replaced(covered_runs):
-            break
-        if contains(newer, covered):
-            covered, covered_runs = newer, newer_runs
-    return covered, covered_runs
+    oldest_first = list(reversed(runs))
+    checked = list(dict.fromkeys(map(checked_by, oldest_first)))
+    covered = (
+        commit
+        if commit in checked
+        else next((newer for newer in checked if contains(newer, commit)), commit)
+    )
+    own = [run for run in oldest_first if checked_by(run) == covered]
+    if not any(map(is_cancelled, own)):
+        return covered, own
+    containing = {
+        newer for newer in checked if newer != covered and contains(newer, covered)
+    }
+    newer_runs = [run for run in oldest_first if checked_by(run) in containing]
+    decided: list[JSON] = []
+    for run in own:
+        for deciding in replacing(run, newer_runs) if is_cancelled(run) else [run]:
+            if deciding not in decided:
+                decided.append(deciding)
+    return covered, decided
 
 
 def describe(run: JSON) -> str:
@@ -129,7 +154,7 @@ def describe(run: JSON) -> str:
         if isinstance(conclusion, str) and conclusion != ""
         else run.get("status")
     )
-    return f"{run.get('workflowName')} {outcome}: {run.get('url')}"
+    return f"{run.get('workflowName')} of {checked_by(run)[:7]} {outcome}: {run.get('url')}"
 
 
 def head_of(revision: str) -> str:

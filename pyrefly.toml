@@ -1,4 +1,4 @@
 extends = "../../.config/pyrefly/pyrefly.toml"
 python-platform = "darwin"
 project-includes = ["scripts", "tests"]
-search-path = ["scripts", "scripts/sync", ".agents/skills/recall/scripts"]
+search-path = ["scripts", "scripts/sync", "scripts/ci/offline-mac", ".agents/skills/recall/scripts"]

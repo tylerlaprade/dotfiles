@@ -1,5 +1,5 @@
 """Runs scripts/ci/cancel-superseded.py against a stand-in gh that answers with runs and jobs shaped like the
-dispatched Checks workflow's, and records which runs it cancelled."""
+dispatched Offline Mac workflow's, and records which runs it cancelled."""
 
 from __future__ import annotations
 
@@ -64,18 +64,18 @@ class CancelSupersededTest(unittest.TestCase):
     ) -> list[str]:
         base = f"repos/{REPOSITORY}/actions"
         answers: dict[str, object] = {
-            f"{base}/workflows/checks-commit.yml/runs?branch=master&status={status}&per_page=100": {
+            f"{base}/workflows/offline-mac.yml/runs?branch=master&status={status}&per_page=100": {
                 "workflow_runs": []
             }
             for status in ("queued", "waiting", "pending")
         }
         answers[
-            f"{base}/workflows/checks-commit.yml/runs?branch=master&status=in_progress&per_page=100"
+            f"{base}/workflows/offline-mac.yml/runs?branch=master&status=in_progress&per_page=100"
         ] = {
             "workflow_runs": [
                 {
                     "id": run_id,
-                    "display_title": f"Checks of a commit {NEWEST if run_id == NEWEST_RUN else 'a' * 40}",
+                    "display_title": f"Offline Mac of a commit {NEWEST if run_id == NEWEST_RUN else 'a' * 40}",
                 }
                 for run_id in runs
             ]
@@ -84,7 +84,7 @@ class CancelSupersededTest(unittest.TestCase):
             answers[f"{base}/runs/{run_id}/jobs?per_page=100"] = {"jobs": jobs}
         _ = (self.state / "answers.json").write_text(json.dumps(answers))
         result = subprocess.run(
-            [sys.executable, SCRIPT, "checks-commit.yml", "master", NEWEST],
+            [sys.executable, SCRIPT, "offline-mac.yml", "master", NEWEST],
             capture_output=True,
             text=True,
             env=self.environment,
@@ -95,8 +95,14 @@ class CancelSupersededTest(unittest.TestCase):
         cancelled = self.state / "cancelled"
         return cancelled.read_text().split() if cancelled.exists() else []
 
-    def test_a_run_waiting_for_runners_with_lint_passed_is_replaced(self) -> None:
-        runs = {1: [job("completed", "success"), job("queued"), job("queued")]}
+    def test_a_run_waiting_for_runners_is_replaced(self) -> None:
+        runs = {
+            1: [
+                job("completed", "skipped"),
+                job("completed", "success"),
+                job("queued"),
+            ]
+        }
         self.assertEqual(self.cancelled_given(runs), ["1"])
 
     def test_a_run_with_a_job_running_is_left_alone(self) -> None:

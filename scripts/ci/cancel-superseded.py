@@ -17,6 +17,7 @@ import sys
 from typing import cast
 
 WAITING = {"queued", "waiting", "pending"}
+PASSED = {"success", "skipped"}
 LAST_JOB = "rerun"
 USAGE_ERROR = 2
 ARGUMENTS = ("WORKFLOW_FILE", "BRANCH", "SHA")
@@ -36,7 +37,7 @@ def untouched(jobs: list[JSON]) -> bool:
     waiting = [job for job in jobs if job.get("status") in WAITING]
     others = [job for job in jobs if job.get("status") not in WAITING]
     return any(job.get("name") != LAST_JOB for job in waiting) and all(
-        job.get("status") == "completed" and job.get("conclusion") == "success"
+        job.get("status") == "completed" and job.get("conclusion") in PASSED
         for job in others
     )
 

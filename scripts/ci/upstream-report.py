@@ -6,8 +6,8 @@ upstream-mac.sh found for each role under FOUND/ROLE. Each breakage is a GitHub 
 finds it, naming the package or step and quoting what failed. Its own evidence says whose it is: a package or installer
 whose download, checksum or app failed, or a network or runner failure, changed upstream; anything else, such as a step
 of dotfiles' own failing, a brew error about no download, or a second run that changed the setup, is reported as
-possibly dotfiles' own code, because a real setup finds bugs the stand-ins in Checks cannot. A breakage the last report
-already had shows as a warning, and one that cleared as a notice. The run fails only over a new breakage, so the stuck scan reports each one once. The report
+possibly dotfiles' own code, because a real setup finds bugs the stand-ins in the offline Mac check cannot. A
+breakage the last report already had shows as a warning, and one that cleared as a notice. The run fails only over a new breakage, so the stuck scan reports each one once. The report
 goes to REPORT_FOLDER/report.json. Each run compares against the last scheduled run's report on its branch, never a
 manual one's, since the stuck scan relays only scheduled runs: a manual run that finds a breakage first leaves it new
 for the next scheduled run to report.
@@ -63,7 +63,7 @@ UPSTREAM_CAUSES = (
 )
 MAYBE_OURS = "Possibly dotfiles' own code"
 ERROR_LINE = re.compile(r"[Ee]rror|FAIL|[Ff]ailed")
-CHECKS_TITLE = "Checks of a commit "
+OFFLINE_MAC_TITLE = "Offline Mac of a commit "
 RUNS_LOOKED_BACK = 10
 
 type JSON = dict[str, object]
@@ -297,31 +297,20 @@ def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
     return {}
 
 
-def checks_conclusion(repository: str, commit: str) -> str | None:
+def offline_mac_result(repository: str) -> str:
     runs = cast(
         "list[JSON]",
         github(
-            f"repos/{repository}/actions/workflows/checks-commit.yml/runs?per_page={RUNS_LOOKED_BACK}"
+            f"repos/{repository}/actions/workflows/offline-mac.yml/runs?branch=master&per_page={RUNS_LOOKED_BACK}"
         )["workflow_runs"],
     )
-    of_commit = [
-        run for run in runs if run.get("display_title") == f"{CHECKS_TITLE}{commit}"
-    ]
-    return (
-        None
-        if len(of_commit) == 0
-        else cast("str | None", of_commit[0].get("conclusion"))
-    )
-
-
-def checks_result(repository: str, commit: str) -> str:
-    conclusion = checks_conclusion(repository, commit)
-    short = commit[:7]
-    if conclusion == "success":
-        return f"Checks passed on {short}."
-    if conclusion is None:
-        return f"Checks has no result for {short} yet."
-    return f"Checks ended {conclusion} on {short}."
+    decided = [run for run in runs if run.get("conclusion") in {"success", "failure"}]
+    if len(decided) == 0:
+        return "The offline Mac check has no result yet."
+    [newest, *_] = decided
+    verdict = "passed" if newest.get("conclusion") == "success" else "failed"
+    commit = str(newest.get("display_title")).removeprefix(OFFLINE_MAC_TITLE)
+    return f"The newest offline Mac check {verdict}, on {commit[:7]}."
 
 
 def escape(text: str, *, in_property: bool = False) -> str:
@@ -338,10 +327,9 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return USAGE_ERROR
     found, report_folder = Path(sys.argv[1]), Path(sys.argv[2])
-    repository, this_run, commit = (
+    repository, this_run = (
         os.environ["GITHUB_REPOSITORY"],
         os.environ["GITHUB_RUN_ID"],
-        os.environ["GITHUB_SHA"],
     )
     branch = os.environ["GITHUB_REF_NAME"]
     breakages = Breakages()
@@ -349,16 +337,16 @@ def main() -> int:
         look_at_role(breakages, folder)
     current = breakages.messages()
     before = last_report(repository, this_run, branch)
-    checks = checks_result(repository, commit)
+    offline_mac = offline_mac_result(repository)
     new = [key for key in current if key not in before]
-    summary = [f"# Upstream\n\n{checks}\n"]
+    summary = [f"# Upstream\n\n{offline_mac}\n"]
     for key in new:
         whose = (
             "Upstream"
             if current[key].startswith("Upstream")
             else "Maybe dotfiles' code"
         )
-        annotate("error", f"{whose}: {key}", f"{current[key]} {checks}")
+        annotate("error", f"{whose}: {key}", f"{current[key]} {offline_mac}")
         summary.append(f"- **New:** {current[key]}")
     for key in (key for key in current if key in before):
         annotate("warning", f"Still broken: {key}", current[key])

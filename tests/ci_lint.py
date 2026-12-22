@@ -68,9 +68,11 @@ class LintTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertNotIn("pyrefly", self.log.read_text())
 
-    def test_checks_of_a_commit_runs_this_script_for_its_lint(self) -> None:
+    def test_checks_of_a_commit_runs_this_script_through_the_quick_checks(self) -> None:
         workflow = (REPOSITORY / ".github/workflows/checks-commit.yml").read_text()
-        self.assertIn("run: scripts/ci/lint.sh\n", workflow)
+        quick_checks = (REPOSITORY / "scripts/ci/quick-checks.sh").read_text()
+        self.assertIn("run: scripts/ci/quick-checks.sh\n", workflow)
+        self.assertIn("\nscripts/ci/lint.sh || failed=1\n", quick_checks)
         self.assertNotIn("ruff format --check", workflow)
 
 

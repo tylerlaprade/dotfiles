@@ -56,13 +56,12 @@ class UpstreamReportTest(unittest.TestCase):
             "PATH": f"{bin_folder}:{os.environ['PATH']}",
             "GITHUB_REPOSITORY": REPOSITORY,
             "GITHUB_RUN_ID": "300",
-            "GITHUB_SHA": COMMIT,
             "GITHUB_REF_NAME": "master",
             "GITHUB_STEP_SUMMARY": str(self.state / "summary.md"),
         }
-        self.answer(last_report={}, checks="success")
+        self.answer(last_report={}, offline_mac="success")
 
-    def answer(self, last_report: dict[str, str], checks: str) -> None:
+    def answer(self, last_report: dict[str, str], offline_mac: str) -> None:
         runs = f"repos/{REPOSITORY}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch=master&status=completed&per_page=10"
         answers = {
             runs: {"workflow_runs": [{"id": 300}, {"id": 200}]},
@@ -70,15 +69,15 @@ class UpstreamReportTest(unittest.TestCase):
                 "artifacts": [{"name": "upstream-report"}]
             },
             "download 200": {"breakages": last_report},
-            f"repos/{REPOSITORY}/actions/workflows/checks-commit.yml/runs?per_page=10": {
+            f"repos/{REPOSITORY}/actions/workflows/offline-mac.yml/runs?branch=master&per_page=10": {
                 "workflow_runs": [
                     {
-                        "display_title": "Checks of a commit " + "9" * 40,
-                        "conclusion": "failure",
+                        "display_title": "Offline Mac of a commit " + "9" * 40,
+                        "conclusion": "cancelled",
                     },
                     {
-                        "display_title": f"Checks of a commit {COMMIT}",
-                        "conclusion": checks,
+                        "display_title": f"Offline Mac of a commit {COMMIT}",
+                        "conclusion": offline_mac,
                     },
                 ]
             },
@@ -133,7 +132,7 @@ class UpstreamReportTest(unittest.TestCase):
                     "::error title=Upstream%3A cask avec::Upstream: Homebrew's cask avec no longer installs: its download no "
                     f"longer holds the app the cask names. brew says: {AVEC_ERROR} Its history: "
                     "https://github.com/Homebrew/homebrew-cask/commits/main/Casks/a/avec.rb (on a fresh personal Mac) "
-                    "Checks passed on 0123456."
+                    "The newest offline Mac check passed, on 0123456."
                 )
             ],
         )
@@ -214,16 +213,18 @@ class UpstreamReportTest(unittest.TestCase):
     def test_a_run_the_runner_cut_short_is_upstream(self) -> None:
         log = "Installing cw...\nerror: failed to write target/release/cw\nNo space left on device (os error 28)\n"
         self.role("agent", {"first-run.log": log, "first-run.status": "1\n"})
-        self.answer(last_report={}, checks="failure")
+        self.answer(last_report={}, offline_mac="failure")
         _, annotations, breakages = self.report()
         self.assertTrue(
             breakages["first-run of install.sh"].startswith(
                 "Upstream: the first-run of install.sh failed: the runner failed."
             )
         )
-        self.assertTrue(annotations[0].endswith("Checks ended failure on 0123456."))
+        self.assertTrue(
+            annotations[0].endswith("The newest offline Mac check failed, on 0123456.")
+        )
 
-    def test_a_step_of_ours_failing_is_possibly_our_code_even_when_checks_passed(
+    def test_a_step_of_ours_failing_is_possibly_our_code_even_when_the_offline_mac_passed(
         self,
     ) -> None:
         log = (
@@ -243,7 +244,7 @@ class UpstreamReportTest(unittest.TestCase):
                     "install.sh's step Codex hook trust: /Users/runner/Code/dotfiles/scripts/sync/trust-codex-hooks.py "
                     "failed, with no failed download, network or runner in its output. Its output ended: Traceback (most "
                     "recent call last): / KeyError: 'hooks' / Codex hook trust failed with exit status 1. (on a fresh agent "
-                    "Mac) Checks passed on 0123456."
+                    "Mac) The newest offline Mac check passed, on 0123456."
                 )
             ],
         )
@@ -310,7 +311,7 @@ class UpstreamReportTest(unittest.TestCase):
                 "first-run.status": "1\n",
             },
         )
-        self.answer(last_report={"cask avec": "reported before"}, checks="success")
+        self.answer(last_report={"cask avec": "reported before"}, offline_mac="success")
         code, annotations, _ = self.report()
         self.assertEqual(code, 0)
         self.assertEqual(len(annotations), 1)
@@ -326,7 +327,7 @@ class UpstreamReportTest(unittest.TestCase):
             last_report={
                 "cask avec": "Upstream: Homebrew's cask avec no longer installs."
             },
-            checks="success",
+            offline_mac="success",
         )
         code, annotations, breakages = self.report()
         self.assertEqual(code, 0)

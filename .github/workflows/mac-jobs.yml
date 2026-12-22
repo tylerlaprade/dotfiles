@@ -1,0 +1,98 @@
+name: Mac jobs
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+      offline-mac:
+        type: boolean
+        default: false
+      every-test:
+        type: boolean
+        default: false
+      tests:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    if: ${{ inputs.every-test || inputs.tests != '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Get the tools the scripts call, from Homebrew's bottles
+        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
+      - name: Link the shared lint policy where the project configs extend it
+        run: ln -s "$PWD/.config" ../../.config
+      - name: Get the latest Kanata, whose simulator the kid lock test builds
+        run: |
+          brew update --quiet
+          brew install kanata
+      - name: Find the Kanata version the kid lock test replays against
+        id: kanata
+        run: echo "version=$(/opt/homebrew/bin/kanata --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Keep the Kanata simulator built for that version
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/state/kanata-sim
+          key: kanata-sim-${{ runner.os }}-${{ runner.arch }}-${{ steps.kanata.outputs.version }}
+      - name: Check the tests in tests/
+        timeout-minutes: 25
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          read -ra tests <<<"$TESTS"
+          scripts/ci/run-tests.sh ${tests[@]+"${tests[@]}"}
+      - name: Check the kid trackpad lock on Apple's Python, which runs it
+        if: ${{ inputs.every-test }}
+        run: /usr/bin/python3 -m unittest tests/kid_trackpad.py
+      - name: Check the recall skill
+        if: ${{ inputs.every-test }}
+        working-directory: .agents/skills/recall
+        run: PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v
+      - name: Check the property lists
+        if: ${{ inputs.every-test }}
+        run: plutil -lint LaunchAgents/*.plist LaunchAgents/*/*.plist LaunchDaemons/*.plist
+
+  offline-mac:
+    if: ${{ inputs.offline-mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [agent, personal]
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Get Homebrew's bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+        run: brew install bash
+      - name: Check install.sh sets up a fresh ${{ matrix.role }} Mac and a second run changes nothing, offline
+        timeout-minutes: 45
+        run: scripts/ci/offline-mac/check.sh ${{ matrix.role }}
+      - name: Keep the snapshots and every call the stand-ins answered
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: offline-mac-${{ matrix.role }}
+          path: ${{ runner.temp }}/offline-mac
+          if-no-files-found: ignore

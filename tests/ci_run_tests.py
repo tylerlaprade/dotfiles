@@ -1,7 +1,8 @@
-"""Runs scripts/ci/run-tests.sh, which runs every test on GitHub's Macs, in a scratch checkout."""
+"""Runs scripts/ci/run-tests.sh, as GitHub does, in a scratch checkout."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -41,9 +42,12 @@ class RunTestsTest(unittest.TestCase):
     def add_test(self, name: str, text: str) -> None:
         _ = (self.checkout / "tests" / name).write_text(text)
 
-    def run_tests(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def run_tests(
+        self, *arguments: str, **environment: str
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [self.checkout / "scripts/ci/run-tests.sh", *arguments],
+            env={**os.environ, **environment},
             check=False,
             capture_output=True,
             text=True,
@@ -77,6 +81,39 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertEqual(ran.stdout, "::error::Failed: tests/probe_purge.py\n")
         self.assertNotIn("tests/quiet.zsh", ran.stderr)
+
+    def test_a_test_that_needs_a_mac_is_left_out_on_linux_alone(self) -> None:
+        self.add_test("kid_lock.py", "raise SystemExit('used the Mac')\n")
+        self.add_test("new.py", "raise SystemExit('nobody listed it')\n")
+        for system, failed in (
+            ("linux-gnu", {"tests/new.py"}),
+            ("darwin25", {"tests/new.py", "tests/kid_lock.py"}),
+        ):
+            with self.subTest(system):
+                ran = self.run_tests(OSTYPE=system)
+                self.assertEqual(ran.returncode, 1)
+                [line] = ran.stdout.splitlines()
+                self.assertEqual(
+                    set(line.removeprefix("::error::Failed: ").split()), failed
+                )
+
+    def test_named_tests_run_alone(self) -> None:
+        self.add_test("kid_lock.py", "raise SystemExit('used the Mac')\n")
+        ran = self.run_tests("tests/kid_lock.py")
+        self.assertEqual(ran.stdout, "::error::Failed: tests/kid_lock.py\n")
+        self.assertNotIn("tests/quiet.zsh", ran.stderr)
+
+    def test_each_listed_mac_test_exists(self) -> None:
+        listed = subprocess.run(
+            [REPOSITORY / "scripts/ci/run-tests.sh", "--needs-mac"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        self.assertGreater(len(listed), 0)
+        self.assertEqual(
+            [test for test in listed if not (REPOSITORY / test).is_file()], []
+        )
 
 
 if __name__ == "__main__":

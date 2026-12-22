@@ -12,9 +12,9 @@ permissions:
   contents: read
 
 jobs:
-  lint:
+  linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Get the code
         uses: actions/checkout@v7
@@ -25,89 +25,32 @@ jobs:
         with:
           python-version: '3.x'
           check-latest: true
-      - name: Get the linters
-        run: python3 -m pip install ruff pyrefly
+      - name: Get the tools the checks call
+        run: |
+          python3 -m pip install ruff pyrefly
+          npm install --global bun
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh ripgrep shfmt
+      - name: Link the tools where the scripts name them on a Mac
+        run: |
+          sudo mkdir -p /opt/homebrew/bin
+          for tool in python3 ruff pyrefly bun zsh rg shfmt; do
+            sudo ln -s "$(command -v "$tool")" "/opt/homebrew/bin/$tool"
+          done
       - name: Link the shared lint policy where the project configs extend it
-        run: |
-          mkdir -p ../../.config
-          ln -s "$PWD/.config/ruff" ../../.config/ruff
-          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
-      - name: Check lint
-        run: scripts/ci/lint.sh
-
-  scripts:
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_ENV_HINTS: 1
-    steps:
-      - name: Get the code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.sha }}
-      - name: Get the tools the scripts call, from Homebrew's bottles
-        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
-      - name: Link the shared lint policy where the project configs extend it
-        run: |
-          mkdir -p ../../.config
-          ln -s "$PWD/.config/ruff" ../../.config/ruff
-          ln -s "$PWD/.config/pyrefly" ../../.config/pyrefly
-      - name: Get the latest Kanata, whose simulator the kid lock test builds
-        run: |
-          brew update --quiet
-          brew install kanata
-      - name: Find the Kanata version the kid lock test replays against
-        id: kanata
-        run: echo "version=$(/opt/homebrew/bin/kanata --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Keep the Kanata simulator built for that version
-        uses: actions/cache@v6
-        with:
-          path: ~/.local/state/kanata-sim
-          key: kanata-sim-${{ runner.os }}-${{ runner.arch }}-${{ steps.kanata.outputs.version }}
-      - name: Check every test in tests/
-        timeout-minutes: 25
+        run: ln -s "$PWD/.config" ../../.config
+      - name: Check lint, the generated hooks and the property lists
+        run: scripts/ci/quick-checks.sh
+      - name: Check every test in tests/ that runs on Linux
+        if: ${{ !cancelled() }}
         run: scripts/ci/run-tests.sh
-      - name: Check the kid trackpad lock on Apple's Python, which runs it
-        run: /usr/bin/python3 -m unittest tests/kid_trackpad.py
       - name: Check the recall skill
+        if: ${{ !cancelled() }}
         working-directory: .agents/skills/recall
-        run: PYTHONPATH=scripts /opt/homebrew/bin/python3 -m unittest discover tests -v
-      - name: Check the property lists
-        run: plutil -lint LaunchAgents/*.plist LaunchAgents/*/*.plist LaunchDaemons/*.plist
-
-  offline-mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [agent, personal]
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - name: Get the code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-      - name: Get Homebrew's bash
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_ENV_HINTS: 1
-        run: brew install bash
-      - name: Check install.sh sets up a fresh ${{ matrix.role }} Mac and a second run changes nothing, offline
-        timeout-minutes: 45
-        run: scripts/ci/offline-mac/check.sh ${{ matrix.role }}
-      - name: Keep the snapshots and every call the stand-ins answered
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: offline-mac-${{ matrix.role }}
-          path: ${{ runner.temp }}/offline-mac
-          if-no-files-found: ignore
+        run: PYTHONPATH=scripts python3 -m unittest discover tests
 
   rerun:
-    needs: [lint, scripts, offline-mac]
+    needs: [linux]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

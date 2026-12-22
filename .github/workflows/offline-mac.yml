@@ -1,0 +1,42 @@
+name: Offline Mac of a commit
+run-name: Offline Mac of a commit ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to check
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-mac-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    uses: ./.github/workflows/mac-jobs.yml
+    with:
+      sha: ${{ inputs.sha }}
+      offline-mac: true
+
+  rerun:
+    needs: [mac]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start Rerun runner failures when a job of this run did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          TITLE: Offline Mac of a commit ${{ inputs.sha }}
+        run: |
+          unpassed=$(gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs --jq 'any(.jobs[]; .conclusion == "failure" or .conclusion == "cancelled")')
+          if [ "$unpassed" = true ]; then
+            gh workflow run rerun-runner-failures.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -f run="$GITHUB_RUN_ID" -f attempt="$GITHUB_RUN_ATTEMPT" -f title="$TITLE"
+          fi

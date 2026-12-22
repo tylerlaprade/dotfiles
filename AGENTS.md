@@ -97,7 +97,8 @@
   lists what needs Tyler at the end. When he closes a step's tab to mean "not
   now", the step waits for later: `install.sh` goes on and lists it as a
   skipped next step instead of a failure. A second run
-  changes nothing: on each push, Checks of a commit sets up a fresh runner from
+  changes nothing: on each push that changes a file the setup uses, and daily,
+  Offline Mac sets up a fresh runner from
   `bootstrap.sh` for each role, runs `install.sh` again and compares
   `scripts/setup/setup-state.sh` snapshots, and Upstream does the same daily
   with the real downloads. The daily sync links config, merges settings and runs the same
@@ -281,30 +282,46 @@
   A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
   `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
   took that test from 6 seconds to 28.
-- `ci-wait [COMMIT]` waits for every run that checks a commit, the dispatched
-  Checks of a commit included, and exits 0 only when each succeeded. A session
+- `ci-wait [COMMIT]` waits for every run that checks a commit, the ones the
+  push run started included, and exits 0 only when each succeeded. A session
   that pushed here, or to agents, waits on its CI with it, because the push run
-  Checks succeeds as soon as it has started the real one. A commit GitHub never
-  ran, or whose run a newer push cancelled, takes the result of the nearest
-  newer push that contains it, which `ci-wait` names.
-- A red run of Checks of a commit means the pushed code broke, and nothing
-  else turns it red. Each push runs Checks, whose one job starts Checks of a
-  commit for the pushed commit with the workflow's own `GITHUB_TOKEN`: that
-  run's actor is github-actions[bot], so GitHub sends Tyler no failed-run
-  notice for it, and the stuck scan reports its failure to an agent for the
-  commit it checked. Before it starts, `scripts/ci/cancel-superseded.py`
-  cancels an older run of Checks of a commit whose Mac jobs still wait for a
-  runner, never one with a job running or failed. Checks of a commit runs lint
-  on Ubuntu, with pyrefly told the code is macOS's, the tests in `tests/` (many
-  need macOS), the recall skill's tests, the property list lint, and
-  `scripts/ci/offline-mac/check.sh`, which sets up a fresh
+  Checks succeeds as soon as it has started the real ones. A commit GitHub never
+  ran takes the result of the nearest newer push that contains it, and a run a
+  newer push cancelled takes the result of the same workflow's run for such a
+  push. `ci-wait` names the commit each result is for.
+- GitHub gives Tyler's account five Mac jobs at once, shared by every repo, so
+  a push asks for a Mac only for what this Mac could not have told it. Each
+  push runs Checks, whose one job starts Checks of a commit, all on Linux:
+  `scripts/ci/quick-checks.sh`, the tests in `tests/` that run there
+  (`scripts/ci/run-tests.sh`, which lists the ones that need a Mac) and the
+  recall skill's tests. `scripts/ci/mac-work.py` then says what the push needs
+  from a Mac. Offline Mac of a commit starts when the push changes a file the
+  setup may use, which is every file except the ones
+  `scripts/ci/offline-mac/setup_files.py` lists. The check replaces each file
+  on the unused list with one that fails the run and names itself, so a file
+  the setup starts using turns that run red until it leaves the list. Mac tests
+  of a commit starts only for commits without an `Agent-Harness:` line, which
+  come from a session without our git hooks, and runs the Mac tests that cover
+  them. Daily Mac checks runs the whole Mac set every day.
+- A red run of any of these means the pushed code broke, and nothing
+  else turns it red. Checks starts them with the workflow's own
+  `GITHUB_TOKEN`, so each run's actor is github-actions[bot], GitHub sends
+  Tyler no failed-run notice for it, and the stuck scan reports its failure to
+  an agent for the commit it checked. One Offline Mac run per branch goes at a
+  time: before starting one, `scripts/ci/cancel-superseded.py` cancels an older
+  one whose jobs all still wait for a runner, never one with a job running or
+  failed. The agent Mac's daily sync runs `scripts/ci/daily-mac-result.py`,
+  which files to the agent ledger once when the newest Daily Mac checks here, or
+  the newest daily Mac run of session-guard or claude-title, failed, got no Mac,
+  or has not finished in 36 hours.
+- `scripts/ci/offline-mac/check.sh` sets up a fresh
   Mac for each role with no network: `standin.py` stands in for curl, Homebrew,
   every installer and each program they install, answering only the calls the
   setup is known to make, and the check fails on any call it has no answer
   for. When the setup starts making a new call, give `standin.py` the answer
   the real program gives a fresh Mac. Upstream asks the outside-world question
-  daily: Upstream schedule, a small Ubuntu job, starts Upstream the same way.
-  It sets up a fresh Mac for each role from today's real downloads and
+  daily: Daily, a small Ubuntu job, starts it and Daily Mac checks the same way.
+  Upstream sets up a fresh Mac for each role from today's real downloads and
   runs the tests that drive third-party programs (`run-tests.sh
   --third-party`), and `scripts/ci/upstream-report.py` reports each thing that
   no longer sets up once, as a failed run whose error names it and quotes
@@ -328,7 +345,10 @@
   first runs, through `heavy` and three at a time, the tests that cover what
   it changes (`scripts/push-tests.py`, the pre-push hook in
   `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
-  refuses the push when one fails, printing the test's output. A test covers a
+  refuses the push when one fails, printing the test's output. Before the
+  tests, a push of this repo runs `scripts/ci/quick-checks.sh` on a copy of the
+  pushed commit, whatever it changes: lint, the generated hooks and the
+  property lists, in about a second. A test covers a
   script that it or a helper it uses from `tests/lib` names by path, basename or command name, and a data file only where
   it joins the file's path to its repository root (`REPOSITORY /` or
   `parents[1] /` in Python, `$repo_root/` or `${0:A:h:h}/` in zsh), so a test
@@ -339,6 +359,10 @@
   "scripts/**/*.sh"`, and covers every script the glob matches. A push of code
   can take minutes while its tests wait their turn in heavy, so give the push
   command a timeout of 10 minutes.
+  In session-guard and claude-title, a push that changes more than Markdown
+  runs that repository's own `./check` in its working tree instead, inside
+  heavy: about a minute and a half in session-guard and half a minute in
+  claude-title. Every push there first checks the links in its Markdown files.
   In agents a push that changes any code besides tests runs every test (about
   45 seconds under `heavy`), since its libraries and tools reach one another
   through imports and path loads a name search can't follow exactly.

@@ -137,7 +137,7 @@ class CiWaitTest(unittest.TestCase):
             ]
         )
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("Checks of a commit success", done.stdout)
+        self.assertIn(f"Checks of a commit of {COMMIT[:7]} success", done.stdout)
 
     def test_a_run_that_checked_another_commit_counts_for_that_one_though_it_started_at_this_one(
         self,
@@ -160,7 +160,7 @@ class CiWaitTest(unittest.TestCase):
     ) -> None:
         done = self.wait_given([[push_run(), dispatched("completed", "failure")]])
         self.assertEqual(done.returncode, 1)
-        self.assertIn("Checks of a commit failure", done.stdout)
+        self.assertIn(f"Checks of a commit of {COMMIT[:7]} failure", done.stdout)
 
     def test_a_cancelled_run_is_a_failure_because_the_commit_was_not_checked(
         self,
@@ -212,6 +212,47 @@ class CiWaitTest(unittest.TestCase):
                 self.assertIn(newer[:7], done.stdout)
                 self.assertNotIn("cancelled", done.stdout)
 
+    def test_a_cancelled_run_waits_on_its_own_workflow_not_on_a_push_that_skipped_it(
+        self,
+    ) -> None:
+        older, middle, newest = self.pushed_in_turn(3)
+        for conclusion, status in (("success", 0), ("failure", 1)):
+            with self.subTest(conclusion=conclusion):
+                done = self.wait_given(
+                    [
+                        [
+                            run("Offline Mac", newest, "completed", conclusion),
+                            run("Lint", newest, "completed", "failure"),
+                            run("Lint", middle, "completed", "success"),
+                            run("Offline Mac", older, "completed", "cancelled"),
+                            run("Lint", older, "completed", "success"),
+                        ]
+                    ],
+                    commit=older,
+                )
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertIn(f"Offline Mac of {newest[:7]} {conclusion}", done.stdout)
+                self.assertIn(f"Lint of {older[:7]} success", done.stdout)
+
+    def test_a_cancelled_run_waits_while_the_push_that_replaces_it_starts_its_own(
+        self,
+    ) -> None:
+        older, newer = self.pushed_in_turn(2)
+        cancelled = run("Offline Mac", older, "completed", "cancelled")
+        done = self.wait_given(
+            [
+                [run("Checks", newer, "in_progress", ""), cancelled],
+                [
+                    run("Offline Mac", newer, "completed", "success"),
+                    run("Checks", newer, "completed", "success"),
+                    cancelled,
+                ],
+            ],
+            commit=older,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"Offline Mac of {newer[:7]} success", done.stdout)
+
     def test_a_failed_run_stays_a_failure_though_a_newer_push_passed(self) -> None:
         older, newer = self.pushed_in_turn(2)
         done = self.wait_given(
@@ -225,7 +266,7 @@ class CiWaitTest(unittest.TestCase):
             commit=older,
         )
         self.assertEqual(done.returncode, 1)
-        self.assertIn("Lint failure", done.stdout)
+        self.assertIn(f"Lint of {older[:7]} failure", done.stdout)
 
     def test_a_newer_run_of_a_commit_without_this_one_covers_nothing(self) -> None:
         older, newer = self.pushed_in_turn(2)

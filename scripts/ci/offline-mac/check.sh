@@ -128,6 +128,8 @@ make_github() {
   sudo scutil --set HostName "$host"
   printf '%s   %s   ci\n' "$host" "$role" >>"$dotfiles/scripts/setup/machines.conf"
   "${bot[@]}" git -C "$dotfiles" commit --quiet -m "Give this runner the $role role" scripts/setup/machines.conf
+  "$repo/scripts/ci/offline-mac/setup_files.py" "$dotfiles"
+  "${bot[@]}" git -C "$dotfiles" commit --quiet --all -m "Break each file the setup never uses"
 
   git config --file "$state/gitconfig" "url.$dotfiles.insteadOf" https://github.com/tylerlaprade/dotfiles.git
   git config --file "$state/gitconfig" "url.$theme.insteadOf" https://github.com/tylerlaprade/helix-quiet-light-theme.git
@@ -177,7 +179,7 @@ cp "$repo/scripts/ci/offline-mac/standin.py" "$state/standin.py"
 trap finish EXIT
 
 hide_the_image
-for tool in curl ssh softwareupdate launchctl codesign spctl; do ln -s "$state/standin.py" "/usr/local/bin/$tool"; done
+for tool in curl ssh softwareupdate launchctl codesign spctl not-part-of-the-setup; do ln -s "$state/standin.py" "/usr/local/bin/$tool"; done
 make_fixtures
 make_github
 
