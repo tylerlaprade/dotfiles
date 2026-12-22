@@ -62,7 +62,7 @@ class UpstreamReportTest(unittest.TestCase):
         self.answer(last_report={}, offline_mac="success")
 
     def answer(self, last_report: dict[str, str], offline_mac: str) -> None:
-        runs = f"repos/{REPOSITORY}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch=master&status=completed&per_page=10"
+        runs = f"repos/{REPOSITORY}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch=master&status=completed&actor=github-actions%5Bbot%5D&per_page=10"
         answers = {
             runs: {"workflow_runs": [{"id": 300}, {"id": 200}]},
             f"repos/{REPOSITORY}/actions/runs/200/artifacts": {

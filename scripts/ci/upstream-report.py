@@ -266,7 +266,7 @@ def look_at_role(breakages: Breakages, folder: Path) -> None:
 
 def last_report(repository: str, this_run: str, branch: str) -> dict[str, str]:
     runs = github(
-        f"repos/{repository}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch={branch}&status=completed&per_page={RUNS_LOOKED_BACK}"
+        f"repos/{repository}/actions/workflows/upstream.yml/runs?event=workflow_dispatch&branch={branch}&status=completed&actor=github-actions%5Bbot%5D&per_page={RUNS_LOOKED_BACK}"
     )
     for run in cast("list[JSON]", runs["workflow_runs"]):
         run_id = str(run["id"])
