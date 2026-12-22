@@ -661,7 +661,7 @@ class Gate(unittest.TestCase):
         )
         self.assertFalse(record.exists())
 
-    def paused_and_resumed(self, *, listed: bool) -> list[str]:
+    def paused_and_resumed(self, *, listed: bool, exits: int = 0) -> list[str]:
         record = self.slots / f"slot-{os.getpid()}"
         episode = self.slots / "memory-episode.json"
 
@@ -682,8 +682,15 @@ class Gate(unittest.TestCase):
         threading.Thread(target=pause_and_resume, daemon=True).start()
         said = io.StringIO()
         with mock.patch.object(gate, "MEMORY_EPISODE", episode), redirect_stderr(said):
-            status = run([sys.executable, "-I", "-c", "import time; time.sleep(1)"])
-        self.assertEqual(status, 0)
+            status = run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    f"import time; time.sleep(1); raise SystemExit({exits})",
+                ]
+            )
+        self.assertEqual(status, exits)
         return said.getvalue().splitlines()
 
     def test_a_job_memory_watch_pauses_says_so_and_says_when_it_resumes(self) -> None:
@@ -693,6 +700,13 @@ class Gate(unittest.TestCase):
             r"^heavy: paused by memory-watch at \d\d:\d\d because memory is strained; it resumes on its own$",
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
+
+    def test_a_job_that_fails_after_a_pause_says_the_pause_may_be_why(self) -> None:
+        *_, last = self.paused_and_resumed(listed=True, exits=1)
+        self.assertRegex(
+            last,
+            r"^heavy: this job failed after standing stopped for \d+s, .*run it again before taking the failure as real$",
+        )
 
     def test_a_job_stopped_by_anything_else_says_nothing_resumes_it_by_itself(
         self,

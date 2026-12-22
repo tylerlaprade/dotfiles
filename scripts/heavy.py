@@ -55,7 +55,9 @@ locked while the job runs and naming its command, folder, start time and
 process group, so the stuck scan can name what runs and memory-watch can pause
 a job and resume it. When the job stops or continues, heavy says so on stderr,
 naming memory-watch when its record of paused jobs lists the job, so the session
-running it knows a paused job resumes by itself and needn't kill it.
+running it knows a paused job resumes by itself and needn't kill it. When a job
+that was stopped fails, heavy ends by saying how long it stood still, since a
+live server or browser it talks to keeps its own clock and times out meanwhile.
 
 While a job runs, heavy keeps the Mac from sleeping when it sits idle, on battery too (`caffeinate -i`, tied to
 heavy's own process), so a job nobody is watching, such as a review Tyler waits on, is not cut off when the Mac goes
@@ -488,35 +490,49 @@ class IdleSleepHold:
             self.holder = None
 
 
-def told_changes(pid: int, *, stopped: bool, hold: IdleSleepHold) -> bool:
-    """Says on stderr each time the job stops or continues, and returns whether it is stopped now."""
+class Standstill:
+    """How long the job has stood stopped in all, and since when, while it is stopped now."""
+
+    since: float | None = None
+    total: float = 0
+
+    def begin(self) -> None:
+        self.since = time.monotonic()
+
+    def end(self) -> None:
+        if self.since is not None:
+            self.total += time.monotonic() - self.since
+            self.since = None
+
+
+def told_changes(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
+    """Says on stderr each time the job stops or continues, and keeps how long it stood still."""
     while (
         seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)
     ) is not None:
         at = datetime.now().astimezone().strftime("%H:%M")
         match seen.si_code:
-            case os.CLD_STOPPED if not stopped:
+            case os.CLD_STOPPED if still.since is None:
                 if paused_by_memory_watch(pid):
                     said = f"paused by memory-watch at {at} because memory is strained; it resumes on its own"
                 else:
                     said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
                 hold.release()
-                stopped = True
-            case os.CLD_CONTINUED if stopped:
+                still.begin()
+            case os.CLD_CONTINUED if still.since is not None:
                 print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
                 hold.acquire()
-                stopped = False
+                still.end()
             case os.CLD_STOPPED | os.CLD_CONTINUED:
                 continue
             case other:
                 raise ValueError(
                     f"waitid reported si_code {other} for a stop or continue"
                 )
-    return stopped
 
 
-def wait_for_exit(pid: int, hold: IdleSleepHold) -> None:
+def wait_for_exit(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
     """Waits until the job exits, without reaping it, so its record never names a pid the system reused. The kernel
     sends heavy SIGCHLD once the job has stopped, and posts NOTE_SIGNAL when it is sent SIGCONT."""
     watched = [
@@ -530,7 +546,7 @@ def wait_for_exit(pid: int, hold: IdleSleepHold) -> None:
     ]
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
         _ = queue.control(watched, 0)
-        stopped = told_changes(pid, stopped=False, hold=hold)
+        told_changes(pid, still, hold)
         while True:
             events = queue.control(None, len(watched))
             if any(
@@ -539,7 +555,7 @@ def wait_for_exit(pid: int, hold: IdleSleepHold) -> None:
                 for event in events
             ):
                 return
-            stopped = told_changes(pid, stopped=stopped, hold=hold)
+            told_changes(pid, still, hold)
 
 
 def leave_pending(command: list[str]) -> str:
@@ -685,13 +701,23 @@ def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> 
     os.write(kept, json.dumps(record).encode())
     hold = IdleSleepHold()
     hold.acquire()
+    still = Standstill()
     try:
-        wait_for_exit(job.pid, hold)
+        wait_for_exit(job.pid, still, hold)
     finally:
         hold.release()
     path.unlink(missing_ok=True)
     os.close(kept)
-    return job.wait()
+    status = job.wait()
+    still.end()
+    if status != 0 and still.total > 0:
+        print(
+            f"heavy: this job failed after standing stopped for {still.total:.0f}s, which can time out anything live "
+            "it was talking to; run it again before taking the failure as real",
+            file=sys.stderr,
+            flush=True,
+        )
+    return status
 
 
 def build_for_run(command: list[str]) -> list[str] | None:
