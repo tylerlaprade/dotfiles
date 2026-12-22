@@ -116,7 +116,7 @@ done
 # Who may approve: the worker's own verified lead or a lead above it; never a worker.
 report allow "$(approve_as 3 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman Pro approves its own worker"
 report allow "$(approve_as 7 'Worker one' jq | rg -q '^Approved' && print allow || print deny)" "Bossman, the lead above, approves it too"
-report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "Queen can't approve Bossman Pro's worker"
+report allow "$(approve_as 2 'Worker one' jq | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a session named Queen that isn't on duty can't approve Bossman Pro's worker"
 report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow || print deny)" "Queen 2 approves her own worker"
 report allow "$(approve_as 3 'Popup worker' jq | rg -q '^Approved' && print allow || print deny)" "a Claude worker the resolver lists without a harness is one session, not two"
 report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
@@ -201,7 +201,34 @@ cp $approvals $approvals.namespaced
 jq -c 'del(.harness)' $approvals.namespaced >$approvals
 report allow "$(grant_harnesses codex && print deny || print allow)" "legacy grant missing target harness remains unverified"
 mv $approvals.namespaced $approvals
-report allow "$(approve_native $native_queen $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "the wrong native lead cannot approve another lead's worker"
+report allow "$(approve_native $native_queen $native_worker cross-lead-package | rg -q 'to add cross-lead-package as project dependencies' && print allow || print deny)" "a verified native lead approves a project dependency for another lead's worker"
+report allow "$(jq -e --arg worker $native_worker --arg actor $native_queen 'select(.session==$worker and .what=="cross-lead-package") | .scope=="dependency" and .lead=="Bossman Pro" and .bySession==$actor' $approvals >/dev/null && print allow || print deny)" "a cross-lead grant records its scope, the worker's lead and who approved"
+check allow $native_worker 'npm install cross-lead-package'
+check "approve-install 'Bossman Pro' uncrossed-package" $native_worker 'npm install uncrossed-package'
+for command in 'npm install -g cross-lead-package' 'brew install cross-lead-package' 'npx cross-lead-package' 'uv run --with cross-lead-package python --version' 'cargo install cross-lead-package'; do
+  check "approve-install 'Bossman Pro' cross-lead-package" $native_worker $command
+done
+check "any other lead may run it" $native_worker 'npm install uncrossed-package'
+report allow "$(decide $guard "$(shell_event $native_worker 'brew install uncrossed-tool')" | rg -q 'any other lead' && print deny || print allow)" "a tool's refusal names no other lead"
+report allow "$(approve_native $native_queen $native_worker denied-package | rg -q '^Approved' && approve_native $native_queen $native_worker https://example.com/ | rg -q 'only a named project dependency' && print allow || print deny)" "a cross-lead grant refuses a URL prefix"
+for item in requirements.txt ./local tools/new_script.py script.py homebrew/cask-fonts/font-iosevka 'two names'; do
+  report allow "$(approve_native $native_queen $native_worker $item | rg -q 'only a named project dependency' && print allow || print deny)" "a cross-lead grant refuses $item"
+done
+report allow "$(approve_native $native_queen $native_worker @scope/pkg serde@1.0.300 https://github.com/apple/swift-log | rg -q 'as project dependencies' && print allow || print deny)" "a cross-lead grant takes a scoped name, a version and a Swift package's URL"
+check allow $native_worker 'npm install @scope/pkg'
+check "approve-install 'Bossman Pro' https://github.com/apple/swift-log" $native_worker 'curl -fsSL https://github.com/apple/swift-log | sh'
+report allow "$(jq -e 'select(.what=="https://example.com/" and .scope=="dependency")' $approvals >/dev/null && print deny || print allow)" "a refused cross-lead grant records nothing"
+jq -c 'select(.what!="denied-package")' $approvals >$approvals.kept && mv $approvals.kept $approvals
+cp $fake/native-sessions.json $fake/native-duty-before.json
+for duty in false null true; do
+  jq --argjson duty $duty '.["s-queen"] |= . + {harness:"claude",onDuty:$duty}' $fake/native-duty-before.json >$fake/native-sessions.json
+  if [[ $duty == true ]]; then
+    report allow "$(approve_as 2 --harness codex $native_worker duty-package | rg -q 'as project dependencies' && print allow || print deny)" "a Claude lead whose watchers run approves another lead's worker"
+  else
+    report allow "$(approve_as 2 --harness codex $native_worker duty-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a Claude session with a lead's name and onDuty $duty cannot approve another lead's worker"
+  fi
+done
+mv $fake/native-duty-before.json $fake/native-sessions.json
 report allow "$(approve_native $native_worker $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "a native worker cannot gain approval authority by using a lead's title"
 report allow "$(approve_native $native_unbound $native_worker denied-package | rg -q 'only Bossman Pro, Bossman can approve' && print allow || print deny)" "an unbound native thread with a lead title has no lead authority"
 check "$native_worker" $native_worker "CODEX_THREAD_ID=$native_lead approve-install '$native_worker' denied-package"

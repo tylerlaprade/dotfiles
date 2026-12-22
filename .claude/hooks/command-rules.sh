@@ -3,7 +3,7 @@
 # command rules below, and by manifest-guard.sh for an edit of a dependency manifest, so a hook parses this only then.
 # A worker, a session a lead started (spawn-session's record, or a Codex, Grok or claude -p session a lead or worker
 # started), installs, removes or downloads a tool on the Mac, adds a project dependency or edits a Brewfile only with
-# its lead's approval, which approve-install grants for an hour. Every session is denied git commit --no-verify,
+# its lead's approval, which approve-install grants for an hour; another verified lead may approve a project dependency. Every session is denied git commit --no-verify,
 # overriding the git identity, changing diff.external, killing gpg-agent, quitting Google Chrome, sfltool dumpbtm (an
 # admin-password dialog in front of Tyler) and gh run list with a short commit SHA (an empty list that looks like no
 # runs), git stash, reset --hard, checkout --, git diff piped into git apply -R and the like (they erase uncommitted edits another session may own), and rex moving a tab to the session Review or creating it, which review-tab does in order; a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
@@ -412,8 +412,8 @@ normalized() {
 
 # Sets approvals to what the worker's sessions may still install, from approve-install's grants.
 read_approvals() {
-  local line now session harness index until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' harness_field='"harness":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"'
-  approvals=()
+  local line now session harness index until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' harness_field='"harness":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"' scope_field='"scope":"([^"]*)"' scope
+  approvals=() dependency_approvals=()
   [[ -f $command_rules_state/install-approvals.jsonl ]] || return 0
   now=$(date +%s)
   while IFS= read -r line || [[ -n $line ]]; do
@@ -423,8 +423,15 @@ read_approvals() {
     session=${BASH_REMATCH[1]}
     [[ $line =~ $harness_field ]] || continue
     harness=${BASH_REMATCH[1]}
+    scope=''
+    [[ $line =~ $scope_field ]] && scope=${BASH_REMATCH[1]}
     for ((index = 0; index < ${#worker_sessions[@]}; index++)); do
-      [[ -n $harness && $session == "${worker_sessions[index]}" && $harness == "${worker_harnesses[index]}" && $line =~ $what_field ]] && approvals+=("${BASH_REMATCH[1]}")
+      [[ -n $harness && $session == "${worker_sessions[index]}" && $harness == "${worker_harnesses[index]}" && $line =~ $what_field ]] || continue
+      case $scope in
+        '') approvals+=("${BASH_REMATCH[1]}") ;;
+        dependency) dependency_approvals+=("${BASH_REMATCH[1]}") ;;
+        *) printf 'command-rules.sh: an approval has an unknown scope: %s\n' "$scope" >&2 ;;
+      esac
     done
   done <"$command_rules_state/install-approvals.jsonl"
 }
@@ -432,11 +439,13 @@ read_approvals() {
 # Whether an approval covers ITEM: the same name, ignoring case and version; for a tap (user/repo), an approved
 # formula in it; for a URL, an approved URL that ends in / and starts it.
 is_covered() {
-  local item approved tap='^[^/:]+/[^/]+$' covered=1
+  local item approved candidates tap='^[^/:]+/[^/]+$' covered=1
+  candidates=("${approvals[@]}")
+  [[ ${2:-} != dependency ]] || candidates+=("${dependency_approvals[@]}")
   normalized "$1"
   item=$normal
   shopt -s nocasematch
-  for approved in "${approvals[@]}"; do
+  for approved in "${candidates[@]}"; do
     normalized "$approved"
     if [[ $item == "$normal" || ($item =~ $tap && $normal == "$item"/*) || ($normal == *://*/ && $item == "$normal"*) ]]; then
       covered=0
@@ -506,12 +515,13 @@ deny_command() {
   exit 0
 }
 
-# Denies the worker the ITEMS it would install, download or add, unless its lead approved each one.
 deny_unapproved() {
-  local item uncovered=() quoted_items='' asker
+  local item index uncovered=() quoted_items='' asker any_lead=". If $worker_lead is busy, any other lead may run it, since it only adds a project dependency."
   read_approvals
-  for item in "$@"; do
-    is_covered "$item" || uncovered+=("$item")
+  for ((index = 0; index < ${#wanted[@]}; index++)); do
+    is_covered "${wanted[index]}" "${wanted_scopes[index]}" && continue
+    uncovered+=("${wanted[index]}")
+    [[ ${wanted_scopes[index]} == dependency ]] || any_lead=''
   done
   ((${#uncovered[@]})) || return 0
   for item in "${uncovered[@]}"; do
@@ -520,7 +530,7 @@ deny_unapproved() {
   done
   asker="Ask $worker_lead"
   [[ $worker_target == "$event_session" ]] || asker="Ask ${worker_target_name:-$worker_target}, which started you, to ask $worker_lead"
-  deny_command "$asker to approve it, saying what you need, from where and why, then retry. A lead OKs every install, removal, download or new dependency; don't route around it. The lead runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items"
+  deny_command "$asker to approve it, saying what you need, from where and why, then retry. A lead OKs every install, removal, download or new dependency; don't route around it. The lead runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items$any_lead"
 }
 
 # Sets agent_mac when machines.conf gives this Mac the agent role.
@@ -621,7 +631,8 @@ deny_monitor_stream() {
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
 check_command_rules() {
-  local command=$1 input=$2 audience='' raw line kind how item worker_required='' everything=()
+  local command=$1 input=$2 audience='' raw line kind how item worker_required=''
+  wanted=() wanted_scopes=()
   shopt -s nocasematch
   if [[ $command =~ $rules_for_everyone ]]; then
     audience=everyone
@@ -679,16 +690,16 @@ check_command_rules() {
   for line in "${findings[@]}"; do
     IFS=$'\t' read -r kind how item <<<"$line"
     case $kind in
-      install) everything+=("$item") ;;
+      install | manifest) wanted+=("$item") wanted_scopes+=(tool) ;;
       dependency)
         already_listed "$how" "$item" && continue
-        everything+=("$item")
+        wanted+=("$item")
+        if [[ $how == *' --with' ]]; then wanted_scopes+=(tool); else wanted_scopes+=(dependency); fi
         ;;
       run)
         runs_installed "$how" "$item" && continue
-        everything+=("$item")
+        wanted+=("$item") wanted_scopes+=(tool)
         ;;
-      manifest) everything+=("$item") ;;
       approval) deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
       sound)
         read_role
@@ -698,15 +709,16 @@ check_command_rules() {
       *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
     esac
   done
-  ((${#everything[@]})) || return 0
-  deny_unapproved "${everything[@]}"
+  ((${#wanted[@]})) || return 0
+  deny_unapproved
 }
 
 # check_manifest_edit INPUT: an edit tool's raw event. Denies a worker an edit that adds a third-party dependency to a
 # Cargo.toml, package.json or Package.swift, or an entry to a Brewfile, unless its lead approved each one, and any edit
 # of approve-install's grants.
 check_manifest_edit() {
-  local input=$1 manifests path kind absolute before names name added=()
+  local input=$1 manifests path kind absolute before names name scope
+  wanted=() wanted_scopes=()
   session_of_event "$input"
   starter_of_event
   native_hook_harness
@@ -717,6 +729,8 @@ check_manifest_edit() {
   while IFS=$'\t' read -r path kind; do
     [[ -n $path ]] || continue
     [[ $kind == approvals ]] && deny_command "Approvals are a lead's to grant, so a worker doesn't edit the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
+    scope=dependency
+    [[ $kind != brewfile ]] || scope=tool
     absolute=$path
     [[ $absolute == /* ]] || absolute=$event_cwd/$absolute
     before=''
@@ -724,11 +738,11 @@ check_manifest_edit() {
     names=$(jq -r -L "$command_rules_folder" --arg path "$path" --arg before "$before" --arg kind "$kind" 'include "dependencies"; added_by_edit($path; $before; $kind)' <<<"$input")
     while IFS= read -r name; do
       [[ -n $name ]] || continue
-      added+=("$name")
+      wanted+=("$name") wanted_scopes+=("$scope")
     done <<<"$names"
   done <<<"$manifests"
-  ((${#added[@]})) || return 0
-  deny_unapproved "${added[@]}"
+  ((${#wanted[@]})) || return 0
+  deny_unapproved
 }
 
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'

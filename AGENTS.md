@@ -386,7 +386,8 @@
   only for those paths, through each hook entry's `if`. The worker's own lead,
   a lead above it, or Tyler grants one thing for an hour with `approve-install
   <session> <what>...`, which appends to
-  `~/.local/state/agents/install-approvals.jsonl`. Queenspawn's pre-push hook
+  `~/.local/state/agents/install-approvals.jsonl`. Any other verified lead may
+  grant only a named project dependency, which its `scope` field records. Queenspawn's pre-push hook
   reads the same file. command-rules.sh also denies every session `git commit
   --no-verify` or `-n`, `git push --no-verify`, a `core.hooksPath`,
   `user.name` or `user.email` override, a `diff.external` change, killing

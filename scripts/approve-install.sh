@@ -3,7 +3,10 @@
 # named project dependency, for an hour, which heavy-guard and manifest-guard check before letting a worker do it.
 # <session> is the worker's name or session id. <what> is the name the worker's command or edit uses: a formula, cask
 # or tap, a crate or package, an App Store id, or a download's URL, where one ending in / covers every URL under it.
-# Only the worker's verified native lead, or a lead above it in leads.json, may approve. Each grant
+# The worker's verified native lead, or a lead above it in leads.json, may approve any of these. Any other verified
+# lead may approve only named project dependencies, and a Claude one only while its lead's watchers run, since its name
+# alone proves nothing; that grant never covers a tool on the Mac, a one-off run, a download or a Brewfile. Approve what
+# the project truly needs, never a library it could do without. Each grant
 # is a line in ~/.local/state/agents/install-approvals.jsonl, which only grows.
 set -euo pipefail
 
@@ -116,6 +119,19 @@ allowed=''
 for lead in "${lead_chain[@]}"; do
   [[ $approver_role == "$lead" ]] && allowed=1
 done
+scope=''
+dependency_name='^(@[A-Za-z0-9._-]+/)?[A-Za-z0-9_][A-Za-z0-9._-]*(@[^/]+)?$'
+dependency_url='^https://[^/]+/.*[^/]$'
+if [[ -z $allowed && -n $approver_role ]] && "$resolver" resolve "$approver_id" --harness "$approver_wire" | jq -e --arg id "$approver_id" --arg harness "$approver_wire" --arg role "$approver_role" '.sessionId == $id and .harness == $harness and .registeredLead == $role and .worker != true and ($harness != "claude" or .onDuty == true)' >/dev/null; then
+  for what in "$@"; do
+    if [[ ! $what =~ $dependency_name && ! $what =~ $dependency_url || $what =~ \.(txt|in|toml|cfg|json|py)$ ]]; then
+      echo "approve-install: ${name:-$session} works for $worker_lead, so ${approver:-this session} can approve only a named project dependency for it, not $what." >&2
+      exit 1
+    fi
+  done
+  allowed=1
+  scope=dependency
+fi
 if [[ -z $allowed ]]; then
   approvers=$(printf '%s, ' "${lead_chain[@]}")
   echo "approve-install: ${name:-$session} works for $worker_lead, so only ${approvers%, } can approve its installs, not ${approver:-this session}." >&2
@@ -124,8 +140,12 @@ fi
 
 until=$(($(date +%s) + 3600))
 for what in "$@"; do
-  jq -cn --arg session "$session" --arg harness "$target_harness" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" \
-    '{session: $session, harness: $harness, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end)' >>"$command_rules_state/install-approvals.jsonl"
+  jq -cn --arg session "$session" --arg harness "$target_harness" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" --arg scope "$scope" \
+    '{session: $session, harness: $harness, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end) + (if $scope == "" then {} else {scope: $scope} end)' >>"$command_rules_state/install-approvals.jsonl"
 done
 ends=$(date -r "$until" +%H:%M)
-echo "Approved ${name:-$session}, which works for $worker_lead, to install, remove or add $* until $ends. Tell it to try again."
+if [[ $scope == dependency ]]; then
+  echo "Approved ${name:-$session}, which works for $worker_lead, to add $* as project dependencies until $ends. Tell it to try again."
+else
+  echo "Approved ${name:-$session}, which works for $worker_lead, to install, remove or add $* until $ends. Tell it to try again."
+fi
