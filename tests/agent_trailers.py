@@ -160,7 +160,9 @@ class AgentTrailersTest(unittest.TestCase):
             "Fix the thing\n\nAgent-Session-Id: b627\nAgent-Harness: Claude Code\n",
         )
 
-    def test_session_guard_asks_for_no_names_and_checks_for_leaks_and_its_own_check(self) -> None:
+    def test_session_guard_asks_for_no_names_and_checks_for_leaks_and_its_own_check(
+        self,
+    ) -> None:
         shared = (REPOSITORY / ".gitconfig").read_text()
         self.assertIn(
             '[includeIf "gitdir:~/Code/session-guard/"]\n'
