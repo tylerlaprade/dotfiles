@@ -417,7 +417,14 @@ class ReachedFromBotRunsTest(StandInGitHub):
         self.assertEqual(
             set(cast("list[str]", jobs[last]["needs"])), set(jobs) - {last}
         )
-        self.assertEqual(jobs[last]["if"], "${{ always() }}")
+        needed = cast("list[str]", jobs[last]["needs"])
+        unpassed = " || ".join(
+            f"needs.{name}.outputs.status != 'success'" for name in needed
+        )
+        if jobs[last]["if"] != "${{ always() }}":
+            self.assertEqual(jobs[last]["if"], f"${{{{ always() && {unpassed} }}}}")
+            for name in needed:
+                self.assertEqual(jobs[name]["outputs"], {"status": "${{ job.status }}"})
         self.assertIn(f'LAST_JOB = "{last}"', CANCELS.read_text())
         self.assertEqual(cast("JSON", jobs[last]["permissions"])["actions"], "write")
         title = filled(failing.get("run-name", failing["name"]), {"inputs.sha": COMMIT})

@@ -15,6 +15,8 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      status: ${{ job.status }}
     steps:
       - name: Get the code
         uses: actions/checkout@v7
@@ -51,7 +53,7 @@ jobs:
 
   rerun:
     needs: [linux]
-    if: ${{ always() }}
+    if: ${{ always() && needs.linux.outputs.status != 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
