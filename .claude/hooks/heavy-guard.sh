@@ -75,7 +75,7 @@ if [[ "$command" =~ $command_rules_words ]]; then
   check_command_rules "$command" "$input"
 fi
 
-outward_call='(^|[^[:alnum:]_.-]|\\n)gh[[:space:]]+(issue|pr|api|repo|release|discussion)'
+outward_call='(^|[^[:alnum:]_.-]|\\n)gh(-background)?([[:space:]]+(-R|--repo)[[:space:]=]*[^[:space:]]+)?[[:space:]]+(issue|pr|api|repo|release|discussion)'
 if [[ "$command" =~ $outward_call ]]; then
   outward_acts=$HOME/.local/share/agents/current/lib/outward_acts.py
   if [[ -r $outward_acts ]]; then

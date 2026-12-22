@@ -679,7 +679,11 @@ check_outward deny 'cd repo && gh pr comment 4 --body FLAGGED'
 check_outward deny 'gh api repos/anomalyco/hex/issues -f body=FLAGGED'
 check_outward deny 'gh repo edit --visibility public FLAGGED'
 check_outward allow 'gh issue create --repo tylerlaprade/agents --body ordinary'
+check_outward deny 'gh-background api repos/anomalyco/hex/issues -f body=FLAGGED'
+check_outward deny 'gh -R flint-fyi/flint issue create --body FLAGGED'
+check_outward deny 'gh --repo=flint-fyi/flint pr comment 4 --body FLAGGED'
 check_outward allow 'ghost issue FLAGGED'
+check_outward allow 'gh auth status FLAGGED'
 
 antigravity_hook="$repo_root/scripts/antigravity-hook.sh"
 
