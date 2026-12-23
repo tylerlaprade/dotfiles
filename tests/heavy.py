@@ -397,6 +397,45 @@ class Gate(unittest.TestCase):
         )
         self.assertEqual(run(["true"], alone=True), 0)
 
+    def test_exclusive_job_joins_at_thirty_minutes_and_drains_existing_work(
+        self,
+    ) -> None:
+        running = self.hold_lock(self.slots / "gate", shared=True)
+        earlier = self.hold_place(1, for_tyler=False)
+        grace = 1800
+        clock = 0.0
+        arrivals: list[subprocess.Popen[str]] = []
+
+        def advance(_seconds: float) -> None:
+            nonlocal clock
+            if clock < grace:
+                self.assertFalse((self.slots / "waiting-2").exists())
+                clock = 1799 if clock == 0 else 1800
+            elif running.poll() is None:
+                self.assertTrue((self.slots / "waiting-2").exists())
+                arrivals.append(self.join_as_waiter("later", 0.02))
+                running.kill()
+                running.wait()
+            else:
+                self.assertIsNone(earlier.poll())
+                earlier.kill()
+                earlier.wait()
+
+        with (
+            mock.patch.object(gate, "LOG", self.slots / "log"),
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock),
+            mock.patch.object(time, "sleep", side_effect=advance),
+            redirect_stderr(io.StringIO()),
+        ):
+            held = gate.wait_for_quiet(["true"], None)
+        self.assertIsNotNone(held)
+        self.assertTrue(
+            lock_held_by_another_process(self.slots / "gate", against_shared=True)
+        )
+        self.assertTrue((self.slots / "waiting-3").exists())
+        os.close(cast("int", held))
+        self.assertEqual(reply(arrivals[0]), "turn\n")
+
     def run_main(self, *arguments: str) -> tuple[int | str | None, str]:
         outside_a_job = {
             name: value for name, value in os.environ.items() if name != "HEAVY_JOB"

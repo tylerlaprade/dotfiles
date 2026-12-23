@@ -26,9 +26,9 @@ A job that waited over a minute to start leaves one line in
 ~/Library/Logs/heavy.log: how long it waited, and how many seconds of that on
 each cause, naming the job and folder when one ran alone or was stopped.
 
-With --alone, a job waits for a moment when no heavy job runs, takes no place
-in line, so jobs that arrive meanwhile start as usual, and once it starts
-holds back each job that arrives until it ends. The Homebrew upgrade runs this
+With --alone, a job waits for a moment when no heavy job runs, letting new jobs
+start as usual for 30 minutes. Then it takes a place in line. Later arrivals
+wait behind it until it finishes. The Homebrew upgrade runs this
 way, since it replaces libraries under the programs using them. Running jobs
 hold a shared lock on the gate file, and a job that runs alone holds it
 exclusively. With --pending, it does not wait: when a heavy job runs, it leaves
@@ -41,8 +41,8 @@ later start runs behind it, as `LAUNCHER VAR=value... heavy --alone --pending
 COMMAND`, so a launcher such as `env` that hands the job to another program
 still hands over the one that starts later.
 
-With --for-tyler, for a job Tyler waits on, the job goes ahead of every other
-waiter, behind only earlier jobs Tyler waits on, and does not wait for the
+With --for-tyler, for a job Tyler waits on, the job goes ahead of other
+waiters up to the last queued exclusive job or earlier priority job, and does not wait for the
 newest job to settle. Its record says Tyler waits on it, so memory-watch never
 pauses it.
 
@@ -111,6 +111,7 @@ SETTLE_SECONDS = 20
 BACKGROUND_NICENESS = 10
 POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
+ALONE_GRACE_SECONDS = 30 * 60
 INSIDE_JOB = "HEAVY_JOB"
 WAITING_PREFIX = "waiting-"
 JOINING_PREFIX = "joining-"
@@ -360,7 +361,9 @@ def tickets_in_line() -> list[int]:
     ]
 
 
-def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
+def join_line(
+    command: list[str], *, for_tyler: bool, alone: bool = False
+) -> tuple[int, int]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -372,7 +375,9 @@ def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
         os.write(
             mark,
             json.dumps(
-                job_record(command) | ({"forTyler": True} if for_tyler else {})
+                job_record(command)
+                | ({"forTyler": True} if for_tyler else {})
+                | ({"alone": True} if alone else {})
             ).encode(),
         )
         joining.rename(place_in_line(ticket))
@@ -397,29 +402,24 @@ def still_in_line(place: Path) -> bool:
         os.close(mark)
 
 
-def is_for_tyler(place: Path) -> bool:
-    try:
-        return cast("JSON", parse_json(place.read_bytes())).get("forTyler") is True
-    except OSError, ValueError:
-        return False
-
-
-def goes_first(other: int, ticket: int, *, for_tyler: bool) -> bool:
-    """Whether the job holding place other in line starts before the one holding ticket: a job Tyler waits on goes
-    before every other, and otherwise the earlier place goes first."""
-    other_for_tyler = is_for_tyler(place_in_line(other))
-    if other_for_tyler == for_tyler:
-        return other < ticket
-    return other_for_tyler
-
-
 def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
-    return sum(
-        goes_first(other, ticket, for_tyler=for_tyler)
-        and still_in_line(place_in_line(other))
-        for other in tickets_in_line()
-        if other != ticket
-    )
+    ahead = 0
+    for other in sorted(tickets_in_line()):
+        if other == ticket:
+            continue
+        place = place_in_line(other)
+        try:
+            record = cast("JSON", parse_json(place.read_bytes()))
+        except OSError, ValueError:
+            record: JSON = {}
+        if record.get("alone") is True and still_in_line(place):
+            return ahead + int(other < ticket)
+        priority = record.get("forTyler") is True
+        if (other < ticket if priority == for_tyler else priority) and still_in_line(
+            place
+        ):
+            ahead += 1
+    return ahead
 
 
 def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
@@ -433,6 +433,29 @@ def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
         os.close(mark)
 
 
+def queued_exclusive(command: list[str], gate: int, waited: Waited) -> None:
+    mark, ticket = join_line(command, for_tyler=False, alone=True)
+    try:
+        print(
+            "heavy: after 30 minutes, later arrivals now wait behind this job",
+            file=sys.stderr,
+            flush=True,
+        )
+        while (
+            any(
+                other < ticket and still_in_line(place_in_line(other))
+                for other in tickets_in_line()
+            )
+            or overloaded()
+            or not try_lock(gate, fcntl.LOCK_EX)
+        ):
+            time.sleep(POLL_SECONDS)
+            waited.on("earlier jobs and a quiet processor")
+    finally:
+        place_in_line(ticket).unlink(missing_ok=True)
+        os.close(mark)
+
+
 def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     """Waits for a moment when no heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job
     holds while it runs, or None when no such moment came within that many seconds."""
@@ -441,10 +464,14 @@ def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     deadline = None if within is None else time.monotonic() + within
     said = False
     waited = Waited()
+    join_at = waited.since + ALONE_GRACE_SECONDS
     while overloaded() or not try_lock(gate, fcntl.LOCK_EX):
         if deadline is not None and time.monotonic() >= deadline:
             os.close(gate)
             return None
+        if within is None and time.monotonic() >= join_at:
+            queued_exclusive(command, gate, waited)
+            break
         if not said:
             said = True
             print(
