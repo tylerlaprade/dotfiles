@@ -29,6 +29,11 @@ class LaunchAgentTest(unittest.TestCase):
         self.assertEqual(set(schedule), {"Hour", "Minute"})
         self.assertNotIn("StartInterval", job)
 
+    def test_codex_reconnect_runs_unthrottled_on_an_overloaded_mac(self) -> None:
+        path = REPOSITORY / "LaunchAgents/com.tylerlaprade.codex-reconnect.plist"
+        job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+        self.assertEqual(job.get("ProcessType"), "Interactive")
+
     def test_each_property_list_parses(self) -> None:
         for path in sorted(REPOSITORY.glob("Launch*/**/*.plist")):
             with self.subTest(path.relative_to(REPOSITORY).as_posix()):

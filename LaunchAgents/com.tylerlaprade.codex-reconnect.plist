@@ -10,6 +10,8 @@
 		<string>-c</string>
 		<string>PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" exec "$HOME/.local/share/agents/current/bossman/bin/codex-reconnect"</string>
 	</array>
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>WatchPaths</key>
