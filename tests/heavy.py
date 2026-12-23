@@ -48,6 +48,7 @@ spec = spec_from_file_location("heavy", sys.argv[1])
 gate = module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate.SLOTS = Path(sys.argv[2])
+gate.overloaded = lambda: False
 gate.memory_pressure = lambda: 1
 gate.POLL_SECONDS = float(sys.argv[4])
 join_line = gate.join_line
@@ -148,6 +149,7 @@ class Gate(unittest.TestCase):
         for name, value in (
             ("SLOTS", self.slots),
             ("memory_pressure", lambda: 1),
+            ("overloaded", lambda: False),
         ):
             patcher = mock.patch.object(gate, name, value)
             patcher.start()
@@ -618,6 +620,15 @@ class Gate(unittest.TestCase):
             said.getvalue(),
             "heavy: waiting while the kernel reports critical memory pressure\n",
         )
+
+    def test_overload_delays_even_priority_and_exclusive_commands(self) -> None:
+        with (
+            mock.patch.object(gate, "overloaded", side_effect=[True, False, True]),
+            mock.patch.object(time, "sleep") as sleep,
+        ):
+            os.close(wait_for_turn(["true"], for_tyler=True))
+            sleep.assert_called_once()
+            self.assertIsNone(gate.wait_for_quiet(["true"], 0))
 
     def test_warn_pressure_holds_no_job_back(self) -> None:
         said = io.StringIO()

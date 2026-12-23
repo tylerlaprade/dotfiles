@@ -9,10 +9,10 @@ once.
 Any number of heavy jobs run at once, and each tool uses its own default for
 how many cores it takes. Jobs start one at a time: the next waits until the
 newest has run for SETTLE_SECONDS, about when a build reaches most of its peak
-memory. None starts while the kernel reports critical memory pressure
-(kern.memorystatus_vm_pressure_level), or while it shows a heavy job stopped,
-as memory-watch leaves one it pauses, so new work never starts beside work held
-back. Warn pressure does not hold jobs back, since a Mac with many agent
+memory. New jobs wait while the short Mach load is at least three times the
+core count. If that lasts ten seconds, memory-watch pauses the newest eligible
+job until load falls or thirty seconds pass. Critical memory pressure and jobs
+stopped for other reasons also delay starts. Warn pressure does not hold jobs back, since a Mac with many agent
 sessions open sits at warn with memory to spare.
 
 Jobs start in the order they arrived. Each takes the next numbered place in
@@ -167,6 +167,23 @@ sysctlbyname = cast(
 )
 
 
+HOST_LOAD_INFO = 1
+LOAD_SCALE = 1000
+OVERLOAD = 3 * os.sysconf("SC_NPROCESSORS_ONLN") * LOAD_SCALE
+HOST = cast("int", LIBC.mach_host_self())
+host_statistics = cast(
+    "Callable[[int, int, object, object], int]", LIBC.host_statistics
+)
+
+
+def overloaded() -> bool:
+    load = (ctypes.c_int * 6)()
+    count = ctypes.c_uint(len(load))
+    if host_statistics(HOST, HOST_LOAD_INFO, load, ctypes.byref(count)) != 0:
+        raise OSError("host_statistics failed")
+    return cast("int", load[0]) >= OVERLOAD
+
+
 def kernel_number(name: str) -> int:
     value = ctypes.c_uint64()
     size = ctypes.c_size_t(ctypes.sizeof(value))
@@ -267,7 +284,9 @@ def stopped_jobs() -> str:
     return "; ".join(
         described(record)
         for record in running_records()
-        if isinstance(group := record.get("group"), int) and is_stopped(group)
+        if isinstance(group := record.get("group"), int)
+        and is_stopped(group)
+        and pause_reason(group) != "processor overload"
     )
 
 
@@ -422,7 +441,7 @@ def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     deadline = None if within is None else time.monotonic() + within
     said = False
     waited = Waited()
-    while not try_lock(gate, fcntl.LOCK_EX):
+    while overloaded() or not try_lock(gate, fcntl.LOCK_EX):
         if deadline is not None and time.monotonic() >= deadline:
             os.close(gate)
             return None
@@ -446,6 +465,8 @@ def holds_every_job() -> Hold | None:
             "waiting while the kernel reports critical memory pressure",
             "critical memory pressure",
         )
+    if overloaded():
+        return Hold("cpu", "waiting for processor load to fall", "processor overload")
     stopped = stopped_jobs()
     if stopped != "":
         return Hold(
@@ -541,16 +562,21 @@ def held_snapshot(script: Path) -> int | None:
     return descriptor
 
 
-def paused_by_memory_watch(group: int) -> bool:
+def pause_reason(group: int) -> str | None:
     try:
         record = cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
     except OSError, ValueError:
-        return False
+        return None
     paused = record.get("paused")
     entries = cast("list[JSON]", paused) if isinstance(paused, list) else []
-    return any(
-        cast("JSON", entry.get("job", {})).get("group") == group for entry in entries
-    )
+    for entry in entries:
+        if cast("JSON", entry.get("job", {})).get("group") == group:
+            return (
+                "processor overload"
+                if entry.get("cpu") is True
+                else "memory is strained"
+            )
+    return None
 
 
 class IdleSleepHold:
@@ -597,8 +623,8 @@ def told_changes(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
         at = datetime.now().astimezone().strftime("%H:%M")
         match seen.si_code:
             case os.CLD_STOPPED if still.since is None:
-                if paused_by_memory_watch(pid):
-                    said = f"paused by memory-watch at {at} because memory is strained; it resumes on its own"
+                if (reason := pause_reason(pid)) is not None:
+                    said = f"paused by memory-watch at {at} because {reason}; it resumes on its own"
                 else:
                     said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
