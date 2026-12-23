@@ -483,14 +483,21 @@ runs_installed() {
   return 1
 }
 
-# Whether the dependency ITEM that HOW adds is already listed in a manifest of that kind above the folder, so adding it
-# again only changes its version.
 already_listed() {
-  local how=$1 folder=$event_cwd manifest kind name listed
+  local how=$1 folder pattern file in_project=''
+  local -a manifests
+  run_folder "$3" || return 1
+  folder=$resolved_folder
   case $how in
-    'cargo add') manifest=Cargo.toml kind=cargo ;;
-    'npm install' | 'pnpm add' | 'bun add' | 'yarn add') manifest=package.json kind=npm ;;
-    'pip install' | 'uv add' | 'uv pip install' | 'swift package add-dependency') return 1 ;;
+    *' from another source') return 1 ;;
+    'cargo add') manifests=(Cargo.toml) ;;
+    'npm install' | 'pnpm add' | 'bun add' | 'yarn add')
+      npm_registry_name "$2" || return 1
+      manifests=(package.json)
+      ;;
+    'uv add') manifests=(pyproject.toml) ;;
+    'pip install' | 'uv pip install') manifests=(pyproject.toml 'requirements*.txt') ;;
+    'swift package add-dependency') manifests=(Package.swift) ;;
     *)
       printf 'command-rules.sh: no manifest known for %s\n' "$how" >&2
       return 1
@@ -498,15 +505,180 @@ already_listed() {
   esac
   normalized "$2"
   while [[ -n $folder ]]; do
-    if [[ -f $folder/$manifest ]]; then
-      listed=$(jq -Rrs -L "$command_rules_folder" --arg kind "$kind" 'include "dependencies"; dependencies($kind) // [] | .[]' "$folder/$manifest" 2>/dev/null)
-      while IFS= read -r name; do
-        [[ $name == "$normal" ]] && return 0
-      done <<<"$listed"
-    fi
+    for pattern in "${manifests[@]}"; do
+      for file in "$folder"/$pattern; do
+        [[ -f $file ]] || continue
+        in_project=1
+        manifest_lists "$file" "$normal" && return 0
+      done
+    done
     folder=${folder%/*}
   done
+  [[ -z $in_project && ${manifests[0]} == package.json ]] && npm_package_installed "$normal"
+}
+
+run_folder() {
+  local folder=$1 part
+  local -a parts kept=()
+  [[ $folder != \$* ]] || return 1
+  [[ $folder != \~* ]] || folder=$HOME${folder:1}
+  [[ $folder == /* ]] || folder=$event_cwd/$folder
+  IFS=/ read -r -a parts <<<"$folder"
+  for part in "${parts[@]}"; do
+    case $part in
+      '' | .) ;;
+      ..) ((${#kept[@]} == 0)) || unset 'kept[${#kept[@]}-1]' ;;
+      *) kept+=("$part") ;;
+    esac
+  done
+  printf -v resolved_folder '/%s' "${kept[@]}"
+}
+
+manifest_lists() {
+  local file=$1 kind wanted name listed found=1
+  case ${file##*/} in
+    Cargo.toml) kind=cargo ;;
+    package.json) kind=npm ;;
+    pyproject.toml) kind=pyproject ;;
+    requirements*.txt) kind=requirements ;;
+    Package.swift) kind=swift ;;
+    *)
+      printf 'command-rules.sh: no dependency reader for %s\n' "$file" >&2
+      return 1
+      ;;
+  esac
+  dependency_key "$kind" "$2"
+  wanted=$key
+  listed=$(jq -Rrs -L "$command_rules_folder" --arg kind "$kind" 'include "dependencies"; dependencies($kind) // [] | .[]' "$file" 2>/dev/null)
+  [[ $kind != pyproject && $kind != requirements ]] || shopt -s nocasematch
+  while IFS= read -r name; do
+    dependency_key "$kind" "$name"
+    if [[ -n $key && $key == "$wanted" ]]; then
+      found=0
+      break
+    fi
+  done <<<"$listed"
+  shopt -u nocasematch
+  return "$found"
+}
+
+dependency_key() {
+  key=$2
+  case $1 in
+    cargo | npm) ;;
+    pyproject | requirements)
+      key=${key//[_.]/-}
+      while [[ $key == *--* ]]; do key=${key//--/-}; done
+      ;;
+    swift)
+      key=${key%/}
+      key=${key%.git}
+      ;;
+    *) printf 'command-rules.sh: no dependency key known for %s\n' "$1" >&2 ;;
+  esac
+}
+
+npm_registry_name() {
+  local registry_name='^(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[^:/]*)?$'
+  [[ $1 =~ $registry_name ]]
+}
+
+npm_package_installed() {
+  local manifest text asked
+  [[ -d ${npm_config_prefix:-${HOMEBREW_PREFIX:-/opt/homebrew}}/lib/node_modules/$1 ]] && return 0
+  for manifest in "$HOME"/.npm/_npx/*/package.json; do
+    [[ -f $manifest ]] || continue
+    IFS= read -r -d '' text <"$manifest" || :
+    asked=${text#*\"dependencies\"*\{}
+    [[ $asked != "$text" ]] || continue
+    asked=${asked%%\}*}
+    [[ $asked == *\""$1"\":* ]] && return 0
+  done
   return 1
+}
+
+brew_installed_from_tap() {
+  local name=$1 tap=$2 receipt text tap_field='"tap"[[:space:]]*:[[:space:]]*"([^"]*)"'
+  for receipt in "$brew_prefix"/Cellar/"$name"/*/INSTALL_RECEIPT.json "$brew_prefix"/Caskroom/"$name"/.metadata/INSTALL_RECEIPT.json; do
+    [[ -f $receipt ]] || continue
+    IFS= read -r -d '' text <"$receipt" || :
+    [[ $text =~ $tap_field && ${BASH_REMATCH[1]} == "$tap" ]] && return 0
+  done
+  return 1
+}
+
+already_installed() {
+  local how=$1 package brew_prefix crates_file crates='' crate_entry tool_home folder found go_binary go_info
+  normalized "$2"
+  package=$normal
+  [[ $package != *://* ]] || return 1
+  brew_prefix=${HOMEBREW_PREFIX:-/opt/homebrew}
+  case $how in
+    *' from another source') return 1 ;;
+    'brew install' | 'brew reinstall')
+      [[ -d $brew_prefix/Cellar/${package##*/} || -d $brew_prefix/Caskroom/${package##*/} ]] || return 1
+      case $package in
+        */*/*) brew_installed_from_tap "${package##*/}" "${package%/*}" ;;
+        */*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    'npm install -g') npm_registry_name "$2" && [[ -d ${npm_config_prefix:-$brew_prefix}/lib/node_modules/$package ]] ;;
+    'pnpm add -g')
+      npm_registry_name "$2" || return 1
+      for folder in "${PNPM_HOME:-$HOME/Library/pnpm}"/global/*/node_modules/"$package"; do
+        [[ -d $folder ]] && return 0
+      done
+      return 1
+      ;;
+    'bun add -g') npm_registry_name "$2" && [[ -d ${BUN_INSTALL:-$HOME/.bun}/install/global/node_modules/$package ]] ;;
+    'yarn global add') npm_registry_name "$2" && [[ -d $HOME/.config/yarn/global/node_modules/$package ]] ;;
+    'cargo install' | 'cargo binstall')
+      crates_file=${CARGO_HOME:-$HOME/.cargo}/.crates.toml
+      [[ -f $crates_file ]] || return 1
+      IFS= read -r -d '' crates <"$crates_file" || :
+      crate_entry=$'\n"'"$package"' [^ ]+ [(]registry[+]'
+      [[ $crates =~ $crate_entry ]]
+      ;;
+    'uv tool install') [[ -d ${UV_TOOL_DIR:-$HOME/.local/share/uv/tools}/$package ]] ;;
+    'pipx install')
+      for tool_home in ${PIPX_HOME:+"$PIPX_HOME"} "$HOME/.local/pipx" "$HOME/Library/Application Support/pipx"; do
+        [[ -d $tool_home/venvs/$package ]] && return 0
+      done
+      return 1
+      ;;
+    'gem install' | 'gem i')
+      for tool_home in ${GEM_HOME:+"$GEM_HOME"} "$brew_prefix"/lib/ruby/gems/* "$HOME"/.gem/ruby/* "$HOME"/.local/share/gem/ruby/*; do
+        for found in "$tool_home"/gems/"$package"-[0-9]*; do
+          [[ -d $found ]] && return 0
+        done
+      done
+      return 1
+      ;;
+    'go install')
+      go_binary=${package##*/}
+      if [[ $go_binary =~ ^v[0-9]+$ ]]; then
+        go_binary=${package%/*}
+        go_binary=${go_binary##*/}
+      fi
+      folder=${GOPATH:-$HOME/go}
+      go_binary=${GOBIN:-${folder%%:*}/bin}/$go_binary
+      [[ -x $go_binary ]] || return 1
+      go_info=$(go version -m "$go_binary" 2>/dev/null) || return 1
+      [[ $go_info == *$'\tpath\t'"$package"$'\n'* ]]
+      ;;
+    'brew uninstall' | 'brew remove' | 'brew rm' | 'brew untap' | 'brew tap' | 'brew autoremove' | 'brew bundle cleanup --force' | \
+      'npm uninstall -g' | 'pnpm remove -g' | 'bun remove -g' | 'yarn global remove' | 'cargo uninstall' | 'uv tool uninstall' | \
+      'pipx uninstall' | 'pipx uninstall-all' | 'pipx inject' | 'gem uninstall' | 'pip install' | 'pip uninstall' | \
+      'uv pip install --system' | 'mas install' | 'mas purchase' | 'mas lucky' | 'mas get' | 'mas uninstall' | 'installer' | \
+      *' into Applications' | *' from Applications' | 'mv out of Applications' | 'a download '*)
+      return 1
+      ;;
+    *)
+      printf 'command-rules.sh: no installed-tool check known for %s\n' "$how" >&2
+      return 1
+      ;;
+  esac
 }
 
 deny_command() {
@@ -643,7 +815,7 @@ names_tracked_files() {
 # rule every session keeps is parsed for any session; one that may only install, remove or download something, only
 # for a worker's.
 check_command_rules() {
-  local command=$1 input=$2 audience='' raw line kind how item worker_required=''
+  local command=$1 input=$2 audience='' raw line kind how item folder worker_required=''
   wanted=() wanted_scopes=()
   shopt -s nocasematch
   if [[ $command =~ $rules_for_everyone ]]; then
@@ -707,11 +879,15 @@ check_command_rules() {
   fi
   cwd_of_event "$input"
   for line in "${findings[@]}"; do
-    IFS=$'\t' read -r kind how item <<<"$line"
+    IFS=$'\t' read -r kind how item folder <<<"$line"
     case $kind in
-      install | manifest) wanted+=("$item") wanted_scopes+=(tool) ;;
+      install)
+        already_installed "$how" "$item" && continue
+        wanted+=("$item") wanted_scopes+=(tool)
+        ;;
+      manifest) wanted+=("$item") wanted_scopes+=(tool) ;;
       dependency)
-        already_listed "$how" "$item" && continue
+        already_listed "$how" "$item" "$folder" && continue
         wanted+=("$item")
         if [[ $how == *' --with' ]]; then wanted_scopes+=(tool); else wanted_scopes+=(dependency); fi
         ;;

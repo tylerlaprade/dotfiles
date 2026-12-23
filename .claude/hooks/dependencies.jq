@@ -38,11 +38,41 @@ def swift_dependencies: [scan("\\.package\\s*\\(\\s*(?:name\\s*:\\s*\"[^\"]*\"\\
 
 def brewfile_entries: [splits("\n") | capture("^\\s*(brew|cask|tap|mas|vscode|whalebrew|go|cargo|uv|npm)\\s+[\"'](?<name>[^\"']+)[\"']")? | .name] | unique;
 
+def python_name: ascii_downcase | gsub("[-_.]+"; "-");
+
+def requirement_name: capture("^\\s*(?<name>[A-Za-z0-9][A-Za-z0-9._-]*)")?.name | python_name;
+
+def without_strings: gsub("\"[^\"]*\"|'[^']*'"; "");
+
+def array_requirements: [scan("(?:^|[\\[,])\\s*(?:\"([^\"]+)\"|'([^']+)')") | map(select(. != null))[0] | requirement_name];
+
+def requirements_dependencies: [splits("\n") | select(test("^\\s*(#|-|$)") | not) | requirement_name] | unique;
+
+def pyproject_dependencies:
+  "^(project\\.optional-dependencies|dependency-groups)$" as $grouped_tables
+  | "^tool\\.poetry\\.((dev-)?dependencies|group\\.[^.]+\\.dependencies)$" as $poetry_tables
+  | reduce (split("\n")[] | sub("\\s+#.*$"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $line ({table: "", open: false, found: []};
+      if .open then
+        .found += ($line | array_requirements) | .open = ($line | without_strings | contains("]") | not)
+      elif $line | startswith("[") then
+        .table = ((($line | capture("^\\[+\\s*(?<table>[^\\]]*?)\\s*\\]+")?.table) // "") | gsub("[\"'\\s]"; ""))
+      elif (.table | test($poetry_tables)) and ($line | test("^[\"']?[A-Za-z0-9][A-Za-z0-9._-]*[\"']?\\s*=")) then
+        .found += [$line | capture("^[\"']?(?<name>[A-Za-z0-9][A-Za-z0-9._-]*)").name | python_name | select(. != "python")]
+      elif (.table == "project" and ($line | test("^dependencies\\s*=")))
+        or ((.table | test($grouped_tables)) and ($line | test("^[\"']?[A-Za-z0-9_.-]+[\"']?\\s*=\\s*\\[")))
+        or (.table == "tool.uv" and ($line | test("^dev-dependencies\\s*="))) then
+        ($line | sub("^[^=]*=\\s*"; "")) as $value
+        | .found += ($value | array_requirements) | .open = ($value | without_strings | contains("]") | not)
+      else . end)
+  | .found | unique;
+
 def dependencies($kind):
   if $kind == "cargo" then cargo_dependencies
   elif $kind == "npm" then npm_dependencies
   elif $kind == "swift" then swift_dependencies
   elif $kind == "brewfile" then brewfile_entries
+  elif $kind == "pyproject" then pyproject_dependencies
+  elif $kind == "requirements" then requirements_dependencies
   else error("no dependency reader for manifest kind \($kind)") end;
 
 def loose_names($kind):

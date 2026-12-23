@@ -66,6 +66,12 @@ def global_flag: any(.[]; IN("-g", "--global", "--location=global", "-g=true", "
 
 def finding($kind; $how; $item): [$kind, $how, $item];
 
+def names_option($names): any(.[]; . as $word | $names | any(. as $name | $word == $name or ($word | startswith($name + "="))));
+
+def npm_registry: any(.[]; test("^--([^=]*:)?registry(=|$)"));
+
+def source_note($other): if $other then " from another source" else "" end;
+
 def runner($how; $valued; $package_options; $rest):
   option_values($package_options) as $packages
   | (if ($packages | length) > 0 then $packages[] else ($rest | operands($valued))[0] // empty end)
@@ -80,9 +86,10 @@ def pip_valued: ["-r", "--requirement", "-c", "--constraint", "-e", "--editable"
 def pip($arguments; $executable; $activated):
   ($arguments | operands(pip_valued)) as $operands
   | ($activated or ($executable | venv_path)) as $in_venv
+  | ($arguments | names_option(["-i", "--index-url", "--extra-index-url", "-f", "--find-links"]) | source_note(.)) as $source
   | if ($operands[0] // "") == "install" then
       ($operands[1:][], ($arguments | option_values(["-r", "--requirement"]))[])
-      | if $in_venv then finding("dependency"; "pip install"; .) else finding("install"; "pip install"; .) end
+      | if $in_venv then finding("dependency"; "pip install\($source)"; .) else finding("install"; "pip install"; .) end
     elif ($operands[0] // "") == "uninstall" and ($in_venv | not) then $operands[1:][] | finding("install"; "pip uninstall"; .)
     else empty end;
 
@@ -99,8 +106,9 @@ def package_findings($activated):
     ($arguments | operands(["--registry", "--prefix", "--location", "--tag", "--cache", "--userconfig", "-w", "--workspace", "--omit", "--include", "--install-strategy", "-p", "--package", "-c", "--call"])) as $operands
     | ($operands[0] // "") as $subcommand
     | ($arguments | global_flag) as $global
+    | ($arguments | npm_registry | source_note(.)) as $source
     | if $subcommand | IN("install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add") then
-        $operands[1:][] | if $global then finding("install"; "npm install -g"; .) else finding("dependency"; "npm install"; .) end
+        $operands[1:][] | if $global then finding("install"; "npm install -g\($source)"; .) else finding("dependency"; "npm install\($source)"; .) end
       elif $global and ($subcommand | IN("uninstall", "un", "unlink", "remove", "rm", "r")) then $operands[1:][] | finding("install"; "npm uninstall -g"; .)
       elif $subcommand | IN("exec", "x") then $arguments | runner("npm exec"; ["-p", "--package", "-c", "--call", "-w", "--workspace"]; ["-p", "--package"]; $arguments | after($subcommand))
       else empty end
@@ -109,8 +117,9 @@ def package_findings($activated):
     ($arguments | operands(["--filter", "-F", "-C", "--dir", "--registry", "--store-dir", "--package"])) as $operands
     | ($operands[0] // "") as $subcommand
     | ($arguments | global_flag) as $global
+    | ($arguments | npm_registry | source_note(.)) as $source
     | if $subcommand | IN("add", "install", "i") then
-        $operands[1:][] | if $global then finding("install"; "pnpm add -g"; .) else finding("dependency"; "pnpm add"; .) end
+        $operands[1:][] | if $global then finding("install"; "pnpm add -g\($source)"; .) else finding("dependency"; "pnpm add\($source)"; .) end
       elif $global and ($subcommand | IN("remove", "rm", "uninstall", "un")) then $operands[1:][] | finding("install"; "pnpm remove -g"; .)
       elif $subcommand == "dlx" then $arguments | runner("pnpm dlx"; ["--package", "-c"]; ["--package"]; $arguments | after("dlx"))
       else empty end
@@ -118,17 +127,19 @@ def package_findings($activated):
     ($arguments | operands(["--cwd", "-c", "--config", "--registry", "-p", "--package"])) as $operands
     | ($operands[0] // "") as $subcommand
     | ($arguments | global_flag) as $global
+    | ($arguments | npm_registry | source_note(.)) as $source
     | if $subcommand | IN("add", "a", "install", "i") then
-        $operands[1:][] | if $global then finding("install"; "bun add -g"; .) else finding("dependency"; "bun add"; .) end
+        $operands[1:][] | if $global then finding("install"; "bun add -g\($source)"; .) else finding("dependency"; "bun add\($source)"; .) end
       elif $global and ($subcommand | IN("remove", "rm")) then $operands[1:][] | finding("install"; "bun remove -g"; .)
       elif $subcommand == "x" then $arguments | runner("bun x"; ["-p", "--package"]; ["-p", "--package"]; $arguments | after("x"))
       else empty end
   elif $name == "bunx" then $arguments | runner("bunx"; ["-p", "--package"]; ["-p", "--package"]; $arguments)
   elif $name == "yarn" then
     ($arguments | operands(["--cwd"])) as $operands
-    | if $operands[0:2] == ["global", "add"] then $operands[2:][] | finding("install"; "yarn global add"; .)
+    | ($arguments | npm_registry | source_note(.)) as $source
+    | if $operands[0:2] == ["global", "add"] then $operands[2:][] | finding("install"; "yarn global add\($source)"; .)
       elif $operands[0:2] == ["global", "remove"] then $operands[2:][] | finding("install"; "yarn global remove"; .)
-      elif ($operands[0] // "") == "add" then $operands[1:][] | finding("dependency"; "yarn add"; .)
+      elif ($operands[0] // "") == "add" then $operands[1:][] | finding("dependency"; "yarn add\($source)"; .)
       elif ($operands[0] // "") == "dlx" then $arguments | runner("yarn dlx"; ["-p", "--package"]; ["-p", "--package"]; $arguments | after("dlx"))
       else empty end
   elif $name == "cargo" then
@@ -137,40 +148,47 @@ def package_findings($activated):
     | ($cargo | after($subcommand)) as $rest
     | ["--version", "--vers", "--git", "--branch", "--tag", "--rev", "--path", "--root", "--index", "--registry", "--features", "-F", "--profile", "--target", "--target-dir", "-j", "--jobs", "--bin", "--example", "--config", "-Z", "--color", "--message-format", "--rename", "-p", "--package", "--manifest-path", "--targets", "--pkg-url", "--pkg-fmt", "--bin-dir", "--install-path", "--strategies", "--disable-strategies"] as $valued
     | ($rest | option_values(["--git"])) as $git
+    | ($rest | names_option(["--index", "--registry", "--pkg-url"]) | source_note(.)) as $source
     | if $subcommand | IN("install", "binstall") then
         if $rest | any(IN("--list", "--path", "-h", "--help") or startswith("--path=")) then empty
         elif ($git | length) > 0 then $git[] | finding("install"; "cargo \($subcommand)"; .)
-        else ($rest | operands($valued))[] | finding("install"; "cargo \($subcommand)"; .) end
+        else ($rest | operands($valued))[] | finding("install"; "cargo \($subcommand)\($source)"; .) end
       elif $subcommand == "uninstall" then ($rest | operands($valued))[] | finding("install"; "cargo uninstall"; .)
       elif $subcommand == "add" then
         if $rest | any(IN("--path", "-h", "--help") or startswith("--path=")) then empty
         elif ($git | length) > 0 then $git[] | finding("dependency"; "cargo add"; .)
-        else ($rest | operands($valued))[] | finding("dependency"; "cargo add"; .) end
+        else ($rest | operands($valued))[] | finding("dependency"; "cargo add\($source)"; .) end
       else empty end
   elif $name | test("^pip[0-9.]*$") then pip($arguments; .[0]; $activated)
   elif ($name | test("^python[0-9.]*$")) and $arguments[0:2] == ["-m", "pip"] then pip($arguments[2:]; .[0]; $activated)
   elif $name == "uv" then
     ($arguments | operands(["--directory", "--project", "-p", "--python", "--with", "--from", "--index", "--default-index", "--config-file", "--cache-dir", "--group", "--optional", "--extra", "--package"])) as $operands
-    | if $operands[0:2] == ["tool", "install"] then (($arguments | option_values(["--with", "--from", "--with-editable", "--with-requirements"]))[], $operands[2:][]) | finding("install"; "uv tool install"; .)
+    | ($arguments | names_option(["--index", "--default-index", "--index-url", "--extra-index-url", "-i", "-f", "--find-links"]) | source_note(.)) as $source
+    | if $operands[0:2] == ["tool", "install"] then (($arguments | option_values(["--with", "--from", "--with-editable", "--with-requirements"]))[], $operands[2:][]) | finding("install"; "uv tool install\($source)"; .)
       elif $operands[0:2] == ["tool", "uninstall"] then $operands[2:][] | finding("install"; "uv tool uninstall"; .)
       elif $operands[0:2] == ["tool", "run"] then ($arguments | uv_injections("uv tool run")), ($arguments | runner("uv tool run"; ["--from", "--with", "--with-editable", "--with-requirements", "-p", "--python", "--index"]; ["--from"]; $arguments | after("run")))
       elif $operands[0] == "run" then $arguments | uv_injections("uv run")
-      elif ($operands[0] // "") == "add" then $operands[1:][] | finding("dependency"; "uv add"; .)
+      elif ($operands[0] // "") == "add" then $operands[1:][] | finding("dependency"; "uv add\($source)"; .)
       elif $operands[0:2] == ["pip", "install"] then
-        $operands[2:][] | if $arguments | any(IN("--system", "--break-system-packages")) then finding("install"; "uv pip install --system"; .) else finding("dependency"; "uv pip install"; .) end
+        $operands[2:][] | if $arguments | any(IN("--system", "--break-system-packages")) then finding("install"; "uv pip install --system"; .) else finding("dependency"; "uv pip install\($source)"; .) end
       else empty end
   elif $name == "uvx" then ($arguments | uv_injections("uvx")), ($arguments | runner("uvx"; ["--from", "--with", "--with-editable", "--with-requirements", "-p", "--python", "--index"]; ["--from"]; $arguments))
   elif $name == "pipx" then
     ($arguments | operands(["--python", "--spec", "--index-url", "--pip-args", "--suffix"])) as $operands
     | ($operands[0] // "") as $subcommand
-    | if $subcommand | IN("install", "uninstall") then $operands[1:][] | finding("install"; "pipx \($subcommand)"; .)
+    | ($arguments | names_option(["--index-url", "--pip-args", "--spec"]) | source_note(.)) as $source
+    | if $subcommand == "install" then $operands[1:][] | finding("install"; "pipx install\($source)"; .)
+      elif $subcommand == "uninstall" then $operands[1:][] | finding("install"; "pipx uninstall"; .)
       elif $subcommand == "uninstall-all" then finding("install"; "pipx uninstall-all"; "uninstall-all")
       elif $subcommand == "inject" then $operands[2:][] | finding("install"; "pipx inject"; .)
       elif $subcommand == "run" then $arguments | runner("pipx run"; ["--spec", "--python", "--index-url", "--pip-args"]; ["--spec"]; $arguments | after("run"))
       else empty end
   elif $name == "gem" then
     ($arguments | operands(["-v", "--version", "-i", "--install-dir", "-n", "--bindir", "--source", "-s", "-P", "--trust-policy", "--platform"])) as $operands
-    | if ($operands[0] // "") | IN("install", "i", "uninstall") then $operands[1:][] | finding("install"; "gem \($operands[0])"; .) else empty end
+    | ($arguments | names_option(["--source", "-s", "--clear-sources"]) | source_note(.)) as $source
+    | if ($operands[0] // "") | IN("install", "i") then $operands[1:][] | finding("install"; "gem \($operands[0])\($source)"; .)
+      elif ($operands[0] // "") == "uninstall" then $operands[1:][] | finding("install"; "gem uninstall"; .)
+      else empty end
   elif $name == "go" then
     ($arguments | operands(["-C", "-o", "-p", "-tags", "-ldflags", "-gcflags", "-asmflags", "-buildmode", "-compiler", "-gccgoflags", "-installsuffix", "-mod", "-modfile", "-overlay", "-pgo", "-pkgdir", "-toolexec"])) as $operands
     | if ($operands[0] // "") == "install" then $operands[1:][] | select(startswith(".") or startswith("/") | not) | finding("install"; "go install"; .) else empty end
@@ -368,20 +386,31 @@ def fed_checkouts:
 
 def within($folder): if startswith("/") or startswith("~") or startswith("$") or $folder == "" then . else $folder + "/" + . end;
 
+def inside($scope): .[:($scope | length)] == $scope;
+
+def located_calls:
+  . as $tree
+  | [paths(objects | select(.Type? | IN("Subshell", "CmdSubst", "ProcSubst"))),
+      (paths(objects | select(.Type? == "BinaryCmd" and (.Op? | IN("|", "|&")))) | (. + ["X"]), (. + ["Y"]))] as $scopes
+  | [paths(objects | select(.Type? == "CallExpr")) as $path | $tree | getpath($path)
+      | {path: $path, at: .Pos.Offset, words: (words | unwrapped)} | select(.words | length > 0)] as $calls
+  | $calls[] as $call
+  | {call: $call.words,
+      folder: ([$calls[] | select(.at < $call.at and (.words[0] | base | IN("cd", "pushd")))
+          | select(.path as $cd | all($scopes[] | select(. as $scope | $cd | inside($scope)); . as $scope | $call.path | inside($scope)))]
+        | sort_by(.at)
+        | reduce .[].words as $cd (""; . as $folder | $cd[1:] | operands([]) | .[0] // "~" | within($folder)))};
+
 def named_checkouts:
-  foreach calls as $call ({folder: "", found: null};
-    .found = null
-    | ($call[0] | base) as $name
-    | if $name | IN("cd", "pushd") then .folder as $folder | .folder = ($call[1:] | operands([]) | .[0] // "~" | within($folder))
-      elif $name == "git" then
-        ($call[1:] | git_parts) as $git
-        | ($git.rest | checkout_operands) as $operands
-        | if $git.subcommand == "checkout" and ($operands | length) == 1 and ($git.rest | (index("--") == null) and (starts_a_branch | not)) then
-            .folder as $folder
-            | .found = finding("checkout"; reduce ($git.global | option_values(["-C"])[]) as $into ($folder; . as $so_far | $into | within($so_far)); $operands[0])
-          else . end
-      else . end;
-    .found // empty);
+  located_calls
+  | .folder as $folder | .call as $call
+  | select($call[0] | base == "git")
+  | ($call[1:] | git_parts) as $git
+  | ($git.rest | checkout_operands) as $operands
+  | select($git.subcommand == "checkout" and ($operands | length) == 1 and ($git.rest | (index("--") == null) and (starts_a_branch | not)))
+  | finding("checkout"; reduce ($git.global | option_values(["-C"])[]) as $into ($folder; . as $so_far | $into | within($so_far)); $operands[0]);
+
+def located_package_findings($activated): located_calls | .folder as $folder | .call | package_findings($activated) | . + [$folder];
 
 def reverse_diff_rules: reverses_a_diff | finding("rule"; "reverse-diff"; "");
 
@@ -446,7 +475,7 @@ def applescript_rules:
 
 ([calls | select((.[0] | base) == "source" or .[0] == ".") | .[1] // "" | select(endswith("/activate"))] | length > 0) as $activated
 | [
-    (calls | package_findings($activated)),
+    located_package_findings($activated),
     fetched_code,
     (manifest_writes as $path | [$raw | scan("(?:^|[^A-Za-z0-9_])(?:brew|cask|tap|mas|vscode|whalebrew)\\s+\\\\?[\"']([^\"'\\\\]+)")[0]] as $entries | if ($entries | length) > 0 then $entries[] | finding("manifest"; $path; .) else finding("manifest"; $path; "Brewfile") end),
     (calls | select((.[0] | base) == "approve-install") | finding("approval"; ""; "")),

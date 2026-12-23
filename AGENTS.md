@@ -413,7 +413,12 @@
   that session-guard gave it up. `~/.local/state/agents/spawned-tabs/<block>`
   says which. `rex-tab` without `--spawned` opens a tab that never closes itself.
 - A worker installs, removes or downloads a tool on the Mac, or adds a project
-  dependency, only with its lead's approval. A worker is a session that
+  dependency, only with its lead's approval. A newer version, major ones
+  included, of a tool already installed or a dependency the project already
+  lists needs none, as long as it comes from the same registry or Homebrew tap
+  and not from a git address, a local path or a fork. Neither does an npm
+  package installed globally or asked of npx, added in a folder with no
+  package.json above it. A worker is a session that
   `spawned-sessions.jsonl` (or a deputy's spawn file) records a lead or another
   session starting, unless its own name is a lead's, or a Codex, Grok or
   `claude -p` session that a lead or worker started. heavy-guard sources

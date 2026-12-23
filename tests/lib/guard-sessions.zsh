@@ -35,14 +35,34 @@ for session name in s-worker 'Worker one' s-queen 'Queen 2' s-boss 'Bossman Pro'
 done
 : >$fake/notes/project/s-boss/started/s-child.1a2b3c
 print -r -- '{"name": "playwright"}' >$fake/.npm/_npx/abc/node_modules/playwright/package.json
+mkdir -p $fake/.npm/_npx/abc/node_modules/playwright-core
+print -r -- '{"name": "playwright-core"}' >$fake/.npm/_npx/abc/node_modules/playwright-core/package.json
+print -r -- $'{\n  "dependencies": {\n    "playwright": "1.66.0"\n  },\n  "_npx": {\n    "packages": [\n      "playwright@1.66.0"\n    ]\n  }\n}' >$fake/.npm/_npx/abc/package.json
 print -r -- '#!/bin/sh' >$project/node_modules/.bin/localtool
 chmod +x $project/node_modules/.bin/localtool
 print -r -- $'[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\nmine = { path = "../mine" }\n\n[workspace.dependencies]\nanyhow = "1"' >$project/Cargo.toml
 print -r -- '{"name": "demo", "dependencies": {"react": "^18.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}' >$project/package.json
 print -r -- $'// swift-tools-version: 6.0\nlet package = Package(name: "Demo", dependencies: [\n    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),\n])' >$project/Package.swift
 print -r -- $'tap "homebrew/core"\nbrew "jq"\ncask "ghostty"' >$project/Brewfile
+print -r -- $'[project]\nname = "demo"\ndependencies = [\n    "listed-http>=2.31",\n    "Listed_Web[async]==3.0",\n]\n\n[dependency-groups]\ndev = ["listed-test>=8", {include-group = "lint"}]\n\n[tool.ruff]\nselect = ["ruff-only-setting"]' >$project/pyproject.toml
+print -r -- $'Listed.Formatter==24.1\n# a comment\nZope.Interface>=5' >$project/requirements-dev.txt
+mkdir -p $fake/homebrew/Cellar/installed-formula $fake/homebrew/Caskroom/installed-cask $fake/homebrew/lib/node_modules/installed-cli \
+  $fake/homebrew/lib/node_modules/@scope/installed-cli $fake/Library/pnpm/global/5/node_modules/installed-pnpm-cli \
+  $fake/.bun/install/global/node_modules/installed-bun-cli $fake/.config/yarn/global/node_modules/installed-yarn-cli \
+  $fake/.local/share/uv/tools/installed-uv-tool $fake/.local/pipx/venvs/installed-pipx \
+  $fake/homebrew/lib/ruby/gems/3.4.0/gems/installed-gem-1.2.3 $fake/go/bin $fake/.cargo $fake/homebrew/Cellar/installed-formula/1.0 \
+  $fake/homebrew/Cellar/tapped-formula/2.0 $fake/homebrew/Caskroom/installed-cask/.metadata $fake/bin
+print -r -- '{"source": {"tap": "homebrew/core", "spec": "stable"}}' >$fake/homebrew/Cellar/installed-formula/1.0/INSTALL_RECEIPT.json
+print -r -- '{"source": {"tap": "someone/tap"}}' >$fake/homebrew/Cellar/tapped-formula/2.0/INSTALL_RECEIPT.json
+print -r -- '{"source": {"tap": "homebrew/cask"}}' >$fake/homebrew/Caskroom/installed-cask/.metadata/INSTALL_RECEIPT.json
+print -r -- $'[v1]\n"git-crate 0.1.0 (git+https://github.com/x/git-crate#abc)" = ["gc"]\n"installed-crate 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)" = ["ic"]' >$fake/.cargo/.crates.toml
+print -r -- $'#!/bin/sh\n\tpath\texample.com/x/installed-go\n\tmod\texample.com/x' >$fake/go/bin/installed-go
+print -r -- $'#!/bin/sh\n\tpath\texample.com/installed-go-tool/v2\n\tmod\texample.com/installed-go-tool/v2' >$fake/go/bin/installed-go-tool
+print -r -- $'#!/bin/sh\n[ "$1 $2" = "version -m" ] && cat "$3"' >$fake/bin/go
+chmod +x $fake/go/bin/installed-go $fake/go/bin/installed-go-tool $fake/bin/go
 
-hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started)
+hook_env=(HOME=$fake CLAUDE_CODE_CHILD_NOTES_DIR=$fake/notes/project/s-other/started HOMEBREW_PREFIX=$fake/homebrew npm_config_prefix=
+  PNPM_HOME= BUN_INSTALL= CARGO_HOME= UV_TOOL_DIR= PIPX_HOME= GEM_HOME= GOPATH= GOBIN= PATH=$fake/bin:$PATH)
 approve_source=$approve
 approve_snapshot=$fake/approver-snapshot
 mkdir -p "$approve_snapshot/scripts"
