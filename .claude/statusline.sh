@@ -311,36 +311,30 @@ build_battery() {
 }
 
 build_pace_battery() {
-  local pct=$1 pace_cell=$2 over=$3 filled=$(( $1 * 10 / 100 )) cell drawn='' cell_color tint_percent half
-  local pace_color within_color overflow_color
+  local pct=$1 pace_cell=$2 over=$3 filled=$(( $1 * 10 / 100 )) half_used='' cell tint_percent half
   [[ "$filled" -gt 10 ]] && filled=10
-  printf -v pace_color '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
-  battery_color=$pace_color
-  battery=''
-  if [[ -n "$over" ]]; then
-    printf -v within_color '\033[38;2;%d;%d;%dm' "${yellow_rgb[@]}"
-    printf -v overflow_color '\033[38;2;%d;%d;%dm' "${red_rgb[@]}"
-  fi
+  [[ $(( pct * 10 % 100 )) -ge 50 ]] && half_used=1
+  [[ "$filled" -eq 10 ]] && over=''
+  [[ "$filled" -eq "$pace_cell" ]] && [[ -z "$half_used" ]] && over=''
+  printf -v battery_color '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
+  battery=$battery_color
   for (( cell = 0; cell < 10; cell++ )); do
-    cell_color=$pace_color
-    if [[ -n "$over" ]]; then
-      if [[ "$cell" -lt "$pace_cell" ]]; then cell_color=$within_color; else cell_color=$overflow_color; fi
-    fi
-    if [[ "$cell" -lt "$filled" ]]; then
-      [[ "$drawn" = "$cell_color" ]] || battery+=$cell_color
-      battery+=█ drawn=$cell_color
-    elif [[ "$cell" -eq "$filled" ]] && [[ $(( pct * 10 % 100 )) -ge 50 ]]; then
+    if [[ -n "$over" ]] && [[ "$cell" -lt "$pace_cell" ]]; then
+      battery+=▒
+    elif [[ "$cell" -lt "$filled" ]]; then
+      battery+=█
+    elif [[ "$cell" -eq "$filled" ]] && [[ -n "$half_used" ]]; then
       tint_percent=25
       [[ "$cell" -lt "$pace_cell" ]] && tint_percent=50
-      printf -v half '\033[48;2;%d;%d;%dm%s▌\033[49m' \
+      printf -v half '\033[48;2;%d;%d;%dm▌\033[49m' \
         $(( background_rgb[0] + (r - background_rgb[0]) * tint_percent / 100 )) \
         $(( background_rgb[1] + (g - background_rgb[1]) * tint_percent / 100 )) \
-        $(( background_rgb[2] + (b - background_rgb[2]) * tint_percent / 100 )) "$cell_color"
-      battery+=$half drawn=$cell_color
+        $(( background_rgb[2] + (b - background_rgb[2]) * tint_percent / 100 ))
+      battery+=$half
+    elif [[ "$cell" -lt "$pace_cell" ]]; then
+      battery+=▒
     else
-      [[ "$drawn" = "$pace_color" ]] || battery+=$pace_color
-      drawn=$pace_color
-      if [[ "$cell" -lt "$pace_cell" ]]; then battery+=▒; else battery+=░; fi
+      battery+=░
     fi
   done
 }
@@ -505,9 +499,6 @@ format_countdown() {
   printf -v countdown '(resets in \033[38;2;%d;%d;%dm%s%b)' "$r" "$g" "$b" "$remaining" "$RESET"
 }
 
-# Sets weekly_part to a label, a pace bar (used cells solid, the track tinted darker up to where an even
-# burn would put the week by now, used cells past that point red), and the percent. A fourth argument
-# marks 100 as "at or over."
 weekly_battery() {
   local label=$1 pct=$2 resets=$3 week_left=$(( $3 - now )) pace_cell=-1 percent over=''
   if [[ "$week_left" -gt 0 ]]; then

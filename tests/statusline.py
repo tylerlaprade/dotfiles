@@ -765,8 +765,14 @@ class StatuslineTest(unittest.TestCase):
         cases = {
             "behind pace": (15, timedelta(days=3, hours=12), "█▌▒▒▒░░░░░ 15%", False),
             "on pace": (50, timedelta(days=3, hours=12), "█████░░░░░ 50%", False),
-            "ahead of pace": (62, timedelta(days=5), "██████░░░░ 62%", True),
-            "nearly out": (96, timedelta(hours=18), "█████████▌ 96%", True),
+            "ahead of pace": (62, timedelta(days=5), "▒▒████░░░░ 62%", True),
+            "nearly out": (96, timedelta(hours=18), "▒▒▒▒▒▒▒▒█▌ 96%", True),
+            "ahead by less than a cell": (
+                52,
+                timedelta(days=3, hours=12),
+                "█████░░░░░ 52%",
+                True,
+            ),
             "over the limit": (100, timedelta(days=1), "██████████ 100%+", True),
         }
         for name, (seven_day, left, expected, over) in cases.items():
@@ -777,13 +783,10 @@ class StatuslineTest(unittest.TestCase):
                 if not over:
                     self.assertEqual(percent, battery, line)
 
-    def test_weekly_battery_over_pace_fills_yellow_before_the_pace_and_red_past_it(
-        self,
-    ) -> None:
+    def test_weekly_battery_over_pace_dims_the_pace_and_keeps_one_hue(self) -> None:
         line = self.render_without_five_hour_limit(at(15, 0), 62, timedelta(days=5))
         self.assertRegex(
-            line,
-            r"7d \x1b\[38;2;240;198;116m██\x1b\[38;2;204;102;102m████",
+            line, r"7d (\x1b\[38;2;\d+;\d+;\d+m)▒▒████░░░░\x1b\[0m \1(?:62%)"
         )
 
     def test_weekly_battery_half_cell_sits_on_its_track_tint(self) -> None:
@@ -796,9 +799,7 @@ class StatuslineTest(unittest.TestCase):
             with self.subTest(case=name):
                 line = self.render_without_five_hour_limit(now, seven_day, left)
                 battery = weekly_colors(line)[0]
-                match = re.search(
-                    r"\x1b\[48;2;(\d+);(\d+);(\d+)m\x1b\[38;2;\d+;\d+;\d+m▌", line
-                )
+                match = re.search(r"\x1b\[48;2;(\d+);(\d+);(\d+)m▌", line)
                 if match is None:
                     self.fail(line)
                 expected = tuple(
@@ -881,7 +882,7 @@ class StatuslineTest(unittest.TestCase):
         line = self.render_weekly_limits(now, 35, 70, timedelta(days=3, hours=12))
         self.assertEqual(
             visible(line),
-            "Usage (resets in 3d 12h) · 7d ███▌▒░░░░░ 35% · Fable ███████░░░ 70%",
+            "Usage (resets in 3d 12h) · 7d ███▌▒░░░░░ 35% · Fable ▒▒▒▒▒██░░░ 70%",
         )
         fable = re.search(
             r"Fable \x1b\[38;2;(\d+;\d+;\d+)m.*?\x1b\[38;2;(\d+;\d+;\d+)m70%", line
@@ -917,7 +918,7 @@ class StatuslineTest(unittest.TestCase):
         )
         self.assertEqual(
             visible(line),
-            "Usage · 7d █████▌░░░░ 55% (resets in 2d 3h) · Fable ████░░░░░░ 40% (resets in 5d 1h)",
+            "Usage · 7d █████▌░░░░ 55% (resets in 2d 3h) · Fable ▒▒██░░░░░░ 40% (resets in 5d 1h)",
         )
 
     def test_clock_and_resets_follow_the_local_time_zone(self) -> None:
