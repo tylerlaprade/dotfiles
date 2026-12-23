@@ -343,7 +343,7 @@ class Rex:
             for window in cast(
                 "dict[str, list[Window]]",
                 self.reply("api", "call", "-s", session["session_id"], "session.view"),
-            )["windows"]
+            ).get("windows", [])
         ]
 
     def terminal(self, block: str) -> Iterator[str]:

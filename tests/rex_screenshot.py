@@ -45,6 +45,9 @@ class Colors(Protocol):
 
 
 class CapturingRex(Protocol):
+    reply: Callable[..., object]
+
+    def tabs(self) -> list[object]: ...
     def terminal(self, block: str) -> Iterator[str]: ...
 
 
@@ -138,6 +141,23 @@ class RexScreenshotTest(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_a_rex_session_with_no_tabs_hides_no_other_tab(self) -> None:
+        shown = tab("block:1", owned=False)
+        views = {
+            "session:empty": {"label": "Review"},
+            "session:full": {"label": "Workers", "windows": [shown]},
+        }
+
+        def reply(*arguments: str) -> object:
+            if arguments[0] == "ls":
+                return {"sessions": [{"session_id": name} for name in views]}
+            return views[arguments[3]]
+
+        with mock.patch.object(self.screenshot.Rex, "__init__", return_value=None):
+            rex = self.screenshot.Rex()
+        rex.reply = reply
+        self.assertEqual(rex.tabs(), [shown])
 
     def drawn(self, terminal: str, rows: int, columns: int = 10) -> str:
         screen = self.screenshot.parse_screen([palette(), terminal], rows)
