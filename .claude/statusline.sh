@@ -310,26 +310,21 @@ build_battery() {
   done
 }
 
-# Sets battery to a 10-cell pace bar: solid █ for what is used, the track tinted in the color the caller
-# left in r, g, b (▒ up to pace_cell, where even spending would be by now, ░ beyond), and half a cell
-# (▌ over the tint) for a used tenth of 5 or more. When over is set, used cells before pace_cell are
-# green and those from it on are red; otherwise they take the pace color. Sets battery_color to the pace
-# color for the percent. Sets variables instead of printing, so a render starts no subshell.
 build_pace_battery() {
   local pct=$1 pace_cell=$2 over=$3 filled=$(( $1 * 10 / 100 )) cell drawn='' cell_color tint_percent half
-  local pace_color calm_color overflow_color
+  local pace_color within_color overflow_color
   [[ "$filled" -gt 10 ]] && filled=10
   printf -v pace_color '\033[38;2;%d;%d;%dm' "$r" "$g" "$b"
   battery_color=$pace_color
   battery=''
   if [[ -n "$over" ]]; then
-    printf -v calm_color '\033[38;2;%d;%d;%dm' "${green_rgb[@]}"
+    printf -v within_color '\033[38;2;%d;%d;%dm' "${yellow_rgb[@]}"
     printf -v overflow_color '\033[38;2;%d;%d;%dm' "${red_rgb[@]}"
   fi
   for (( cell = 0; cell < 10; cell++ )); do
     cell_color=$pace_color
     if [[ -n "$over" ]]; then
-      if [[ "$cell" -lt "$pace_cell" ]]; then cell_color=$calm_color; else cell_color=$overflow_color; fi
+      if [[ "$cell" -lt "$pace_cell" ]]; then cell_color=$within_color; else cell_color=$overflow_color; fi
     fi
     if [[ "$cell" -lt "$filled" ]]; then
       [[ "$drawn" = "$cell_color" ]] || battery+=$cell_color

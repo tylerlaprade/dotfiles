@@ -777,11 +777,13 @@ class StatuslineTest(unittest.TestCase):
                 if not over:
                     self.assertEqual(percent, battery, line)
 
-    def test_weekly_battery_fills_green_before_the_pace_and_red_past_it(self) -> None:
+    def test_weekly_battery_over_pace_fills_yellow_before_the_pace_and_red_past_it(
+        self,
+    ) -> None:
         line = self.render_without_five_hour_limit(at(15, 0), 62, timedelta(days=5))
         self.assertRegex(
             line,
-            r"7d \x1b\[38;2;(?!204;102;102m)\d+;\d+;\d+m██\x1b\[38;2;204;102;102m████",
+            r"7d \x1b\[38;2;240;198;116m██\x1b\[38;2;204;102;102m████",
         )
 
     def test_weekly_battery_half_cell_sits_on_its_track_tint(self) -> None:
