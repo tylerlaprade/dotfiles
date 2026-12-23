@@ -32,6 +32,8 @@ against the hourly limit every session and the agent ledger share. When that lim
 resets, sleeps until then, and does not count that time toward the timeout. Any other GitHub read that fails is said on
 stderr with gh's own message and tried again at the next interval. The third failure in a row ends the wait.
 
+A COMMIT whose files hold no workflow gets no run, so it exits 0 at once and says so.
+
 It exits 1 when a run did not succeed, and 2 when it is misused, when GitHub can't be read, when no run covers the
 commit within the timeout, or when a run is still going at the timeout.
 """
@@ -304,6 +306,17 @@ def head_of(revision: str) -> str:
     ).stdout.strip()
 
 
+def has_no_workflow(commit: str) -> bool:
+    """Whether this repo holds COMMIT and its files name no workflow. A commit it doesn't hold may have one."""
+    listed = subprocess.run(
+        ["git", "ls-tree", "--full-tree", "--name-only", commit, ".github/workflows/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return listed.returncode == 0 and listed.stdout.strip() == ""
+
+
 def trouble(commit: str, runs: list[str], timeout: float) -> str:
     found = "unfinished runs: " + "; ".join(runs) if len(runs) > 0 else "no run"
     return f"ci-wait: {commit[:7]} had {found} after {timeout:g} seconds"
@@ -391,6 +404,9 @@ def main() -> int:
     _ = parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS)
     options = parser.parse_args(namespace=Options())
     commit = head_of("HEAD" if options.commit is None else options.commit)
+    if has_no_workflow(commit):
+        print(f"{commit[:7]} has no GitHub workflow, so no run checks it.")
+        return 0
     seen = final_look(commit, options)
     if seen is None:
         return UNFINISHED

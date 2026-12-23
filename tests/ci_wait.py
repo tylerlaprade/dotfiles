@@ -166,11 +166,27 @@ class CiWaitTest(unittest.TestCase):
         self.git("init", "--quiet")
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
+        workflow = self.state / ".github/workflows/checks.yml"
+        workflow.parent.mkdir(parents=True)
+        _ = workflow.write_text("name: Checks\n")
+        self.git("add", str(workflow))
         commits: list[str] = []
         for number in range(count):
             self.git("commit", "--quiet", "--allow-empty", "-m", str(number))
             commits.append(self.git("rev-parse", "HEAD"))
         return commits
+
+    def test_a_commit_with_no_workflow_ends_the_wait_without_asking_github(
+        self,
+    ) -> None:
+        self.pushed_in_turn(1)
+        self.git("rm", "--quiet", "-r", ".github")
+        self.git("commit", "--quiet", "-m", "no workflow")
+        commit = self.git("rev-parse", "HEAD")
+        done = self.wait_given(["gh: Not Found (HTTP 404)"], commit=commit)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("no run checks it", done.stdout)
+        self.assertFalse((self.state / "reads").exists())
 
     def git(self, *arguments: str) -> str:
         return subprocess.run(
