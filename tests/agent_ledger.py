@@ -981,7 +981,35 @@ class Filing(unittest.TestCase):
         self.assertEqual(self.payloads.read_text().count(r"first\nfull evidence"), 2)
         self.assertEqual(self.payloads.read_text().count("second evidence"), 2)
 
-    def test_ambiguous_create_is_only_reconciled_and_never_reposted(self) -> None:
+    def test_an_ambiguous_create_is_sent_again_once_no_receipt_can_still_appear(
+        self,
+    ) -> None:
+        (self.home / "lost-response").touch()
+        self.assertNotEqual(self.report().returncode, 0)
+        [path] = (self.home / ".local/state/agent-ledger/unfiled/submissions").glob(
+            "*.json"
+        )
+        submission = cast("dict[str, object]", decode(path.read_text()))
+        submission["tried"] = "2026-12-14T00:00:00+00:00"
+        _ = path.write_text(json.dumps(submission))
+        self.assertNotEqual(self.ledger("retry-feedback").returncode, 0)
+        self.assertEqual(len(self.payloads.read_text().splitlines()), 2)
+
+        (self.home / "lost-response").unlink()
+        early = self.ledger("retry-feedback")
+        self.assertIn("no receipt is visible", early.stderr)
+        self.assertEqual(len(self.payloads.read_text().splitlines()), 2)
+
+        submission["uncertain"] = True
+        _ = path.write_text(json.dumps(submission))
+        filed = self.ledger("retry-feedback")
+        self.assertEqual(filed.returncode, 0, filed.stderr)
+        self.assertEqual(filed.stdout.strip(), "https://example.com/1")
+        self.assertFalse(path.exists())
+
+    def test_an_ambiguous_create_is_not_sent_again_while_its_receipt_may_still_appear(
+        self,
+    ) -> None:
         (self.home / "lost-response").touch()
         self.assertNotEqual(self.report().returncode, 0)
         first_payload = self.payloads.read_text()

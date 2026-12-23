@@ -22,7 +22,8 @@ manual check of item N, which `list --stale` counts.
 A CI run files no feedback: it prints what it would have filed and fails.
 Feedback is saved on this Mac before sending. List shows pending submissions
 in ~/.local/state/agent-ledger/unfiled. Use retry-feedback to send rejected
-submissions again or recover receipts for an uncertain create.
+submissions again or recover receipts for an uncertain create, which is sent
+again once GitHub still shows no receipt 15 minutes after the last try.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,6 +94,7 @@ LIST_OPEN = (
 )
 LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
 GH_TIMEOUT_SECONDS = 60
+RECEIPT_SHOWS_WITHIN = timedelta(minutes=15)
 NO_ADDRESS_FOUND = re.compile(r"^error connecting to \S+$", re.MULTILINE)
 CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
 STATE = Path.home() / ".local" / "state" / "agent-ledger"
@@ -123,6 +125,7 @@ class Submission(TypedDict):
     created: str
     payload: JSON
     uncertain: bool
+    tried: NotRequired[str]
     error: str
 
 
@@ -897,7 +900,7 @@ def submission_marker(path: Path) -> str:
     return f"<!-- agent-ledger feedback {path.stem} -->"
 
 
-def recover_receipt(path: Path) -> str:
+def recover_receipt(path: Path, submission: Submission) -> str | None:
     marker = submission_marker(path)
     reply = gh(
         "api",
@@ -906,12 +909,14 @@ def recover_receipt(path: Path) -> str:
         f'.[] | select((.body // "") | endswith("{marker}")) | .html_url',
         f"repos/{LEDGER}/issues?state=all&per_page=100",
     ).strip()
-    if reply == "":
-        # GitHub's issue create API has no idempotency key. Absence is not proof the POST failed.
-        raise LedgerError(
-            f"Create outcome is uncertain and no receipt is visible for {path.stem}."
-        )
-    return reply
+    if reply != "":
+        return reply
+    tried = datetime.fromisoformat(submission.get("tried", submission["created"]))
+    if datetime.now(UTC) - tried > RECEIPT_SHOWS_WITHIN:
+        return None
+    raise LedgerError(
+        f"Create outcome is uncertain and no receipt is visible for {path.stem}."
+    )
 
 
 def create_feedback(path: Path, payload: JSON) -> str:
@@ -928,10 +933,10 @@ def create_feedback(path: Path, payload: JSON) -> str:
 
 def deliver_submission(path: Path, submission: Submission) -> None:
     try:
-        if submission["uncertain"]:
-            url = recover_receipt(path)
-        else:
+        url = recover_receipt(path, submission) if submission["uncertain"] else None
+        if url is None:
             submission["uncertain"] = True
+            submission["tried"] = datetime.now(UTC).isoformat()
             save_json(path, submission)
             try:
                 url = create_feedback(path, submission["payload"])
