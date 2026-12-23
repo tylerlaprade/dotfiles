@@ -120,7 +120,7 @@ for command item in 'brew uninstall installed-formula' installed-formula 'cargo 
   'uv add listed-http brand-new-lib' brand-new-lib "cd $fake/scratch && npm install playwright@1.66.0 brand-new-lib" brand-new-lib \
   "cd $fake/scratch && npm install playwright-core" playwright-core 'npm install playwright' playwright \
   "cd $fake/scratch && npm install react" react 'cd "$TMPDIR/pw" && npm install playwright' playwright \
-  "(cd $fake/scratch && ls) && npm install playwright" playwright; do
+  "(cd $fake/scratch && ls) && npm install playwright" playwright 'npx @someone/test' @someone/test 'bunx @someone/ls' @someone/ls 'npx someone/ls' someone/ls; do
   check "The lead runs: approve-install 'Worker one' $item" s-worker $command
 done
 

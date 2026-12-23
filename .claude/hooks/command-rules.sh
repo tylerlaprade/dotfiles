@@ -462,7 +462,7 @@ runs_installed() {
   local runner=$1 package folder cached
   normalized "$2"
   package=$normal
-  type -P "${package##*/}" >/dev/null && return 0
+  [[ $package == */* ]] || ! type -P "$package" >/dev/null || return 0
   folder=$event_cwd
   while [[ -n $folder ]]; do
     [[ -x $folder/node_modules/.bin/${package##*/} ]] && return 0
