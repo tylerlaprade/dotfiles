@@ -85,6 +85,19 @@ class PrivateStringsTest(unittest.TestCase):
         )
         self.assertEqual(self.check("settings.json").returncode, 0)
 
+    def test_a_vocabulary_term_on_the_pushed_default_branch_passes_on_an_older_branch(
+        self,
+    ) -> None:
+        self.git("switch", "--quiet", "--create", "contribution")
+        self.git("switch", "--quiet", "-")
+        (self.repo / "dock.json").write_text('{\n  "folder": "Zephyrine"\n}\n')
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "public")
+        self.git("update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        self.git("switch", "--quiet", "contribution")
+        (self.repo / "dock.json").write_text('{\n  "folder": "Zephyrine"\n}\n')
+        self.assertEqual(self.check("dock.json").returncode, 0)
+
     def test_a_private_string_already_committed_in_an_unchanged_line_passes(
         self,
     ) -> None:

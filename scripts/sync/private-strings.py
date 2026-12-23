@@ -3,7 +3,7 @@
 
 The daily sync runs it before each Mac commits the settings files the syncs wrote, because nobody reads those commits
 before they are pushed. A private string is a line of dotfiles-private's private-strings.txt, or a term of
-Hex's vocabulary that the public repo's last commit does not already use: a name added to the vocabulary is private
+Hex's vocabulary that neither the public repo's last commit nor its pushed default branch already uses: a name added to the vocabulary is private
 from the start, while a product name the repo already uses passes. A string matches as a whole word in any case, and
 a hyphen counts as part of a word, so "Quillon" does not match "quillon-label". A line "OWNER/REPO STRING" in
 dotfiles-private's private-strings-allowed.txt lets that one GitHub repository use a listed string, such as a name an
@@ -21,6 +21,7 @@ import json
 import re
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import cast
 
@@ -42,10 +43,20 @@ def git(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@cache
+def public_commits(repo: Path) -> tuple[str, ...]:
+    return tuple(
+        commit
+        for commit in ("HEAD", "refs/remotes/origin/HEAD")
+        if git(repo, "rev-parse", "--verify", "--quiet", commit).returncode == 0
+    )
+
+
 def already_public(repo: Path, term: str) -> bool:
-    if git(repo, "rev-parse", "--verify", "--quiet", "HEAD").returncode != 0:
+    commits = public_commits(repo)
+    if len(commits) == 0:
         return False
-    found = git(repo, "grep", "-I", "-i", "-F", "-h", "-e", term, "HEAD", "--")
+    found = git(repo, "grep", "-I", "-i", "-F", "-h", "-e", term, *commits, "--")
     if found.returncode not in {0, 1}:
         raise SystemExit(f"git grep in {repo}: {found.stderr.strip()}")
     whole_word = matcher(term)
