@@ -42,6 +42,8 @@ REFUSED = {
     "toml": ("a.toml", "a = 1\n# why\n", 2),
     "yaml": ("a.yml", "a: 1\n# why\n", 2),
     "yaml after block scalar": ("a.yml", "a: |\n  text\nb: 1\n# why\n", 4),
+    "go directive with a space": ("a.go", "package a\n// go:noinline\n", 2),
+    "commented-out export": ("a.js", "let a = 1\n//export const b = 2\n", 2),
     "nix": ("a.nix", "{ }\n# why\n", 2),
     "lua": ("a.lua", "x = 1\n-- why\n", 2),
     "lua block": ("a.lua", "x = 1\n--[[ why ]]\n", 2),
@@ -72,6 +74,10 @@ ALLOWED = {
     "python coding line": ("a.py", "x = 1\n# -*- coding: utf-8 -*-\n"),
     "python type line": ("a.py", "x = []\n# type: list[int]\n"),
     "shellcheck shell": ("a.sh", "echo hi\n# shellcheck shell=bash\n"),
+    "go compiler directive": (
+        "a.go",
+        "package a\n\n//go:noinline\nfunc f() {}\n\n//export g\nfunc g() {}\n",
+    ),
     "swiftlint enable": ("a.swift", "let a = 1\n// swiftlint:enable all\n"),
     "rust expect attribute": (
         "a.rs",

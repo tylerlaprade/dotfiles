@@ -263,6 +263,7 @@ SUPPRESSION = re.compile(
     re.IGNORECASE,
 )
 DIRECTIVE = re.compile(r"shellcheck\s|swiftlint:|type:|vim?:|coding[:=]")
+GO_DIRECTIVE = re.compile(r"//(?:go:[a-z]|(?:export|extern|line)\s)")
 DRIZZLE_BREAKPOINT = "--> statement-breakpoint"
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)")
 COMMENT_WORD = re.compile(r"\w+(?:['-]\w+)*")
@@ -652,8 +653,10 @@ def attribute_excluded(paths: list[str]) -> set[str]:
     }
 
 
-def directive_kind(comment: Comment) -> str | None:
+def directive_kind(comment: Comment, path: str) -> str | None:
     if comment.line == 1 and comment.text.startswith("#!"):
+        return "allowed"
+    if path.endswith(".go") and GO_DIRECTIVE.match(comment.text) is not None:
         return "allowed"
     body = comment.text.lstrip("#/;-*<!> \t")
     if SUPPRESSION.match(body) is not None:
@@ -759,7 +762,7 @@ def check(change: StagedChange) -> Findings:
                 continue
             source = lines[comment.line - 1].strip()
             report = f"  {path}:{comment.line}: {source}"
-            kind = directive_kind(comment)
+            kind = directive_kind(comment, path)
             if kind == "suppression":
                 findings.warned.append(report)
             elif kind is None and source not in change.removed:
