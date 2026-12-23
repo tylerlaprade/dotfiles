@@ -33,7 +33,7 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
       - name: Get the tools the scripts call, from Homebrew's bottles
-        run: brew install python rsync coreutils ripgrep shfmt ruff pyrefly bun
+        run: brew install python rsync coreutils ripgrep shfmt shellcheck ruff pyrefly bun
       - name: Link the shared lint policy where the project configs extend it
         run: ln -s "$PWD/.config" ../../.config
       - name: Get the latest Kanata, whose simulator the kid lock test builds
