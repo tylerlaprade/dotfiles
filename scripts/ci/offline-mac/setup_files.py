@@ -26,7 +26,8 @@ UNUSED = re.compile(
     | \.claude/statusline\.sh
     | scripts/ (?:
         agent-sweep | agent-trailers | approve-code | ci-wait | claude-offers-seen | comment_check
-        | keychain-unlocked | latest_failed_command | mac_in_use | machine-facts | markdown-links | private_strings_check | probe-purge
+        | keychain-unlocked | latest_failed_command | listening-allowance | mac_in_use | machine-facts | markdown-links
+        | private_strings_check | probe-purge
         | push-tests | resume_schedule | rex-screenshot | share-file | skill-audit | tell-tyler
       ) \.py
     | scripts/ (?:
@@ -42,7 +43,8 @@ UNUSED = re.compile(
     | scripts/bin/claudex-routes\.json
     | scripts/bin/ (?:
         agent-send | agent-sweep | antigravity-hook | approve-code | approve-install | ci-wait | claude-offers-seen
-        | commit-own | failed-command-guard | ios-install | machine-facts | probe-purge | rex-screenshot | share-file
+        | commit-own | failed-command-guard | ios-install | listening-allowance | machine-facts | probe-purge
+        | rex-screenshot | share-file
         | skill-audit | tell-tyler
       )
     | scripts/setup/audit-before-wipe\.sh
