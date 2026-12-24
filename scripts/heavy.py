@@ -108,6 +108,7 @@ CRITICAL_PRESSURE = 4
 # one of those over 0.6 GiB within about 20 s. Builds that peak at link time, 50 to 120 s in, are left to the pressure
 # check, since waiting that long between starts would stall every queue.
 SETTLE_SECONDS = 20
+SHOWN_CHARACTERS = 160
 BACKGROUND_NICENESS = 10
 POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
@@ -236,6 +237,15 @@ def job_record(command: list[str]) -> JSON:
     }
 
 
+def shown(command: str) -> str:
+    """COMMAND as a message names it. A whole inline script would cost each waiting agent thousands of tokens."""
+    return (
+        command
+        if len(command) <= SHOWN_CHARACTERS
+        else f"{command[:SHOWN_CHARACTERS]}…"
+    )
+
+
 def described(record: JSON) -> str:
     started = record.get("started")
     since = (
@@ -244,7 +254,9 @@ def described(record: JSON) -> str:
         if isinstance(started, str)
         else "?"
     )
-    return f"`{record.get('command')}` in {record.get('folder')} since {since}"
+    return (
+        f"`{shown(str(record.get('command')))}` in {record.get('folder')} since {since}"
+    )
 
 
 def running_records() -> list[JSON]:
@@ -275,7 +287,7 @@ def running_jobs(*, alone_only: bool = False) -> str:
 
 def names(chosen: Callable[[JSON], bool]) -> str:
     return "; ".join(
-        f"`{record.get('command')}` in {record.get('folder')}"
+        f"`{shown(str(record.get('command')))}` in {record.get('folder')}"
         for record in running_records()
         if chosen(record)
     )
@@ -802,7 +814,7 @@ def last_alone() -> str:
     ran = record.get("ran")
     if not isinstance(ran, str):
         return "it has not run alone before"
-    return f"`{record.get('command')}` last ran alone at {datetime.fromisoformat(ran).astimezone():%b %d %H:%M} and exited {record.get('status')}"
+    return f"`{shown(str(record.get('command')))}` last ran alone at {datetime.fromisoformat(ran).astimezone():%b %d %H:%M} and exited {record.get('status')}"
 
 
 def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> int:
@@ -922,7 +934,7 @@ def main() -> None:
         if gate is None:
             since = leave_pending(command)
             print(
-                f"heavy: {shlex.join(command)} waits for a moment with no heavy job running, pending since "
+                f"heavy: {shown(shlex.join(command))} waits for a moment with no heavy job running, pending since "
                 f"{datetime.fromisoformat(since).astimezone():%b %d %H:%M}, and the next heavy job to end with none "
                 f"other running starts it; {last_alone()}",
                 file=sys.stderr,

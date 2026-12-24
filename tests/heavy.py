@@ -313,6 +313,21 @@ class Gate(unittest.TestCase):
             r"waiting for `brew upgrade` in ~ since \d\d:\d\d, \d+ min ago, which runs alone, to finish",
         )
 
+    def test_a_message_cuts_a_long_command_and_the_records_keep_it_whole(self) -> None:
+        script = "print('step')\n" * 500
+        self.hold_lock(self.slots / "gate", shared=True)
+        gate.record_alone(["python3", "-c", script], 0)
+        status, said = self.run_main("--alone", "--pending", "true", script)
+        self.assertEqual(status, 75)
+        self.assertEqual(said.count("…"), 2)
+        self.assertLess(len(said), 1000)
+        self.assertEqual(self.pending()["command"], ["true", script])
+        record = self.slots / "slot-1"
+        _ = record.write_text(
+            json.dumps({"command": script, "folder": "~", "gate": os.getpid()})
+        )
+        self.assertLess(len(gate.running_jobs()), 300)
+
     def log_after_waiting(self, seconds: float, *, behind: int = 0) -> str:
         """What heavy logs for a job that a job running alone held back that long, behind that many others in line."""
         holder = self.hold_lock(self.slots / "gate")
