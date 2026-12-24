@@ -87,6 +87,16 @@ class ReportOnceTest(unittest.TestCase):
             self.step(words, watcher=True)
         self.assertEqual(self.filed(), ["feedback"])
 
+    def test_a_dropped_connection_is_reported_only_when_the_next_run_drops_too(
+        self,
+    ) -> None:
+        reset = "Read from remote host ssh.github.com: Connection reset by peer"
+        for words in (reset, None, "Read: Operation timed out", None, reset):
+            self.step(words)
+        self.assertEqual(self.filed(), [])
+        self.step("client_loop: send disconnect: Broken pipe")
+        self.assertEqual(self.filed(), ["feedback"])
+
     def test_a_report_whose_state_is_unknown_files_nothing(self) -> None:
         self.step("Chrome failed")
         self.state.unlink()

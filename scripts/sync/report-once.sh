@@ -4,6 +4,7 @@
 # One step has at most one open report on each Mac. The same words are never filed twice. Other words go on the open
 # report as a note, and only from a whole sync, because the settings watcher runs each minute and once filed one
 # refused setting 152 times, each with its own timestamp. Once the report is closed, the next failure files a new one.
+# A dropped connection to GitHub mends itself by the next run, so a step reports one only when it drops twice in a row.
 # Reads DOTFILES and settings_only from the caller. A record holds the last words' fingerprint, blank while the step
 # succeeds, and the report's URL.
 reported="$HOME/.local/state/dotfiles-sync/reported"
@@ -38,6 +39,7 @@ report_cleared() {
     rm -f "$reported/$1"
   fi
 }
+dropped_connection='Connection (reset|closed|timed out)|Operation timed out|Broken pipe|unexpected disconnect|Could not resolve host'
 reported_step() {
   local name=$1 errors status said host
   shift
@@ -48,7 +50,14 @@ reported_step() {
   rm -f "$errors"
   [[ -n $said ]] && printf '%s\n' "$said" >&2
   if [[ $status -eq 0 ]]; then
+    rm -f "$reported/$name.dropped"
     report_cleared "$name"
+    return 0
+  fi
+  if [[ $said =~ $dropped_connection && ! -f "$reported/$name.dropped" ]]; then
+    mkdir -p "$reported"
+    touch "$reported/$name.dropped"
+    echo "$name lost its connection, so it waits for the next run and is reported if that one drops too." >&2
     return 0
   fi
   host=$(scutil --get LocalHostName)
