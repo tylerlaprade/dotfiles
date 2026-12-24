@@ -9,6 +9,7 @@ from typing import override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 WRAPPER = REPOSITORY / "scripts" / "cargo-clippy.py"
+UNSTABLE_LINT = "fake-unstable-lint"
 RUSTC_WARN_LINTS = [f"fake-lint-{index}" for index in range(25)]
 
 
@@ -29,8 +30,10 @@ class ClippyArgsTest(unittest.TestCase):
         )
         self.write_tool(
             "clippy-driver",
-            "#!/bin/sh\ncat <<'EOF'\nLint checks provided by rustc:\n"
+            f"#!/bin/sh\n[ \"$1\" = - ] && {{ echo 'warning: unknown lint: `{UNSTABLE_LINT.replace('-', '_')}`' >&2; exit; }}\n"
+            "cat <<'EOF'\nLint checks provided by rustc:\n"
             + lint_rows
+            + f"\n    {UNSTABLE_LINT}  warn  a listed lint this rustc rejects"
             + "\nLint groups provided by rustc:\nEOF\n",
         )
         self.write_tool(
@@ -109,6 +112,11 @@ class ClippyArgsTest(unittest.TestCase):
             self.cargo_args("clippy", "--", "--lib"),
             ["clippy", "--all-targets", "--all-features"],
         )
+
+    def test_a_default_lint_this_rustc_rejects_is_left_out(self) -> None:
+        lints = self.lint_args(ci=True)
+        self.assertNotIn(f"-D{UNSTABLE_LINT}", lints)
+        self.assertLess({f"-D{lint}" for lint in RUSTC_WARN_LINTS}, set(lints))
 
     def test_pedantic_warns_locally(self) -> None:
         lints = self.lint_args(ci=False)

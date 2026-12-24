@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from typing import cast
 
 PEDANTIC_WHITELIST = {
     "cast-possible-truncation",
@@ -30,10 +32,7 @@ EXTRA_DENY = {
     "todo",
 }
 
-# rustc lists these unstable lints as warn-by-default (tail-call-track-caller
-# since 1.97, malformed-diagnostic-filters since 1.99), then rejects them when
-# stable rustc receives them on the command line.
-HELP_ONLY_RUSTC_LINTS = {"malformed-diagnostic-filters", "tail-call-track-caller"}
+REJECTED_LINT = re.compile(r"unknown lint: `([a-z0-9_]+)`")
 
 MIN_DEFAULT_RUSTC_WARNINGS = 20
 
@@ -64,6 +63,30 @@ def rustup_binary(name: str) -> str:
     return result.stdout.strip()
 
 
+def lints_this_rustc_rejects(clippy_driver: str, lints: list[str]) -> set[str]:
+    with tempfile.TemporaryDirectory() as folder:
+        result = subprocess.run(
+            [
+                clippy_driver,
+                "-",
+                "--crate-type=lib",
+                "--emit=metadata",
+                f"--out-dir={folder}",
+                *(f"-W{lint}" for lint in lints),
+            ],
+            input="",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if result.returncode != 0:
+        raise RuntimeError(f"clippy-driver could not check the lints: {result.stderr}")
+    return {
+        lint.replace("_", "-")
+        for lint in cast("list[str]", REJECTED_LINT.findall(result.stderr))
+    }
+
+
 def rustc_default_warnings(clippy_driver: str) -> list[str]:
     result = subprocess.run(
         [clippy_driver, "-W", "help"],
@@ -89,9 +112,11 @@ def rustc_default_warnings(clippy_driver: str) -> list[str]:
         if match is None:
             continue
         lint: str = match.group(1)
-        if lint != "warnings" and lint not in HELP_ONLY_RUSTC_LINTS:
+        if lint != "warnings":
             warnings.append(lint)
 
+    rejected = lints_this_rustc_rejects(clippy_driver, warnings)
+    warnings = [lint for lint in warnings if lint not in rejected]
     if len(warnings) < MIN_DEFAULT_RUSTC_WARNINGS:
         raise RuntimeError(
             f"found only {len(warnings)} default rustc warnings; refusing to weaken policy"
