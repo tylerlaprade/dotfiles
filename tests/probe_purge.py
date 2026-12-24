@@ -47,6 +47,8 @@ class ProbePurgeTest(unittest.TestCase):
             'echo "rex $*" >>"$CALLS"; block=${5#block:}; '
             '[ -f "$TABS/$block" ] && kill "$(cat "$TABS/$block")"; exit 0',
         )
+        self.fake("rex-path", 'echo "$REX"')
+        self.rex = self.fake_bin / "rex"
         (self.root / "tabs").mkdir()
 
     def add_project(self, folder: Path) -> None:
@@ -107,6 +109,7 @@ class ProbePurgeTest(unittest.TestCase):
             "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "TABS": str(self.root / "tabs"),
+            "REX": str(self.rex),
         }
 
     def probe_purge(self, *arguments: Path | str) -> subprocess.CompletedProcess[str]:
@@ -426,6 +429,18 @@ class ProbePurgeTest(unittest.TestCase):
         self.assertEqual(result.returncode, REFUSED)
         self.assertIn("is not a Rex tab's own program", result.stderr)
         self.assertIsNone(self.tabs[0].poll())
+
+    def test_closes_a_tab_from_a_session_without_rex_on_its_path(self) -> None:
+        session = str(uuid.uuid4())
+        self.open_tab("codex", ["resume", session], "tab-seven")
+        self.rex = self.root / "Rex.app" / "rex"
+        self.rex.parent.mkdir()
+        (self.fake_bin / "rex").rename(self.rex)
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "rex block close -s block:tab-seven block:tab-seven", self.call_log()
+        )
 
     def test_reports_a_tab_that_survives_its_close(self) -> None:
         session = str(uuid.uuid4())

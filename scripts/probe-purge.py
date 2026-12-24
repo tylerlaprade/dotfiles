@@ -36,6 +36,7 @@ import sys
 import tempfile
 import time
 from compression import zstd
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from urllib.parse import unquote
@@ -338,10 +339,18 @@ def session_processes(
     return alone
 
 
+@cache
+def rex() -> str:
+    found = subprocess.run(["rex-path"], capture_output=True, text=True, check=False)
+    if found.returncode != 0:
+        raise PurgeError("rex-path found no Rex on this Mac, so no tab can be closed.")
+    return found.stdout.strip()
+
+
 def folder_in_front(pid: int, block: str) -> str | None:
     """The working folder of PID when it is the Rex tab's own foreground program, or None when it is not."""
     asked = subprocess.run(
-        ["rex", "block", "call", "-s", block, "-b", block, "process"],
+        [rex(), "block", "call", "-s", block, "-b", block, "process"],
         capture_output=True,
         text=True,
         check=False,
@@ -365,7 +374,7 @@ def wait_for_end(harness: str, pids: list[int]) -> list[int]:
 
 def close_tab(harness: str, session: str, block: str) -> None:
     result = subprocess.run(
-        ["rex", "block", "close", "-s", block, block],
+        [rex(), "block", "close", "-s", block, block],
         capture_output=True,
         text=True,
         check=False,
