@@ -92,7 +92,8 @@ LIST_OPEN = (
     "--json",
     ISSUE_FIELDS,
 )
-LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments")
+LIST_OPEN_TEXT = (*LIST_OPEN[:-1], "number,title,body,comments,createdAt")
+PROVENANCE = re.compile(r"From .+, in /.*\.")
 GH_TIMEOUT_SECONDS = 60
 RECEIPT_SHOWS_WITHIN = timedelta(minutes=15)
 NO_ADDRESS_FOUND = re.compile(r"^error connecting to \S+$", re.MULTILINE)
@@ -149,6 +150,7 @@ class Args(argparse.Namespace):
     fit_summary: bool = False
     fit_reason: bool = False
     text: str = ""
+    since: datetime | None = None
     check: Sequence[str] = ()
     project: str | None = None
     owner: str | None = None
@@ -558,10 +560,7 @@ def latest_note(issue: JSON) -> str | None:
                 continue
             if line == "<!-- ask-check-answer -->":
                 continue
-            if (
-                OWNER_MARKER in body
-                and re.fullmatch(r"From .+, in /.*\.", line) is not None
-            ):
+            if OWNER_MARKER in body and PROVENANCE.fullmatch(line) is not None:
                 continue
             return line
     return None
@@ -1039,16 +1038,43 @@ def show_unfiled() -> None:
         )
 
 
+def words_of(body: str) -> str:
+    return "\n".join(
+        line
+        for line in body.splitlines()
+        if not line.strip().startswith(OWNER_MARKER)
+        and PROVENANCE.fullmatch(line.strip()) is None
+    )
+
+
+def says_since(issue: JSON, text: str, since: datetime) -> bool:
+    return any(
+        text in words_of(str(written.get("body")))
+        and datetime.fromisoformat(str(written["createdAt"])) > since
+        for written in [issue, *cast("list[JSON]", issue.get("comments", []))]
+    )
+
+
+def mentions(issue: JSON, text: str) -> bool:
+    return (
+        text in str(issue.get("title"))
+        or text in str(issue.get("body"))
+        or any(
+            text in str(comment.get("body"))
+            for comment in cast("list[JSON]", issue.get("comments", []))
+        )
+    )
+
+
 def holds(args: Args) -> None:
     issues = cast("list[JSON]", parse_json(gh(*LIST_OPEN_TEXT)))
     found = [
         issue["number"]
         for issue in issues
-        if args.text in str(issue.get("title"))
-        or args.text in str(issue.get("body"))
-        or any(
-            args.text in str(comment.get("body"))
-            for comment in cast("list[JSON]", issue.get("comments", []))
+        if (
+            mentions(issue, args.text)
+            if args.since is None
+            else says_since(issue, args.text, args.since)
         )
     ]
     for number in found:
@@ -1321,6 +1347,12 @@ def parser() -> argparse.ArgumentParser:
         help="print each open issue whose title, body or notes hold TEXT, such as a session id to reopen; exit 1 if none",
     )
     command.add_argument("text")
+    command.add_argument(
+        "--since",
+        type=datetime.fromisoformat,
+        metavar="TIME",
+        help="count only what a body or note written after TIME says, not who signed it",
+    )
     command.set_defaults(run=holds)
     return top
 

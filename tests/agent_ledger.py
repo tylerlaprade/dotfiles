@@ -1135,6 +1135,35 @@ class Filing(unittest.TestCase):
             self.gh_calls.read_text(),
         )
 
+    def test_holds_since_counts_only_what_a_later_note_says(self) -> None:
+        held = "88ebf273-c69d-4303-bb41-68340784b6b0"
+        marker = f'<!-- agent-owner {{"kind": "author", "id": "{held}"}} -->'
+        notes = {
+            "too early": ("2026-12-04T15:00:00Z", f"Reopen with --resume {held}."),
+            "only signed": (
+                "2026-12-04T17:00:00Z",
+                f"From Sample, Claude Code session {held}, in /x.\n\n{marker}",
+            ),
+            "says it": ("2026-12-04T17:00:00Z", f"Reopen with --resume {held}."),
+        }
+        for case, (written, note) in notes.items():
+            with self.subTest(case=case):
+                _ = self.issues.write_text(
+                    json.dumps(
+                        [
+                            {
+                                "number": 7,
+                                "title": "The courtyard",
+                                "body": "",
+                                "createdAt": "2026-12-01T00:00:00Z",
+                                "comments": [{"body": note, "createdAt": written}],
+                            }
+                        ]
+                    )
+                )
+                found = self.ledger("holds", held, "--since", "2026-12-04T16:00:00Z")
+                self.assertEqual(found.returncode, 0 if case == "says it" else 1)
+
     def test_new_work_and_a_wait_are_refused_without_a_source_to_check(
         self,
     ) -> None:
