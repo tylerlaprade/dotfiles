@@ -105,7 +105,13 @@ class Heavy(Protocol):
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
     def run(
-        self, command: list[str], /, *, alone: bool = False, for_tyler: bool = False
+        self,
+        command: list[str],
+        /,
+        *,
+        alone: bool = False,
+        for_tyler: bool = False,
+        pre_push: bool = False,
     ) -> int: ...
 
     def running_jobs(self, *, alone_only: bool = False) -> str: ...
@@ -644,6 +650,30 @@ class Gate(unittest.TestCase):
         run(["sh", "-c", 'cat "$0" > "$1"', str(record), str(seen)], for_tyler=True)
         kept = cast("dict[str, object]", json.loads(seen.read_text()))
         self.assertEqual(kept["waitedOnByTyler"], second=True)
+
+    def test_a_pre_push_check_says_so_in_its_record_and_knows_when_it_started(
+        self,
+    ) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        seen = self.slots / "seen.json"
+        started = self.slots / "started"
+        script = 'cat "$0" > "$1"; printf %s "$HEAVY_STARTED" > "$2"'
+        job = ["sh", "-c", script, str(record), str(seen), str(started)]
+        outside = {
+            name: value for name, value in os.environ.items() if name != "HEAVY_JOB"
+        }
+        with (
+            mock.patch.dict(os.environ, outside, clear=True),
+            mock.patch.object(sys, "argv", ["heavy", "--pre-push", *job]),
+            mock.patch("os.nice"),
+            self.assertRaises(SystemExit) as exit_raised,
+        ):
+            gate.main()
+        self.assertEqual(exit_raised.exception.code, 0)
+        kept = cast("dict[str, object]", json.loads(seen.read_text()))
+        self.assertEqual(kept["prePush"], second=True)
+        self.assertNotIn("waitedOnByTyler", kept)
+        self.assertEqual(kept["started"], started.read_text())
 
     def test_a_record_left_by_a_killed_gate_is_cleared(self) -> None:
         dead = subprocess.Popen(["true"])

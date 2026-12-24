@@ -386,6 +386,9 @@
   tests passed goes out at once when it is tried again. Pushes that need the
   same test at the same time share one run. The results are in
   `~/.local/state/push-tests`.
+  memory-watch pauses these checks only when memory is strained, never for
+  processor overload. A test that fails after such a pause runs once more, and
+  the push says so.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex-screenshot <block>`
   from a real pane, in light and dark, at the size Tyler sees.

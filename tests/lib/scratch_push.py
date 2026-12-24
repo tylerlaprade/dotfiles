@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -12,7 +13,35 @@ from typing import override
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 HOOK = REPOSITORY / "scripts" / "push-tests.py"
-FAKE_HEAVY = '#!/bin/sh\necho "$*" >> "$HEAVY_LOG"\nexec "$@"\n'
+HEAVY_STARTED = "2026-12-04T22:00:00+00:00"
+FAKE_HEAVY = f"""#!/bin/sh
+echo "$*" >> "$HEAVY_LOG"
+[ "$1" = --pre-push ] || exit 2
+shift
+HEAVY_STARTED={HEAVY_STARTED} exec "$@"
+"""
+PAUSED_CHECK = """#!/opt/homebrew/bin/python3
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+home = Path.home()
+with (home / "runs").open("a") as runs:
+    _ = runs.write("run\\n")
+count = len((home / "runs").read_text().splitlines())
+paused = json.loads((home / "pause.json").read_text())
+if count == 1 and paused["paused"]:
+    job = {"group": os.getpgrp(), "started": paused["started"]}
+    at = paused["at"] or datetime.now(UTC).isoformat()
+    record = home / ".local/state/agents/memory-episode.json"
+    record.parent.mkdir(parents=True)
+    actions = [{"at": at, "verb": "paused", "job": job}]
+    _ = record.write_text(json.dumps({"episode": {"actions": actions}}))
+print("run", count)
+sys.exit(count < paused["passesOnRun"])
+"""
 WIDGET = "#!/bin/sh\necho ok\n"
 BROKEN_WIDGET = "#!/bin/sh\necho broken\n"
 WIDGET_TEST = """import subprocess
@@ -170,6 +199,28 @@ class ScratchPush(unittest.TestCase):
             ["tar", "-x", "-C", snapshot], input=archive.stdout, check=True
         )
         (snapshot / ".in-use").touch()
+
+    def pause_during_the_first_run(
+        self,
+        *,
+        paused: bool = True,
+        started: str = HEAVY_STARTED,
+        at: str | None = None,
+        passes_on_run: int = 2,
+    ) -> None:
+        _ = (self.home / "pause.json").write_text(
+            json.dumps(
+                {
+                    "paused": paused,
+                    "started": started,
+                    "at": at,
+                    "passesOnRun": passes_on_run,
+                }
+            )
+        )
+
+    def paused_check_runs(self) -> int:
+        return len((self.home / "runs").read_text().splitlines())
 
     def lose_the_next_push(self) -> None:
         lost = self.origin / "hooks" / "pre-receive"

@@ -1,6 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Usage: push-tests REMOTE URL < git's pre-push ref lines
        push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
+       push-tests --check FOLDER
        push-tests --covering REPOSITORY COMMIT < changed paths
 
 Git's pre-push hook for ~/Code/dotfiles, agents, session-guard, claude-title and cw (hook.push-tests in
@@ -38,7 +39,11 @@ this hook.
 In session-guard, claude-title and cw, a push that changes more than Markdown runs the repository's own check script
 instead, inside heavy, in the working tree, where Cargo's build is warm, and every push there checks the links in its
 Markdown files first. In every repository, a push that changes a workflow GitHub could not parse is refused. A pass counts for later pushes of the same
-content when nothing was uncommitted.
+content when nothing was uncommitted. With --check, which the hook runs inside heavy, it runs FOLDER's check script.
+
+Every check runs as `heavy --pre-push`, so memory-watch pauses it only when memory is strained. A test that fails after
+such a pause runs once more, and so does a check script, and the push reports it. Only a pause of this very job, as
+memory-watch recorded it, while that test ran counts; any other failure stands.
 
 A test that passed in a snapshot never runs again on the same content: the test itself and every file that would select
 it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
@@ -51,6 +56,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -60,12 +66,17 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
+
+type JSON = dict[str, object]
+
+parse_json: Callable[[bytes], object] = json.loads
 
 HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
 PYTHON = "/opt/homebrew/bin/python3"
@@ -86,6 +97,8 @@ PASSED = "passed\n"
 FAILED = "failed\n"
 RESULTS_KEPT_PER_TEST = 50
 TESTS_AT_ONCE = 3
+JOB_STARTED = "HEAVY_STARTED"
+MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
 
 
 @dataclass(frozen=True)
@@ -542,16 +555,51 @@ def run_test(
     ]
 
 
+def paused_for_memory_since(moment: datetime) -> bool:
+    try:
+        record = cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
+    except OSError, ValueError:
+        return False
+    episode = cast("JSON | None", record.get("episode"))
+    if episode is None:
+        return False
+    this_job = (os.getpgrp(), os.environ.get(JOB_STARTED))
+    for action in cast("list[JSON]", episode.get("actions", [])):
+        job = cast("JSON", action["job"])
+        if (
+            action["verb"] == "paused"
+            and (job["group"], job["started"]) == this_job
+            and datetime.fromisoformat(str(action["at"])) >= moment
+        ):
+            return True
+    return False
+
+
+def runs_once_more(name: str) -> str:
+    return f"push-tests: {name} failed after memory-watch paused it because memory was strained, so it runs once more"
+
+
+def run_test_again_if_paused(
+    repository: Repository, folder: Path, test: PurePosixPath
+) -> tuple[bool, list[str]]:
+    started = datetime.now(UTC)
+    passed, lines = run_test(repository, folder, test)
+    if passed or not paused_for_memory_since(started):
+        return passed, lines
+    passed, again = run_test(repository, folder, test)
+    return passed, [*lines, runs_once_more(str(test)), *again]
+
+
 def run_unless_under_way(
     repository: Repository, folder: Path, run: TestRun
 ) -> tuple[bool, list[str]]:
     if run.result is None:
-        return run_test(repository, folder, run.test)
+        return run_test_again_if_paused(repository, folder, run.test)
     with run.result.claim() as descriptor:
         if descriptor is None or run.result.passed():
             return True, []
         os.ftruncate(descriptor, 0)
-        passed, lines = run_test(repository, folder, run.test)
+        passed, lines = run_test_again_if_paused(repository, folder, run.test)
         _ = os.write(
             descriptor, ((PASSED if passed else FAILED) + "\n".join(lines)).encode()
         )
@@ -585,7 +633,7 @@ def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
 
 def run_in_heavy(repository: Repository, folder: Path, tests: list[str]) -> int:
     result = subprocess.run(
-        [HEAVY, __file__, "--run", repository.name, folder, *tests],
+        [HEAVY, "--pre-push", __file__, "--run", repository.name, folder, *tests],
         check=False,
         stdout=subprocess.PIPE,
         text=True,
@@ -723,6 +771,19 @@ def links_lead_somewhere(commit: str) -> bool:
     return links.returncode == 0
 
 
+def check_status(folder: Path) -> int:
+    return subprocess.run([folder / CARGO_CHECK], cwd=folder, check=False).returncode
+
+
+def run_check(folder: Path) -> int:
+    started = datetime.now(UTC)
+    status = check_status(folder)
+    if status == 0 or not paused_for_memory_since(started):
+        return status
+    say(runs_once_more(f"./{CARGO_CHECK}"))
+    return check_status(folder)
+
+
 def check_cargo_push(commit: str, working_tree: Path) -> int:
     if not links_lead_somewhere(commit):
         return 1
@@ -741,7 +802,7 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
     before = is_as_committed(working_tree, tree)
     say(f"push-tests: running ./{CARGO_CHECK} in the working tree")
     status = subprocess.run(
-        [HEAVY, working_tree / CARGO_CHECK],
+        [HEAVY, "--pre-push", __file__, "--check", working_tree],
         cwd=working_tree,
         env=outside_git(),
         check=False,
@@ -819,6 +880,8 @@ def main() -> int:
                 )
             ],
         )
+    if sys.argv[1:2] == ["--check"]:
+        return run_check(Path(sys.argv[2]))
     if sys.argv[1:2] == ["--covering"]:
         repository, commit = REPOSITORIES[sys.argv[2]], sys.argv[3]
         changed = {PurePosixPath(line) for line in sys.stdin.read().splitlines()}

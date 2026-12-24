@@ -14,6 +14,7 @@ from tests.lib.scratch_push import (
     BROKEN_WIDGET,
     GATED_TEST,
     PASSING_TEST,
+    PAUSED_CHECK,
     WIDGET,
     WIDGET_TEST,
     ScratchPush,
@@ -436,6 +437,73 @@ class SharedRunTest(ScratchPush):
         self.assertEqual(len(self.runs()), 2)
 
 
+PAUSED_TEST = """import subprocess
+import unittest
+from pathlib import Path
+
+
+class PausedTest(unittest.TestCase):
+    def test_paused_check_passes(self) -> None:
+        check = Path(__file__).resolve().parents[1] / "scripts/paused.py"
+        self.assertEqual(subprocess.run([check], check=False).returncode, 0)
+"""
+
+
+@final
+class PausedForMemoryTest(ScratchPush):
+    def push_paused(self) -> tuple[bool, str]:
+        self.start({"notes.md": "Notes\n"})
+        commit = self.commit(
+            {
+                "scripts/paused.py": PAUSED_CHECK,
+                "tests/paused.py": PAUSED_TEST,
+                "tests/other.py": PASSING_TEST.format(names="scripts/paused.py"),
+            }
+        )
+        self.snapshot(commit)
+        pushed = self.push()
+        self.assertEqual(pushed.returncode == 0, self.remote_has(commit))
+        return pushed.returncode == 0, pushed.stderr
+
+    def test_a_test_that_fails_after_a_memory_pause_runs_once_more_and_says_so(
+        self,
+    ) -> None:
+        self.pause_during_the_first_run()
+        went_out, said = self.push_paused()
+        self.assertTrue(went_out, said)
+        self.assertIn(
+            "tests/paused.py failed after memory-watch paused it because memory was strained, so it runs once more",
+            said,
+        )
+        self.assertIn("push-tests: tests/paused.py passed in", said)
+        self.assertEqual(self.paused_check_runs(), 2)
+        self.assertEqual(said.count("push-tests: tests/other.py passed in"), 1)
+
+    def test_a_test_that_fails_again_after_a_memory_pause_refuses_the_push(
+        self,
+    ) -> None:
+        self.pause_during_the_first_run(passes_on_run=3)
+        went_out, said = self.push_paused()
+        self.assertFalse(went_out)
+        self.assertIn("the push is refused because tests/paused.py failed", said)
+        self.assertEqual(self.paused_check_runs(), 2)
+
+    def test_a_failure_with_no_pause_of_this_job_during_the_test_stands(self) -> None:
+        self.pause_during_the_first_run(paused=False)
+        self.assertFalse(self.push_paused()[0])
+        self.assertEqual(self.paused_check_runs(), 1)
+
+    def test_a_pause_of_another_job_excuses_no_failure(self) -> None:
+        self.pause_during_the_first_run(started="2026-12-04T21:00:00+00:00")
+        self.assertFalse(self.push_paused()[0])
+        self.assertEqual(self.paused_check_runs(), 1)
+
+    def test_a_pause_before_the_test_began_excuses_no_failure(self) -> None:
+        self.pause_during_the_first_run(at="2026-12-04T22:00:01+00:00")
+        self.assertFalse(self.push_paused()[0])
+        self.assertEqual(self.paused_check_runs(), 1)
+
+
 LIBRARY = "VALUE = 1\n"
 BROKEN_LIBRARY = "VALUE = 2\n"
 LIBRARY_TEST = """import sys
@@ -576,6 +644,18 @@ class CargoPushTestsTest(ScratchPush):
         self.assertEqual(self.push().returncode, 0)
         self.assertTrue(self.remote_has(mended))
         self.assertEqual(len(self.heavy_runs()), 2)
+
+    def test_a_check_that_fails_after_a_memory_pause_runs_once_more(self) -> None:
+        for paused, runs in ((True, 2), (False, 1)):
+            with self.subTest(paused=paused):
+                self.setUp()
+                self.pause_during_the_first_run(paused=paused)
+                self.start({"README.md": "Notes\n"})
+                commit = self.commit({"check": PAUSED_CHECK})
+                pushed = self.push()
+                self.assertEqual(self.remote_has(commit), paused, pushed.stderr)
+                self.assertEqual("so it runs once more" in pushed.stderr, paused)
+                self.assertEqual(self.paused_check_runs(), runs)
 
     def test_a_push_of_prose_runs_nothing(self) -> None:
         self.start_project()

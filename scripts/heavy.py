@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/python3
-"""Usage: heavy [--alone [--pending]] [--for-tyler] COMMAND [ARGUMENT...]
+"""Usage: heavy [--alone [--pending]] [--for-tyler] [--pre-push] COMMAND [ARGUMENT...]
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
 enough memory is free, and waits until then, saying once what it waits on. It
@@ -45,6 +45,12 @@ With --for-tyler, for a job Tyler waits on, the job goes ahead of other
 waiters up to the last queued exclusive job or earlier priority job, and does not wait for the
 newest job to settle. Its record says Tyler waits on it, so memory-watch never
 pauses it.
+
+With --pre-push, which push-tests.py gives the checks it runs before a push,
+the job's record says so, and memory-watch never pauses it for processor
+overload, since its tests are timed. Strained memory can still pause it.
+HEAVY_STARTED gives each job the start time its record holds, so a job can find
+itself in memory-watch's record of what it paused.
 
 Every other job runs at a lower CPU priority (nice 10), so a pile of builds
 yields the CPU to the apps Tyler is using, such as Hex, instead of holding a
@@ -114,6 +120,7 @@ POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
 ALONE_GRACE_SECONDS = 30 * 60
 INSIDE_JOB = "HEAVY_JOB"
+JOB_STARTED = "HEAVY_STARTED"
 WAITING_PREFIX = "waiting-"
 JOINING_PREFIX = "joining-"
 LINE = "line"
@@ -817,11 +824,18 @@ def last_alone() -> str:
     return f"`{shown(str(record.get('command')))}` last ran alone at {datetime.fromisoformat(ran).astimezone():%b %d %H:%M} and exited {record.get('status')}"
 
 
-def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> int:
+def run(
+    command: list[str],
+    *,
+    alone: bool = False,
+    for_tyler: bool = False,
+    pre_push: bool = False,
+) -> int:
+    recorded = job_record(command)
     try:
         job = subprocess.Popen(
             command,
-            env=os.environ | {INSIDE_JOB: "1"},
+            env=os.environ | {INSIDE_JOB: "1", JOB_STARTED: str(recorded["started"])},
             process_group=0,
         )
     except FileNotFoundError:
@@ -840,10 +854,12 @@ def run(command: list[str], *, alone: bool = False, for_tyler: bool = False) -> 
         "gate": os.getpid(),
         "group": job.pid,
         "alone": alone,
-        **job_record(command),
+        **recorded,
     }
     if for_tyler:
         record["waitedOnByTyler"] = True
+    if pre_push:
+        record["prePush"] = True
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
     kept = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     fcntl.lockf(kept, fcntl.LOCK_EX)
@@ -915,7 +931,9 @@ def main() -> None:
     pending = alone and arguments[:1] == ["--pending"]
     arguments = arguments[1:] if pending else arguments
     for_tyler = arguments[:1] == ["--for-tyler"]
-    command = arguments[1:] if for_tyler else arguments
+    arguments = arguments[1:] if for_tyler else arguments
+    pre_push = arguments[:1] == ["--pre-push"]
+    command = arguments[1:] if pre_push else arguments
     if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
@@ -940,12 +958,14 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(PENDING)
-        status = run(command, alone=True, for_tyler=for_tyler)
+        status = run(command, alone=True, for_tyler=for_tyler, pre_push=pre_push)
         record_alone(command, status)
         exit_as(status)
     build = build_for_run(command)
     gate = wait_for_turn(command if build is None else build, for_tyler=for_tyler)
-    status = run(command if build is None else build, for_tyler=for_tyler)
+    status = run(
+        command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
+    )
     os.close(gate)
     start_pending_alone()
     if build is None or status != 0:
