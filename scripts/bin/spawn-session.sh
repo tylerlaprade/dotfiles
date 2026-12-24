@@ -78,7 +78,8 @@
 # Codex creates an idle native thread, attaches its TUI, waits until the thread reports that frontend, applies its effort, and receives a tool-originated brief; its saved brief returns
 # as SessionStart context on resume and compaction, without another model wake. A new Codex session's spawn record
 # names the session that started it by id and harness, as `leads actor` finds it from any harness, because the lead
-# registry trusts a Codex session's starter only within its own harness. Like a Claude one, it says whether the
+# registry trusts a Codex session's starter only within its own harness. A --name given with --resume renames the thread,
+# since a session moved here from Claude has none. Like a Claude one, it says whether the
 # session is a worker, and a person who starts one without --lead leaves no record. A person's --lead names the lead
 # the way the registry matches lead names, as a Claude session's name, so that starter has the harness claude and no id.
 set -euo pipefail
@@ -186,7 +187,7 @@ check_effort() {
 }
 
 spawn_codex() {
-  local name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
+  local name="" new_name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/codex-send"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
@@ -219,6 +220,7 @@ spawn_codex() {
   if [[ -n "$effort" ]]; then
     check_effort "$effort" low medium high xhigh ultra max
   fi
+  new_name=$name
   name=${name:-${folder##*/}}
   if [[ -z "$resumed" ]]; then
     caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
@@ -241,11 +243,16 @@ spawn_codex() {
     refuse_ended "$resumed"
     read_identity "$resumed" codex
     classify_resumed "$resumed"
+    if [[ -n "$new_name" ]]; then
+      classify_worker "$new_name"
+      [[ "$worker" == true ]] || lead_reason="$new_name is a lead's name"
+    fi
     if [[ -n "$lead_reason" ]]; then
       caller=$("$HOME/.local/share/agents/current/bossman/bin/leads" actor) || return
       require_lead_starter "$lead_reason" "$caller"
     fi
     session_id=$resumed
+    [[ -z "$new_name" ]] || "${provider[@]}" --name "$session_id" "$new_name" >&2 || return
   fi
   printf -v command_line 'codex resume %q' "$session_id"
   [[ -z "$model" ]] || printf -v command_line '%s --model %q' "$command_line" "$model"

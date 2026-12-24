@@ -1545,6 +1545,12 @@ class SpawnSessionTest(unittest.TestCase):
                     "session bound-session is a lead's",
                 ),
                 ("codex", WORKER, ("--resume", "missing-session"), unreadable),
+                (
+                    "codex",
+                    WORKER,
+                    ("--name", "Queen", "--resume", "worker-session"),
+                    "Queen is a lead's name",
+                ),
                 ("codex", WORKER, ("--resume", "worker-session"), None),
                 ("codex", LEAD, ("--resume", "bound-session"), None),
             )
@@ -1664,6 +1670,7 @@ class SpawnSessionTest(unittest.TestCase):
             '    cp "$4" "$kept"; echo "accepted $2 event" ;;\n'
             '  --client) echo "{}" ;;\n'
             '  --effort) echo "{}" ;;\n'
+            '  --name) echo "{}" ;;\n'
             "  *) exit 2 ;;\n"
             "esac\n",
         )
@@ -1811,10 +1818,13 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("codex resume existing-session", self.recorded("rex"))
         self.assert_tagged("existing-session")
-        self.assertFalse(Path(f"{self.calls}.codex-runtime").exists())
+        self.assertEqual(
+            self.recorded("codex-runtime").splitlines(),
+            ["--name", "existing-session", "Decision queue"],
+        )
         self.assertEqual(
             self.recorded("leads"),
-            "identity existing-session --harness codex\nis-lead Kid tabs\n",
+            "identity existing-session --harness codex\nis-lead Kid tabs\nis-lead Decision queue\n",
         )
         self.assertEqual(self.spawns(), [])
 
@@ -1851,7 +1861,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             self.recorded("codex-runtime").splitlines(),
-            ["--client", "old", "--effort", "old", "ultra"],
+            ["--name", "old", "Partner", "--client", "old", "--effort", "old", "ultra"],
         )
         self.assertIn("codex resume old", self.recorded("rex"))
 
