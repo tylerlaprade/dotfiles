@@ -2,5 +2,14 @@
   "Setting.EnableReadReceipts": {
     "type": "bool",
     "value": true
+  },
+  "com.apple.messages-cache-delete.purge_markers": {
+    "type": "plist",
+    "value": {
+      "2D62BC74-B160-4E0D-9156-9B921E62EEA8": [
+        "643388F0-DA81-4192-86BD-C8403D51068C",
+        504145312
+      ]
+    }
   }
 }
