@@ -188,6 +188,32 @@ class CiWaitTest(unittest.TestCase):
         self.assertIn("no run checks it", done.stdout)
         self.assertFalse((self.state / "reads").exists())
 
+    def test_a_commit_whose_workflows_never_start_from_a_push_ends_the_wait_at_once(
+        self,
+    ) -> None:
+        self.pushed_in_turn(1)
+        workflow = self.state / ".github/workflows/checks.yml"
+        for events, status in (
+            ("on:\n  schedule:\n    - cron: '0 9 * * *'\n  workflow_dispatch:\n", 0),
+            ("on: workflow_dispatch\n", 0),
+            ("on: [workflow_dispatch, push]\n", 2),
+            ("on:\n  push:\n    branches: [main]\n  schedule: []\n", 2),
+            ("on: [unclosed\n", 2),
+        ):
+            with self.subTest(events=events):
+                _ = workflow.write_text(f"name: Checks\n{events}")
+                self.git("commit", "--quiet", "--all", "-m", "events")
+                commit = self.git("rev-parse", "HEAD")
+                done = self.wait_given([[]], commit=commit, timeout="0")
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertEqual(
+                    "only on a schedule or by hand" in done.stdout, status == 0
+                )
+                failed = self.wait_given(
+                    [[run("Checks", commit, "completed", "failure")]], commit=commit
+                )
+                self.assertEqual(failed.returncode, 1, failed.stdout)
+
     def git(self, *arguments: str) -> str:
         return subprocess.run(
             ["git", "-C", str(self.state), *arguments],
@@ -303,6 +329,24 @@ class CiWaitTest(unittest.TestCase):
                 self.assertEqual(done.returncode, status, done.stdout + done.stderr)
                 self.assertIn(newer[:7], done.stdout)
                 self.assertNotIn("cancelled", done.stdout)
+
+    def test_a_cancelled_run_never_gives_way_to_another_branchs_run(self) -> None:
+        older, newer = self.pushed_in_turn(2)
+        for status, conclusion in (("completed", "success"), ("in_progress", "")):
+            with self.subTest(status=status):
+                done = self.wait_given(
+                    [
+                        [
+                            run("Windows", newer, status, conclusion)
+                            | {"head_branch": "cw/windows-positions"},
+                            run("Windows", older, "completed", "cancelled")
+                            | {"head_branch": "cw/windows"},
+                        ]
+                    ],
+                    commit=older,
+                )
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(f"Windows of {older[:7]} cancelled", done.stdout)
 
     def test_a_cancelled_run_waits_on_its_own_workflow_not_on_a_push_that_skipped_it(
         self,

@@ -11,7 +11,7 @@ ends when every run it found has finished.
 GitHub starts one run for a push of several commits, for the newest of them, so when COMMIT has no run, the wait moves
 to the nearest newer commit that has runs and contains it, and says so. A newer push that needs the same workflow
 cancels the older push's run still waiting, so a cancelled run gives way to that workflow's run of the nearest newer
-commit that contains COMMIT. A cancelled run that no newer run covers counts as a failure, because nothing checked that
+commit on its own branch that contains COMMIT. Another branch's run of the same workflow may check something else. A cancelled run that no newer run covers counts as a failure, because nothing checked that
 commit.
 
 A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. It gives way
@@ -32,7 +32,8 @@ against the hourly limit every session and the agent ledger share. When that lim
 resets, sleeps until then, and does not count that time toward the timeout. Any other GitHub read that fails is said on
 stderr with gh's own message and tried again at the next interval. The third failure in a row ends the wait.
 
-A COMMIT whose files hold no workflow gets no run, so it exits 0 at once and says so.
+A COMMIT whose files hold no workflow gets no run, so it exits 0 at once and says so. One whose workflows all start only
+on a schedule or by hand gets none from its push either, so when no run covers it yet, it exits 0 and says that.
 
 It exits 1 when a run did not succeed, and 2 when it is misused, when GitHub can't be read, when no run covers the
 commit within the timeout, or when a run is still going at the timeout.
@@ -68,6 +69,18 @@ STARTS = re.compile(r"Start (.+? of a commit)\b")
 READ_ATTEMPTS = 3
 NEEDS_A_MAC = re.compile(r"\bMac\b")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+NEVER_FROM_A_PUSH = {
+    "repository_dispatch",
+    "schedule",
+    "workflow_call",
+    "workflow_dispatch",
+}
+EVENTS_OF_A_WORKFLOW = """
+require "json"
+workflow = YAML.load($stdin.read)
+events = workflow.is_a?(Hash) ? workflow["on"] || workflow[true] : nil
+puts JSON.dump(events.is_a?(Hash) ? events.keys : Array(events))
+"""
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_INTERVAL_SECONDS = 5.0
 
@@ -261,8 +274,13 @@ def covering(github: GitHub, commit: str, runs: list[JSON]) -> tuple[str, list[J
     newer_runs = [run for run in oldest_first if checked_by(run) in containing]
     decided: list[JSON] = []
     for run in own:
+        same_branch = [
+            newer
+            for newer in newer_runs
+            if newer.get("head_branch") == run.get("head_branch")
+        ]
         for deciding in (
-            replacing(github, run, newer_runs) if checked_nothing(run) else [run]
+            replacing(github, run, same_branch) if checked_nothing(run) else [run]
         ):
             if deciding not in decided:
                 decided.append(deciding)
@@ -306,15 +324,32 @@ def head_of(revision: str) -> str:
     ).stdout.strip()
 
 
-def has_no_workflow(commit: str) -> bool:
-    """Whether this repo holds COMMIT and its files name no workflow. A commit it doesn't hold may have one."""
+def workflow_files(commit: str) -> list[str] | None:
+    """The workflows in COMMIT's files, or None when this repo doesn't hold COMMIT."""
     listed = subprocess.run(
         ["git", "ls-tree", "--full-tree", "--name-only", commit, ".github/workflows/"],
         capture_output=True,
         text=True,
         check=False,
     )
-    return listed.returncode == 0 and listed.stdout.strip() == ""
+    return listed.stdout.splitlines() if listed.returncode == 0 else None
+
+
+def may_start_from_a_push(commit: str, workflow: str) -> bool:
+    """Whether WORKFLOW names an event a push can cause. One whose events can't be read may."""
+    written = subprocess.run(
+        ["git", "show", f"{commit}:{workflow}"], capture_output=True, check=True
+    ).stdout
+    read_events = subprocess.run(
+        ["/usr/bin/ruby", "-ryaml", "-e", EVENTS_OF_A_WORKFLOW],
+        input=written,
+        capture_output=True,
+        check=False,
+    )
+    if read_events.returncode != 0:
+        return True
+    events = cast("list[str]", json.loads(read_events.stdout))
+    return len(events) == 0 or not NEVER_FROM_A_PUSH.issuperset(events)
 
 
 def trouble(commit: str, runs: list[str], timeout: float) -> str:
@@ -366,7 +401,7 @@ def look(github: GitHub, commit: str, *, mac: bool) -> Look:
     )
 
 
-def final_look(commit: str, options: Options) -> Look | None:
+def final_look(commit: str, options: Options, *, push_starts_none: bool) -> Look | None:
     deadline = time.monotonic() + options.timeout
     github, covered, failures = GitHub(), commit, 0
     while True:
@@ -388,7 +423,7 @@ def final_look(commit: str, options: Options) -> Look | None:
                 f"No run checked {commit[:7]}, so this waits on {seen.covered[:7]}, a newer push that contains it."
             )
         covered = seen.covered
-        if seen.is_final():
+        if seen.is_final() or (push_starts_none and len(seen.runs) == 0):
             return seen
         if time.monotonic() >= deadline:
             print(trouble(covered, seen.unfinished, options.timeout), file=sys.stderr)
@@ -404,12 +439,20 @@ def main() -> int:
     _ = parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS)
     options = parser.parse_args(namespace=Options())
     commit = head_of("HEAD" if options.commit is None else options.commit)
-    if has_no_workflow(commit):
+    workflows = workflow_files(commit)
+    if workflows == []:
         print(f"{commit[:7]} has no GitHub workflow, so no run checks it.")
         return 0
-    seen = final_look(commit, options)
+    push_starts_none = workflows is not None and not any(
+        may_start_from_a_push(commit, workflow) for workflow in workflows
+    )
+    seen = final_look(commit, options, push_starts_none=push_starts_none)
     if seen is None:
         return UNFINISHED
+    if len(seen.runs) == 0:
+        print(
+            f"No workflow in {commit[:7]} starts on a push, only on a schedule or by hand, and no run has checked it."
+        )
     failed_already = [
         run for run in seen.not_awaited if run.get("conclusion") == FAILURE
     ]
