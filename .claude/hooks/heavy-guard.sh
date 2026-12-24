@@ -62,7 +62,7 @@ fi
 
 command_rules_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go |mas |add-dependency|installer|curl|wget|approve-install|Applications/|Brewfile|install-approvals'
 command_rules_words+='|no-veri|[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]|[Uu][Ss][Ee][Rr]\.|[Dd][Ii][Ff][Ff]\.[Ee][Xx][Tt][Ee][Rr][Nn][Aa][Ll]|gpg|[Kk][Ii][Ll][Ll][Aa][Gg][Ee][Nn][Tt]'
-command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]|sfltool|run[[:space:]]+(list|ls)[^;&|]*[[:space:]]-c|gh[[:space:]]+(run|pr)|tail[[:space:]]+[^;&|]*-[[:alnum:]-]*[fF]|line-buffered|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue'
+command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc][Hh][Rr][Oo][Mm][Ee]|sfltool|run[[:space:]]+(list|ls)[^;&|]*[[:space:]]-c|gh[[:space:]]+(run|pr)|tail[[:space:]]+[^;&|]*-[[:alnum:]-]*[fF]|line-buffered|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue|codex-send[^[:alnum:]]*[[:space:]][^-]'
 command_rules_words+='|git[^;&|]*[[:space:]](stash|reset|checkout|switch|restore|clean)'
 command_rules_words+='|git[^;&]*[[:space:]]diff[^;&]*[|][^;&]*git[^;&|]*[[:space:]]apply'
 if [[ "$command" =~ $command_rules_words ]]; then

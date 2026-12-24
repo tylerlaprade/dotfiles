@@ -6,7 +6,7 @@
 # its lead's approval, which approve-install grants for an hour; another verified lead may approve a project dependency. Every session is denied git commit --no-verify,
 # overriding the git identity, changing diff.external, killing gpg-agent, quitting Google Chrome, sfltool dumpbtm (an
 # admin-password dialog in front of Tyler) and gh run list with a short commit SHA (an empty list that looks like no
-# runs), git stash, reset --hard, checkout --, git diff piped into git apply -R and the like (they erase uncommitted edits another session may own), codex queue, which agent-send replaces, and rex moving a tab to the session Review or creating it, which review-tab does in order; a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
+# runs), git stash, reset --hard, checkout --, git diff piped into git apply -R and the like (they erase uncommitted edits another session may own), codex queue and a plain codex-send, which agent-send replaces, and rex moving a tab to the session Review or creating it, which review-tab does in order; a worker on the agent Mac is also denied turning sound output on. shfmt parses the command and
 # command-rules.jq reads its syntax tree.
 
 command_rules_folder=${BASH_SOURCE[0]%/*}
@@ -850,6 +850,7 @@ check_command_rules() {
       discard*) deny_discard ;;
       reverse-diff*) deny_command "git diff piped into git apply -R reverses the file's whole difference, other sessions' unsaved edits too. Save your own change as a patch before making it and git apply -R that file, or undo only your edit with your editing tool." ;;
       codex-queue*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>' instead: it joins the thread's running turn, on either Mac, and names you. codex queue names no sender and waits for the turn to end, often too late." ;;
+      codex-send*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>', or codex-send --event with a key: both join the running turn. A plain codex-send waits for it to end, so decisions come late or out of order." ;;
       review-tab*) deny_command "Run review-tab [-S host] <window> to move a tab to Review: it makes the session when missing and keeps it right after Needs you at the top of Rex's list, where Tyler sees it. A bare rex window move or rex new puts it at the bottom." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
@@ -944,7 +945,7 @@ check_manifest_edit() {
 installer_words='brew|npm|npx|pnpm|yarn|bun|cargo|pip|uv|gem|go|mas|curl|wget|installer|approve-install|Applications|Brewfile'
 rules_for_everyone='--no-veri|hookspath|user\.(name|email)|diff\.external|gpg-agent|killagent|volume|outputmuted|output[[:space:]]+muted|commit[^;&|]*[[:space:]]-[[:alpha:]]*n|chrome[^;&|]*(quit|kill)|(quit|kill)[^;&|]*chrome'
 rules_for_everyone+='|tail[^;&|]*[[:space:]]-[[:alnum:]-]*[fF]|line-buffered'
-rules_for_everyone+='|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue'
+rules_for_everyone+='|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue|codex-send[^[:alnum:]]*[[:space:]][^-]'
 rules_for_everyone+='|git[^;&|]*[[:space:]](stash|reset|checkout|switch|restore|clean)([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|git[^;&]*[[:space:]]diff[^;&]*[|][^;&]*git[^;&|]*[[:space:]]apply([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
