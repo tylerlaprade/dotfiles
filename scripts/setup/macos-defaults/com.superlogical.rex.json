@@ -107,6 +107,10 @@
     "type": "string",
     "value": "vertical"
   },
+  "Workspace.terminalBoldBrightColors": {
+    "type": "string",
+    "value": "always"
+  },
   "Workspace.terminalCopyOnSelect": {
     "type": "bool",
     "value": true
