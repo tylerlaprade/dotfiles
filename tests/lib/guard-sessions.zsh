@@ -98,6 +98,7 @@ def recovery_process(tool,pid):
     return {'session_id':row['sessionId'],'session_name':row.get('name',''),'directory':str(Path.home()/'project')}
 PYTHON
 jq -n '{"s-root":{sessionId:"s-root",name:"Bossman",harness:"codex",worker:false,registeredLead:"Bossman"},"s-boss":{sessionId:"s-boss",name:"Bossman Pro",harness:"codex",worker:false,registeredLead:"Bossman Pro"},"s-queen":{sessionId:"s-queen",name:"Queen 2",harness:"codex",worker:false,registeredLead:"Queen"},"s-worker":{sessionId:"s-worker",name:"Native caller fixture",harness:"codex",parentSessionId:"s-boss",worker:true,managingLead:{sessionId:"s-boss",harness:"codex",registeredLead:"Bossman Pro"}},"s-popups":{pid:12,sessionId:"s-popups",name:"Popup worker"}}' >$fake/native-sessions.json
+print -r -- '{"nodes":[{"host":"local","records":{}}],"degraded":[]}' >$fake/session-hosts.json
 cat >$fake/.local/share/agents/current/bossman/bin/leads <<'SCRIPT'
 #!/bin/sh
 case "$1" in
@@ -105,7 +106,13 @@ case "$1" in
     own=$(jq -er --arg scope "$2" --arg turn "$3" '.[$turn] | select(.scope==$scope) | .session' "$HOME/native-turns.json") || exit 75
     "$0" resolve "$own" --harness codex | jq --arg scope "$2" --arg turn "$3" '. + {hookScopeSessionId:$scope,hookTurnId:$turn}'
     ;;
-  sessions) cat "$HOME/native-sessions.json" ;;
+  sessions)
+    if [ "${2:-}" = --hosts ]; then
+      cat "$HOME/session-hosts.json"
+    else
+      jq -s '.[0] as $native | (.[1:] | map({key: .sessionId, value: .}) | from_entries) + $native' "$HOME/native-sessions.json" "$HOME"/.claude/sessions/*.json
+    fi
+    ;;
   resolve|session) jq -e --arg id "$2" --arg harness "${4:-}" --slurpfile spawns "$HOME/.local/state/agents/spawned-sessions.jsonl" '.[$id] // empty | . as $record | ($spawns | map(select(.session==$id)) | last // {}) as $spawn | $record + {worker:($spawn.worker // $record.worker),starterSessionId:$spawn.spawner.sessionId,starterHarness:$spawn.spawner.harness} | select($harness=="" or .harness==$harness)' "$HOME/native-sessions.json" ;;
   *) exit 2 ;;
 esac

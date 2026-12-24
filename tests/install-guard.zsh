@@ -159,6 +159,26 @@ report allow "$(approve_as 2 'Gate keeper' jq | rg -q '^Approved' && print allow
 report allow "$(approve_as 3 'Popup worker' jq | rg -q '^Approved' && print allow || print deny)" "a Claude worker the resolver lists without a harness is one session, not two"
 report allow "$(approve_as '' "Tyler's own" jq | rg -q 'is no worker' && print allow || print deny)" "a session no lead started needs no approval"
 report allow "$(approve_as '' 'Nobody here' jq | rg -q 'no session is named' && print allow || print deny)" "an unknown name is refused"
+
+away=5f0c1f0e-2b1d-4a53-9d0b-3c1d5a7e9f10
+print -r -- '{"session":"'$away'","spawner":{"name":"Bossman Pro","cwd":"/x"}}' >>$fake/.local/state/agents/spawned-sessions.jsonl
+refused_away() {
+  local ran=$1 out
+  shift
+  if out=$(approve_as 3 "$@" jq 'odd name'); then
+    print -r -- "deny: it exited 0: $out"
+  elif [[ $out == *"recorded no grant, since"*"isn't live on this Mac"*"A lead runs this on $ran: approve-install --harness claude $away jq odd\\ name" ]]; then
+    print allow
+  else
+    print -r -- "deny: $out"
+  fi
+}
+report allow "$(refused_away 'that Mac' --harness claude $away)" "a worker whose own Mac can't be read is refused, with the command for that Mac"
+print -r -- '{"nodes":[{"host":"local","records":{}},{"host":"air","records":{"'$away'":{"sessionId":"'$away'","name":"Away worker"}}}],"degraded":[]}' >$fake/session-hosts.json
+report allow "$(refused_away air --harness claude $away)" "a worker on another Mac is refused by session id, with the command for that Mac"
+report allow "$(refused_away air $away)" "a worker on another Mac is refused by session id alone, with its harness named"
+report allow "$(refused_away air 'Away worker')" "a worker on another Mac is refused by name, with the command for that Mac"
+report allow "$(jq -se --arg id $away 'all(.session != $id)' $approvals >/dev/null && print allow || print deny)" "a worker on another Mac is granted nothing here"
 check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
 check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
 check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"

@@ -34,6 +34,7 @@ shopt -s nullglob
 matches=()
 resolver=$HOME/.local/share/agents/current/bossman/bin/leads
 native_matches=''
+native_records='{}'
 if [[ -x $resolver ]]; then
   native_records=$("$resolver" sessions)
   # The resolver lists each live Claude session from its own ~/.claude/sessions record, which has no harness field.
@@ -51,11 +52,26 @@ if [[ -z $native_matches && ( -z $target_harness || $target_harness == codex ) &
 fi
 found=$(printf '%s\n' ${matches[@]+"${matches[@]}"} | sed '/^$/d' | sort -u)
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-if [[ -z $found ]]; then
-  if [[ ! $target =~ $uuid ]]; then
-    echo "approve-install: no session is named $target. Pass its full session ID instead." >&2
+refuse_elsewhere() {
+  local sought=$1 harness=$2 label=$3 id=$1 host='' listing='' there='' command what
+  shift 3
+  [[ ! -x $resolver ]] || listing=$("$resolver" sessions --hosts) || listing=''
+  there=$(jq -r --arg target "$sought" --arg harness "$harness" '[.nodes[]? | select(.host != "local") | .host as $host | .records[]? | (.harness // "claude") as $own | select((.name == $target or .sessionId == $target) and ($harness == "" or $own == $harness)) | [$host, .sessionId, $own]] | if length == 1 then .[0] | @tsv else empty end' <<<"$listing") || there=''
+  if [[ -n $there ]]; then
+    IFS=$'\t' read -r host id harness <<<"$there"
+  elif [[ ! $sought =~ $uuid ]]; then
+    echo "approve-install: no session is named $sought. Pass its full session ID instead." >&2
     exit 1
   fi
+  printf -v command 'approve-install --harness %s %s' "${harness:-HARNESS}" "$id"
+  for what in "$@"; do
+    printf -v command '%s %q' "$command" "$what"
+  done
+  echo "approve-install: recorded no grant, since ${label:-$sought} isn't live on this Mac, and its own Mac reads only its own approvals. A lead runs this on ${host:-that Mac}: $command" >&2
+  exit 1
+}
+if [[ -z $found ]]; then
+  [[ $target =~ $uuid && -n $target_harness ]] || refuse_elsewhere "$target" "$target_harness" '' "$@"
   found=$target$'\t\t'$target_harness
 fi
 if [[ $found == *$'\n'* ]]; then
@@ -69,6 +85,9 @@ name=${remaining%$'\t'*}
 discovered_harness=${remaining##*$'\t'}
 [[ -n $target_harness ]] || target_harness=$discovered_harness
 [[ -n $target_harness ]] || { echo "approve-install: the target's actual harness is required; use --harness with its full native session id." >&2; exit 1; }
+if ! jq -e --arg id "$session" 'has($id)' <<<"$native_records" >/dev/null && ! "$resolver" resolve "$session" --harness "$target_harness" >/dev/null 2>&1; then
+  refuse_elsewhere "$session" "$target_harness" "$name" "$@"
+fi
 
 find_worker "$session" '' '' "$target_harness"
 if [[ -z $worker_lead ]]; then
