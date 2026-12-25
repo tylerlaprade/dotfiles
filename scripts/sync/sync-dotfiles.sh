@@ -411,6 +411,13 @@ else
   echo "⚠️  Clone tylerlaprade/tylerbench into ~/Code/tylerbench so agents can write in Tyler's voice."
 fi
 
+for item in "$HOME"/Code/agents/skills/*/; do
+  [[ -d "$item" ]] || continue
+  for harness in .claude .codex .agents; do
+    link "${item%/}" "$HOME/$harness/skills/$(basename "$item")"
+  done
+done
+
 # ~/.gitconfig stays a real file so machine-local keys (CodeRabbit's machine
 # id) are not written into the shared repo. Git reads the shared settings
 # through an include.
