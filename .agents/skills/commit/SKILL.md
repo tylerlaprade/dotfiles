@@ -1,18 +1,19 @@
 ---
 name: commit
-description: Stage and commit current changes without touching unrelated files. Triggers on /commit.
+description: Commit the current changes, each piece of work in its own commit. Triggers on /commit.
 disable-model-invocation: true
 ---
 
-# Commit only your work
+# Commit each piece of work on its own
 
-Stage and commit only the lines you wrote in this session. Check every hunk of
-`git diff` against your own edits: a changed line you did not write belongs to
-another session, even if it was already in the file when you first read it, so
-leave it unstaged. When a file holds both, stage just your hunks, for example
-by applying a patch of them with `git apply --cached`.
-Don't try to stash, reset, checkout, or otherwise touch any unrelated changes.
-Commit normally when the staged list is exactly your own hunks. When another session has staged its own work, run
-`commit-own [-m msg | -F file] <path>...`, which commits just those paths and leaves the other session's staged work
-alone. Afterward, verify the exact committed diff and final
-working tree status.
+Commit what you wrote in this session, and check every hunk of `git diff`
+against your own edits. A line you did not write never goes into your commit,
+even if it was already in the file when you first read it. When a file holds
+both, stage just your hunks, for example by applying a patch of them with
+`git apply --cached`. When another session has staged its own work, use
+`commit-own`, as the shared rules say.
+
+Then settle any leftover work in the tree, as the shared rules say: commit
+what is good as its own commit, delete what is trash, and leave alone what a
+running session is still editing. Afterward, verify each committed diff and
+the final working tree status.
