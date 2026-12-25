@@ -1697,9 +1697,10 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(runtime[:3], ["--create", str(self.folder), "Decision queue"])
         self.assertEqual(runtime[3:5], ["--client", thread])
         self.assertEqual(runtime[5:7], ["--event-file", thread])
-        self.assertEqual(
-            (self.briefs() / f"{thread}.md").read_text(), "Do the thing.\n"
-        )
+        brief = (self.briefs() / f"{thread}.md").read_text()
+        self.assertTrue(brief.startswith("Do the thing.\n\n"), brief)
+        self.assertIn('; agent-send "$CODEX_THREAD_ID" "', brief)
+        self.assertEqual(self.recorded("delivered"), brief)
         self.assertIn(f"|send -b block:1 codex resume {thread}", self.recorded("rex"))
         self.assert_tagged(thread)
         self.assertNotIn("Do the thing", self.recorded("rex"))
@@ -1958,7 +1959,12 @@ class SpawnSessionTest(unittest.TestCase):
                 "worker-session",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.recorded("delivered"), "".join(briefs))
+        delivered = self.recorded("delivered")
+        self.assertEqual(delivered.count("agent-send"), len(briefs))
+        self.assertEqual(
+            [line for line in delivered.splitlines() if f"{line}\n" in briefs],
+            [brief.strip() for brief in briefs],
+        )
 
     def test_a_new_claude_worker_without_a_model_is_refused(self) -> None:
         self.install_rex(self.bin / "rex")

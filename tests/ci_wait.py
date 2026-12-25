@@ -126,6 +126,7 @@ class CiWaitTest(unittest.TestCase):
             "PATH": f"{bin_folder}:/usr/bin:/bin",
             "PYTHONHASHSEED": "0",
         }
+        _ = self.environment.pop("CODEX_THREAD_ID", None)
 
     def wait_given(
         self,
@@ -158,6 +159,39 @@ class CiWaitTest(unittest.TestCase):
             cwd=self.state,
             check=False,
         )
+
+    def codex_thread(self, status: str, *, send_exit: int = 0) -> None:
+        codex_send = self.state / ".local/share/agents/current/bossman/bin/codex-send"
+        native = {"kind": "thread", "thread": {"status": {"type": status}}}
+        codex_send.parent.mkdir(parents=True, exist_ok=True)
+        for tool, script in (
+            (codex_send, f"echo '{json.dumps(native)}'"),
+            (
+                self.state / "bin/agent-send",
+                f'printf "%s\\n" "$@" >> "{self.state}/sent"; exit {send_exit}',
+            ),
+        ):
+            _ = tool.write_text(f"#!/bin/sh\n{script}\n")
+            tool.chmod(0o755)
+        self.environment |= {"HOME": str(self.state), "CODEX_THREAD_ID": "thread-1"}
+
+    def test_an_idle_codex_thread_is_told_the_result_once(self) -> None:
+        for send_exit in (0, 1):
+            with self.subTest(send_exit=send_exit):
+                self.codex_thread("idle", send_exit=send_exit)
+                done = self.wait_given([[push_run(conclusion="failure")]])
+                self.assertEqual((done.returncode, done.stderr), (1, ""))
+                sent = (self.state / "sent").read_text()
+                (self.state / "sent").unlink()
+                self.assertEqual(sent.count("thread-1"), 1)
+                self.assertIn("exited 1.", sent)
+                self.assertTrue(sent.endswith(done.stdout), sent)
+
+    def test_a_codex_thread_whose_turn_still_runs_is_told_nothing(self) -> None:
+        self.codex_thread("active")
+        done = self.wait_given([[push_run()]])
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertFalse((self.state / "sent").exists())
 
     def pushed_in_turn(self, count: int) -> list[str]:
         self.enterContext(

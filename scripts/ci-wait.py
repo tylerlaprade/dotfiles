@@ -37,18 +37,25 @@ on a schedule or by hand gets none from its push either, so when no run covers i
 
 It exits 1 when a run did not succeed, and 2 when it is misused, when GitHub can't be read, when no run covers the
 commit within the timeout, or when a run is still going at the timeout.
+
+Codex never tells a session that its background job ended once the turn that started it is over. So when CODEX_THREAD_ID
+names a thread that Codex's server calls idle as the wait ends, ci-wait sends that thread what it printed, once, with
+agent-send. While a turn runs, that turn sees the output itself and nothing is sent. A send that fails changes neither
+the output nor the exit status.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import cast, final
 
 NOT_SUCCESS = 1
@@ -83,6 +90,10 @@ puts JSON.dump(events.is_a?(Hash) ? events.keys : Array(events))
 """
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_INTERVAL_SECONDS = 5.0
+
+CODEX_SEND = Path.home() / ".local/share/agents/current/bossman/bin/codex-send"
+TELL_SECONDS = 60
+SAID: list[str] = []
 
 type JSON = dict[str, object]
 
@@ -352,6 +363,37 @@ def may_start_from_a_push(commit: str, workflow: str) -> bool:
     return len(events) == 0 or not NEVER_FROM_A_PUSH.issuperset(events)
 
 
+def say(line: str, *, error: bool = False) -> None:
+    print(line, file=sys.stderr if error else sys.stdout, flush=True)
+    SAID.append(line)
+
+
+def tell_idle_codex_thread(status: int) -> None:
+    thread = os.environ.get("CODEX_THREAD_ID", "")
+    if thread == "":
+        return
+    try:
+        described = subprocess.run(
+            [str(CODEX_SEND), "--describe", thread],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=TELL_SECONDS,
+        )
+        native = cast("dict[str, dict[str, object]]", json.loads(described.stdout))
+        if native["thread"]["status"] != {"type": "idle"}:
+            return
+        body = "\n".join([f"ci-wait in {Path.cwd()} exited {status}.", *SAID])
+        _ = subprocess.run(
+            ["agent-send", "--harness", "codex", thread, body],
+            capture_output=True,
+            check=False,
+            timeout=TELL_SECONDS,
+        )
+    except OSError, ValueError, KeyError, subprocess.SubprocessError:
+        return
+
+
 def trouble(commit: str, runs: list[str], timeout: float) -> str:
     found = "unfinished runs: " + "; ".join(runs) if len(runs) > 0 else "no run"
     return f"ci-wait: {commit[:7]} had {found} after {timeout:g} seconds"
@@ -412,21 +454,21 @@ def final_look(commit: str, options: Options, *, push_starts_none: bool) -> Look
             continue
         except UnreadableError as error:
             failures += 1
-            print(f"ci-wait: gh couldn't read GitHub: {error}", file=sys.stderr)
+            say(f"ci-wait: gh couldn't read GitHub: {error}", error=True)
             if failures == READ_ATTEMPTS:
                 return None
             time.sleep(options.interval)
             continue
         failures = 0
         if seen.covered not in {commit, covered}:
-            print(
+            say(
                 f"No run checked {commit[:7]}, so this waits on {seen.covered[:7]}, a newer push that contains it."
             )
         covered = seen.covered
         if seen.is_final() or (push_starts_none and len(seen.runs) == 0):
             return seen
         if time.monotonic() >= deadline:
-            print(trouble(covered, seen.unfinished, options.timeout), file=sys.stderr)
+            say(trouble(covered, seen.unfinished, options.timeout), error=True)
             return None
         time.sleep(options.interval)
 
@@ -441,7 +483,7 @@ def main() -> int:
     commit = head_of("HEAD" if options.commit is None else options.commit)
     workflows = workflow_files(commit)
     if workflows == []:
-        print(f"{commit[:7]} has no GitHub workflow, so no run checks it.")
+        say(f"{commit[:7]} has no GitHub workflow, so no run checks it.")
         return 0
     push_starts_none = workflows is not None and not any(
         may_start_from_a_push(commit, workflow) for workflow in workflows
@@ -450,19 +492,19 @@ def main() -> int:
     if seen is None:
         return UNFINISHED
     if len(seen.runs) == 0:
-        print(
+        say(
             f"No workflow in {commit[:7]} starts on a push, only on a schedule or by hand, and no run has checked it."
         )
     failed_already = [
         run for run in seen.not_awaited if run.get("conclusion") == FAILURE
     ]
     for run in seen.runs + failed_already:
-        print(describe(run))
+        say(describe(run))
     for run in seen.not_awaited:
         if run.get("status") != "completed":
-            print(f"Not waited for, since it needs a Mac: {describe(run)}")
+            say(f"Not waited for, since it needs a Mac: {describe(run)}")
         elif run.get("conclusion") == NO_MACHINE:
-            print(f"Not a failed check, since no Mac ran it: {describe(run)}")
+            say(f"Not a failed check, since no Mac ran it: {describe(run)}")
     return (
         NOT_SUCCESS
         if len(failed_already) > 0
@@ -472,4 +514,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_status = main()
+    tell_idle_codex_thread(exit_status)
+    sys.exit(exit_status)

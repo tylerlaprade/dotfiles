@@ -76,7 +76,8 @@
 # starts with `claude --bg` instead, this prints "background <id>", and
 # session-guard opens its tab once the lockout lifts.
 # Codex creates an idle native thread, attaches its TUI, waits until the thread reports that frontend, applies its effort, and receives a tool-originated brief; its saved brief returns
-# as SessionStart context on resume and compaction, without another model wake. A new Codex session's spawn record
+# as SessionStart context on resume and compaction, without another model wake. Every Codex brief ends with a line on how a
+# background job that outlasts the turn can wake the session. A new Codex session's spawn record
 # names the session that started it by id and harness, as `leads actor` finds it from any harness, because the lead
 # registry trusts a Codex session's starter only within its own harness. A --name given with --resume renames the thread,
 # since a session moved here from Claude has none. Like a Claude one, it says whether the
@@ -186,6 +187,8 @@ check_effort() {
   return 1
 }
 
+background_job_line="Codex does not tell you when a background job ends after your turn has. ci-wait tells you its result itself; end any other long job's command with \`; agent-send \"\$CODEX_THREAD_ID\" \"<what ended, and where its log is>\"\`, and its end wakes you."
+
 spawn_codex() {
   local name="" new_name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/codex-send"
@@ -274,11 +277,11 @@ spawn_codex() {
   if [[ -n "$brief" ]]; then
     local saved="$HOME/.local/state/agents/briefs/$session_id.md"
     mkdir -p "${saved%/*}"
-    cp "$brief" "$saved"
+    printf '%s\n\n%s\n' "$(<"$brief")" "$background_job_line" >"$saved"
     if [[ -n "$host" ]]; then
       local rex
       rex=$(rex-path) || return
-      (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$brief" ":.local/state/agents/briefs/$session_id.md") || return
+      (unset REX_SESSION REX_BLOCK; "$rex" -S "$host" cp "$saved" ":.local/state/agents/briefs/$session_id.md") || return
       printf -v saved '%s/.local/state/agents/briefs/%s.md' '~' "$session_id"
     fi
     local delivery
@@ -521,7 +524,7 @@ command_line=$host_brief$command_line
 
 if rex-path >/dev/null 2>&1; then
   label=$session_name
-  if [[ -n "$lead" ]]; then
+  if [[ -n "$lead" && "$lead" != Bossman* ]]; then
     folder_path=${folder%/}
     [[ -n "$host" ]] || folder_path=$(cd "$folder" && pwd)
     label="$lead › ${label:-${folder_path##*/}}"
