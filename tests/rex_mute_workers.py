@@ -15,6 +15,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/rex-mute-workers.lua"
 STAND_IN = """
 local calls = {}
 local failure
+local now, slow = 0, {}
+local os = { time = function() return now end }
 local labels = { workers = "Workers", bosses = "Bosses" }
 local windows = { workers = { "agent", "command" }, bosses = { "lead" } }
 local statuses = { agent = true, lead = true }
@@ -43,6 +45,7 @@ local rex = {
 		end
 		assert(method == "client.perform" and args.args.muted == true)
 		table.insert(calls, args.client_id .. " " .. args.args.window_id)
+		now = now + (slow[args.client_id] or 0)
 		if failure then return nil, failure end
 		return {}
 	end,
@@ -137,6 +140,18 @@ step("other_app", function() join(app("client:pro", "Pro")) end)
                 "other_app": "client:pro agent, client:pro command",
             },
         )
+
+    def test_an_app_that_was_slow_to_answer_is_asked_last(self) -> None:
+        for name in ("client:air", "client:pro"):
+            other = "client:pro" if name == "client:air" else "client:air"
+            results = self.run_scenario(f"""
+slow["{name}"] = 14
+step("joined", function() join(app("client:pro", "Pro")) end)
+step("learned", function() report("workers", "command") end)
+windows.workers = {{ "agent", "command", "new" }}
+step("next_tab", function() report("workers", "new") end)
+""")
+            self.assertEqual(results["next_tab"], f"{other} new, {name} new")
 
     def test_a_failed_mute_is_not_repeated(self) -> None:
         results = self.run_scenario("""

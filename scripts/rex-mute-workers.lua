@@ -6,6 +6,7 @@ local chimes = { ["Bosses"] = true, ["Needs you"] = true }
 
 local apps = {}
 local settled = {}
+local longest_wait = {}
 
 local function is_connected(client)
 	return client.connection_state == nil or client.connection_state == "connected"
@@ -34,6 +35,7 @@ local function needs_mute(app, session_id, window_id)
 end
 
 local function mute(client_id, app, session_id, window_id)
+	local asked_at = os.time()
 	local _, err = rex.call("client.perform", {
 		client_id = client_id,
 		session_id = session_id,
@@ -41,6 +43,7 @@ local function mute(client_id, app, session_id, window_id)
 		args = { window_id = window_id, muted = true },
 		timeout_ms = 30000,
 	})
+	longest_wait[app.name] = math.max(longest_wait[app.name] or 0, os.time() - asked_at)
 	if err and not string.find(tostring(err), "window_not_found", 1, true) then
 		app.reachable = false
 	else
@@ -88,6 +91,17 @@ local function has_status(session_id, window)
 	return false
 end
 
+local function clients_slowest_last()
+	local client_ids = {}
+	for client_id in pairs(apps) do
+		table.insert(client_ids, client_id)
+	end
+	table.sort(client_ids, function(one, other)
+		return (longest_wait[apps[one].name] or 0) < (longest_wait[apps[other].name] or 0)
+	end)
+	return client_ids
+end
+
 local function mute_session(client_id, session_id)
 	local app = apps[client_id]
 	for _, window in ipairs(worker_windows(session_id)) do
@@ -101,7 +115,8 @@ rex.on("terminal.program_status_changed", function(ctx)
 	for _, window in ipairs(worker_windows(ctx.session_id)) do
 		for _, block in ipairs(blocks_of(window)) do
 			if block.block_id == ctx.block_id then
-				for client_id, app in pairs(apps) do
+				for _, client_id in ipairs(clients_slowest_last()) do
+					local app = apps[client_id]
 					if needs_mute(app, ctx.session_id, window.window_id) then
 						mute(client_id, app, ctx.session_id, window.window_id)
 					end
