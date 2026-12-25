@@ -51,6 +51,12 @@ pauses it, and while it runs moves every other job, except a pre-push check, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
 
+--for-tyler counts only while Tyler waits: his newest message in the session
+that runs the job, or in one that started it, is newer than that session's last
+final reply. Agents' lib/awaited.py works that out. Otherwise the job runs as an
+ordinary one, and heavy says so. When it can't be worked out, the mark counts,
+since slowing Tyler down is the worse mistake.
+
 With --pre-push, which push-tests.py gives the checks it runs before a push,
 the job's record says so, and memory-watch never pauses it for processor
 overload, since its tests are timed. Strained memory can still pause it.
@@ -84,6 +90,7 @@ from __future__ import annotations
 
 import ctypes
 import fcntl
+import importlib
 import json
 import os
 import select
@@ -98,10 +105,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, cast
+from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from types import FrameType
 
 type JSON = dict[str, object]
@@ -163,6 +170,7 @@ OVERLOADED = "processor overload"
 STRAINED = "memory is strained"
 FOR_TYLER = "a job Tyler waits on is running"
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
+AGENTS_LIB = Path.home() / ".local" / "share" / "agents" / "current" / "lib"
 DOTFILES_SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
 USAGE_ERROR = 2
 PENDING = 75
@@ -950,6 +958,64 @@ def replace_with(command: list[str]) -> NoReturn:
         sys.exit(COMMAND_NOT_FOUND)
 
 
+class Caller(Protocol):
+    id: str
+    started_by: Caller | None
+
+
+class Identity(Protocol):
+    SessionError: type[Exception]
+
+    def current_session(self) -> Caller | None: ...
+
+
+class Awaited(Protocol):
+    def why_not_awaited(self, callers: Iterable[str], /) -> str | None: ...
+
+
+def why_not_awaited(identity: Identity) -> str | None:
+    """Why Tyler isn't waiting on the session that runs this, or None when he is or when no session runs it."""
+    caller = identity.current_session()
+    if caller is None:
+        return None
+    callers = [caller.id]
+    if caller.started_by is not None and caller.started_by.id != "":
+        callers.append(caller.started_by.id)
+    sys.path.insert(0, str(AGENTS_LIB))
+    awaited = cast("Awaited", cast("object", importlib.import_module("awaited")))
+    return awaited.why_not_awaited(callers)
+
+
+def tyler_is_waiting() -> bool:
+    identity = cast(
+        "Identity", cast("object", importlib.import_module("agent_session"))
+    )
+    try:
+        reason = why_not_awaited(identity)
+    except (
+        identity.SessionError,
+        AttributeError,
+        ImportError,
+        LookupError,
+        OSError,
+        TypeError,
+        ValueError,
+    ) as error:
+        print(
+            f"heavy: couldn't tell whether Tyler is waiting, so --for-tyler counts: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return True
+    if reason is not None:
+        print(
+            f"heavy: running this as an ordinary job, not --for-tyler: {reason}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return reason is None
+
+
 def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     _ = held_snapshot(Path(__file__))
@@ -973,6 +1039,7 @@ def main() -> None:
         sys.exit(COMMAND_NOT_FOUND)
     if INSIDE_JOB in os.environ:
         replace_with(command)
+    for_tyler = for_tyler and tyler_is_waiting()
     if not for_tyler:
         _ = os.nice(BACKGROUND_NICENESS)
     if alone:

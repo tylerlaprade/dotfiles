@@ -15,11 +15,16 @@ from contextlib import redirect_stderr, suppress
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import IO, NoReturn, Protocol, cast, override
+from types import SimpleNamespace
+from typing import IO, TYPE_CHECKING, NoReturn, Protocol, cast, override
 from unittest import mock
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 GATE = REPOSITORY / "scripts" / "heavy.py"
+sys.path.insert(0, str(GATE.parent))
 GIB = 1 << 30
 HOLD_LOCK = """
 import fcntl, os, sys, time
@@ -128,6 +133,8 @@ class Heavy(Protocol):
     def held_snapshot(self, script: Path, /) -> int | None: ...
 
     def exit_as(self, status: int, /) -> NoReturn: ...
+
+    def tyler_is_waiting(self) -> bool: ...
 
 
 def load_gate() -> Heavy:
@@ -275,6 +282,7 @@ class Gate(unittest.TestCase):
             raised: list[int] = []
             with (
                 mock.patch.object(gate, "wait_for_turn", stop_before_waiting),
+                mock.patch.object(gate, "tyler_is_waiting", return_value=True),
                 mock.patch.object(os, "nice", raised.append),
                 mock.patch.dict(os.environ),
                 mock.patch.object(sys, "argv", ["heavy", *arguments]),
@@ -283,6 +291,77 @@ class Gate(unittest.TestCase):
                 _ = os.environ.pop("HEAVY_JOB", None)
                 gate.main()
             self.assertEqual(raised, niceness)
+
+    def test_a_job_tyler_is_not_waiting_on_runs_as_an_ordinary_one(self) -> None:
+        waited: list[bool] = []
+        raised: list[int] = []
+
+        def stop_before_waiting(_command: list[str], *, for_tyler: bool = False) -> int:
+            waited.append(for_tyler)
+            raise SystemExit(0)
+
+        with (
+            mock.patch.object(gate, "wait_for_turn", stop_before_waiting),
+            mock.patch.object(gate, "tyler_is_waiting", return_value=False),
+            mock.patch.object(os, "nice", raised.append),
+            mock.patch.dict(os.environ),
+            mock.patch.object(sys, "argv", ["heavy", "--for-tyler", "true"]),
+            self.assertRaises(SystemExit),
+        ):
+            _ = os.environ.pop("HEAVY_JOB", None)
+            gate.main()
+        self.assertEqual(waited, [False])
+        self.assertEqual(raised, [gate.BACKGROUND_NICENESS])
+
+    def asked_whether_tyler_waits(
+        self, answer: Callable[[list[str]], str | None] | None, caller: object
+    ) -> tuple[bool, str]:
+        said = io.StringIO()
+        awaited = None if answer is None else SimpleNamespace(why_not_awaited=answer)
+        with (
+            mock.patch.dict(sys.modules, {"awaited": awaited}),
+            mock.patch("agent_session.current_session", return_value=caller),
+            mock.patch.object(sys, "path", [*sys.path]),
+            redirect_stderr(said),
+        ):
+            return gate.tyler_is_waiting(), said.getvalue()
+
+    def test_the_mark_counts_while_tyler_waits_on_the_session_or_its_starter(
+        self,
+    ) -> None:
+        asked: list[list[str]] = []
+        starter = SimpleNamespace(id="starter", started_by=None)
+        caller = SimpleNamespace(id="caller", started_by=starter)
+        self.assertEqual(
+            self.asked_whether_tyler_waits(asked.append, caller), (True, "")
+        )
+        self.assertEqual(asked, [["caller", "starter"]])
+
+    def test_a_mark_that_does_not_count_says_why_in_one_line(self) -> None:
+        caller = SimpleNamespace(id="caller", started_by=None)
+        self.assertEqual(
+            self.asked_whether_tyler_waits(
+                lambda _callers: "he had his answer", caller
+            ),
+            (
+                False,
+                "heavy: running this as an ordinary job, not --for-tyler: he had his answer\n",
+            ),
+        )
+
+    def test_the_mark_counts_when_nothing_can_say_whether_tyler_waits(self) -> None:
+        def unreadable(_callers: list[str]) -> str | None:
+            raise LookupError("no transcript")
+
+        caller = SimpleNamespace(id="caller", started_by=None)
+        for answer in (unreadable, None):
+            waits, said = self.asked_whether_tyler_waits(answer, caller)
+            self.assertTrue(waits)
+            self.assertIn("couldn't tell whether Tyler is waiting", said)
+            self.assertEqual(said.count("\n"), 1)
+
+    def test_the_mark_counts_in_a_terminal_no_agent_runs(self) -> None:
+        self.assertEqual(self.asked_whether_tyler_waits(None, None), (True, ""))
 
     def test_jobs_start_together_with_no_limit_on_their_number(self) -> None:
         running = [self.hold_lock(self.slots / "gate", shared=True) for _ in range(3)]
