@@ -290,37 +290,48 @@ class CarriedTest(CodexSettingsTest):
         carried = cast("Settings", json.loads((REPOSITORY / CARRIED).read_text()))
         self.assertNotIn("model", carried)
 
+    def test_a_model_picked_on_one_mac_stays_there_while_its_effort_travels(
+        self,
+    ) -> None:
+        self.both_start_with({"model_reasoning_effort": "high"})
+        self.laptop.change({"model": "gpt-picked", "model_reasoning_effort": "xhigh"})
+        self.send(self.laptop, self.host)
+        self.assertEqual(self.laptop.live()["model"], "gpt-picked")
+        self.assertNotIn("model", self.laptop.shared())
+        self.assertNotIn("model", self.host.live())
+        self.assertEqual(self.host.live()["model_reasoning_effort"], "xhigh")
+
     def test_a_setting_no_code_names_reaches_the_other_mac_and_leaves_it_again(
         self,
     ) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra"})
+        self.both_start_with({"review_model": "gpt-6.3-astra"})
         self.laptop.change({"brand_new": {"setting": ["a", "b"]}, "another": 3})
         self.send(self.laptop, self.host)
         self.assertEqual(
             self.host.live(),
             {
-                "model": "gpt-6.3-astra",
+                "review_model": "gpt-6.3-astra",
                 "brand_new": {"setting": ["a", "b"]},
                 "another": 3,
             },
         )
-        self.host.set_live({"model": "gpt-6.3-astra"})
+        self.host.set_live({"review_model": "gpt-6.3-astra"})
         self.send(self.host, self.laptop)
-        self.assertEqual(self.laptop.live(), {"model": "gpt-6.3-astra"})
+        self.assertEqual(self.laptop.live(), {"review_model": "gpt-6.3-astra"})
 
     def test_names_that_need_quotes_arrive_as_they_were(self) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra"})
+        self.both_start_with({"review_model": "gpt-6.3-astra"})
         odd: Settings = {"tools": {'a.b "c" \\ d@e/f': {"on": True}}}
         self.laptop.change(odd)
         self.send(self.laptop, self.host)
         self.assertEqual(self.host.live()["tools"], odd["tools"])
 
     def test_settings_only_named_like_secrets_are_carried(self) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra"})
+        self.both_start_with({"review_model": "gpt-6.3-astra"})
         self.laptop.change(NAMED_LIKE_SECRETS)
         self.send(self.laptop, self.host)
         self.assertEqual(
-            self.host.live(), {"model": "gpt-6.3-astra", **NAMED_LIKE_SECRETS}
+            self.host.live(), {"review_model": "gpt-6.3-astra", **NAMED_LIKE_SECRETS}
         )
 
     def test_a_setting_that_becomes_a_table_replaces_the_old_one(self) -> None:
@@ -351,7 +362,9 @@ class CarriedTest(CodexSettingsTest):
 @final
 class StaysTest(CodexSettingsTest):
     def test_what_the_machine_writes_changes_nothing_in_the_repo(self) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra", "tui": {"theme": "dracula"}})
+        self.both_start_with(
+            {"review_model": "gpt-6.3-astra", "tui": {"theme": "dracula"}}
+        )
         before = self.laptop.shared_file.read_bytes()
         self.laptop.written.unlink()
         self.laptop.change(WRITTEN_BY_THE_MACHINE)
@@ -473,11 +486,11 @@ class ConflictTest(CodexSettingsTest):
         git("init", "--quiet", "--initial-branch=master")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.com")
-        commit({"model": "gpt-7", "personality": "friendly"}, at=0)
+        commit({"review_model": "gpt-7", "personality": "friendly"}, at=0)
         git("switch", "--quiet", "--create", "other")
-        commit({"model": "gpt-8", "personality": "friendly"}, at=10)
+        commit({"review_model": "gpt-8", "personality": "friendly"}, at=10)
         git("switch", "--quiet", "master")
-        commit({"model": "gpt-9", "personality": "none"}, at=20)
+        commit({"review_model": "gpt-9", "personality": "none"}, at=20)
         with self.assertRaises(subprocess.CalledProcessError):
             git("merge", "--no-edit", "other")
         _ = subprocess.run(
@@ -485,30 +498,33 @@ class ConflictTest(CodexSettingsTest):
             check=True,
         )
         self.assertEqual(
-            self.laptop.shared(), {"model": "gpt-9", "personality": "none"}
+            self.laptop.shared(), {"review_model": "gpt-9", "personality": "none"}
         )
 
 
 @final
 class WritingTest(CodexSettingsTest):
     def test_a_refused_write_is_reported_and_lands_on_the_next_run(self) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra", "personality": "friendly"})
-        self.laptop.set_live({"model": "gpt-7"})
+        self.both_start_with(
+            {"review_model": "gpt-6.3-astra", "personality": "friendly"}
+        )
+        self.laptop.set_live({"review_model": "gpt-7"})
         self.laptop.sync()
         self.host.pull_from(self.laptop)
-        refused = self.host.run_sync(REFUSED="model")
+        refused = self.host.run_sync(REFUSED="review_model")
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("Invalid configuration: model", refused.stderr)
+        self.assertIn("Invalid configuration: review_model", refused.stderr)
         self.assertEqual(
-            self.host.live(), {"model": "gpt-6.3-astra", "personality": "friendly"}
+            self.host.live(),
+            {"review_model": "gpt-6.3-astra", "personality": "friendly"},
         )
-        self.assertEqual(self.host.shared(), {"model": "gpt-7"})
+        self.assertEqual(self.host.shared(), {"review_model": "gpt-7"})
         self.host.sync()
-        self.assertEqual(self.host.live(), {"model": "gpt-7"})
+        self.assertEqual(self.host.live(), {"review_model": "gpt-7"})
 
     def test_a_change_codex_makes_during_the_sync_is_not_overwritten(self) -> None:
-        self.both_start_with({"model": "gpt-6.3-astra"})
-        self.laptop.change({"model": "gpt-7"})
+        self.both_start_with({"review_model": "gpt-6.3-astra"})
+        self.laptop.change({"review_model": "gpt-7"})
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         interrupted = self.host.run_sync(CODEX_WRITES='personality = "friendly"')
@@ -516,12 +532,12 @@ class WritingTest(CodexSettingsTest):
         self.assertFalse((self.host.home / "writes").exists())
         self.host.sync()
         self.assertEqual(
-            self.host.live(), {"model": "gpt-7", "personality": "friendly"}
+            self.host.live(), {"review_model": "gpt-7", "personality": "friendly"}
         )
         self.assertEqual(self.host.shared(), self.host.live())
 
     def test_a_mac_without_codex_settings_gets_them_all(self) -> None:
-        self.laptop.set_live({"model": "gpt-7", "tui": {"theme": "dracula"}})
+        self.laptop.set_live({"review_model": "gpt-7", "tui": {"theme": "dracula"}})
         self.send(self.laptop, self.host)
         self.assertEqual(self.host.live(), self.laptop.live())
         self.assertFalse(
@@ -529,14 +545,14 @@ class WritingTest(CodexSettingsTest):
         )
 
     def test_the_file_is_kept_as_it_was_before_the_first_write(self) -> None:
-        self.laptop.set_live({"model": "gpt-7"})
-        self.host.set_live({"model": "gpt-6.3-astra", "personality": "friendly"})
+        self.laptop.set_live({"review_model": "gpt-7"})
+        self.host.set_live({"review_model": "gpt-6.3-astra", "personality": "friendly"})
         before = self.host.config.read_bytes()
         self.send(self.laptop, self.host)
         self.assertEqual(
-            self.host.live(), {"model": "gpt-7", "personality": "friendly"}
+            self.host.live(), {"review_model": "gpt-7", "personality": "friendly"}
         )
-        self.laptop.change({"model": "gpt-8"})
+        self.laptop.change({"review_model": "gpt-8"})
         self.send(self.laptop, self.host)
         self.assertEqual(
             (self.host.state / "codex-config-before-first-sync.toml").read_bytes(),
@@ -544,18 +560,18 @@ class WritingTest(CodexSettingsTest):
         )
 
     def test_a_ci_runner_takes_the_settings_and_gives_none(self) -> None:
-        self.laptop.set_live({"model": "gpt-7"})
+        self.laptop.set_live({"review_model": "gpt-7"})
         self.laptop.sync()
         self.runner.set_live({"personality": "friendly"})
         self.runner.pull_from(self.laptop)
         self.runner.sync()
         self.assertEqual(
-            self.runner.live(), {"model": "gpt-7", "personality": "friendly"}
+            self.runner.live(), {"review_model": "gpt-7", "personality": "friendly"}
         )
-        self.assertEqual(self.runner.shared(), {"model": "gpt-7"})
+        self.assertEqual(self.runner.shared(), {"review_model": "gpt-7"})
 
     def test_a_second_run_writes_nothing(self) -> None:
-        self.both_start_with(joined(WRITTEN_BY_THE_MACHINE, {"model": "gpt-7"}))
+        self.both_start_with(joined(WRITTEN_BY_THE_MACHINE, {"review_model": "gpt-7"}))
         for mac in (self.laptop, self.host):
             mac.written.unlink()
             mac.sync()

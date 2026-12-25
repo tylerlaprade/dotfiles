@@ -48,7 +48,6 @@
   "mcp_servers.openai_artifact_template_picker.command": "",
   "mcp_servers.openai_artifact_template_picker.enabled": false,
   "mcp_servers.sentry.url": "https://mcp.sentry.dev/mcp",
-  "model": "gpt-6.3-astra",
   "model_auto_compact_token_limit": 900000,
   "model_context_window": 1000000,
   "model_reasoning_effort": "xhigh",

@@ -33,8 +33,14 @@ RECORDS_CODEX_KEEPS: tuple[KeyPath, ...] = (
 )
 THIS_MACS_HARDWARE: tuple[KeyPath, ...] = (("audio",),)
 HARDWARE_ID_SUFFIX = "DeviceId"
+MODEL_PICKED_ON_THIS_MAC: tuple[KeyPath, ...] = (("model",),)
 KEYS_CODEX_REFUSES_TO_WRITE: tuple[KeyPath, ...] = (("profile",), ("profiles",))
-LEFT_OUT = RECORDS_CODEX_KEEPS + THIS_MACS_HARDWARE + KEYS_CODEX_REFUSES_TO_WRITE
+LEFT_OUT = (
+    RECORDS_CODEX_KEEPS
+    + THIS_MACS_HARDWARE
+    + MODEL_PICKED_ON_THIS_MAC
+    + KEYS_CODEX_REFUSES_TO_WRITE
+)
 FILES_THE_APPS_INSTALL = re.compile(
     r"/\.codex/\.tmp/|/\.cache/codex-runtimes/|(?:ChatGPT|Codex[^/]*)\.app/"
 )
