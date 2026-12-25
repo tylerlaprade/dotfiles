@@ -41,7 +41,7 @@
 		upgrade "Homebrew trust" env DOTFILES_DIR="$DOTFILES" "$DOTFILES/scripts/sync/trust-brew-taps.sh"
 		echo "--- Homebrew packages: brew upgrade --yes --no-quit"
 		brew_upgrade=("$DOTFILES/scripts/bin/heavy" --alone --pending "$DOTFILES/scripts/setup/keep-shell-files.sh" "Homebrew packages"
-			brew upgrade --yes --no-quit)
+			env HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 brew upgrade --yes --no-quit)
 		if [[ -x "$HOME/Applications/Dotfiles Settings Sync.app/Contents/MacOS/DotfilesSettingsSync" ]]; then
 			upgrade "Settings sync app" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/setup/install-settings-sync.sh"
 			launcher=("$DOTFILES/scripts/sync/run-in-settings-sync-app.sh" exec /usr/bin/env "PATH=$PATH" NONINTERACTIVE=1)

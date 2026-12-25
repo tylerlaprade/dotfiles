@@ -121,6 +121,7 @@ echo "$6: replacing existing signature" >&2
         self.executable(
             self.bin / "brew",
             """printf 'brew %s\\n' "$*" >> "$HOME/calls"
+[[ $1 != upgrade || ${HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS-} == 1 ]] || exit 98
 [[ ${1-} == upgrade ]] && exit "$(cat "$HOME/brew-upgrade-status")"
 exit 0
 """,
@@ -180,6 +181,7 @@ exit 0
                     f"app exec /usr/bin/env PATH={self.bin}:/usr/bin:/bin NONINTERACTIVE=1 "
                     f"HEAVY_PENDING_LAUNCHER={launcher}  "
                     f"{heavy} --alone --pending {keep} Homebrew packages "
+                    "env HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 "
                     "brew upgrade --yes --no-quit"
                 ),
                 "brew upgrade --yes --no-quit",
