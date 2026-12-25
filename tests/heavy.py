@@ -856,14 +856,13 @@ class Gate(unittest.TestCase):
     def test_job_is_recorded_while_it_runs_and_its_status_returned(self) -> None:
         record = self.slots / f"slot-{os.getpid()}"
         seen = self.slots / "seen.json"
-        status = run(["sh", "-c", 'cat "$0" > "$1"; exit 3', str(record), str(seen)])
+        script = 'until [ -e "$0" ]; do sleep 0.01; done; cat "$0" > "$1"; exit 3'
+        status = run(["sh", "-c", script, str(record), str(seen)])
         self.assertEqual(status, 3)
         kept = cast("dict[str, object]", json.loads(seen.read_text()))
         self.assertEqual(kept["gate"], os.getpid())
         self.assertEqual(kept["alone"], False)
-        self.assertEqual(
-            kept["command"], f'sh -c \'cat "$0" > "$1"; exit 3\' {record} {seen}'
-        )
+        self.assertEqual(kept["command"], f"sh -c '{script}' {record} {seen}")
         self.assertFalse(record.exists())
 
     def paused_and_resumed(
@@ -876,6 +875,12 @@ class Gate(unittest.TestCase):
     ) -> list[str]:
         record = self.slots / f"slot-{os.getpid()}"
         episode = self.slots / "memory-episode.json"
+        done = self.slots / "done"
+        said = io.StringIO()
+
+        def heard(lines: int) -> None:
+            while len(said.getvalue().splitlines()) < lines:
+                time.sleep(0.01)
 
         def pause_and_resume() -> None:
             group: int | None = None
@@ -895,21 +900,23 @@ class Gate(unittest.TestCase):
                     )
                 )
             os.killpg(group, signal.SIGSTOP)
-            time.sleep(0.3)
+            heard(1)
             os.killpg(group, signal.SIGCONT)
+            heard(2)
+            done.touch()
 
         threading.Thread(target=pause_and_resume, daemon=True).start()
-        said = io.StringIO()
         with mock.patch.object(gate, "MEMORY_EPISODE", episode), redirect_stderr(said):
             status = run(
                 [
-                    sys.executable,
-                    "-I",
+                    "sh",
                     "-c",
-                    f"import time; time.sleep(1); raise SystemExit({exits})",
+                    f'until [ -e "$0" ]; do sleep 0.01; done; exit {exits}',
+                    str(done),
                 ],
                 alone=alone,
             )
+        done.unlink()
         self.assertEqual(status, exits)
         return said.getvalue().splitlines()
 
