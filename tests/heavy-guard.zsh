@@ -91,16 +91,17 @@ check() {
 }
 
 focus_added="Added --focus=false to this command's rex run, split or window new, so the new block doesn't take Tyler's focus. Write it yourself next time."
+run_on_host_advice=" For a command's output from another Mac, use run-on-host HOST COMMAND, which opens no tab."
 
 check_changed() {
-  local expected="$1" command="$2" got shape opening REPLY
+  local expected="$1" command="$2" context="$focus_added${3:-}" got shape opening REPLY
   local -a reply
   local -A events wanted_of
   claude_event "$command" ',"description":"Say \"hi\"","timeout":5000,"run_in_background":true' $fixture_session
   events[claude]=$REPLY
   claude_event "$command" '' $fixture_session'"turn_id":"turn",'
   events[codex]=$REPLY
-  json_strings "$command" "$expected" "$focus_added"
+  json_strings "$command" "$expected" "$context"
   events[grok]=$'{\n  "hookEventName": "pre_tool_use",\n  "toolName": "run_terminal_command",\n  "sessionId": "heavy-rule-fixture",\n  "toolInput": {\n    "command": '$reply[1]$',\n    "description": "a tab",\n    "background": false\n  }\n}'
   opening='{"hookSpecificOutput":{"additionalContext":'$reply[3]',"hookEventName":"PreToolUse"'
   wanted_of[claude]=$opening',"updatedInput":{"command":'$reply[2]',"description":"Say \"hi\"","run_in_background":true,"timeout":5000}}}'
@@ -165,15 +166,15 @@ check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex ser
 check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
 check_changed 'rex run --focus=false' 'rex run'
 check_changed 'rex run --focus=false -- htop' 'rex run -- htop'
-check_changed 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime'
+check_changed 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime' "$run_on_host_advice"
 check_changed 'rex --server air -v split --focus=false --split=below -- tail -f x' 'rex --server air -v split --split=below -- tail -f x'
 check_changed 'echo go | rex split --focus=false -- cat | tail -1' 'echo go | rex split -- cat | tail -1'
 check_changed 'rex split --focus=false' 'rex split'
 check_changed 'rex window new --focus=false logs -- tail -f app.log' 'rex window new logs -- tail -f app.log'
 check_changed '/opt/homebrew/bin/rex run --focus=false --wait -- make' '/opt/homebrew/bin/rex run --wait -- make'
 check_changed 'rex run --focus=false -- printf "%s" --focus=false' 'rex run -- printf "%s" --focus=false'
-check_changed $'rex hosts 2>&1 | head -5; rex -S pro run --focus=false -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' $'rex hosts 2>&1 | head -5; rex -S pro run -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12'
-check_changed $'cd ~/Code && rex -S "MacBook Air" run --focus=false \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' $'cd ~/Code && rex -S "MacBook Air" run \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1'
+check_changed $'rex hosts 2>&1 | head -5; rex -S pro run --focus=false -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' $'rex hosts 2>&1 | head -5; rex -S pro run -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' "$run_on_host_advice"
+check_changed $'cd ~/Code && rex -S "MacBook Air" run --focus=false \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' $'cd ~/Code && rex -S "MacBook Air" run \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' "$run_on_host_advice"
 check_changed $'a=$(rex run --focus=false --json -- make)\n\techo "${a#block:} $(date) é" && rex window new --focus=false logs' $'a=$(rex run --json -- make)\n\techo "${a#block:} $(date) é" && rex window new logs'
 check_changed 'rex run --focus=false; rex split --focus=false' 'rex run --focus=false; rex split'
 

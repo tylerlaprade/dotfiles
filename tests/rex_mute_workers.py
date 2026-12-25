@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
 """Runs rex-mute-workers.lua in Rex's Lua runtime against a stand-in for the server, to check which events make it
-retry a mute that failed."""
+mute a tab, and that it asks each app once per tab."""
 
 from __future__ import annotations
 
@@ -14,71 +14,61 @@ from typing import cast, final
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/rex-mute-workers.lua"
 STAND_IN = """
 local calls = {}
-local failure = "client.perform request timed out after 10s"
-local windows = { "window:one" }
+local failure
+local labels = { workers = "Workers", bosses = "Bosses" }
+local windows = { workers = { "agent", "command" }, bosses = { "lead" } }
+local statuses = { agent = true, lead = true }
 local handlers = {}
+local function app(id, name, state)
+	return { client_id = id, connection_state = state or "connected",
+		info = { kind = "app", platform = "macos", label = name }, session_ids = { "workers", "bosses" } }
+end
 local rex = {
 	log = function() end,
 	on = function(name, handler) handlers[name] = handler end,
 	after = function(_, run) run() end,
 	call = function(method, args)
 		if method == "client.list" then
-			return { clients = { { client_id = "client:air", connection_state = "connected",
-				info = { kind = "app", platform = "macos" }, session_ids = { "session:worker" } } } }
+			return { clients = { app("client:air", "Air"), { client_id = "client:cli", info = { kind = "cli" } },
+				{ client_id = "client:bare" } } }
 		elseif method == "session.view" then
 			local listed = {}
-			for _, id in ipairs(windows) do table.insert(listed, { window_id = id }) end
-			return { label = "Workers", windows = listed }
+			for _, id in ipairs(windows[args.session_id]) do
+				table.insert(listed, { window_id = id, layers = { { blocks = {
+					{ block_id = id, creator_name = "com.superlogical.terminal" } } } } })
+			end
+			return { label = labels[args.session_id], windows = listed }
+		elseif method == "com.superlogical.terminal.program_status" then
+			return { records = statuses[args.block_id] and { { state = "working" } } or {} }
 		end
-		table.insert(calls, args.args.window_id)
+		assert(method == "client.perform" and args.args.muted == true)
+		table.insert(calls, args.client_id .. " " .. args.args.window_id)
 		if failure then return nil, failure end
 		return {}
 	end,
 }
-local ctx = { session_id = "session:worker" }
-"""
-
-SCENARIO = """
 local results = {}
 local function step(name, run)
+	calls = {}
 	run()
-	results[name] = #calls
+	results[name] = table.concat(calls, ", ")
 end
-local air = { client = { client_id = "client:air" } }
-local cli = { client = { client_id = "client:cli" } }
-step("first_sync", function() end)
-step("window_created", function()
-	windows = { "window:one", "window:two" }
-	handlers.window_created(ctx, { window_id = "window:two" })
-end)
-step("session_created", function() handlers.session_created(ctx, {}) end)
-step("block_created", function() handlers.block_created(ctx, {}) end)
-step("other_client_joined", function() handlers.client_joined({}, cli) end)
-step("client_changed", function() handlers.client_changed({}, air) end)
-step("unknown_window_after_change", function()
-	failure = "window_not_found"
-	handlers.client_changed({}, air)
-end)
-step("block_created_after_unknown_window", function() handlers.block_created(ctx, {}) end)
-step("session_created_after_unknown_window", function() handlers.session_created(ctx, {}) end)
-step("window_closed", function()
-	windows = { "window:one" }
-	handlers.window_closed(ctx, { window_id = "window:two" })
-end)
-step("client_left", function()
-	handlers.client_left({}, { client_id = "client:air" })
-	handlers.client_joined({}, air)
-end)
-step("muted", function() failure = nil handlers.client_changed({}, air) end)
-step("muted_stays", function() handlers.session_created(ctx, {}) end)
-return results
+local function report(session_id, block_id)
+	statuses[block_id] = true
+	handlers["terminal.program_status_changed"]({ session_id = session_id, block_id = block_id }, {})
+end
+local function join(client)
+	handlers.client_joined({}, { client = client })
+	handlers.client_connected({ session_id = "workers" }, { client_id = client.client_id })
+end
 """
 
 
 @final
+@unittest.skipUnless(shutil.which("rex"), "needs Rex's Lua runtime")
 class RexMuteWorkersTest(unittest.TestCase):
-    def run_scenario(self, scenario: str) -> dict[str, int]:
-        source = STAND_IN + SCRIPT.read_text() + scenario
+    def run_scenario(self, scenario: str) -> dict[str, str]:
+        source = f"{STAND_IN}{SCRIPT.read_text()}\nresults.start = table.concat(calls, ', ')\n{scenario}\nreturn results"
         done = subprocess.run(
             ["rex", "do", "-", "--json"],
             input=source,
@@ -87,26 +77,99 @@ class RexMuteWorkersTest(unittest.TestCase):
             check=True,
             timeout=30,
         )
-        return cast("dict[str, int]", json.loads(done.stdout))
+        return cast("dict[str, str]", json.loads(done.stdout))
 
-    @unittest.skipUnless(shutil.which("rex"), "needs Rex's Lua runtime")
-    def test_unreachable_client_is_retried_only_after_it_returns(self) -> None:
-        results = self.run_scenario(SCENARIO)
+    def test_a_tab_is_muted_once_when_its_program_first_reports(self) -> None:
+        results = self.run_scenario("""
+step("new_tab", function()
+	windows.workers = { "agent", "command", "new" }
+	assert(not handlers.window_created and not handlers.block_created)
+end)
+step("first_status", function() report("workers", "new") end)
+step("next_status", function() report("workers", "new") end)
+step("boss_status", function() report("bosses", "lead") end)
+step("moved_to_bosses", function()
+	windows = { workers = { "agent", "command" }, bosses = { "lead", "new" } }
+	handlers.window_closed({ session_id = "workers" }, { window_id = "new" })
+	report("bosses", "new")
+end)
+step("moved_back", function()
+	windows = { workers = { "agent", "command", "new" }, bosses = { "lead" } }
+	handlers.window_closed({ session_id = "bosses" }, { window_id = "new" })
+	report("workers", "new")
+end)
+""")
         self.assertEqual(
             results,
             {
-                "first_sync": 1,
-                "window_created": 1,
-                "session_created": 1,
-                "block_created": 1,
-                "other_client_joined": 1,
-                "client_changed": 2,
-                "unknown_window_after_change": 4,
-                "block_created_after_unknown_window": 6,
-                "session_created_after_unknown_window": 6,
-                "window_closed": 6,
-                "client_left": 7,
-                "muted": 8,
-                "muted_stays": 8,
+                "start": "client:air agent",
+                "new_tab": "",
+                "first_status": "client:air new",
+                "next_status": "",
+                "boss_status": "",
+                "moved_to_bosses": "",
+                "moved_back": "client:air new",
+            },
+        )
+
+    def test_an_app_that_joins_again_is_asked_only_for_tabs_it_missed(self) -> None:
+        results = self.run_scenario("""
+step("cli_joined", function() join({ client_id = "client:cli", info = { kind = "cli" } }) end)
+step("rejoined", function()
+	handlers.client_left({}, { client_id = "client:air" })
+	join(app("client:air2", "Air"))
+end)
+step("status_while_away", function()
+	handlers.client_left({}, { client_id = "client:air2" })
+	report("workers", "command")
+end)
+step("returned", function() join(app("client:air3", "Air")) end)
+step("other_app", function() join(app("client:pro", "Pro")) end)
+""")
+        self.assertEqual(
+            results,
+            {
+                "start": "client:air agent",
+                "cli_joined": "",
+                "rejoined": "",
+                "status_while_away": "",
+                "returned": "client:air3 command",
+                "other_app": "client:pro agent, client:pro command",
+            },
+        )
+
+    def test_a_failed_mute_is_not_repeated(self) -> None:
+        results = self.run_scenario("""
+step("unknown_tab", function()
+	failure = "window_not_found"
+	report("workers", "command")
+	report("workers", "command")
+end)
+windows.workers = { "agent", "command", "one", "two" }
+step("timeout", function()
+	failure = "timed out"
+	report("workers", "one")
+	report("workers", "one")
+	report("workers", "two")
+end)
+step("lost", function()
+	failure = nil
+	handlers.client_connection_changed({ session_id = "workers" },
+		{ client_id = "client:air", connection_state = "reconnecting" })
+	report("workers", "one")
+end)
+step("restored", function()
+	handlers.client_connection_changed({ session_id = "workers" },
+		{ client_id = "client:air", connection_state = "connected" })
+end)
+""")
+        self.assertEqual(
+            results,
+            {
+                "start": "client:air agent",
+                "unknown_tab": "client:air command",
+                "timeout": "client:air one",
+                "lost": "",
+                "restored": "client:air one, client:air two",
             },
         )

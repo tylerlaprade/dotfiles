@@ -389,6 +389,9 @@
   memory-watch pauses these checks only when memory is strained, never for
   processor overload. A test that fails after such a pause runs once more, and
   the push says so.
+- `run-on-host <host> <command>` runs a command on another Mac and prints its
+  output, without opening a tab there. Use it instead of `rex -S <host> run`
+  when only the output matters.
 - The Claude status line (`.claude/statusline.sh`) is done only after someone
   has looked at its live render in Rex, captured with `rex-screenshot <block>`
   from a real pane, in light and dark, at the size Tyler sees.
@@ -475,7 +478,10 @@
   tabs, so the one Done sound plays for a Pro lead there. Error stays quiet,
   and Blocked plays for question dialogs and the "Needs you" session. The
   `com.tylerlaprade.rex-mute-workers` LaunchAgent runs
-  `scripts/rex-mute-workers.lua` to mute every tab outside Bosses and
-  "Needs you" in each connected app, so workers stay quiet. Claude Code and
+  `scripts/rex-mute-workers.lua`, which mutes a tab outside Bosses and
+  "Needs you" once in each connected app, when a program in it first reports a
+  status, so workers stay quiet. It never mutes a tab that only runs a command:
+  Rex shows Tyler a pop-up for each mute that fails, and such a tab has often
+  closed by then. Rex keeps a mute when an app reconnects or relaunches. Claude Code and
   Codex turn off their own local terminal bells. Its log is
   `~/Library/Logs/rex-mute-workers.log`.

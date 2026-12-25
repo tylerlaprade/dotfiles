@@ -38,7 +38,7 @@ UNUSED = re.compile(
     | scripts/bin/ (?:
         claude-memlab | claude-prompt-broker | claude-usage | claudex | claudex-env | gh-background | gh-pr-lookup
         | gh-pr-status | ghostty-tab | git-co | git-get | git-meta | git-pr | git-status-line | git-sync | gt-status
-        | lock-screen | netcup | resume | review-tab | rex-tab | spawn-session | terminal-tab
+        | lock-screen | netcup | resume | review-tab | rex-tab | run-on-host | spawn-session | terminal-tab
       ) \.sh
     | scripts/bin/claudex-routes\.json
     | scripts/bin/ (?:

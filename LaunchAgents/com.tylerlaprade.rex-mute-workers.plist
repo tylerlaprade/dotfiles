@@ -13,7 +13,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-c</string>
-		<string>PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" do --all --autostart=false "$HOME/.local/share/dotfiles/current/scripts/rex-mute-workers.lua"</string>
+		<string>log="$HOME/Library/Logs/rex-mute-workers.log"; kept=$(tail -n 1000 "$log") &amp;&amp; printf '%s\n' "$kept" &gt; "$log"; PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" --timeout 40s do --all --autostart=false "$HOME/.local/share/dotfiles/current/scripts/rex-mute-workers.lua"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

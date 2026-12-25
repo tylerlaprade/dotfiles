@@ -210,6 +210,7 @@ open_background='[[:space:]]-[[:alpha:]]*g'
 rex_tool='[[:space:]]server[[:space:]]+(stop|restart)$'
 rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
+run_on_host_advice=" For a command's output from another Mac, use run-on-host HOST COMMAND, which opens no tab."
 rex_new_block='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]](run|split|window[[:space:]]+new)$'
 rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 rex_keep_open='^(.*)([[:space:]]--keep-open(=true)?)([[:space:]]|$)'
@@ -275,6 +276,7 @@ wrap_code() {
       segment=${segment%%"$newline"*}
       rex_arguments=${segment%%[[:space:]]--[[:space:]]*}
       focus_flag_at=$offset
+      [[ "$tool" == *run && " $tool" =~ $rex_names_server ]] && remote_run_advice=$run_on_host_advice
       if [[ " $tool$rex_arguments" =~ $rex_last_focus ]]; then
         # rex parses flags with pflag, where the last --focus wins, so --focus=false goes after an explicit one.
         focus_flag_at=$((start + ${#BASH_REMATCH[1]} - 1))
@@ -324,6 +326,7 @@ foregrounds_apps=''
 stops_local_server=''
 takes_focus=''
 asks_for_focus=''
+remote_run_advice=''
 keeps_tab_open=''
 while [[ "$pending" =~ $heredoc ]]; do
   marker=${BASH_REMATCH[0]}
@@ -367,7 +370,7 @@ if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$asks_for_focus$keeps_t
     printf '%s\n' "$refusal"
     exit 0
   fi
-  jq -c '{hookSpecificOutput: ({hookEventName: "PreToolUse", updatedInput: (.toolInput // .tool_input), additionalContext: "Added --focus=false to this command'"'"'s rex run, split or window new, so the new block doesn'"'"'t take Tyler'"'"'s focus. Write it yourself next time."} + if .turn_id then {permissionDecision: "allow"} else {} end)}' <<<"$changed"
+  jq -c --arg advice "$remote_run_advice" '{hookSpecificOutput: ({hookEventName: "PreToolUse", updatedInput: (.toolInput // .tool_input), additionalContext: ("Added --focus=false to this command'"'"'s rex run, split or window new, so the new block doesn'"'"'t take Tyler'"'"'s focus. Write it yourself next time." + $advice)} + if .turn_id then {permissionDecision: "allow"} else {} end)}' <<<"$changed"
   exit 0
 fi
 

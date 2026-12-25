@@ -1,125 +1,159 @@
--- Usage: rex do --all rex-mute-workers.lua
--- Mutes worker tabs in each connected Rex app so a blocked worker reaches Tyler through its lead.
-local bosses = "Bosses"
-local needs_you = "Needs you"
+-- Usage: rex --timeout 40s do --all rex-mute-workers.lua
+-- Mutes each worker tab once in each connected Rex app, when a program in the tab first reports a status, so a
+-- blocked worker reaches Tyler through its lead. A tab that only runs a command is never muted. A hidden Rex app can
+-- take 14 seconds to answer, more than Rex's usual limit of 10.
+local chimes = { ["Bosses"] = true, ["Needs you"] = true }
 
--- Rex stores a mute per session and window, so a tab moved to another session loses it.
-local applied = {}
-local unknown_windows = {}
-local unreachable = {}
+local apps = {}
+local settled = {}
+
+local function is_connected(client)
+	return client.connection_state == nil or client.connection_state == "connected"
+end
+
+local function remember_app(client)
+	if not (client.info and client.info.kind == "app" and client.info.platform == "macos") then
+		return
+	end
+	local app = apps[client.client_id] or { sessions = {} }
+	app.name = client.info.label or client.client_id
+	app.reachable = is_connected(client)
+	for _, session_id in ipairs(client.session_ids or {}) do
+		app.sessions[session_id] = true
+	end
+	apps[client.client_id] = app
+end
 
 local function tab_key(session_id, window_id)
 	return session_id .. " " .. window_id
 end
 
-local function clients_by_session()
-	local listed, err = rex.call("client.list", {})
-	if not listed then
-		rex.log("error", "client.list failed: " .. tostring(err))
-		return {}
-	end
-	local clients = {}
-	for _, client in ipairs(listed.clients) do
-		if
-			client.connection_state == "connected"
-			and client.info
-			and client.info.kind == "app"
-			and client.info.platform == "macos"
-		then
-			for _, session_id in ipairs(client.session_ids or {}) do
-				clients[session_id] = clients[session_id] or {}
-				table.insert(clients[session_id], client.client_id)
-			end
-		end
-	end
-	return clients
+local function needs_mute(app, session_id, window_id)
+	local tabs = settled[app.name]
+	return app.reachable and app.sessions[session_id] and not (tabs and tabs[tab_key(session_id, window_id)])
 end
 
-local function set_muted(client_id, session_id, window_id, muted)
-	if unreachable[client_id] then
-		return
-	end
-	applied[client_id] = applied[client_id] or {}
-	local key = tab_key(session_id, window_id)
-	if (applied[client_id][key] == true) == muted then
-		return
-	end
-	unknown_windows[client_id] = unknown_windows[client_id] or {}
-	if unknown_windows[client_id][key] then
-		return
-	end
+local function mute(client_id, app, session_id, window_id)
 	local _, err = rex.call("client.perform", {
 		client_id = client_id,
 		session_id = session_id,
 		action = "client.tab.mute",
-		args = { window_id = window_id, muted = muted },
+		args = { window_id = window_id, muted = true },
+		timeout_ms = 30000,
 	})
-	if err then
-		rex.log("error", "muting " .. window_id .. " in " .. client_id .. " failed: " .. tostring(err))
-		if string.find(tostring(err), "window_not_found", 1, true) then
-			unknown_windows[client_id][key] = { session_id = session_id, window_id = window_id }
-		else
-			unreachable[client_id] = true
-		end
-		return
+	if err and not string.find(tostring(err), "window_not_found", 1, true) then
+		app.reachable = false
+	else
+		settled[app.name] = settled[app.name] or {}
+		settled[app.name][tab_key(session_id, window_id)] = true
 	end
-	applied[client_id][key] = muted
-	rex.log((muted and "muted " or "unmuted ") .. window_id .. " in " .. client_id)
+	if err then
+		rex.log("error", "muting " .. window_id .. " in " .. app.name .. " failed: " .. tostring(err))
+	else
+		rex.log("muted " .. window_id .. " in " .. app.name)
+	end
 end
 
-local function sync_all()
-	for session_id, client_ids in pairs(clients_by_session()) do
-		local view, err = rex.call("session.view", { session_id = session_id })
-		if view then
-			local muted = view.label ~= bosses and view.label ~= needs_you
-			for _, window in ipairs(view.windows or {}) do
-				for _, client_id in ipairs(client_ids) do
-					set_muted(client_id, session_id, window.window_id, muted)
+local function worker_windows(session_id)
+	local view, err = rex.call("session.view", { session_id = session_id })
+	if not view then
+		rex.log("error", "session.view " .. session_id .. " failed: " .. tostring(err))
+		return {}
+	end
+	return chimes[view.label] and {} or view.windows or {}
+end
+
+local function blocks_of(window)
+	local blocks = {}
+	for _, layer in ipairs(window.layers or {}) do
+		for _, block in ipairs(layer.blocks or {}) do
+			table.insert(blocks, block)
+		end
+	end
+	return blocks
+end
+
+local function has_status(session_id, window)
+	for _, block in ipairs(blocks_of(window)) do
+		if block.creator_name == "com.superlogical.terminal" then
+			local status = rex.call(
+				"com.superlogical.terminal.program_status",
+				{ session_id = session_id, block_id = block.block_id }
+			)
+			if status and status.records and #status.records > 0 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function mute_session(client_id, session_id)
+	local app = apps[client_id]
+	for _, window in ipairs(worker_windows(session_id)) do
+		if needs_mute(app, session_id, window.window_id) and has_status(session_id, window) then
+			mute(client_id, app, session_id, window.window_id)
+		end
+	end
+end
+
+rex.on("terminal.program_status_changed", function(ctx)
+	for _, window in ipairs(worker_windows(ctx.session_id)) do
+		for _, block in ipairs(blocks_of(window)) do
+			if block.block_id == ctx.block_id then
+				for client_id, app in pairs(apps) do
+					if needs_mute(app, ctx.session_id, window.window_id) then
+						mute(client_id, app, ctx.session_id, window.window_id)
+					end
 				end
 			end
-		else
-			rex.log("error", "session.view " .. session_id .. " failed: " .. tostring(err))
 		end
 	end
-end
+end)
 
-local function window_known_to_clients(ctx, ev)
-	for _, tabs in pairs(unknown_windows) do
-		for key, tab in pairs(tabs) do
-			if tab.session_id == ctx.session_id and (ev.window_id == nil or tab.window_id == ev.window_id) then
-				tabs[key] = nil
-			end
-		end
-	end
-	sync_all()
-end
-
-local function client_returned(_, ev)
-	unknown_windows[ev.client.client_id] = nil
-	unreachable[ev.client.client_id] = nil
-	sync_all()
-end
-
-rex.on("window_created", window_known_to_clients)
-rex.on("block_created", window_known_to_clients)
-rex.on("session_created", sync_all)
-rex.on("session_label_changed", sync_all)
-rex.on("client_joined", client_returned)
-rex.on("client_changed", client_returned)
-rex.on("window_closed", function(ctx, ev)
-	for _, tabs in pairs(applied) do
-		tabs[tab_key(ctx.session_id, ev.window_id)] = nil
-	end
-	for _, tabs in pairs(unknown_windows) do
-		tabs[tab_key(ctx.session_id, ev.window_id)] = nil
-	end
-	sync_all()
+rex.on("client_joined", function(_, ev)
+	remember_app(ev.client)
+end)
+rex.on("client_changed", function(_, ev)
+	remember_app(ev.client)
 end)
 rex.on("client_left", function(_, ev)
-	applied[ev.client_id] = nil
-	unknown_windows[ev.client_id] = nil
-	unreachable[ev.client_id] = nil
+	apps[ev.client_id] = nil
+end)
+rex.on("client_connected", function(ctx, ev)
+	if apps[ev.client_id] then
+		apps[ev.client_id].sessions[ctx.session_id] = true
+		mute_session(ev.client_id, ctx.session_id)
+	end
+end)
+rex.on("client_disconnected", function(ctx, ev)
+	if apps[ev.client_id] then
+		apps[ev.client_id].sessions[ctx.session_id] = nil
+	end
+end)
+rex.on("client_connection_changed", function(ctx, ev)
+	if apps[ev.client_id] then
+		apps[ev.client_id].reachable = is_connected(ev)
+		mute_session(ev.client_id, ctx.session_id)
+	end
+end)
+rex.on("window_closed", function(ctx, ev)
+	for _, tabs in pairs(settled) do
+		tabs[tab_key(ctx.session_id, ev.window_id)] = nil
+	end
 end)
 
 -- session.view refuses a session the script is not attached to, and --all attaches only once this file has run.
-rex.after(0, sync_all)
+rex.after(0, function()
+	local listed, err = rex.call("client.list", {})
+	if not listed then
+		rex.log("error", "client.list failed: " .. tostring(err))
+		return
+	end
+	for _, client in ipairs(listed.clients) do
+		remember_app(client)
+		for _, session_id in ipairs(apps[client.client_id] and client.session_ids or {}) do
+			mute_session(client.client_id, session_id)
+		end
+	end
+end)
