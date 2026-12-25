@@ -12,7 +12,7 @@ newest has run for SETTLE_SECONDS, about when a build reaches most of its peak
 memory. New jobs wait while the short Mach load is at least three times the
 core count. If that lasts ten seconds, memory-watch pauses the newest eligible
 job until load falls or thirty seconds pass. Critical memory pressure and jobs
-stopped for other reasons also delay starts. Warn pressure does not hold jobs back, since a Mac with many agent
+stopped for memory, or by something other than memory-watch, also delay starts. Warn pressure does not hold jobs back, since a Mac with many agent
 sessions open sits at warn with memory to spare.
 
 Jobs start in the order they arrived. Each takes the next numbered place in
@@ -26,11 +26,14 @@ A job that waited over a minute to start leaves one line in
 ~/Library/Logs/heavy.log: how long it waited, and how many seconds of that on
 each cause, naming the job and folder when one ran alone or was stopped.
 
-With --alone, a job waits for a moment when no heavy job runs, letting new jobs
-start as usual for 30 minutes. Then it takes a place in line. Later arrivals
-wait behind it until it finishes. The Homebrew upgrade runs this
-way, since it replaces libraries under the programs using them. Running jobs
-hold a shared lock on the gate file, and a job that runs alone holds it
+With --alone, a job waits for a moment when no heavy job runs and none that
+Tyler waits on is in line, letting new jobs start as usual until then, however
+long that takes. Once it runs, only a job Tyler waits on starts beside it, and
+memory-watch pauses the job that runs alone until that one ends. A job paused
+that way hears so when it ends, since its timings are wrong. The Homebrew
+upgrade runs alone too, since it replaces libraries under the programs using
+them, and is never paused, since a pause would leave them half replaced. Running
+jobs hold a shared lock on the gate file, and a job that runs alone holds it
 exclusively. With --pending, it does not wait: when a heavy job runs, it leaves
 a pending mark, says so and exits 75, and the next heavy job to end with no
 other running and none waiting starts it in the background, logging to
@@ -41,10 +44,12 @@ later start runs behind it, as `LAUNCHER VAR=value... heavy --alone --pending
 COMMAND`, so a launcher such as `env` that hands the job to another program
 still hands over the one that starts later.
 
-With --for-tyler, for a job Tyler waits on, the job goes ahead of other
-waiters up to the last queued exclusive job or earlier priority job, and does not wait for the
-newest job to settle. Its record says Tyler waits on it, so memory-watch never
-pauses it.
+With --for-tyler, for a job Tyler waits on, the job waits only for critical
+memory pressure, for jobs paused because memory is strained, and for earlier
+jobs Tyler waits on. Its record says Tyler waits on it, so memory-watch never
+pauses it, and while it runs moves every other job, except a pre-push check, to
+macOS's background state, which keeps them to the efficiency cores. They go back
+the moment it ends. One that fails after that hears it was slowed.
 
 With --pre-push, which push-tests.py gives the checks it runs before a push,
 the job's record says so, and memory-watch never pauses it for processor
@@ -118,7 +123,6 @@ SHOWN_CHARACTERS = 160
 BACKGROUND_NICENESS = 10
 POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
-ALONE_GRACE_SECONDS = 30 * 60
 INSIDE_JOB = "HEAVY_JOB"
 JOB_STARTED = "HEAVY_STARTED"
 WAITING_PREFIX = "waiting-"
@@ -127,6 +131,7 @@ LINE = "line"
 GATE = "gate"
 # The stuck scan finds each running job's record by this name.
 RECORD_PREFIX = "slot-"
+WRITING_PREFIX = "writing-"
 RUN_SUBCOMMANDS = {"cargo": {"run", "r"}, "swift": {"run"}}
 SWIFT_OPTIONS_WITH_VALUE = {
     "-c",
@@ -154,6 +159,9 @@ COMMAND_NOT_EXECUTABLE = 126
 SIGNAL_EXIT_BASE = 128
 # Python's select names no NOTE_SIGNAL; this is its value in macOS's sys/event.h.
 NOTE_SIGNAL = 0x08000000
+OVERLOADED = "processor overload"
+STRAINED = "memory is strained"
+FOR_TYLER = "a job Tyler waits on is running"
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
 DOTFILES_SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
 USAGE_ERROR = 2
@@ -292,22 +300,17 @@ def running_jobs(*, alone_only: bool = False) -> str:
     )
 
 
-def names(chosen: Callable[[JSON], bool]) -> str:
-    return "; ".join(
-        f"`{shown(str(record.get('command')))}` in {record.get('folder')}"
-        for record in running_records()
-        if chosen(record)
-    )
+def named(record: JSON) -> str:
+    return f"`{shown(str(record.get('command')))}` in {record.get('folder')}"
 
 
-def stopped_jobs() -> str:
-    return "; ".join(
-        described(record)
-        for record in running_records()
-        if isinstance(group := record.get("group"), int)
-        and is_stopped(group)
-        and pause_reason(group) != "processor overload"
-    )
+def stop_holds(record: JSON, *, for_tyler: bool) -> bool:
+    """Whether the record's job is stopped for a reason that keeps the next job from starting."""
+    group = record.get("group")
+    if not isinstance(group, int) or not is_stopped(group):
+        return False
+    reason = pause_reason(group)
+    return reason == STRAINED or (reason is None and not for_tyler)
 
 
 def settling_job() -> str:
@@ -380,9 +383,7 @@ def tickets_in_line() -> list[int]:
     ]
 
 
-def join_line(
-    command: list[str], *, for_tyler: bool, alone: bool = False
-) -> tuple[int, int]:
+def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -394,9 +395,7 @@ def join_line(
         os.write(
             mark,
             json.dumps(
-                job_record(command)
-                | ({"forTyler": True} if for_tyler else {})
-                | ({"alone": True} if alone else {})
+                job_record(command) | ({"forTyler": True} if for_tyler else {})
             ).encode(),
         )
         joining.rename(place_in_line(ticket))
@@ -421,19 +420,31 @@ def still_in_line(place: Path) -> bool:
         os.close(mark)
 
 
+def tyler_waits_at(place: Path) -> bool:
+    try:
+        record = cast("JSON", parse_json(place.read_bytes()))
+    except OSError, ValueError:
+        return False
+    return record.get("forTyler") is True
+
+
+def tyler_waits() -> bool:
+    """Whether a job Tyler waits on runs or is in line."""
+    return any(
+        record.get("waitedOnByTyler") is True for record in running_records()
+    ) or any(
+        tyler_waits_at(place) and still_in_line(place)
+        for place in map(place_in_line, tickets_in_line())
+    )
+
+
 def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
     ahead = 0
     for other in sorted(tickets_in_line()):
         if other == ticket:
             continue
         place = place_in_line(other)
-        try:
-            record = cast("JSON", parse_json(place.read_bytes()))
-        except OSError, ValueError:
-            record: JSON = {}
-        if record.get("alone") is True and still_in_line(place):
-            return ahead + int(other < ticket)
-        priority = record.get("forTyler") is True
+        priority = tyler_waits_at(place)
         if (other < ticket if priority == for_tyler else priority) and still_in_line(
             place
         ):
@@ -452,29 +463,6 @@ def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
         os.close(mark)
 
 
-def queued_exclusive(command: list[str], gate: int, waited: Waited) -> None:
-    mark, ticket = join_line(command, for_tyler=False, alone=True)
-    try:
-        print(
-            "heavy: after 30 minutes, later arrivals now wait behind this job",
-            file=sys.stderr,
-            flush=True,
-        )
-        while (
-            any(
-                other < ticket and still_in_line(place_in_line(other))
-                for other in tickets_in_line()
-            )
-            or overloaded()
-            or not try_lock(gate, fcntl.LOCK_EX)
-        ):
-            time.sleep(POLL_SECONDS)
-            waited.on("earlier jobs and a quiet processor")
-    finally:
-        place_in_line(ticket).unlink(missing_ok=True)
-        os.close(mark)
-
-
 def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     """Waits for a moment when no heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job
     holds while it runs, or None when no such moment came within that many seconds."""
@@ -483,14 +471,10 @@ def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     deadline = None if within is None else time.monotonic() + within
     said = False
     waited = Waited()
-    join_at = waited.since + ALONE_GRACE_SECONDS
-    while overloaded() or not try_lock(gate, fcntl.LOCK_EX):
+    while overloaded() or tyler_waits() or not try_lock(gate, fcntl.LOCK_EX):
         if deadline is not None and time.monotonic() >= deadline:
             os.close(gate)
             return None
-        if within is None and time.monotonic() >= join_at:
-            queued_exclusive(command, gate, waited)
-            break
         if not said:
             said = True
             print(
@@ -504,33 +488,39 @@ def wait_for_quiet(command: list[str], within: float | None) -> int | None:
     return gate
 
 
-def holds_every_job() -> Hold | None:
+def holds_every_job(*, for_tyler: bool) -> Hold | None:
     if memory_pressure() == CRITICAL_PRESSURE:
         return Hold(
             "pressure",
             "waiting while the kernel reports critical memory pressure",
             "critical memory pressure",
         )
-    if overloaded():
-        return Hold("cpu", "waiting for processor load to fall", "processor overload")
-    stopped = stopped_jobs()
-    if stopped != "":
+    if not for_tyler and overloaded():
+        return Hold("cpu", "waiting for processor load to fall", OVERLOADED)
+    stopped = [
+        record
+        for record in running_records()
+        if stop_holds(record, for_tyler=for_tyler)
+    ]
+    if len(stopped) > 0:
         return Hold(
             "stopped",
-            f"waiting while a heavy job is stopped: {stopped}",
-            f"{names(lambda record: isinstance(group := record.get('group'), int) and is_stopped(group))}, which was stopped",
+            f"waiting while a heavy job is stopped: {'; '.join(map(described, stopped))}",
+            f"{'; '.join(map(named, stopped))}, which was stopped",
         )
     return None
 
 
 def ran_alone() -> str | None:
-    alone = names(lambda record: record.get("alone") is True)
+    alone = "; ".join(
+        named(record) for record in running_records() if record.get("alone") is True
+    )
     return None if alone == "" else f"{alone}, which ran alone"
 
 
 def hold_up(ahead: int, gate: int, *, for_tyler: bool) -> Hold | None:
     """What keeps the job from starting now, or nothing, once it holds the gate."""
-    every = holds_every_job()
+    every = holds_every_job(for_tyler=for_tyler)
     if ahead > 0:
         alone = ran_alone()
         if alone is not None:
@@ -549,7 +539,7 @@ def hold_up(ahead: int, gate: int, *, for_tyler: bool) -> Hold | None:
             f"waiting {SETTLE_SECONDS}s from the start of {settling}, so it reaches its memory first",
             "the newest job to settle",
         )
-    if try_lock(gate, fcntl.LOCK_SH):
+    if try_lock(gate, fcntl.LOCK_SH) or for_tyler:
         return None
     holder, alone = running_jobs(alone_only=True), ran_alone()
     return Hold(
@@ -608,20 +598,35 @@ def held_snapshot(script: Path) -> int | None:
     return descriptor
 
 
-def pause_reason(group: int) -> str | None:
+def watch_record() -> JSON:
     try:
-        record = cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
+        return cast("JSON", parse_json(MEMORY_EPISODE.read_bytes()))
     except OSError, ValueError:
-        return None
-    paused = record.get("paused")
+        return {}
+
+
+def was_slowed(record: JSON) -> bool:
+    """Whether memory-watch has slowed this job for one Tyler waits on. It slows every job that isn't spared, so one
+    that was running when it last ended a slowdown was in it."""
+    watch = watch_record()
+    slowed, until = watch.get("slowed"), watch.get("slowedUntil")
+    now = cast("list[JSON]", slowed) if isinstance(slowed, list) else []
+    spared = any(
+        record.get(mark) is True for mark in ("alone", "waitedOnByTyler", "prePush")
+    )
+    return any(job.get("group") == record["group"] for job in now) or (
+        not spared and isinstance(until, str) and until > str(record["started"])
+    )
+
+
+def pause_reason(group: int) -> str | None:
+    paused = watch_record().get("paused")
     entries = cast("list[JSON]", paused) if isinstance(paused, list) else []
     for entry in entries:
         if cast("JSON", entry.get("job", {})).get("group") == group:
-            return (
-                "processor overload"
-                if entry.get("cpu") is True
-                else "memory is strained"
-            )
+            if entry.get("cpu") is True:
+                return OVERLOADED
+            return FOR_TYLER if entry.get("forTyler") is True else STRAINED
     return None
 
 
@@ -824,10 +829,35 @@ def last_alone() -> str:
     return f"`{shown(str(record.get('command')))}` last ran alone at {datetime.fromisoformat(ran).astimezone():%b %d %H:%M} and exited {record.get('status')}"
 
 
+def say_what_held_it(record: JSON, status: int, stood_still: float) -> None:
+    if status != 0 and stood_still > 0:
+        print(
+            f"heavy: this job failed after standing stopped for {stood_still:.0f}s, which can time out anything live "
+            "it was talking to; run it again before taking the failure as real",
+            file=sys.stderr,
+            flush=True,
+        )
+    if status != 0 and was_slowed(record):
+        print(
+            "heavy: this job failed after memory-watch slowed it for a job Tyler waited on, which can time out its "
+            "tests; run it again before taking the failure as real",
+            file=sys.stderr,
+            flush=True,
+        )
+    if record["alone"] is True and stood_still > 0:
+        print(
+            f"heavy: this job ran alone but stood stopped for {stood_still:.0f}s, so its timings are wrong; run it again "
+            "before using any of them",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def run(
     command: list[str],
     *,
     alone: bool = False,
+    pending: bool = False,
     for_tyler: bool = False,
     pre_push: bool = False,
 ) -> int:
@@ -856,14 +886,18 @@ def run(
         "alone": alone,
         **recorded,
     }
+    if pending:
+        record["pending"] = True
     if for_tyler:
         record["waitedOnByTyler"] = True
     if pre_push:
         record["prePush"] = True
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
-    kept = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+    written = SLOTS / f"{WRITING_PREFIX}{os.getpid()}"
+    kept = os.open(written, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     fcntl.lockf(kept, fcntl.LOCK_EX)
     os.write(kept, json.dumps(record).encode())
+    written.rename(path)
     hold = IdleSleepHold()
     hold.acquire()
     still = Standstill()
@@ -875,13 +909,7 @@ def run(
     os.close(kept)
     status = job.wait()
     still.end()
-    if status != 0 and still.total > 0:
-        print(
-            f"heavy: this job failed after standing stopped for {still.total:.0f}s, which can time out anything live "
-            "it was talking to; run it again before taking the failure as real",
-            file=sys.stderr,
-            flush=True,
-        )
+    say_what_held_it(record, status, still.total)
     return status
 
 
@@ -958,7 +986,13 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(PENDING)
-        status = run(command, alone=True, for_tyler=for_tyler, pre_push=pre_push)
+        status = run(
+            command,
+            alone=True,
+            pending=pending,
+            for_tyler=for_tyler,
+            pre_push=pre_push,
+        )
         record_alone(command, status)
         exit_as(status)
     build = build_for_run(command)

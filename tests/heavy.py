@@ -110,6 +110,7 @@ class Heavy(Protocol):
         /,
         *,
         alone: bool = False,
+        pending: bool = False,
         for_tyler: bool = False,
         pre_push: bool = False,
     ) -> int: ...
@@ -418,44 +419,52 @@ class Gate(unittest.TestCase):
         )
         self.assertEqual(run(["true"], alone=True), 0)
 
-    def test_exclusive_job_joins_at_thirty_minutes_and_drains_existing_work(
-        self,
-    ) -> None:
+    def test_a_job_that_waits_to_run_alone_never_joins_the_line(self) -> None:
         running = self.hold_lock(self.slots / "gate", shared=True)
-        earlier = self.hold_place(1, for_tyler=False)
-        grace = 1800
         clock = 0.0
-        arrivals: list[subprocess.Popen[str]] = []
 
-        def advance(_seconds: float) -> None:
+        def hours_pass(_seconds: float) -> None:
             nonlocal clock
-            if clock < grace:
-                self.assertFalse((self.slots / "waiting-2").exists())
-                clock = 1799 if clock == 0 else 1800
-            elif running.poll() is None:
-                self.assertTrue((self.slots / "waiting-2").exists())
-                arrivals.append(self.join_as_waiter("later", 0.02))
+            self.assertEqual(list(self.slots.glob("waiting-*")), [])
+            clock += 3600
+            if clock > 4 * 3600:
                 running.kill()
                 running.wait()
-            else:
-                self.assertIsNone(earlier.poll())
-                earlier.kill()
-                earlier.wait()
 
         with (
             mock.patch.object(gate, "LOG", self.slots / "log"),
             mock.patch.object(time, "monotonic", side_effect=lambda: clock),
-            mock.patch.object(time, "sleep", side_effect=advance),
+            mock.patch.object(time, "sleep", side_effect=hours_pass),
             redirect_stderr(io.StringIO()),
         ):
             held = gate.wait_for_quiet(["true"], None)
-        self.assertIsNotNone(held)
-        self.assertTrue(
-            lock_held_by_another_process(self.slots / "gate", against_shared=True)
-        )
-        self.assertTrue((self.slots / "waiting-3").exists())
         os.close(cast("int", held))
-        self.assertEqual(reply(arrivals[0]), "turn\n")
+
+    def test_no_job_runs_alone_while_one_tyler_waits_on_runs_or_is_in_line(
+        self,
+    ) -> None:
+        waiter = self.hold_place(1, for_tyler=True)
+        self.assertIsNone(gate.wait_for_quiet(["true"], 0))
+        waiter.kill()
+        waiter.wait()
+        record = self.record_job(os.getpid(), datetime.now(UTC))
+        kept = cast("dict[str, object]", json.loads(record.read_text()))
+        _ = record.write_text(json.dumps(kept | {"waitedOnByTyler": True}))
+        self.assertIsNone(gate.wait_for_quiet(["true"], 0))
+        record.unlink()
+        held = gate.wait_for_quiet(["true"], 0)
+        self.assertIsNotNone(held)
+        os.close(cast("int", held))
+
+    def test_a_job_tyler_waits_on_starts_beside_one_that_runs_alone(self) -> None:
+        self.hold_lock(self.slots / "gate")
+        said = io.StringIO()
+        with (
+            mock.patch("time.sleep", side_effect=AssertionError("waited")),
+            redirect_stderr(said),
+        ):
+            os.close(wait_for_turn(["npm", "test"], for_tyler=True))
+        self.assertEqual(said.getvalue(), "")
 
     def run_main(self, *arguments: str) -> tuple[int | str | None, str]:
         outside_a_job = {
@@ -651,6 +660,21 @@ class Gate(unittest.TestCase):
         kept = cast("dict[str, object]", json.loads(seen.read_text()))
         self.assertEqual(kept["waitedOnByTyler"], second=True)
 
+    def test_a_record_is_whole_the_moment_it_appears(self) -> None:
+        names: list[str] = []
+        rename = Path.rename
+
+        def renamed(source: Path, target: Path) -> Path:
+            if target.name.startswith("slot-"):
+                kept = cast("dict[str, object]", json.loads(source.read_text()))
+                self.assertEqual(kept["pending"], second=True)
+                names.append(target.name)
+            return rename(source, target)
+
+        with mock.patch.object(Path, "rename", renamed):
+            self.assertEqual(run(["true"], alone=True, pending=True), 0)
+        self.assertEqual(names, [f"slot-{os.getpid()}"])
+
     def test_a_pre_push_check_says_so_in_its_record_and_knows_when_it_started(
         self,
     ) -> None:
@@ -705,11 +729,14 @@ class Gate(unittest.TestCase):
             "heavy: waiting while the kernel reports critical memory pressure\n",
         )
 
-    def test_overload_delays_even_priority_and_exclusive_commands(self) -> None:
+    def test_overload_delays_every_job_but_one_tyler_waits_on(self) -> None:
         with (
             mock.patch.object(gate, "overloaded", side_effect=[True, False, True]),
             mock.patch.object(time, "sleep") as sleep,
+            redirect_stderr(io.StringIO()),
         ):
+            os.close(wait_for_turn(["true"]))
+            sleep.assert_called_once()
             os.close(wait_for_turn(["true"], for_tyler=True))
             sleep.assert_called_once()
             self.assertIsNone(gate.wait_for_quiet(["true"], 0))
@@ -772,6 +799,37 @@ class Gate(unittest.TestCase):
             "waiting while a heavy job is stopped: `cargo build`", said.getvalue()
         )
 
+    def test_a_job_tyler_waits_on_waits_only_for_jobs_paused_because_memory_is_strained(
+        self,
+    ) -> None:
+        braked = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
+        self.addCleanup(braked.wait)
+        self.addCleanup(braked.kill)
+        os.killpg(braked.pid, signal.SIGSTOP)
+        self.record_job(braked.pid, datetime.now(UTC) - timedelta(hours=1))
+        episode = self.slots / "memory-episode.json"
+        job = {"group": braked.pid}
+        cases: list[tuple[list[dict[str, object]], tuple[bool, bool]]] = [
+            ([], (True, False)),
+            ([{"job": job, "cpu": True}], (False, False)),
+            ([{"job": job, "forTyler": True}], (False, False)),
+            ([{"job": job}], (True, True)),
+        ]
+        for paused, waits in cases:
+            _ = episode.write_text(json.dumps({"paused": paused}))
+            for for_tyler, waited in zip((False, True), waits, strict=True):
+                with (
+                    self.subTest(paused=paused, for_tyler=for_tyler),
+                    mock.patch.object(gate, "MEMORY_EPISODE", episode),
+                    mock.patch("time.sleep", side_effect=InterruptedError),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    if waited:
+                        with self.assertRaises(InterruptedError):
+                            _ = wait_for_turn(["true"], for_tyler=for_tyler)
+                    else:
+                        os.close(wait_for_turn(["true"], for_tyler=for_tyler))
+
     def test_unknown_command_fails_before_waiting_for_a_slot(self) -> None:
         def no_turn(_command: list[str]) -> int:
             raise AssertionError("waited for a slot")
@@ -808,7 +866,14 @@ class Gate(unittest.TestCase):
         )
         self.assertFalse(record.exists())
 
-    def paused_and_resumed(self, *, listed: bool, exits: int = 0) -> list[str]:
+    def paused_and_resumed(
+        self,
+        *,
+        listed: bool,
+        exits: int = 0,
+        alone: bool = False,
+        cause: dict[str, bool] | None = None,
+    ) -> list[str]:
         record = self.slots / f"slot-{os.getpid()}"
         episode = self.slots / "memory-episode.json"
 
@@ -820,7 +885,14 @@ class Gate(unittest.TestCase):
                 time.sleep(0.01)
             if listed:
                 _ = episode.write_text(
-                    json.dumps({"paused": [{"at": "now", "job": {"group": group}}]})
+                    json.dumps(
+                        {
+                            "paused": [
+                                {"at": "now", "job": {"group": group}}
+                                | ({} if cause is None else cause)
+                            ]
+                        }
+                    )
                 )
             os.killpg(group, signal.SIGSTOP)
             time.sleep(0.3)
@@ -835,7 +907,8 @@ class Gate(unittest.TestCase):
                     "-I",
                     "-c",
                     f"import time; time.sleep(1); raise SystemExit({exits})",
-                ]
+                ],
+                alone=alone,
             )
         self.assertEqual(status, exits)
         return said.getvalue().splitlines()
@@ -848,12 +921,52 @@ class Gate(unittest.TestCase):
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
 
+    def test_a_benchmark_paused_for_tyler_hears_that_its_timings_are_wrong(
+        self,
+    ) -> None:
+        paused, _, last = self.paused_and_resumed(
+            listed=True, alone=True, cause={"forTyler": True}
+        )
+        self.assertRegex(
+            paused,
+            r"^heavy: paused by memory-watch at \d\d:\d\d because a job Tyler waits on is running; it resumes on its own$",
+        )
+        self.assertRegex(
+            last,
+            r"^heavy: this job ran alone but stood stopped for \d+s, so its timings are wrong; run it again before using any of them$",
+        )
+
     def test_a_job_that_fails_after_a_pause_says_the_pause_may_be_why(self) -> None:
         *_, last = self.paused_and_resumed(listed=True, exits=1)
         self.assertRegex(
             last,
             r"^heavy: this job failed after standing stopped for \d+s, .*run it again before taking the failure as real$",
         )
+
+    def test_a_job_that_fails_after_it_was_slowed_says_the_slowdown_may_be_why(
+        self,
+    ) -> None:
+        episode = self.slots / "memory-episode.json"
+        later = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        earlier = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+        cases = [
+            (1, later, False, True),
+            (1, earlier, False, False),
+            (1, later, True, False),
+            (0, later, False, False),
+        ]
+        for exits, until, pre_push, told in cases:
+            _ = episode.write_text(json.dumps({"slowed": [], "slowedUntil": until}))
+            said = io.StringIO()
+            with (
+                self.subTest(exits=exits, until=until, pre_push=pre_push),
+                mock.patch.object(gate, "MEMORY_EPISODE", episode),
+                redirect_stderr(said),
+            ):
+                self.assertEqual(
+                    run(["sh", "-c", f"exit {exits}"], pre_push=pre_push), exits
+                )
+                self.assertEqual("slowed it for a job Tyler" in said.getvalue(), told)
 
     def test_a_job_stopped_by_anything_else_says_nothing_resumes_it_by_itself(
         self,
