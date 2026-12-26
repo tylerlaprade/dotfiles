@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import override
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync" / "trust-brew-taps.sh"
+REPOSITORY = Path(__file__).resolve().parents[1]
+SCRIPT = REPOSITORY / "scripts" / "sync" / "trust-brew-taps.sh"
 BREW = """
 import json, sys
 from pathlib import Path
@@ -166,6 +167,19 @@ class TrustBrewTapsTest(unittest.TestCase):
         self.assertIn(
             "trust --formula filosottile/musl-cross/musl-cross", self.lines("calls")
         )
+
+    def test_each_outside_tap_is_named_in_full_so_a_fresh_mac_trusts_it(self) -> None:
+        listed = "".join(
+            path.read_text() for path in sorted(REPOSITORY.glob("Brewfile*"))
+        )
+        own = next(
+            line
+            for line in SCRIPT.read_text().splitlines()
+            if line.startswith("own_taps=")
+        )
+        for line in listed.splitlines():
+            if line.startswith("tap ") and (tap := line.split('"')[1]) not in own:
+                self.assertRegex(listed, rf'(?m)^(brew|cask) "{tap}/')
 
 
 if __name__ == "__main__":
