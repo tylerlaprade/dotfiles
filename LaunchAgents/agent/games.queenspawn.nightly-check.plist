@@ -9,6 +9,8 @@
 	</dict>
 	<key>Label</key>
 	<string>games.queenspawn.nightly-check</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/bin/env</string>

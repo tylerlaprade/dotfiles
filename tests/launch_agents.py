@@ -50,6 +50,11 @@ class LaunchAgentTest(unittest.TestCase):
                     any(folder in program for folder in INSTALLED), program
                 )
 
+    def test_the_nightly_check_runs_at_full_speed_for_its_timed_tests(self) -> None:
+        path = REPOSITORY / "LaunchAgents/agent/games.queenspawn.nightly-check.plist"
+        job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+        self.assertEqual(job.get("ProcessType"), "Interactive")
+
 
 if __name__ == "__main__":
     _ = unittest.main()
