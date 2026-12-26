@@ -11,7 +11,8 @@
 	<string>games.queenspawn.nightly-check</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/opt/homebrew/bin/bash</string>
+		<string>/usr/bin/env</string>
+		<string>bash</string>
 		<string>/Users/tyler/Code/QueenspawnGames/bin/qg-nightly-check</string>
 	</array>
 	<key>RunAtLoad</key>
