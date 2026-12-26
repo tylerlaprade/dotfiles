@@ -2,7 +2,7 @@
 # Brings every installed tool to its latest release: Homebrew and what it installed, Rust, the crates cargo installed,
 # uv's tools, Bun, and the agent CLIs through their own updaters. It installs nothing new; install.sh does that. Each
 # updater runs under keep-shell-files.sh. Run by install.sh and by the daily sync. Ends with each updater that failed
-# on stderr, and exits 1 if any did.
+# and its last lines on stderr, and exits 1 if any did.
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
 # make the run read the wrong lines.
 {
@@ -18,6 +18,11 @@
 	export NONINTERACTIVE=1
 
 	failed=()
+	printed=$(mktemp)
+	trap 'rm -f "$printed"' EXIT
+	record_failure() {
+		failed+=("$1"$'\n'"$(tr '\r' '\n' <"$printed" | grep -v '^[[:space:]]*$' | tail -n 5 | cut -c 1-300 | sed 's/^/    /')")
+	}
 	session_guard_path=$(command -v session-guard) || session_guard_path=
 	session_guard_before=
 	if [[ -n "$session_guard_path" ]]; then
@@ -28,7 +33,7 @@
 		shift
 		command -v "$1" >/dev/null 2>&1 || return 0
 		echo "--- $name: $*"
-		"$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 || failed+=("$name: $*")
+		"$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 | tee "$printed" || record_failure "$name: $*"
 	}
 
 	upgrade "Homebrew" brew update --quiet
@@ -47,10 +52,10 @@
 			launcher=("$DOTFILES/scripts/sync/run-in-settings-sync-app.sh" exec /usr/bin/env "PATH=$PATH" NONINTERACTIVE=1)
 			brew_upgrade=("${launcher[@]}" "HEAVY_PENDING_LAUNCHER=$(printf '%q ' "${launcher[@]}")" "${brew_upgrade[@]}")
 		fi
-		"${brew_upgrade[@]}" 2>&1
-		case $? in
+		"${brew_upgrade[@]}" 2>&1 | tee "$printed"
+		case ${PIPESTATUS[0]} in
 		0 | 75) ;;
-		*) failed+=("Homebrew packages: brew upgrade --yes --no-quit") ;;
+		*) record_failure "Homebrew packages: brew upgrade --yes --no-quit" ;;
 		esac
 	fi
 	upgrade "Rust" rustup update
@@ -92,7 +97,7 @@
 	fi
 
 	if [[ ${#failed[@]} -gt 0 ]]; then
-		echo "These upgrades failed; their output is above:" >&2
+		echo "These upgrades failed, each shown with its last lines:" >&2
 		printf '  %s\n' "${failed[@]}" >&2
 		exit 1
 	fi

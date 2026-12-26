@@ -122,7 +122,7 @@ echo "$6: replacing existing signature" >&2
             self.bin / "brew",
             """printf 'brew %s\\n' "$*" >> "$HOME/calls"
 [[ $1 != upgrade || ${HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS-} == 1 ]] || exit 98
-[[ ${1-} == upgrade ]] && exit "$(cat "$HOME/brew-upgrade-status")"
+[[ ${1-} == upgrade ]] && echo 'Error: chatgpt: Download failed' >&2 && exit "$(cat "$HOME/brew-upgrade-status")"
 exit 0
 """,
         )
@@ -208,8 +208,30 @@ exit 0
         self.brew_upgrade_status.write_text("3")
         run = self.run_upgrade()
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn(
-            "  Homebrew packages: brew upgrade --yes --no-quit", run.stderr.splitlines()
+        self.assertEqual(
+            run.stderr.splitlines()[-2:],
+            [
+                "  Homebrew packages: brew upgrade --yes --no-quit",
+                "    Error: chatgpt: Download failed",
+            ],
+        )
+
+    def test_a_failed_updater_is_reported_with_its_own_last_lines(self) -> None:
+        self.executable(
+            self.bin / "opencode",
+            "printf 'Upgrading\\rUpgrading.\\nThe OpenCode installer failed\\n\\n'\nexit 4\n",
+        )
+        run = self.run_upgrade()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(
+            run.stderr.splitlines(),
+            [
+                "These upgrades failed, each shown with its last lines:",
+                "  OpenCode: opencode upgrade",
+                "    Upgrading",
+                "    Upgrading.",
+                "    The OpenCode installer failed",
+            ],
         )
 
     def test_pending_homebrew_upgrade_in_the_app_is_not_a_failure(self) -> None:
