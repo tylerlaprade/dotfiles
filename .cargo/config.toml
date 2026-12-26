@@ -1,3 +1,0 @@
-[net]
-# .gitconfig sends GitHub over SSH, which cargo's built-in git client can't authenticate.
-git-fetch-with-cli = true
