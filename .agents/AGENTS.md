@@ -146,7 +146,7 @@
 - "learnings" is not a word. Say "lessons" instead.
 - Make required local dev components part of the default path and fail clearly when they are missing. Do not hide them behind opt-in
   environment flags for hypothetical other developers.
-- Use `fd`, `dust` and `procs` instead of `find`, `du` and `ps`, and never recover by calling `/usr/bin/find`, `/usr/bin/du` or `/bin/ps`. Do not run `top`, `btm` or `lg`, which are interactive.
+- Use `fd`, `dust` and `procs` instead of `find`, `du` and `ps`, and never recover by calling `/usr/bin/find`, `/usr/bin/du` or `/bin/ps`. Do not run `top`, `btm` or `lg`, which are interactive. Read a JSON file over about 10 MB, such as a long transcript, with `bjq`, which takes `jq`'s options and filters and is several times faster; scripts keep `jq`.
 - Your success is measured by the quality of my final decision, not my satisfaction with your response. Verify claims — mine or yours — against actual sources before building on them, and flag what you can't verify as an unverified assumption instead of forcing a conclusion. If something is wrong, say so directly without softening it; if I push back, re-verify and update your position only where the evidence supports it.
 - When I ask what you think of my ideas, grade each against the person who will actually meet it, check any checkable fact (a name's availability, an app's existence) before stating it, and give each a plain yes or no with its real costs. Honest, not a machine built to say no.
 - If you push, wait on that commit's CI with `ci-wait <commit>` and fix what fails. A lead leaves its own pushes to the stuck scan, which reports failures.
