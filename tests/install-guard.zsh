@@ -323,6 +323,10 @@ mv $fake/native-turns-next.json $fake/native-turns.json
 
 check "approve-install 'Native subagent' native-child-package" $native_child 'npm install native-child-package'
 check "no verified managing lead" $native_unmanaged 'npm install unverified-child-package' '' s-boss
+for command in 'npx localtool test' 'npm install react@19' 'brew install installed-formula'; do
+  check allow $native_unmanaged $command '' s-boss
+done
+check "no verified managing lead" $native_unmanaged 'npx localtool test && npx unverified-child-tool' '' s-boss
 check "no verified managing lead" $native_foreign_child 'npm install cross-parent-package' '' s-boss
 native_child_before=$(<$project/package.json)
 native_child_after=$(jq -c '.dependencies["native-child-package"]="latest"' $project/package.json)

@@ -816,6 +816,7 @@ names_tracked_files() {
 # for a worker's.
 check_command_rules() {
   local command=$1 input=$2 audience='' raw line kind how item folder worker_required=''
+  local -a unsettled=()
   wanted=() wanted_scopes=()
   shopt -s nocasematch
   if [[ $command =~ $rules_for_everyone ]]; then
@@ -870,6 +871,19 @@ check_command_rules() {
   done
   [[ -n $worker_required || $command == *install-approvals* || ( -n $parse_failed && $command =~ $installer_words ) ]] || return 0
   native_hook_harness
+  cwd_of_event "$input"
+  for line in "${findings[@]}"; do
+    IFS=$'\t' read -r kind how item folder <<<"$line"
+    case $kind in
+      install) already_installed "$how" "$item" || unsettled+=("$line") ;;
+      dependency) already_listed "$how" "$item" "$folder" || unsettled+=("$line") ;;
+      run) runs_installed "$how" "$item" || unsettled+=("$line") ;;
+      manifest | approval | sound) unsettled+=("$line") ;;
+      rule | checkout) ;;
+      *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
+    esac
+  done
+  ((${#unsettled[@]})) || [[ $command == *install-approvals* || ( -n $parse_failed && $command =~ $installer_words ) ]] || return 0
   find_worker "$event_session" "$starter" "$event_turn" "$event_harness" hook
   [[ -n $worker_lead ]] || return 0
   if [[ $command == *install-approvals* ]]; then
@@ -878,31 +892,20 @@ check_command_rules() {
   if ((parse_failed)) && [[ $command =~ $installer_words ]]; then
     deny_command "This command may install or download a tool, and shfmt could not parse it to tell. Fix its syntax, or split it into simpler commands."
   fi
-  cwd_of_event "$input"
-  for line in "${findings[@]}"; do
+  for line in "${unsettled[@]}"; do
     IFS=$'\t' read -r kind how item folder <<<"$line"
     case $kind in
-      install)
-        already_installed "$how" "$item" && continue
-        wanted+=("$item") wanted_scopes+=(tool)
-        ;;
-      manifest) wanted+=("$item") wanted_scopes+=(tool) ;;
+      install | manifest | run) wanted+=("$item") wanted_scopes+=(tool) ;;
       dependency)
-        already_listed "$how" "$item" "$folder" && continue
         wanted+=("$item")
         if [[ $how == *' --with' ]]; then wanted_scopes+=(tool); else wanted_scopes+=(dependency); fi
-        ;;
-      run)
-        runs_installed "$how" "$item" && continue
-        wanted+=("$item") wanted_scopes+=(tool)
         ;;
       approval) deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
       sound)
         read_role
         [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
         ;;
-      rule | checkout) ;;
-      *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
+      *) deny_command "This hook can't settle a finding of the kind $kind" ;;
     esac
   done
   ((${#wanted[@]})) || return 0
