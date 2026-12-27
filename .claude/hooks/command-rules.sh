@@ -803,10 +803,40 @@ deny_discard() {
   deny_command "This could erase another session's uncommitted edits in a shared working tree. Undo your own change by editing it back or git revert. git stash list, restore --staged and clean -n still run; Tyler runs the rest after !."
 }
 
-names_tracked_files() {
-  local folder=$1 name=$2
+absolute_folder() {
+  folder=$1
   [[ $folder != \~* ]] || folder=$HOME${folder:1}
+  folder=${folder/#\$HOME/$HOME}
   [[ $folder == /* ]] || folder=$event_cwd/$folder
+}
+
+in_shared_checkout() {
+  local folder root ancestor git_folder state
+  absolute_folder "$1"
+  root=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || return 1
+  until [[ -e $root/.git ]]; do
+    [[ -n $root ]] || return 1
+    root=${root%/*}
+  done
+  ancestor=${root%/*}
+  until [[ $ancestor -ef $HOME/Code ]]; do
+    [[ -n $ancestor ]] || return 1
+    ancestor=${ancestor%/*}
+  done
+  git_folder=$root/.git
+  if [[ -f $git_folder ]]; then
+    IFS= read -r git_folder <"$git_folder"
+    git_folder=${git_folder#gitdir: }
+    [[ $git_folder == /* ]] || git_folder=$root/$git_folder
+  fi
+  for state in cw.json MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    [[ ! -e $git_folder/$state ]] || return 1
+  done
+}
+
+names_tracked_files() {
+  local folder name=$2
+  absolute_folder "$1"
   ! git -C "$folder" rev-parse --verify --quiet "$name^{object}" >/dev/null 2>&1 &&
     git -C "$folder" ls-files --error-unmatch -- "$name" >/dev/null 2>&1
 }
@@ -825,6 +855,8 @@ check_command_rules() {
     audience=workers
   elif [[ $command =~ $rules_for_leads ]]; then
     audience=leads
+  elif [[ $command =~ $may_commit ]]; then
+    audience=committers
   fi
   shopt -u nocasematch
   [[ -n $audience ]] || return 0
@@ -863,9 +895,21 @@ check_command_rules() {
     ! names_tracked_files "${line%%$'\t'*}" "${line#*$'\t'}" || deny_discard
   done
   for line in "${findings[@]}"; do
+    [[ $line == commit$'\t'* ]] || continue
+    line=${line#commit$'\t'}
+    cwd_of_event "$input"
+    in_shared_checkout "${line%%$'\t'*}" || continue
+    case ${line#*$'\t'} in
+      plain) deny_command "Use commit-own [-m msg | -F file] [--patch file] <path>... instead: a plain git commit takes in files another session staged here. --patch takes chosen hunks cut from git diff --no-ext-diff HEAD." ;;
+      empty) deny_command "Add --only to git commit --allow-empty: without it, the commit takes in files another session staged here." ;;
+      *) deny_command "command-rules.jq reported a commit this hook can't read: $line" ;;
+    esac
+  done
+  [[ $audience != committers ]] || return 0
+  for line in "${findings[@]}"; do
     case $line in
       install$'\t'*|dependency$'\t'*|run$'\t'*|manifest$'\t'*|approval$'\t'*|sound$'\t'*) worker_required=1 ;;
-      rule$'\t'* | checkout$'\t'*) ;;
+      rule$'\t'* | checkout$'\t'* | commit$'\t'*) ;;
       *) deny_command "command-rules.jq reported an unknown worker-policy finding: $line" ;;
     esac
   done
@@ -879,7 +923,7 @@ check_command_rules() {
       dependency) already_listed "$how" "$item" "$folder" || unsettled+=("$line") ;;
       run) runs_installed "$how" "$item" || unsettled+=("$line") ;;
       manifest | approval | sound) unsettled+=("$line") ;;
-      rule | checkout) ;;
+      rule | checkout | commit) ;;
       *) deny_command "command-rules.jq reported a finding this hook can't read: $kind" ;;
     esac
   done
@@ -952,6 +996,7 @@ rules_for_everyone+='|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue|codex-send[^
 rules_for_everyone+='|git[^;&|]*[[:space:]](stash|reset|checkout|switch|restore|clean)([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|git[^;&]*[[:space:]]diff[^;&]*[|][^;&]*git[^;&|]*[[:space:]]apply([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
+may_commit='git([[:space:]]+-[^;&|]*)?[[:space:]]+commit([^[:alnum:]_.-]|$)'
 rules_for_leads='(^|[^[:alnum:]_.-]|\\n)gh[[:space:]]'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
 rules_for_workers+='|(npm|pnpm|bun|yarn)[^;&|]*[[:space:]](i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|a|exec|x|dlx|un|uninstall|unlink|remove|rm|r|global)'

@@ -451,6 +451,91 @@ check_native_amend "HEAD's harness" codex child-turn native-legacy
 check_native_amend "HEAD's harness" codex child-turn native-mixed
 check_native_amend allow grok '' native-grok
 
+plain_home="$amend_root/plain-home"
+shared="$plain_home/Code/shared"
+workspace="$plain_home/Code/shared-workspace"
+hand_made="$plain_home/Code/shared-by-hand"
+submodule="$shared/module"
+mkdir -p "$shared/sub" "$plain_home/Code/loose" "$workspace" "$hand_made" "$submodule"
+git init -q "$shared"
+git init -q "$amend_root/scratch"
+mkdir -p "$shared/.git/worktrees/"{workspace,by-hand} "$shared/.git/modules/module"
+print -r -- "gitdir: $shared/.git/worktrees/workspace" >"$workspace/.git"
+print -r -- '{}' >"$shared/.git/worktrees/workspace/cw.json"
+print -r -- "gitdir: $shared/.git/worktrees/by-hand" >"$hand_made/.git"
+print -r -- 'gitdir: ../.git/modules/module' >"$submodule/.git"
+ln -s "$shared" "$amend_root/link"
+
+check_plain_commit() {
+  local expected="$1" cwd="$2" command="$3" got event REPLY
+  local -a events reply
+  session_events "$command" heavy-rule-fixture "$cwd"
+  for event in $events; do
+    got="$(print -r -- "$event" | HOME="$plain_home" "$hook" --harness claude)"
+    case $expected in
+      allow) [[ -z $got ]] && continue ;;
+      deny) [[ $got == *'"permissionDecision":"deny"'*'Use commit-own [-m msg | -F file] [--patch file] <path>... instead'*'git diff --no-ext-diff HEAD'* ]] && reason_fits "$got" && continue ;;
+      only) [[ $got == *'"permissionDecision":"deny"'*'Add --only to git commit --allow-empty'* ]] && reason_fits "$got" && continue ;;
+    esac
+    print -u2 -- "not ok - plain commit expected [$expected], got [$got]: in $cwd: $command"
+    (( failures++ ))
+    return
+  done
+  print -- "ok - plain commit $expected in ${cwd#$amend_root/}: $command"
+}
+
+check_plain_commit deny "$shared" 'git commit -m "Ship it"'
+check_plain_commit deny "$shared/sub" 'git add file && git commit -q -F message.txt'
+check_plain_commit deny "$shared" $'git add file\ngit commit -F - <<\'EOF\'\nShip it\nEOF'
+check_plain_commit deny "$shared" 'git commit -m "Ship it" -- file'
+check_plain_commit deny "$shared" 'git commit -m "Leave the old --amend flag out"'
+check_plain_commit deny "$shared" "bash -c 'git commit -m x'"
+check_plain_commit deny "$shared" 'GIT_AUTHOR_NAME=Test git commit -m x'
+check_plain_commit deny "$shared" 'GIT_INDEX_FILE=/tmp/index git read-tree HEAD; git commit -m x'
+check_plain_commit deny "$shared" 'git commit -m "Explain GIT_INDEX_FILE=/tmp/index"'
+check_plain_commit deny "$amend_root" 'git -C ~/Code/shared commit -m x'
+check_plain_commit deny "$amend_root" 'git -C "$HOME/Code/shared" -c core.editor=true commit -m x'
+check_plain_commit deny "$amend_root" 'cd ~/Code && cd shared && git commit -m x'
+check_plain_commit deny "$amend_root/link" 'git commit -m x'
+check_plain_commit deny "$hand_made" 'git commit -m x'
+check_plain_commit deny "$submodule" 'git commit -m x'
+check_plain_commit deny "$workspace" "git -C $shared commit -m x"
+check_plain_commit only "$shared" 'git commit --allow-empty -m "Run CI again"'
+check_plain_commit allow "$shared" 'git commit --allow-empty --only -m "Run CI again"'
+check_plain_commit allow "$shared" 'git commit --dry-run'
+check_plain_commit allow "$shared" 'git commit --help'
+check_plain_commit allow "$workspace" 'git commit -m x'
+check_plain_commit allow "$shared" "git -C $workspace commit -m x"
+check_plain_commit allow "$shared" "cd $workspace && git commit -m x"
+check_plain_commit allow "$amend_root/scratch" 'git commit -m x'
+check_plain_commit allow "$shared" "git -C $amend_root/scratch commit -m x"
+check_plain_commit allow "$shared" "(cd $amend_root/scratch && git commit -m x)"
+check_plain_commit deny "$shared" "(cd $amend_root/scratch && git status); git commit -m x"
+check_plain_commit allow "$shared" 'folder=$(mktemp -d); cd "$folder" && git init && git commit -m x'
+check_plain_commit allow "$plain_home/Code/loose" 'git init && git commit -m x'
+check_plain_commit allow "$shared" 'GIT_INDEX_FILE=/tmp/index git commit -m x'
+check_plain_commit allow "$shared" 'env GIT_INDEX_FILE=/tmp/index git commit -m x'
+check_plain_commit allow "$shared" 'export GIT_INDEX_FILE=/tmp/index; git read-tree HEAD && git commit -m x'
+check_plain_commit allow "$shared" 'commit-own -m "Refuse a plain git commit in a shared checkout" file'
+check_plain_commit allow "$shared" 'echo run git commit -m x'
+check_plain_commit allow "$shared" 'rg -n "git commit -m" notes.md'
+check_plain_commit allow "$shared" "git log --grep 'git commit'"
+check_plain_commit allow "$shared" $'cat > notes.md <<\'EOF\'\ngit commit -m x\nEOF'
+check_plain_commit allow "$shared" 'git show commit'
+check_plain_commit allow "$shared" 'git commit-tree HEAD^{tree} -m x'
+
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  print -r -- 0000000000000000000000000000000000000000 >"$shared/.git/$state"
+  check_plain_commit allow "$shared" "git commit --no-edit # $state"
+  rm "$shared/.git/$state"
+done
+for state in rebase-merge rebase-apply; do
+  mkdir "$shared/.git/$state"
+  check_plain_commit allow "$shared" "git commit --no-edit # $state"
+  rmdir "$shared/.git/$state"
+done
+check_plain_commit deny "$shared" 'git commit --no-edit'
+
 # Session stores: removing, moving or trashing one, a path inside one or a folder holding one is denied.
 store_scripts=$(mktemp -d)
 trap 'rm -rf "$heavy_fixture_home" "$amend_root" "$store_scripts"' EXIT
@@ -628,7 +713,7 @@ check_store allow "$code" 'rm -rf ~/.cache/air-trace'
 check_store allow "$code" 'mv /tmp/new.jsonl /tmp/old.jsonl'
 check_store allow "$code" 'mv ~/Downloads/a.txt ~/Backups/'
 check_store allow "$code" "rg -n 'rm -rf' ~/.claude/projects"
-check_store allow "$code" 'git commit -m "Deny rm -rf ~/.claude/projects"'
+check_store allow "$code" 'commit-own -m "Deny rm -rf ~/.claude/projects" file'
 check_store allow "$code" 'echo rm -rf ~/.claude/projects'
 check_store allow "$code" 'rsync -a ~/.claude/projects/ /Volumes/x/'
 check_store allow "$code" 'find ~/.claude/projects -name "*.jsonl" | head'

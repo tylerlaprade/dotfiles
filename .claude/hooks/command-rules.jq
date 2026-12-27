@@ -393,13 +393,20 @@ def located_calls:
   | [paths(objects | select(.Type? | IN("Subshell", "CmdSubst", "ProcSubst"))),
       (paths(objects | select(.Type? == "BinaryCmd" and (.Op? | IN("|", "|&")))) | (. + ["X"]), (. + ["Y"]))] as $scopes
   | [paths(objects | select(.Type? == "CallExpr")) as $path | $tree | getpath($path)
-      | {path: $path, at: .Pos.Offset, words: (words | unwrapped)} | select(.words | length > 0)] as $calls
+      | words as $words
+      | ($words | unwrapped) as $unwrapped
+      | {path: $path, at: .Pos.Offset, words: $unwrapped,
+          variables: ([.Assigns[]?.Name.Value] + [$words[:($words | length) - ($unwrapped | length)][] | capture("^(?<name>[A-Za-z_][A-Za-z0-9_]*)=")?.name])}
+      | select(.words | length > 0)] as $calls
   | $calls[] as $call
   | {call: $call.words,
+      variables: $call.variables,
       folder: ([$calls[] | select(.at < $call.at and (.words[0] | base | IN("cd", "pushd")))
           | select(.path as $cd | all($scopes[] | select(. as $scope | $cd | inside($scope)); . as $scope | $call.path | inside($scope)))]
         | sort_by(.at)
         | reduce .[].words as $cd (""; . as $folder | $cd[1:] | operands([]) | .[0] // "~" | within($folder)))};
+
+def git_folder($git; $folder): reduce ($git.global | option_values(["-C"])[]) as $into ($folder; . as $so_far | $into | within($so_far));
 
 def named_checkouts:
   located_calls
@@ -408,7 +415,19 @@ def named_checkouts:
   | ($call[1:] | git_parts) as $git
   | ($git.rest | checkout_operands) as $operands
   | select($git.subcommand == "checkout" and ($operands | length) == 1 and ($git.rest | (index("--") == null) and (starts_a_branch | not)))
-  | finding("checkout"; reduce ($git.global | option_values(["-C"])[]) as $into ($folder; . as $so_far | $into | within($so_far)); $operands[0]);
+  | finding("checkout"; git_folder($git; $folder); $operands[0]);
+
+def plain_commits:
+  any(.. | objects | select(.Type? == "DeclClause") | .Args[]?; .Name?.Value? == "GIT_INDEX_FILE") as $exports_index
+  | located_calls
+  | .folder as $folder | .call as $call
+  | select(($call[0] | base == "git") and ($exports_index or any(.variables[]; . == "GIT_INDEX_FILE") | not))
+  | ($call[1:] | git_parts) as $git
+  | ($git.global + ($git.rest | before_separator)) as $options
+  | select($git.subcommand == "commit" and ($options | any(IN("--amend", "--dry-run", "--help", "-h")) | not))
+  | ($options | any(. == "--allow-empty")) as $empty
+  | select(($empty and ($options | any(IN("--only", "-o")))) | not)
+  | finding("commit"; git_folder($git; $folder); if $empty then "empty" else "plain" end);
 
 def located_package_findings($activated): located_calls | .folder as $folder | .call | package_findings($activated) | . + [$folder];
 
@@ -484,6 +503,7 @@ def applescript_rules:
     git_rules,
     fed_checkouts,
     named_checkouts,
+    plain_commits,
     reverse_diff_rules,
     process_rules,
     trap_rules,
