@@ -95,6 +95,7 @@ def lock_held_by_another_process(path: Path, *, against_shared: bool = False) ->
 
 class Heavy(Protocol):
     SETTLE_SECONDS: int
+    FOR_TYLER_AT_ONCE: int
     BACKGROUND_NICENESS: int
 
     def wait_for_turn(
@@ -731,6 +732,28 @@ class Gate(unittest.TestCase):
             said.getvalue(),
             "heavy: waiting while the kernel reports critical memory pressure\n",
         )
+
+    def test_only_so_many_jobs_tyler_waits_on_run_at_once(self) -> None:
+        running = [
+            subprocess.Popen(["/bin/sleep", "30"], process_group=0)
+            for _ in range(gate.FOR_TYLER_AT_ONCE)
+        ]
+        records: list[Path] = []
+        for job in running:
+            self.addCleanup(job.wait)
+            self.addCleanup(job.kill)
+            record = self.record_job(job.pid, datetime.now(UTC))
+            kept = cast("dict[str, object]", json.loads(record.read_text()))
+            _ = record.write_text(json.dumps(kept | {"waitedOnByTyler": True}))
+            records.append(record)
+
+        def one_ends(_seconds: float) -> None:
+            records[0].unlink()
+
+        said = io.StringIO()
+        with mock.patch("time.sleep", side_effect=one_ends), redirect_stderr(said):
+            os.close(wait_for_turn(["npm", "test"], for_tyler=True))
+        self.assertIn("waiting for one of the 3 jobs Tyler waits on", said.getvalue())
 
     def test_a_job_tyler_waits_on_says_so_in_its_record(self) -> None:
         record = self.slots / f"slot-{os.getpid()}"

@@ -45,8 +45,9 @@ COMMAND`, so a launcher such as `env` that hands the job to another program
 still hands over the one that starts later.
 
 With --for-tyler, for a job Tyler waits on, the job waits only for critical
-memory pressure and for earlier jobs Tyler waits on. A job paused because
-memory is strained makes room for it, so it doesn't wait for that one. Its record says Tyler waits on it, so memory-watch never
+memory pressure and for earlier jobs Tyler waits on, of which
+FOR_TYLER_AT_ONCE run at a time. A job paused because memory is strained makes
+room for it, so it doesn't wait for that one. Its record says Tyler waits on it, so memory-watch never
 pauses it, and while it runs moves every other job, except a pre-push check, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
@@ -169,6 +170,7 @@ NOTE_SIGNAL = 0x08000000
 OVERLOADED = "processor overload"
 STRAINED = "memory is strained"
 FOR_TYLER = "a job Tyler waits on is running"
+FOR_TYLER_AT_ONCE = 3
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
 AGENTS_LIB = Path.home() / ".local" / "share" / "agents" / "current" / "lib"
 DOTFILES_SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
@@ -503,7 +505,20 @@ def holds_every_job(*, for_tyler: bool) -> Hold | None:
             "critical memory pressure",
         )
     if for_tyler:
-        return None
+        his = [
+            record
+            for record in running_records()
+            if record.get("waitedOnByTyler") is True
+        ]
+        return (
+            Hold(
+                "his",
+                f"waiting for one of the {len(his)} jobs Tyler waits on to finish: {'; '.join(map(described, his))}",
+                "other jobs Tyler waits on",
+            )
+            if len(his) >= FOR_TYLER_AT_ONCE
+            else None
+        )
     if overloaded():
         return Hold("cpu", "waiting for processor load to fall", OVERLOADED)
     stopped = [record for record in running_records() if stop_holds(record)]
