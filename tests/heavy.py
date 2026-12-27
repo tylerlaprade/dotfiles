@@ -16,7 +16,16 @@ from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, TYPE_CHECKING, NoReturn, Protocol, cast, override
+from typing import (
+    IO,
+    TYPE_CHECKING,
+    NoReturn,
+    Protocol,
+    TypedDict,
+    Unpack,
+    cast,
+    override,
+)
 from unittest import mock
 
 if TYPE_CHECKING:
@@ -93,6 +102,13 @@ def lock_held_by_another_process(path: Path, *, against_shared: bool = False) ->
     return probe.returncode == 1
 
 
+class Marks(TypedDict, total=False):
+    alone: bool
+    pending: bool
+    for_tyler: bool
+    pre_push: bool
+
+
 class Heavy(Protocol):
     SETTLE_SECONDS: int
     FOR_TYLER_AT_ONCE: int
@@ -105,7 +121,7 @@ class Heavy(Protocol):
     def jobs_ahead(self, ticket: int, /, *, for_tyler: bool = False) -> int: ...
 
     def wait_for_quiet(
-        self, command: list[str], within: float | None, /
+        self, command: list[str], /, *, pending: bool = False, for_tyler: bool = False
     ) -> int | None: ...
 
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
@@ -115,10 +131,8 @@ class Heavy(Protocol):
         command: list[str],
         /,
         *,
-        alone: bool = False,
-        pending: bool = False,
-        for_tyler: bool = False,
-        pre_push: bool = False,
+        shared_gate: int | None = None,
+        **marks: Unpack[Marks],
     ) -> int: ...
 
     def running_jobs(self, *, alone_only: bool = False) -> str: ...
@@ -487,11 +501,11 @@ class Gate(unittest.TestCase):
             mock.patch("time.sleep", side_effect=an_arrival_starts_then_all_end),
             redirect_stderr(said),
         ):
-            held = gate.wait_for_quiet(["brew", "upgrade"], None)
+            held = gate.wait_for_quiet(["brew", "upgrade"])
         self.assertIsNotNone(held)
         self.addCleanup(os.close, cast("int", held))
         self.assertIn(
-            "waiting for a moment with no heavy job running, while jobs that arrive start as usual",
+            "waiting for a moment with no heavy job running. After 5 min new jobs wait",
             said.getvalue(),
         )
         self.assertTrue(
@@ -499,40 +513,295 @@ class Gate(unittest.TestCase):
         )
         self.assertEqual(run(["true"], alone=True), 0)
 
-    def test_a_job_that_waits_to_run_alone_never_joins_the_line(self) -> None:
-        running = self.hold_lock(self.slots / "gate", shared=True)
+    def quiet_after(
+        self, polls: list[Callable[[], None]], *, for_tyler: bool = False
+    ) -> str:
+        """What a job that runs alone says while it waits, with each of the polls run in turn as it sleeps, a minute
+        apart."""
         clock = 0.0
+        left = iter(polls)
 
-        def hours_pass(_seconds: float) -> None:
+        def a_minute_passes(_seconds: float) -> None:
             nonlocal clock
-            self.assertEqual(list(self.slots.glob("waiting-*")), [])
-            clock += 3600
-            if clock > 4 * 3600:
-                running.kill()
-                running.wait()
+            clock += 60
+            next(left)()
 
+        said = io.StringIO()
         with (
             mock.patch.object(gate, "LOG", self.slots / "log"),
             mock.patch.object(time, "monotonic", side_effect=lambda: clock),
-            mock.patch.object(time, "sleep", side_effect=hours_pass),
+            mock.patch.object(time, "sleep", side_effect=a_minute_passes),
+            redirect_stderr(said),
+        ):
+            held = gate.wait_for_quiet(["true"], for_tyler=for_tyler)
+        self.assertEqual(list(left), [])
+        self.assertEqual(self.places(), [])
+        os.close(cast("int", held))
+        self.quiet_request().unlink(missing_ok=True)
+        return said.getvalue()
+
+    def places(self) -> list[str]:
+        return sorted(place.name for place in self.slots.glob("waiting-*"))
+
+    def quiet_request(self) -> Path:
+        return self.slots / f"quiet-{os.getpid()}"
+
+    def running_job(self, **marks: bool) -> tuple[subprocess.Popen[bytes], Path]:
+        job = subprocess.Popen(["/bin/sleep", "60"], process_group=0)
+        self.addCleanup(job.wait)
+        self.addCleanup(job.kill)
+        record = self.record_job(job.pid, datetime.now(UTC) - timedelta(hours=1))
+        kept = cast("dict[str, object]", json.loads(record.read_text()))
+        _ = record.write_text(json.dumps(kept | marks))
+        return job, record
+
+    def stop(self, job: subprocess.Popen[bytes]) -> None:
+        os.killpg(job.pid, signal.SIGSTOP)
+        _ = os.waitid(os.P_PID, job.pid, os.WSTOPPED | os.WNOWAIT)
+
+    def test_a_job_that_runs_alone_waits_then_holds_the_line_then_asks_for_quiet(
+        self,
+    ) -> None:
+        job, _ = self.running_job()
+        seen: list[tuple[int, bool]] = []
+
+        def look() -> None:
+            seen.append((len(self.places()), self.quiet_request().exists()))
+
+        def paused() -> None:
+            look()
+            self.assertTrue(lock_held_by_another_process(self.quiet_request()))
+            self.stop(job)
+
+        said = self.quiet_after([look] * 6 + [paused])
+        self.assertEqual(seen, [(0, False)] * 5 + [(1, False), (1, True)])
+        self.assertIn("After 5 min new jobs wait for this one", said)
+
+    def test_a_stopped_job_counts_as_running_until_quiet_is_asked_for(self) -> None:
+        job, record = self.running_job()
+        self.stop(job)
+
+        def ends() -> None:
+            self.assertFalse(self.quiet_request().exists())
+            record.unlink()
+
+        _ = self.quiet_after([ends])
+
+    def test_a_job_that_runs_alone_goes_ahead_of_every_waiter_but_those_tyler_waits_on(
+        self,
+    ) -> None:
+        _ = self.hold_place(3, alone=True)
+        self.assertEqual(gate.jobs_ahead(2), 1)
+        self.assertEqual(gate.jobs_ahead(4, for_tyler=True), 0)
+        _ = self.hold_place(5, for_tyler=True, alone=True)
+        self.assertEqual(gate.jobs_ahead(6, for_tyler=True), 0)
+
+    def test_a_waiter_keeps_its_place_locked_however_often_it_looks_at_the_line(
+        self,
+    ) -> None:
+        _, record = self.running_job()
+        ordinary = self.hold_place(1)
+
+        def look() -> None:
+            mine = [name for name in self.places() if name != "waiting-1"]
+            self.assertEqual(len(mine), 1)
+            self.assertTrue(lock_held_by_another_process(self.slots / mine[0]))
+
+        def ends() -> None:
+            look()
+            record.unlink()
+            ordinary.kill()
+            _ = ordinary.wait()
+            (self.slots / "waiting-1").unlink()
+
+        _ = self.quiet_after([look, ends], for_tyler=True)
+
+    def test_a_killed_job_that_held_the_line_and_asked_for_quiet_leaves_neither_held(
+        self,
+    ) -> None:
+        waiter = self.hold_place(1, alone=True)
+        asked = self.slots / "quiet-1"
+        asker = self.hold_lock(asked)
+        self.assertEqual(gate.jobs_ahead(2), 1)
+        for process in (waiter, asker):
+            process.kill()
+            _ = process.wait()
+        self.assertEqual(gate.jobs_ahead(2), 0)
+        self.assertEqual(self.places(), [])
+        _, record = self.running_job()
+
+        def ends() -> None:
+            self.assertFalse(asked.exists())
+            record.unlink()
+
+        _ = self.quiet_after([ends])
+
+    def test_a_job_that_cannot_start_in_time_lets_the_others_go_on_and_tries_again(
+        self,
+    ) -> None:
+        _, record = self.running_job()
+        held: list[bool] = []
+
+        def look() -> None:
+            held.append(len(self.places()) == 1)
+            if not held[-1]:
+                self.assertFalse(self.quiet_request().exists())
+
+        def ends() -> None:
+            look()
+            record.unlink()
+
+        _ = self.quiet_after([look] * 12 + [ends])
+        self.assertEqual(held, [False] * 5 + [True] * 2 + [False] * 5 + [True])
+
+    def test_a_job_that_runs_alone_lets_go_the_moment_tyler_waits_on_another(
+        self,
+    ) -> None:
+        _, record = self.running_job()
+        his: list[subprocess.Popen[str]] = []
+
+        def he_waits() -> None:
+            self.assertTrue(self.quiet_request().exists())
+            his.append(self.hold_place(9, for_tyler=True))
+
+        def he_is_done() -> None:
+            self.assertEqual(self.places(), ["waiting-9"])
+            self.assertFalse(self.quiet_request().exists())
+            his[0].kill()
+            _ = his[0].wait()
+
+        def ends() -> None:
+            self.assertEqual(len(self.places()), 1)
+            record.unlink()
+
+        _ = self.quiet_after([lambda: None] * 6 + [he_waits, he_is_done, ends])
+
+    def test_a_pre_push_check_ends_before_quiet_is_asked_for(self) -> None:
+        _, record = self.running_job(prePush=True)
+
+        def ends() -> None:
+            self.assertEqual(len(self.places()), 1)
+            self.assertFalse(self.quiet_request().exists())
+            record.unlink()
+
+        _ = self.quiet_after([lambda: None] * 6 + [ends])
+
+    def test_jobs_that_wait_to_run_alone_join_one_quiet_stretch(self) -> None:
+        job, _ = self.running_job()
+        first = self.hold_place(1, alone=True)
+        asked: list[subprocess.Popen[str]] = []
+
+        def joined() -> None:
+            self.assertEqual(self.places(), ["waiting-1", "waiting-2"])
+            self.assertFalse(self.quiet_request().exists())
+            asked.append(self.hold_lock(self.slots / "quiet-1"))
+            self.stop(job)
+
+        def the_first_ends() -> None:
+            self.assertTrue(self.quiet_request().exists())
+            for process in (first, *asked):
+                process.kill()
+                _ = process.wait()
+
+        _ = self.quiet_after([joined, the_first_ends])
+
+    def test_a_job_that_arrives_once_quiet_is_asked_for_waits_its_own_time(
+        self,
+    ) -> None:
+        _, record = self.running_job()
+        first = self.hold_place(1, alone=True)
+        _ = self.hold_lock(self.slots / "quiet-1")
+
+        def ends() -> None:
+            self.assertEqual(self.places(), ["waiting-1"])
+            first.kill()
+            _ = first.wait()
+            record.unlink()
+
+        _ = self.quiet_after([ends])
+
+    def test_a_job_that_runs_alone_for_tyler_asks_for_quiet_at_once(self) -> None:
+        job, _ = self.running_job()
+
+        def paused() -> None:
+            self.assertTrue(self.quiet_request().exists())
+            self.stop(job)
+
+        _ = self.quiet_after([lambda: None, paused], for_tyler=True)
+
+    def test_a_job_that_runs_alone_waits_out_critical_memory_pressure(self) -> None:
+        with mock.patch.object(gate, "memory_pressure", side_effect=[4, 1]):
+            _ = self.quiet_after([lambda: None])
+
+    def test_a_job_held_back_for_one_that_runs_alone_logs_that_as_the_cause(
+        self,
+    ) -> None:
+        alone = self.hold_place(1, alone=True)
+        clock = 0.0
+
+        def it_ends(_seconds: float) -> None:
+            nonlocal clock
+            clock += 90
+            alone.kill()
+            _ = alone.wait()
+
+        log = self.slots / "log"
+        with (
+            mock.patch.object(gate, "LOG", log),
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock),
+            mock.patch.object(time, "sleep", side_effect=it_ends),
             redirect_stderr(io.StringIO()),
         ):
-            held = gate.wait_for_quiet(["true"], None)
-        os.close(cast("int", held))
+            os.close(wait_for_turn(["true"]))
+        self.assertIn("90s on the turn of a job that runs alone", log.read_text())
+
+    def test_a_job_holds_the_gate_only_while_it_is_not_stopped(self) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        done = self.slots / "done"
+        path = self.slots / "gate"
+        seen: list[bool] = []
+
+        def comes_to_be_held(*, expected: bool) -> bool:
+            deadline = time.monotonic() + REPLY_SECONDS
+            while lock_held_by_another_process(path) != expected:
+                if time.monotonic() > deadline:
+                    return not expected
+            return expected
+
+        def pause_and_resume() -> None:
+            group: int | None = None
+            while group is None:
+                with suppress(OSError, ValueError, KeyError):
+                    group = cast("int", json.loads(record.read_text())["group"])
+                time.sleep(0.01)
+            seen.append(comes_to_be_held(expected=True))
+            os.killpg(group, signal.SIGSTOP)
+            seen.append(comes_to_be_held(expected=False))
+            os.killpg(group, signal.SIGCONT)
+            seen.append(comes_to_be_held(expected=True))
+            done.touch()
+
+        threading.Thread(target=pause_and_resume, daemon=True).start()
+        with redirect_stderr(io.StringIO()):
+            held = wait_for_turn(["true"])
+            script = 'until [ -e "$0" ]; do sleep 0.01; done'
+            self.assertEqual(run(["sh", "-c", script, str(done)], shared_gate=held), 0)
+        os.close(held)
+        self.assertEqual(seen, [True, False, True])
 
     def test_no_job_runs_alone_while_one_tyler_waits_on_runs_or_is_in_line(
         self,
     ) -> None:
         waiter = self.hold_place(1, for_tyler=True)
-        self.assertIsNone(gate.wait_for_quiet(["true"], 0))
+        self.assertIsNone(gate.wait_for_quiet(["true"], pending=True))
         waiter.kill()
         waiter.wait()
         record = self.record_job(os.getpid(), datetime.now(UTC))
         kept = cast("dict[str, object]", json.loads(record.read_text()))
         _ = record.write_text(json.dumps(kept | {"waitedOnByTyler": True}))
-        self.assertIsNone(gate.wait_for_quiet(["true"], 0))
+        self.assertIsNone(gate.wait_for_quiet(["true"], pending=True))
         record.unlink()
-        held = gate.wait_for_quiet(["true"], 0)
+        held = gate.wait_for_quiet(["true"], pending=True)
         self.assertIsNotNone(held)
         os.close(cast("int", held))
 
@@ -695,7 +964,9 @@ class Gate(unittest.TestCase):
             gate.start_pending_alone()
         started.assert_called_once()
 
-    def hold_place(self, ticket: int, *, for_tyler: bool) -> subprocess.Popen[str]:
+    def hold_place(
+        self, ticket: int, *, for_tyler: bool = False, alone: bool = False
+    ) -> subprocess.Popen[str]:
         place = self.slots / f"waiting-{ticket}"
         place.write_text(
             json.dumps(
@@ -705,6 +976,7 @@ class Gate(unittest.TestCase):
                     "started": "2026-12-04T09:00:00+00:00",
                 }
                 | ({"forTyler": True} if for_tyler else {})
+                | ({"alone": True} if alone else {})
             )
         )
         return self.hold_lock(place)
@@ -841,7 +1113,7 @@ class Gate(unittest.TestCase):
             sleep.assert_called_once()
             os.close(wait_for_turn(["true"], for_tyler=True))
             sleep.assert_called_once()
-            self.assertIsNone(gate.wait_for_quiet(["true"], 0))
+            self.assertIsNone(gate.wait_for_quiet(["true"], pending=True))
 
     def test_warn_pressure_holds_no_job_back(self) -> None:
         said = io.StringIO()

@@ -27,14 +27,27 @@ A job that waited over a minute to start leaves one line in
 each cause, naming the job and folder when one ran alone or was stopped.
 
 With --alone, a job waits for a moment when no heavy job runs and none that
-Tyler waits on is in line, letting new jobs start as usual until then, however
-long that takes. Once it runs, only a job Tyler waits on starts beside it, and
-memory-watch pauses the job that runs alone until that one ends. A job paused
-that way hears so when it ends, since its timings are wrong. The Homebrew
-upgrade runs alone too, since it replaces libraries under the programs using
-them, and is never paused, since a pause would leave them half replaced. Running
-jobs hold a shared lock on the gate file, and a job that runs alone holds it
-exclusively. With --pending, it does not wait: when a heavy job runs, it leaves
+Tyler waits on is in line. For ALONE_PATIENCE_SECONDS new jobs start as usual.
+Then it takes a place in line ahead of every job but the ones Tyler waits on,
+so no new job starts, and the ones running get ALONE_DRAIN_SECONDS to end.
+After that it keeps a file named quiet-<pid> locked until it ends, and
+memory-watch pauses every job still running, except a pre-push check, while
+such a file is held. Other jobs waiting to run alone join it in line until
+then, and run one after another in the same quiet stretch. A series of
+benchmarks waits once when one script runs them all under one --alone. A job
+that holds the line for ALONE_HOLD_SECONDS and still can't start, or that finds
+Tyler waiting on another, lets every job go on and tries again. One that Tyler
+waits on asks for quiet at once.
+
+Once it runs, only a job Tyler waits on starts beside it, and memory-watch
+pauses the job that runs alone until that one ends. A job paused that way hears
+so when it ends, since its timings are wrong. Running jobs hold a shared lock on
+the gate file, except while they stand stopped, and a job that runs alone holds
+it exclusively.
+
+The Homebrew upgrade runs alone too, since it replaces libraries under the
+programs using them, and is never paused, since a pause would leave them half
+replaced. It runs with --pending, and does not wait: when a heavy job runs, it leaves
 a pending mark, says so and exits 75, and the next heavy job to end with no
 other running and none waiting starts it in the background, logging to
 ~/Library/Logs/heavy.log. Each run alone records when it ran and how it ended.
@@ -106,10 +119,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, NoReturn, Protocol, TypedDict, Unpack, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Iterator
     from types import FrameType
 
 type JSON = dict[str, object]
@@ -133,6 +146,9 @@ POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
 INSIDE_JOB = "HEAVY_JOB"
 JOB_STARTED = "HEAVY_STARTED"
+ALONE_PATIENCE_SECONDS = 300
+ALONE_DRAIN_SECONDS = 60
+ALONE_HOLD_SECONDS = 120
 WAITING_PREFIX = "waiting-"
 JOINING_PREFIX = "joining-"
 LINE = "line"
@@ -140,6 +156,7 @@ GATE = "gate"
 # The stuck scan finds each running job's record by this name.
 RECORD_PREFIX = "slot-"
 WRITING_PREFIX = "writing-"
+QUIET_PREFIX = "quiet-"
 RUN_SUBCOMMANDS = {"cargo": {"run", "r"}, "swift": {"run"}}
 SWIFT_OPTIONS_WITH_VALUE = {
     "-c",
@@ -170,6 +187,7 @@ NOTE_SIGNAL = 0x08000000
 OVERLOADED = "processor overload"
 STRAINED = "memory is strained"
 FOR_TYLER = "a job Tyler waits on is running"
+FOR_ALONE = "a job that runs alone has its turn"
 FOR_TYLER_AT_ONCE = 3
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
 AGENTS_LIB = Path.home() / ".local" / "share" / "agents" / "current" / "lib"
@@ -392,7 +410,9 @@ def tickets_in_line() -> list[int]:
     ]
 
 
-def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
+def join_line(
+    command: list[str], *, for_tyler: bool, alone: bool = False
+) -> tuple[int, int]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -404,7 +424,9 @@ def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
         os.write(
             mark,
             json.dumps(
-                job_record(command) | ({"forTyler": True} if for_tyler else {})
+                job_record(command)
+                | ({"forTyler": True} if for_tyler else {})
+                | ({"alone": True} if alone else {})
             ).encode(),
         )
         joining.rename(place_in_line(ticket))
@@ -413,7 +435,7 @@ def join_line(command: list[str], *, for_tyler: bool) -> tuple[int, int]:
     return mark, ticket
 
 
-def still_in_line(place: Path) -> bool:
+def still_held(place: Path) -> bool:
     try:
         mark = os.open(place, os.O_RDWR)
     except FileNotFoundError:
@@ -429,36 +451,57 @@ def still_in_line(place: Path) -> bool:
         os.close(mark)
 
 
-def tyler_waits_at(place: Path) -> bool:
+def waiter_at(place: Path) -> JSON:
     try:
-        record = cast("JSON", parse_json(place.read_bytes()))
+        return cast("JSON", parse_json(place.read_bytes()))
     except OSError, ValueError:
-        return False
-    return record.get("forTyler") is True
+        return {}
 
 
-def tyler_waits() -> bool:
-    """Whether a job Tyler waits on runs or is in line."""
+def others_in_line(ticket: int | None) -> Iterator[tuple[int, JSON]]:
+    """Every other waiter's ticket and what it wrote there. A job never reads its own place, since closing any
+    descriptor of a file drops this process's lock on it."""
+    for other in sorted(tickets_in_line()):
+        if other != ticket:
+            yield other, waiter_at(place_in_line(other))
+
+
+def tyler_waits(ticket: int | None = None, *, for_tyler: bool = False) -> bool:
+    """Whether a job Tyler waits on, other than the one with that ticket, runs or is in line. When he waits on the one
+    that asks too, others in line to run alone don't count, since those take turns by place."""
     return any(
         record.get("waitedOnByTyler") is True for record in running_records()
     ) or any(
-        tyler_waits_at(place) and still_in_line(place)
-        for place in map(place_in_line, tickets_in_line())
+        waiter.get("forTyler") is True
+        and not (for_tyler and waiter.get("alone") is True)
+        and still_held(place_in_line(other))
+        for other, waiter in others_in_line(ticket)
     )
 
 
 def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
     ahead = 0
-    for other in sorted(tickets_in_line()):
-        if other == ticket:
-            continue
-        place = place_in_line(other)
-        priority = tyler_waits_at(place)
-        if (other < ticket if priority == for_tyler else priority) and still_in_line(
-            place
-        ):
+    for other, waiter in others_in_line(ticket):
+        his, alone = waiter.get("forTyler") is True, waiter.get("alone") is True
+        first = (
+            his and not alone and other < ticket
+            if for_tyler
+            else his or alone or other < ticket
+        )
+        if first and still_held(place_in_line(other)):
             ahead += 1
     return ahead
+
+
+def alone_in_line(ticket: int | None, *, for_tyler: bool = False) -> list[int]:
+    """The tickets of the other jobs in line to run alone, or only of those Tyler waits on."""
+    return [
+        other
+        for other, waiter in others_in_line(ticket)
+        if waiter.get("alone") is True
+        and (not for_tyler or waiter.get("forTyler") is True)
+        and still_held(place_in_line(other))
+    ]
 
 
 def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
@@ -472,27 +515,145 @@ def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
         os.close(mark)
 
 
-def wait_for_quiet(command: list[str], within: float | None) -> int | None:
-    """Waits for a moment when no heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job
-    holds while it runs, or None when no such moment came within that many seconds."""
+def quiet_request() -> Path:
+    return SLOTS / f"{QUIET_PREFIX}{os.getpid()}"
+
+
+def quiet_asked_by_another() -> bool:
+    return any(
+        asked != quiet_request() and still_held(asked)
+        for asked in SLOTS.glob(f"{QUIET_PREFIX}*")
+    )
+
+
+class Turn:
+    """The place in line of a job that runs alone, which holds new jobs back, and its request for quiet, which has
+    memory-watch pause the ones running."""
+
+    def __init__(self, command: list[str], *, for_tyler: bool) -> None:
+        self.command: list[str] = command
+        self.for_tyler: bool = for_tyler
+        self.patience: float = 0 if for_tyler else ALONE_PATIENCE_SECONDS
+        self.drain: float = 0 if for_tyler else ALONE_DRAIN_SECONDS
+        self.due: float = time.monotonic() + self.patience
+        self.since: float = 0
+        self.ticket: int | None = None
+        self.mark: int | None = None
+        self.request: int | None = None
+
+    def take(self) -> None:
+        self.mark, self.ticket = join_line(
+            self.command, for_tyler=self.for_tyler, alone=True
+        )
+        self.since = time.monotonic()
+
+    def ask_quiet(self) -> None:
+        written = SLOTS / f"{WRITING_PREFIX}{os.getpid()}"
+        self.request = os.open(written, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        fcntl.lockf(self.request, fcntl.LOCK_EX)
+        written.rename(quiet_request())
+
+    def leave_line(self) -> None:
+        if self.mark is not None and self.ticket is not None:
+            place_in_line(self.ticket).unlink(missing_ok=True)
+            os.close(self.mark)
+        self.mark = self.ticket = None
+
+    def give_up(self) -> None:
+        self.leave_line()
+        if self.request is not None:
+            quiet_request().unlink(missing_ok=True)
+            os.close(self.request)
+            self.request = None
+
+    def yields_to_tyler(self) -> bool:
+        return tyler_waits(self.ticket, for_tyler=self.for_tyler)
+
+    def can_start(self) -> bool:
+        """Whether nothing else runs. A stopped job counts as running unless this one asked for quiet, since it may
+        resume at any moment."""
+        first = all(
+            self.ticket is not None and other > self.ticket
+            for other in alone_in_line(self.ticket, for_tyler=self.for_tyler)
+        )
+        return first and all(
+            self.request is not None and is_stopped(group)
+            for record in running_records()
+            if isinstance(group := record.get("group"), int) and is_alive(group)
+        )
+
+    def step(self) -> None:
+        """Takes the next step toward a start, after a look that found none possible."""
+        now = time.monotonic()
+        if self.yields_to_tyler():
+            self.give_up()
+            return
+        asked = quiet_asked_by_another()
+        running = ran_alone() is not None
+        if self.ticket is None:
+            joins = (
+                not running
+                and not asked
+                and len(alone_in_line(None, for_tyler=self.for_tyler)) > 0
+            )
+            if now >= self.due or joins:
+                self.take()
+            return
+        if running:
+            self.since = now
+        if now - self.since >= ALONE_HOLD_SECONDS:
+            self.give_up()
+            self.due = now + self.patience
+        elif self.request is None and (
+            asked or (now - self.since >= self.drain and not pre_push_runs())
+        ):
+            self.ask_quiet()
+
+    def waits_on(self) -> str:
+        if self.yields_to_tyler():
+            return "jobs Tyler waits on"
+        alone = ran_alone()
+        return "a moment with no heavy job running" if alone is None else alone
+
+
+def pre_push_runs() -> bool:
+    return any(record.get("prePush") is True for record in running_records())
+
+
+def wait_for_quiet(
+    command: list[str], *, pending: bool = False, for_tyler: bool = False
+) -> int | None:
+    """Waits until no other heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job holds
+    while it runs. One that is pending waits for nothing, and gets None when it can't start."""
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
-    deadline = None if within is None else time.monotonic() + within
+    turn = Turn(command, for_tyler=for_tyler)
     said = False
     waited = Waited()
-    while overloaded() or tyler_waits() or not try_lock(gate, fcntl.LOCK_EX):
-        if deadline is not None and time.monotonic() >= deadline:
+    while (
+        overloaded()
+        or (not pending and memory_pressure() == CRITICAL_PRESSURE)
+        or turn.yields_to_tyler()
+        or not turn.can_start()
+        or not try_lock(gate, fcntl.LOCK_EX)
+    ):
+        if pending:
             os.close(gate)
             return None
         if not said:
             said = True
             print(
-                f"heavy: waiting for a moment with no heavy job running, while jobs that arrive start as usual: {running_jobs()}",
+                f"heavy: waiting for a moment with no heavy job running. After {turn.patience / 60:.0f} min new jobs "
+                f"wait for this one, and {turn.drain / 60:.0f} min later those still running are paused until it ends. "
+                f"To wait once for several, run them from one script. Running now: {running_jobs()}",
                 file=sys.stderr,
                 flush=True,
             )
+        turn.step()
+        cause = turn.waits_on()
         time.sleep(POLL_SECONDS)
-        waited.on("a moment with no heavy job running")
+        waited.on(cause)
+    turn.leave_line()
     waited.log(command)
     return gate
 
@@ -538,8 +699,9 @@ def ran_alone() -> str | None:
     return None if alone == "" else f"{alone}, which ran alone"
 
 
-def hold_up(ahead: int, gate: int, *, for_tyler: bool) -> Hold | None:
+def hold_up(ticket: int, gate: int, *, for_tyler: bool) -> Hold | None:
     """What keeps the job from starting now, or nothing, once it holds the gate."""
+    ahead = jobs_ahead(ticket, for_tyler=for_tyler)
     every = holds_every_job(for_tyler=for_tyler)
     if ahead > 0:
         alone = ran_alone()
@@ -547,6 +709,8 @@ def hold_up(ahead: int, gate: int, *, for_tyler: bool) -> Hold | None:
             behind = alone
         elif every is not None:
             behind = every.cause
+        elif len(alone_in_line(ticket)) > 0:
+            behind = "the turn of a job that runs alone"
         else:
             behind = "earlier jobs in line"
         return Hold("line", f"waiting behind {ahead} earlier job(s)", behind)
@@ -574,11 +738,7 @@ def wait_in_line(command: list[str], ticket: int, *, for_tyler: bool) -> int:
     waited = Waited()
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
-    while (
-        hold := hold_up(
-            jobs_ahead(ticket, for_tyler=for_tyler), gate, for_tyler=for_tyler
-        )
-    ) is not None:
+    while (hold := hold_up(ticket, gate, for_tyler=for_tyler)) is not None:
         if hold.kind not in said:
             said.add(hold.kind)
             print(f"heavy: {hold.said}", file=sys.stderr, flush=True)
@@ -646,6 +806,8 @@ def pause_reason(group: int) -> str | None:
         if cast("JSON", entry.get("job", {})).get("group") == group:
             if entry.get("cpu") is True:
                 return OVERLOADED
+            if entry.get("forAlone") is True:
+                return FOR_ALONE
             return FOR_TYLER if entry.get("forTyler") is True else STRAINED
     return None
 
@@ -686,7 +848,26 @@ class Standstill:
             self.since = None
 
 
-def told_changes(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
+class Presence:
+    """What a job holds while it runs and drops while it stands stopped: the Mac awake, and the gate's shared lock, so
+    a job that runs alone can start while it is paused."""
+
+    def __init__(self, shared_gate: int | None) -> None:
+        self.awake: IdleSleepHold = IdleSleepHold()
+        self.gate: int | None = shared_gate
+
+    def begin(self) -> None:
+        self.awake.acquire()
+        if self.gate is not None:
+            _ = try_lock(self.gate, fcntl.LOCK_SH)
+
+    def end(self) -> None:
+        self.awake.release()
+        if self.gate is not None:
+            fcntl.lockf(self.gate, fcntl.LOCK_UN)
+
+
+def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
     """Says on stderr each time the job stops or continues, and keeps how long it stood still."""
     while (
         seen := os.waitid(os.P_PID, pid, os.WSTOPPED | os.WCONTINUED | os.WNOHANG)
@@ -699,11 +880,11 @@ def told_changes(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
                 else:
                     said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
-                hold.release()
+                presence.end()
                 still.begin()
             case os.CLD_CONTINUED if still.since is not None:
                 print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
-                hold.acquire()
+                presence.begin()
                 still.end()
             case os.CLD_STOPPED | os.CLD_CONTINUED:
                 continue
@@ -713,7 +894,7 @@ def told_changes(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
                 )
 
 
-def wait_for_exit(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
+def wait_for_exit(pid: int, still: Standstill, presence: Presence) -> None:
     """Waits until the job exits, without reaping it, so its record never names a pid the system reused. The kernel
     sends heavy SIGCHLD once the job has stopped, and posts NOTE_SIGNAL when it is sent SIGCONT."""
     watched = [
@@ -727,7 +908,7 @@ def wait_for_exit(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
     ]
     with closing(select.kqueue()) as queue, suppress(ProcessLookupError):
         _ = queue.control(watched, 0)
-        told_changes(pid, still, hold)
+        told_changes(pid, still, presence)
         while True:
             events = queue.control(None, len(watched))
             if any(
@@ -736,7 +917,7 @@ def wait_for_exit(pid: int, still: Standstill, hold: IdleSleepHold) -> None:
                 for event in events
             ):
                 return
-            told_changes(pid, still, hold)
+            told_changes(pid, still, presence)
 
 
 def leave_pending(command: list[str]) -> str:
@@ -769,7 +950,7 @@ def start_pending_alone() -> None:
     if (
         not mark.exists()
         or len(running_records()) > 0
-        or any(still_in_line(place_in_line(ticket)) for ticket in tickets_in_line())
+        or any(still_held(place_in_line(ticket)) for ticket in tickets_in_line())
     ):
         return
     claimed = SLOTS / f"alone-claimed-{os.getpid()}.json"
@@ -873,13 +1054,15 @@ def say_what_held_it(record: JSON, status: int, stood_still: float) -> None:
         )
 
 
+class Marks(TypedDict, total=False):
+    alone: bool
+    pending: bool
+    for_tyler: bool
+    pre_push: bool
+
+
 def run(
-    command: list[str],
-    *,
-    alone: bool = False,
-    pending: bool = False,
-    for_tyler: bool = False,
-    pre_push: bool = False,
+    command: list[str], *, shared_gate: int | None = None, **marks: Unpack[Marks]
 ) -> int:
     recorded = job_record(command)
     try:
@@ -903,14 +1086,14 @@ def run(
     record = {
         "gate": os.getpid(),
         "group": job.pid,
-        "alone": alone,
+        "alone": marks.get("alone", False),
         **recorded,
     }
-    if pending:
+    if marks.get("pending", False):
         record["pending"] = True
-    if for_tyler:
+    if marks.get("for_tyler", False):
         record["waitedOnByTyler"] = True
-    if pre_push:
+    if marks.get("pre_push", False):
         record["prePush"] = True
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
     written = SLOTS / f"{WRITING_PREFIX}{os.getpid()}"
@@ -918,13 +1101,13 @@ def run(
     fcntl.lockf(kept, fcntl.LOCK_EX)
     os.write(kept, json.dumps(record).encode())
     written.rename(path)
-    hold = IdleSleepHold()
-    hold.acquire()
+    presence = Presence(shared_gate)
+    presence.begin()
     still = Standstill()
     try:
-        wait_for_exit(job.pid, still, hold)
+        wait_for_exit(job.pid, still, presence)
     finally:
-        hold.release()
+        presence.awake.release()
     path.unlink(missing_ok=True)
     os.close(kept)
     status = job.wait()
@@ -1055,7 +1238,7 @@ def main() -> None:
     if not for_tyler:
         _ = os.nice(BACKGROUND_NICENESS)
     if alone:
-        gate = wait_for_quiet(command, 0 if pending else None)
+        gate = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
         if gate is None:
             since = leave_pending(command)
             print(
@@ -1072,12 +1255,17 @@ def main() -> None:
             for_tyler=for_tyler,
             pre_push=pre_push,
         )
+        os.close(gate)
+        quiet_request().unlink(missing_ok=True)
         record_alone(command, status)
         exit_as(status)
     build = build_for_run(command)
     gate = wait_for_turn(command if build is None else build, for_tyler=for_tyler)
     status = run(
-        command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
+        command if build is None else build,
+        for_tyler=for_tyler,
+        pre_push=pre_push,
+        shared_gate=gate,
     )
     os.close(gate)
     start_pending_alone()
