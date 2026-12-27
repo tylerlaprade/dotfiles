@@ -45,8 +45,8 @@ COMMAND`, so a launcher such as `env` that hands the job to another program
 still hands over the one that starts later.
 
 With --for-tyler, for a job Tyler waits on, the job waits only for critical
-memory pressure, for jobs paused because memory is strained, and for earlier
-jobs Tyler waits on. Its record says Tyler waits on it, so memory-watch never
+memory pressure and for earlier jobs Tyler waits on. A job paused because
+memory is strained makes room for it, so it doesn't wait for that one. Its record says Tyler waits on it, so memory-watch never
 pauses it, and while it runs moves every other job, except a pre-push check, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
@@ -312,13 +312,12 @@ def named(record: JSON) -> str:
     return f"`{shown(str(record.get('command')))}` in {record.get('folder')}"
 
 
-def stop_holds(record: JSON, *, for_tyler: bool) -> bool:
+def stop_holds(record: JSON) -> bool:
     """Whether the record's job is stopped for a reason that keeps the next job from starting."""
     group = record.get("group")
     if not isinstance(group, int) or not is_stopped(group):
         return False
-    reason = pause_reason(group)
-    return reason == STRAINED or (reason is None and not for_tyler)
+    return pause_reason(group) in {STRAINED, None}
 
 
 def settling_job() -> str:
@@ -503,13 +502,11 @@ def holds_every_job(*, for_tyler: bool) -> Hold | None:
             "waiting while the kernel reports critical memory pressure",
             "critical memory pressure",
         )
-    if not for_tyler and overloaded():
+    if for_tyler:
+        return None
+    if overloaded():
         return Hold("cpu", "waiting for processor load to fall", OVERLOADED)
-    stopped = [
-        record
-        for record in running_records()
-        if stop_holds(record, for_tyler=for_tyler)
-    ]
+    stopped = [record for record in running_records() if stop_holds(record)]
     if len(stopped) > 0:
         return Hold(
             "stopped",

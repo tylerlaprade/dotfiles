@@ -878,7 +878,7 @@ class Gate(unittest.TestCase):
             "waiting while a heavy job is stopped: `cargo build`", said.getvalue()
         )
 
-    def test_a_job_tyler_waits_on_waits_only_for_jobs_paused_because_memory_is_strained(
+    def test_no_stopped_job_holds_up_one_tyler_waits_on(
         self,
     ) -> None:
         braked = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
@@ -892,7 +892,7 @@ class Gate(unittest.TestCase):
             ([], (True, False)),
             ([{"job": job, "cpu": True}], (False, False)),
             ([{"job": job, "forTyler": True}], (False, False)),
-            ([{"job": job}], (True, True)),
+            ([{"job": job}], (True, False)),
         ]
         for paused, waits in cases:
             _ = episode.write_text(json.dumps({"paused": paused}))
