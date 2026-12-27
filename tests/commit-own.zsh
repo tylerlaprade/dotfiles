@@ -62,6 +62,43 @@ expect "real index holds the committed fix, not the working copy" test "$(git sh
 expect "other session's staged file stays staged past a fixer" test "$(git diff --cached --name-only)" = "theirs.txt"
 
 (
+  hunks=$scratch/hunks
+  git init -q "$hunks" && cd "$hunks" || exit 1
+  git config user.name Test && git config user.email test@example.com
+  mkdir sub
+  seq 1 40 > shared.txt; print base > whole.txt; print base > theirs.txt
+  git add . && git commit -qm base
+  sed -i '' -e 's/^3$/mine/' -e 's/^20$/theirs/' -e 's/^37$/unstaged/' shared.txt
+  sed 's/^3$/mine/' <(git show HEAD:shared.txt) > only-mine.txt
+  git show HEAD:shared.txt > base.txt
+  git diff --no-ext-diff --no-index base.txt only-mine.txt | sed -e 's#a/base.txt#a/shared.txt#' -e 's#b/only-mine.txt#b/shared.txt#' > mine.patch
+  sed -e 's/^20$/theirs/' base.txt > staged-version.txt
+  git update-index --cacheinfo "100644,$(git hash-object -w staged-version.txt),shared.txt"
+  print theirs-edited > theirs.txt && git add theirs.txt
+  print edited > whole.txt
+  worktree_before=$(cat shared.txt)
+
+  (cd sub && "$commit_own" -m "my hunks" --patch ../mine.patch ../whole.txt)
+  expect "a patch and a whole path commit together from a subfolder" test $? -eq 0
+  expect "the commit holds the patched file and the whole one" test "$(git show --name-only --format= HEAD | sort | tr '\n' ' ')" = "shared.txt whole.txt "
+  expect "the commit holds only the patch's hunk" test "$(git show HEAD:shared.txt)" = "$(cat only-mine.txt)"
+  expect "the working tree keeps every edit" test "$(cat shared.txt)" = "$worktree_before"
+  expect "the other session's hunk in the same file stays staged, on top of mine" \
+    test "$(git show :shared.txt)" = "$(sed -e 's/^20$/theirs/' only-mine.txt)"
+  expect "the other session's file stays staged past a patch" test "$(git diff --cached --name-only | tr '\n' ' ')" = "shared.txt theirs.txt "
+
+  before=$(git rev-parse HEAD)
+  "$commit_own" -m "stale" --patch mine.patch 2> /dev/null
+  expect "a patch that doesn't apply to HEAD fails" test $? -ne 0
+  expect "a patch that doesn't apply commits nothing" test "$(git rev-parse HEAD)" = "$before"
+  expect "a failed patch leaves what others staged" test "$(git diff --cached --name-only | tr '\n' ' ')" = "shared.txt theirs.txt "
+
+  "$commit_own" -m "no such patch" --patch missing.patch 2> /dev/null
+  expect "a missing patch file is refused" test $? -eq 2
+  exit $failures
+) || ((failures++))
+
+(
   unborn=$scratch/unborn
   git init -q "$unborn" && cd "$unborn" || exit 1
   git config user.name Test && git config user.email test@example.com
