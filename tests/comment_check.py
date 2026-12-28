@@ -241,6 +241,24 @@ class CommentCheckTest(unittest.TestCase):
         self.stage("a.py", "x = 1\n# why\n")
         self.assertEqual(self.run_hook(HARNESS_ONLY_MESSAGE).returncode, 1)
 
+    def test_a_submodule_added_or_updated_beside_a_file_is_passed_over(self) -> None:
+        self.git("commit", "--quiet", "--allow-empty", "-m", "base")
+        known = self.git("rev-parse", "HEAD").stdout.strip()
+        for name, commit in {
+            "elsewhere": "1" * 40,
+            "in this repository": known,
+        }.items():
+            with self.subTest(name):
+                entry = f"160000,{commit},module"
+                self.git("update-index", "--add", "--cacheinfo", entry)
+                self.stage("z.py", "x = 1\n")
+                result = self.run_hook(AGENT_MESSAGE)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.stage("z.py", "x = 1\n# why\n")
+                result = self.run_hook(AGENT_MESSAGE)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("z.py:2", result.stderr)
+
     def test_every_refused_file_in_one_commit_is_named(self) -> None:
         self.stage("a.py", "x = 1\n# why\n")
         self.stage("b.sh", "echo hi\n# why\n")

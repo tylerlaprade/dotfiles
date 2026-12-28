@@ -631,11 +631,12 @@ def staged_texts(paths: list[str], revision: str = "") -> dict[str, str]:
     for path in paths:
         end = raw.index(b"\n", cursor)
         header = raw[cursor:end].split()
-        if header[-1] in {b"missing", b"ambiguous"}:
+        if header[-1] in {b"missing", b"ambiguous", b"submodule"}:
             cursor = end + 1
             continue
         size = int(header[2])
-        texts[path] = raw[end + 1 : end + 1 + size].decode(errors="replace")
+        if header[1] == b"blob":
+            texts[path] = raw[end + 1 : end + 1 + size].decode(errors="replace")
         cursor = end + size + 2
     return texts
 
