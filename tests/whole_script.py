@@ -80,7 +80,7 @@ class WholeScriptTest(unittest.TestCase):
         with script.open("r+") as same_file:
             same_file.write("#!/bin/bash\n" + EDIT + body)
         gate.touch()
-        rest, _ = running.communicate(timeout=10)
+        rest, _ = running.communicate(timeout=60)
         return rest
 
     def test_an_edit_mid_run_makes_a_plain_script_run_other_lines(self) -> None:

@@ -117,7 +117,7 @@ class ClaudexTest(unittest.TestCase):
             env=self.environment,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
 

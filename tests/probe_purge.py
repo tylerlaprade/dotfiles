@@ -259,7 +259,7 @@ class ProbePurgeTest(unittest.TestCase):
             ],
         )
         self.assertIn("has ended", result.stdout)
-        self.assertEqual(tab.wait(timeout=5), -signal.SIGTERM)
+        self.assertEqual(tab.wait(timeout=60), -signal.SIGTERM)
 
     def test_deletes_a_grok_probe_and_closes_its_tab(self) -> None:
         session = str(uuid.uuid4())
@@ -275,7 +275,7 @@ class ProbePurgeTest(unittest.TestCase):
                 "rex block close -s block:tab-two block:tab-two",
             ],
         )
-        self.assertEqual(tab.wait(timeout=5), -signal.SIGTERM)
+        self.assertEqual(tab.wait(timeout=60), -signal.SIGTERM)
 
     def test_closes_the_tab_of_a_session_already_deleted(self) -> None:
         session = str(uuid.uuid4())

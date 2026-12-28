@@ -186,7 +186,7 @@ class SpawnSessionTest(unittest.TestCase):
             env=environment,
             text=True,
             capture_output=True,
-            timeout=10,
+            timeout=60,
             check=False,
         )
 

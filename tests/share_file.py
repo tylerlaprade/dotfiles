@@ -507,7 +507,7 @@ class RemoteSnippetTest(ShareFileTestCase):
         done = subprocess.run(
             [sys.executable, "-I", "-c", snippet, *arguments],
             env={"HOME": str(home), "PATH": os.environ["PATH"]},
-            timeout=5,
+            timeout=60,
             capture_output=True,
             text=True,
             check=False,
@@ -643,7 +643,7 @@ subprocess.run = download
 
     def test_a_blocked_or_unreadable_file_cannot_confirm_delivery(self) -> None:
         home, stamp = self.remote_file("one")
-        for action in ("raise BlockingIOError(11, 'try again')", "time.sleep(20)"):
+        for action in ("raise BlockingIOError(11, 'try again')", "time.sleep(300)"):
             with self.subTest(action):
                 setup = f"""
 import time

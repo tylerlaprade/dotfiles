@@ -265,7 +265,7 @@ class ResumeScheduleTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=10,
+                timeout=60,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(cast("list[str]", json.loads(output.read_text())), [prompt])

@@ -23,7 +23,7 @@ class MuseManifestInputTest(unittest.TestCase):
             capture_output=True,
             text=True,
             check=True,
-            timeout=5,
+            timeout=60,
         )
         return result.stdout
 

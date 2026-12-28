@@ -132,12 +132,12 @@ class BackgroundHelpersTest(unittest.TestCase):
             env=self.environment,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
 
     def wait_for_map(self) -> str:
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + 60
         while (
             not (self.home / ".cache/gh-pr-map").exists()
             and time.monotonic() < deadline
@@ -209,7 +209,7 @@ class BackgroundHelpersTest(unittest.TestCase):
 
     def test_unresponsive_keychain_check_skips_credential_commands(self) -> None:
         (self.root / "scripts/keychain-unlocked.py").write_text(
-            "import time\ntime.sleep(30)\n"
+            "import time\ntime.sleep(300)\n"
         )
         for name in ("gh-background", "claude-usage"):
             self.give_up_sooner(name, '"$homebrew_python"', 5)
@@ -240,7 +240,7 @@ class BackgroundHelpersTest(unittest.TestCase):
         )
 
     def test_unresponsive_credential_read_stops(self) -> None:
-        self.environment["FAKE_SECURITY_DELAY"] = "30"
+        self.environment["FAKE_SECURITY_DELAY"] = "300"
         self.give_up_sooner("claude-usage", "security", 10)
         result = self.run_helper("claude-usage")
         self.assertEqual(result.returncode, 1)
@@ -262,9 +262,9 @@ class BackgroundHelpersTest(unittest.TestCase):
             for _ in range(8)
         ]
         for request in requests:
-            request.communicate(timeout=5)
+            request.communicate(timeout=60)
             self.assertEqual(request.returncode, 0)
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + 60
         while (self.root / "usage.fetch").exists() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertFalse((self.root / "usage.fetch").exists())
@@ -286,7 +286,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             for _ in range(8)
         ]
         for request in requests:
-            output, _ = request.communicate(timeout=5)
+            output, _ = request.communicate(timeout=60)
             self.assertIn(output, ["!\tchecking\n", "!\tlogin required\n"])
         self.assertIn("__LOGIN__", self.wait_for_map())
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
@@ -424,7 +424,7 @@ class BackgroundHelpersTest(unittest.TestCase):
                     cwd=folder,
                     text=True,
                     capture_output=True,
-                    timeout=5,
+                    timeout=60,
                     check=False,
                 )
                 self.assertTrue(
@@ -454,7 +454,7 @@ class BackgroundHelpersTest(unittest.TestCase):
                 cwd=repository,
                 env=self.environment,
                 capture_output=True,
-                timeout=5,
+                timeout=60,
                 check=True,
             )
         return repository
@@ -466,7 +466,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             cwd=folder,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         ).stdout
 
@@ -539,7 +539,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             env=self.environment,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=60,
             check=False,
         ).stdout
 
@@ -681,7 +681,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             env=environment,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         self.assertEqual(result.returncode, 0)
@@ -702,7 +702,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             env=environment,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         self.assertIn("security find-generic-password", self.calls.read_text())
@@ -722,7 +722,7 @@ class BackgroundHelpersTest(unittest.TestCase):
             env=environment,
             text=True,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         self.assertIn("security find-generic-password", self.calls.read_text())

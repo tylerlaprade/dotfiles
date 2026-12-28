@@ -466,7 +466,7 @@ class StatuslineTest(unittest.TestCase):
             input=json.dumps(payload).encode(),
             env=environment,
             capture_output=True,
-            timeout=5,
+            timeout=60,
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

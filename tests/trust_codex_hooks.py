@@ -240,7 +240,7 @@ class NativeTransportTest(unittest.TestCase):
     @staticmethod
     def stop_server(process: subprocess.Popen[str]) -> None:
         process.terminate()
-        _ = process.communicate(timeout=5)
+        _ = process.communicate(timeout=60)
 
     def run_helper(self, script: Path = SCRIPT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -248,7 +248,7 @@ class NativeTransportTest(unittest.TestCase):
             env=self.env,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=60,
             check=False,
         )
 

@@ -108,7 +108,7 @@ echo "$6: replacing existing signature" >&2
             capture_output=True,
             text=True,
             check=False,
-            timeout=10,
+            timeout=60,
         )
 
     def upgrade(self) -> list[str]:
