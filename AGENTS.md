@@ -82,38 +82,34 @@
 - GPG uses Homebrew's `pinentry-mac` and macOS Keychain for its passphrase.
   Claude startup does not prewarm GPG. Reload changed agent settings with
   `gpgconf --reload gpg-agent`; do not kill the agent during signed work.
-- `install.sh` is the one installer, and is safe to run on any Mac at any
-  time: it installs what is missing, upgrades every tool to its latest release
-  through `scripts/sync/upgrade-tools.sh`, keeps live settings through the
-  three-way sync, and runs sudo only for a change that needs it, which asks for
-  Touch ID on the Mac's screen. Each step that waits on Tyler, such as a sudo
-  that needs him, the GitHub sign-in, a permission switch, Kanata's driver or
-  the power settings, goes through `scripts/bin/needs-you.sh`. Run from a tab
-  in Workers or Named, or from no terminal, such as an agent's shell, while a
-  Rex app is connected, the step gets its own tab in the Rex session "Needs
-  you", which closes the moment the step ends, so only the steps reach Tyler.
-  Run from a tab he has open anywhere else, or from a terminal outside Rex, it
-  asks right there. With neither a terminal nor a Rex app, it asks nothing and
-  lists what needs Tyler at the end. When he closes a step's tab to mean "not
-  now", the step waits for later: `install.sh` goes on and lists it as a
-  skipped next step instead of a failure. A second run
-  changes nothing: on each push that changes a file the setup uses, and daily,
-  Offline Mac sets up a fresh runner from
-  `bootstrap.sh` for each role, runs `install.sh` again and compares
-  `scripts/setup/setup-state.sh` snapshots, and Upstream does the same daily
-  with the real downloads. The daily sync links config, merges settings and runs the same
-  upgrades; it installs nothing new. `install.sh`, the daily sync and
-  `setup-state.sh` take turns through `scripts/sync/one-run-at-a-time.sh`,
-  since `install.sh` ends by loading the daily sync's job, which runs at
-  load, and the two upgrade and link the same tools and write the same
-  settings. The daily sync and `setup-state.sh` hold that turn for their
-  whole run; `install.sh` takes it only for its steps that do what a sync
-  does (upgrades, Homebrew packages, Rust, links, the settings sync), so a
-  wait on Tyler, such as a sudo prompt, a sign-in or a permission switch,
-  holds up no sync. Power settings need sudo, so `sync-power.py` runs after
-  the settings sync's turn, and only from `install.sh`; it reads each role's
-  settings from `scripts/setup/power-settings.conf`. Monologue is the
-  Homebrew cask.
+- Use `install.sh` to bring a new or existing Mac up to date. It's the one
+  installer. It's safe to run again at any time. It installs what's missing,
+  upgrades every tool to the latest release through `scripts/sync/upgrade-tools.sh`,
+  and keeps live settings through the three-way sync. The daily sync links config,
+  merges settings and runs the same upgrades. The daily sync installs nothing new.
+- Running setup twice with the same inputs must leave the Mac as it was after the
+  first run. Offline Mac checks this daily and on pushes that change a file setup
+  uses. For each role it sets up a fresh runner from `bootstrap.sh`, runs
+  `install.sh` again and compares `scripts/setup/setup-state.sh` snapshots. Upstream
+  repeats this daily with real downloads.
+- Only the steps that need Tyler should interrupt him. Setup uses sudo only for a
+  change that needs it. Touch ID appears on the Mac's screen. Route each step that
+  needs him through `scripts/bin/needs-you.sh`, including GitHub sign-in,
+  permissions, Kanata's driver, power settings and sudo when it needs him.
+  - With Rex connected, a step started from Workers, Named or no terminal gets a tab
+    in “Needs you” until the step ends. In another open tab or a terminal outside
+    Rex, ask there. With neither terminal nor Rex app, ask nothing and list the
+    steps at the end.
+  - Closing the step's tab means “not now.” Continue setup and list the skipped step
+    at the end. A skipped step is not a failure.
+- Keep setup and sync from changing the same files at once without making sync wait
+  for Tyler. The daily sync starts as soon as setup loads its job at the end. The
+  daily sync and `setup-state.sh` each hold their turn through
+  `scripts/sync/one-run-at-a-time.sh` for the whole run. Setup takes a turn only for
+  upgrades, Homebrew packages, Rust, links and settings sync. Only setup runs
+  `sync-power.py`, after releasing the settings turn because power changes need
+  sudo. It reads each role's settings from `scripts/setup/power-settings.conf`.
+- Monologue is the Homebrew cask.
 - Homebrew loads a formula, cask or command from a tap outside its own only
   once it is trusted on that Mac, and trust follows a review: a commit.
   `scripts/sync/trust-brew-taps.sh`, run before the Brewfile step and before
@@ -174,21 +170,22 @@
   `~/Library/LaunchAgents` (never a link) with WatchPaths built by
   `scripts/sync/settings_watch.py` from the carried domain files, and loads
   the agent again when that copy changes and its job is idle.
-- `scripts/sync/sync-codex-settings.py` carries every setting in
-  `~/.codex/config.toml`, ChatGPT's included, through
-  `scripts/setup/codex-settings.json`, so a new setting needs no edit here. It
-  leaves out only what its rules name: Codex's own records (folder and hook
-  trust, prompts already shown), entries that run or read files ChatGPT
-  installs, this Mac's audio devices, the legacy `profile` and `profiles` keys
-  Codex refuses to write, and secrets. An MCP server's `env` values and headers
-  count as secrets, so its key has to be set on each Mac. A plugin ChatGPT
-  turned on by itself starts to carry once someone turns it off. The sync
-  writes through Codex's own app server (`scripts/sync/codex_app_server.py`),
-  which edits the file in place and refuses the write if the file changed
-  meanwhile. Open Codex sessions keep their model, effort, service tier and
-  personality, and `/tui`'s mode waits for Codex's next start. Each Mac's file
-  from before its first synced write stays in
+- New Codex settings should travel between Macs without anyone maintaining a list of
+  settings to copy. `scripts/sync/sync-codex-settings.py` carries
+  `~/.codex/config.toml` settings, including ChatGPT's, through
+  `scripts/setup/codex-settings.json` by default.
+  - The sync excludes only Codex's own records of folder trust, hook trust and
+    prompts already shown, entries that run or read files ChatGPT installs, local
+    audio devices, the legacy `profile` and `profiles` keys Codex refuses to write,
+    and secrets. MCP server `env` values and headers count as secrets. Set the key
+    on each Mac.
+  - A plugin ChatGPT enabled by itself starts to travel once someone turns it off.
+- To avoid overwriting a concurrent edit, the sync writes in place through Codex's
+  app server (`scripts/sync/codex_app_server.py`), which refuses the write if the
+  file has changed. Each Mac keeps its pre-sync file at
   `~/.local/state/dotfiles-sync/codex-config-before-first-sync.toml`.
+- A synced setting can take effect later. Open Codex sessions keep their model,
+  effort, service tier and personality. The `/tui` mode changes at the next start.
 - When both Macs' sync commits change one settings file before either has
   the other's, the daily sync's pull settles it per setting with
   `scripts/sync/merge-settings.py`: a setting one side changed takes that
@@ -245,27 +242,27 @@
 - `scripts/setup/NEW-MAC.md` is the checklist for setting up another Mac, in
   the order Tyler does it, with each step marked as his or automatic. Keep it
   current when `install.sh`, `carry-keys-and-settings.sh` or `restore.sh` changes.
-- `scripts/setup/carry-keys-and-settings.sh` carries a Mac's keys, signing
-  identities and settings, and only those, to another Mac:
-  `carry-keys-and-settings.sh user@other-mac` copies over Remote Login, and
-  with no argument it makes an encrypted archive. `restore.sh` puts either in
-  place on the other Mac, and moves a different settings file already there to
-  `<name>.pre-restore-<time>`. Neither script asks a question beyond the
-  unavoidable passwords: `restore.sh` checks every carried file, signing
-  identity and GPG secret key, then removes the copy, or keeps it and says
-  why. It ends by proving each carried thing works: `codesign` with each
-  identity, `git ls-remote` to GitHub over SSH, a GPG-signed commit that git
-  verifies, and the GitHub CLI's sign-in, and exits 1 naming any that fails.
-  Projects, `~/Documents`, `~/Desktop`, Claude memories and each Mac's
-  own SSH key and `known_hosts` stay where they are; only `~/.ssh/config`
-  travels, and `restore.sh` adds GitHub's published host keys for the
-  `ssh.github.com:443` route it uses. The signing identities leave the login keychain
-  through `security export`, which opens a password dialog for each private
-  key, and `restore.sh` imports them and lets `codesign` use them without a
-  dialog, so a build run over SSH can sign. It takes only three `/config`
-  choices from `~/.claude.json` (`respectGitignore`,
-  `claudeInChromeDefaultEnabled`, `externalEditorContext`), and `restore.sh`
-  merges them into the new Mac's `~/.claude.json`, keeping its sign-in and IDs.
+- Tyler shouldn't have to decide whether it's safe to remove the transfer copy.
+  `carry-keys-and-settings.sh` and `restore.sh` ask only for unavoidable passwords.
+  `restore.sh` checks every carried file, signing identity and GPG secret key before
+  removing the copy. If `restore.sh` keeps the copy, it says why.
+- Only keys, signing identities and settings travel. Run
+  `scripts/setup/carry-keys-and-settings.sh user@other-mac` for Remote Login or omit
+  the argument for an encrypted archive. On the receiving Mac, `restore.sh` accepts
+  either and saves a differing settings file as `<name>.pre-restore-<time>`.
+  - Projects, `~/Documents`, `~/Desktop` and Claude memories stay put. From
+    `~/.claude.json` only `respectGitignore`, `claudeInChromeDefaultEnabled` and
+    `externalEditorContext` travel. Restore merges those three `/config` choices and
+    keeps the receiving Mac's sign-in and IDs.
+  - Of the SSH files only `~/.ssh/config` travels. Each Mac keeps its own key and
+    `known_hosts`. Restore adds GitHub's published host keys for its
+    `ssh.github.com:443` route.
+- A build over SSH needs to sign without a dialog. `security export` asks for a
+  password for each private key leaving the login keychain. Restore imports the
+  identities and lets `codesign` use them without a dialog.
+- Restore finishes by trying `codesign` with each identity, `git ls-remote` to
+  GitHub over SSH, a GPG-signed commit verified by git and the GitHub CLI's sign-in.
+  It exits 1 and names any failure.
 - Python here runs on Homebrew's `/opt/homebrew/bin/python3`, named in each
   shebang and shell caller, and the checkers target its version. The
   exceptions are `sync-macos-defaults.py`, `sync-browser-local-state.py`,
@@ -285,18 +282,18 @@
   A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
   `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
   took that test from 6 seconds to 28.
-- `ci-wait [COMMIT]` waits for the runs that check a commit, the ones the
-  push run started included, and exits 0 only when each succeeded. It names a
-  run that needs a Mac without waiting for it, unless given `--mac`; if that run
-  fails, the stuck scan tells the lead whose push it checked. A session
-  that pushed here, or to agents, waits on its CI with it, because the push run
-  Checks succeeds even when a check in it failed. A commit GitHub never
-  ran takes the result of the nearest newer push that contains it, and a run a
-  newer push cancelled takes the result of the same workflow's run for such a
-  push. `ci-wait` names the commit each result is for. The account's hourly
-  GitHub limit is shared by every session and the agent ledger, so `ci-wait`
-  asks only for what changed, which GitHub does not count, and waits out a
-  spent limit. Use it rather than a loop of your own.
+- A session that pushes to dotfiles or agents follows the result of its push. Run
+  `ci-wait [COMMIT]`. The Checks workflow can succeed even when a check it starts
+  fails. `ci-wait` follows those runs too.
+- Exit 0 means the runs `ci-wait` waited for succeeded. By default it names Mac runs
+  without waiting for them. Use `--mac` to wait for those too. If a Mac run fails,
+  the stuck scan tells the lead responsible for the push.
+- Check which commit each result covers. If GitHub skipped a commit, `ci-wait` uses
+  the nearest newer push containing it. If a newer push canceled a run, it uses the
+  same workflow on such a push. It names the commit for each result.
+- Every session and the ledger share the account's hourly GitHub limit. Use
+  `ci-wait` instead of a polling loop. It checks for changes without spending the
+  limit on unchanged results and waits when the limit runs out.
 - GitHub gives Tyler's account five Mac jobs at once, shared by every repo, so
   a push asks for a Mac only for what this Mac could not have told it. Each
   push runs Checks, one job on one Linux machine, which runs
@@ -352,43 +349,38 @@
   a run that checked nothing, not as broken code.
   Never give a workflow `on: push` or `schedule` for jobs that need a Mac
   runner: a failed run notifies the user who triggered it.
-- Each push of this repo, and of agents through its own `.config/git/agents.gitconfig`,
-  first runs, through `heavy` and three at a time, the tests that cover what
-  it changes (`scripts/push-tests.py`, the pre-push hook in
-  `.config/git/dotfiles.gitconfig`), in the pushed commit's snapshot, and
-  refuses the push when one fails, printing the test's output. Before the
-  tests, a push of this repo runs `scripts/ci/quick-checks.sh` on a copy of the
-  pushed commit, whatever it changes: lint, the generated hooks and the
-  property lists, in about four seconds. A test covers a
-  script that it or a helper it uses from `tests/lib` names by path, basename or command name, and a data file only where
-  it joins the file's path to its repository root (`REPOSITORY /` or
-  `parents[1] /` in Python, `$repo_root/` or `${0:A:h:h}/` in zsh), so a test
-  that reads a real data file names it that way, and the daily sync's pushes of
-  settings data run nothing. A test that copies a folder whole, or derives what
-  it checks from another file, joins a glob to its root instead, such as
-  `REPOSITORY.glob("scripts/sync/*.py")` or `RUN_BEFORE_PUSHING = REPOSITORY /
-  "scripts/**/*.sh"`, and covers every script the glob matches. A push of code
-  can take minutes while its tests wait their turn in heavy, so give the push
-  command a timeout of 10 minutes.
-  In session-guard, claude-title and cw, a push that changes more than Markdown
-  runs that repository's own `./check` in its working tree instead, inside
-  heavy: about a minute and a half in session-guard and half a minute in
-  claude-title. Every push there first checks the links in its Markdown files.
-  In agents a push that changes any code besides tests runs every test (about
-  45 seconds under `heavy`), since its libraries and tools reach one another
-  through imports and path loads a name search can't follow exactly.
-  In each of these repositories, a push that changes a workflow file GitHub
-  could not parse is refused.
-  A push whose remote branch has commits it lacks is refused before any test
-  runs, with a note to pull first.
-  A test that passed in a snapshot is not run again for the same content, which
-  is the test and every file that would select it, so a push lost after its
-  tests passed goes out at once when it is tried again. Pushes that need the
-  same test at the same time share one run. The results are in
-  `~/.local/state/push-tests`.
-  memory-watch pauses these checks only when memory is strained, never for
-  processor overload. A test that fails after such a pause runs once more, and
-  the push says so.
+- Catch unintended changes before they reach GitHub. In dotfiles and agents,
+  `scripts/push-tests.py` tests the pushed commit's snapshot under `heavy`, three
+  tests at a time. A failure stops the push and prints the test output. The hooks
+  are in `.config/git/dotfiles.gitconfig` and `.config/git/agents.gitconfig`. Give a
+  code push ten minutes because tests may wait their turn.
+- Write tests so a change to what they read selects them.
+  - Name scripts by path, basename or command in the test or its helper in
+    `tests/lib`.
+  - Join a real data file's path to the repo root. In Python use `REPOSITORY /` or
+    `parents[1] /`. In zsh use `$repo_root/` or `${0:A:h:h}/`.
+  - For a whole directory or inputs derived from another file, join a glob to the
+    root. Examples include `REPOSITORY.glob("scripts/sync/*.py")` and
+    `RUN_BEFORE_PUSHING = REPOSITORY / "scripts/**/*.sh"`. Every matching script
+    selects the test.
+- Daily settings-data pushes select no tests. Every dotfiles push still runs
+  `scripts/ci/quick-checks.sh` before tests on a copy of the pushed commit. It
+  checks lint, generated hooks and property lists in about four seconds.
+- In agents, imports and path loads can hide dependencies from a name search. A push
+  changing code outside tests runs every test, about 45 seconds under `heavy`.
+- In session-guard, claude-title and cw every push checks Markdown links first.
+  Changes beyond Markdown also run the repo's `./check` under `heavy` in its working
+  tree. Allow about a minute and a half in session-guard and half a minute in
+  claude-title.
+- In all these repos a workflow change GitHub can't parse stops the push. If the
+  remote branch has commits the push lacks, the hook refuses it before testing and
+  says to pull first.
+- Pushes share one run of the same test. A snapshot pass in
+  `~/.local/state/push-tests` counts again when the test and every input that
+  selects it are unchanged, including on a retried push.
+- Only memory strain makes memory-watch pause these checks. Processor overload
+  doesn't. A test that fails after a pause runs once more and the push reports the
+  retry.
 - `run-on-host <host> <command>` runs a command on another Mac and prints its
   output, without opening a tab there. Use it instead of `rex -S <host> run`
   when only the output matters.
@@ -400,15 +392,15 @@
   shipped with flaws the worker's own output showed, and Tyler found them:
   "please don't ever let the status line session be sloppy without checking
   its work again."
-- `resume` queues each delayed launch as its own LaunchAgent through
-  `scripts/resume_schedule.py`, run by the signed `Resume Scheduler.app`
-  (`scripts/ResumeScheduler.swift`) so the Automation grant for Ghostty names
-  that app, not Homebrew Python. The scheduling lives here, never in
-  session-guard, which `resume` calls only for `last-session`: on 2026-11-06
-  Tyler corrected a design that added it there ("Session Guard is a public open
-  source project"). A scheduled launch is fixed only after the real command ran
-  and its session opened, as in `resume 1s grok -n "what model are you"`: the
-  scheduler's tests passed while the first live Grok job failed.
+- Keep Tyler's delayed launches in dotfiles. Session Guard is a public open source
+  project. `resume` calls it only for `last-session`.
+- Give Ghostty's Automation grant a recognizable owner. The signed
+  `Resume Scheduler.app` (`scripts/ResumeScheduler.swift`) runs
+  `scripts/resume_schedule.py` so the grant names that app instead of Homebrew
+  Python. `resume` queues each delayed launch as its own LaunchAgent.
+- Verify a scheduled launch by running the real command and checking that the
+  session opens. For example, `resume 1s grok -n "what model are you"`. The
+  scheduler's tests passed when the first live Grok job still failed.
 - A tab that `spawn-session` opens in the Rex session Workers closes itself once
   its session has ended. `rex-tab --spawned` tags the tab's shell with the
   session's id and the line it types. `.zshrc` sources `scripts/spawned-tab.zsh`
@@ -418,37 +410,43 @@
   else in the shell, or when no record shows that a lead ended the session or
   that session-guard gave it up. `~/.local/state/agents/spawned-tabs/<block>`
   says which. `rex-tab` without `--spawned` opens a tab that never closes itself.
-- A worker installs, removes or downloads a tool on the Mac, or adds a project
-  dependency, only with its lead's approval. A newer version, major ones
-  included, of a tool already installed or a dependency the project already
-  lists needs none, as long as it comes from the same registry or Homebrew tap
-  and not from a git address, a local path or a fork. Neither does an npm
-  package installed globally or asked of npx, added in a folder with no
-  package.json above it. A worker is a session that
-  `spawned-sessions.jsonl` (or a deputy's spawn file) records a lead or another
-  session starting, unless its own name is a lead's, or a Codex, Grok or
-  `claude -p` session that a lead or worker started. heavy-guard sources
-  `.claude/hooks/command-rules.sh` for any command that names a package manager
-  or download tool, and `manifest-guard.sh` checks edits of a Cargo.toml,
-  package.json, Package.swift, Brewfile or the approval file. Claude Code runs it
-  only for those paths, through each hook entry's `if`. The worker's own lead,
-  a lead above it, or Tyler grants one thing for an hour with `approve-install
-  <session> <what>...`, which appends to
-  `~/.local/state/agents/install-approvals.jsonl`. Any other verified lead may
-  grant only a named project dependency, which its `scope` field records. Queenspawn's pre-push hook
-  reads the same file. command-rules.sh also denies every session `git commit
-  --no-verify` or `-n`, `git push --no-verify`, a `core.hooksPath`,
-  `user.name` or `user.email` override, a `diff.external` change, killing
-  gpg-agent, quitting Google Chrome, `sfltool dumpbtm`, which puts an
-  admin-password dialog in front of Tyler, and `gh run list --commit` with a
-  short SHA, which lists nothing and exits 0. It lets only a
-  Bossman's own session, not its subagents, change a GitHub ruleset or branch
-  protection with `gh api` or `curl`. It denies a worker turning sound
-  on on the agent Mac. It denies a worker or subagent any `gh run watch`, naming `ci-wait <commit>`, and a lead a backgrounded `gh run watch`, a
-  loop over `gh run list` or `view`, and any Monitor of a run, since the stuck scan
-  reports push failures and the worker that pushed watches its own CI, and it
-  denies any session a Monitor that streams with `tail -f` or `grep
-  --line-buffered`, since each line wakes the session.
+- Workers share the Mac and the project with other sessions. Get approval before
+  installing, removing or downloading a tool on the Mac or adding a project
+  dependency.
+  - A worker is a session that `spawned-sessions.jsonl` (or a deputy's spawn file)
+    records a lead or another session starting, unless its own name is a lead's, or
+    a Codex, Grok or `claude -p` session that a lead or worker started.
+  - The worker's own lead, a lead above it, or Tyler grants one thing for an hour
+    with `approve-install <session> <what>...`, which appends to
+    `~/.local/state/agents/install-approvals.jsonl`. Any other verified lead may
+    grant only a named project dependency, which its `scope` field records.
+    Queenspawn's pre-push hook reads the same file.
+  - No approval is needed to upgrade an installed tool or a dependency the project
+    already lists, even across major versions, if it comes from the same registry or
+    Homebrew tap. This exemption excludes git addresses, local paths and forks.
+  - In a folder with no `package.json` above it, an npm package installed globally
+    or run with `npx` needs no approval either.
+  - heavy-guard sources `.claude/hooks/command-rules.sh` for any command that names
+    a package manager or download tool, and `manifest-guard.sh` checks edits of a
+    Cargo.toml, package.json, Package.swift, Brewfile or the approval file. Claude
+    Code runs it only for those paths, through each hook entry's `if`.
+- command-rules.sh denies every session `git commit --no-verify` or `-n`,
+  `git push --no-verify`, a `core.hooksPath`, `user.name` or `user.email` override,
+  a `diff.external` change, killing gpg-agent.
+- Only a Bossman's own session can change GitHub rulesets or branch protection
+  through `gh api` or `curl`. Its subagents can't.
+- The hook denies every session quitting Google Chrome.
+- `sfltool dumpbtm` puts an admin-password dialog in front of Tyler. The hook denies
+  it to every session.
+- The hook denies a worker turning sound on on the agent Mac.
+- A short SHA makes `gh run list --commit` return nothing and exit 0. The hook
+  denies that use to every session.
+- The worker that pushed watches its own CI. The stuck scan reports push failures.
+  The hook denies workers and subagents any `gh run watch` and directs them to
+  `ci-wait <commit>`. It denies leads a backgrounded `gh run watch`, a loop over
+  `gh run list` or `view`, and any Monitor of a run.
+- Every line of a streaming Monitor wakes the session. The hook denies every session
+  a Monitor that streams with `tail -f` or `grep --line-buffered`.
 - Code that Sonnet or Haiku wrote is committed only after an Opus or Fable
   session or subagent has reviewed it with `approve-code <path>...`, in every
   repository. The reviewer reads the change the command prints, runs the code the
@@ -472,18 +470,16 @@
 - Never set Ghostty's `window-theme = dark`. With separate light and dark
   terminal themes it recolored the terminal itself, not just the tab bar, and
   Tyler had it removed (2026-11-05).
-- Rex's Done sound is on in the Air's Rex app and off in the Pro's, because
-  Tyler sits at the Air and the Pro sits closed in a room where someone may
-  sleep. It is the `done.playsSound` field of `Workspace.programActivityStatusPreferences`
-  in each Mac's `com.superlogical.rex` defaults, a JSON blob the defaults sync
-  does not carry, so set it per Mac. The Air's Rex app also shows the Pro's
-  tabs, so the one Done sound plays for a Pro lead there. Error stays quiet,
-  and Blocked plays for question dialogs and the "Needs you" session. The
-  `com.tylerlaprade.rex-mute-workers` LaunchAgent runs
-  `scripts/rex-mute-workers.lua`, which mutes a tab outside Bosses and
-  "Needs you" once in each connected app, when a program in it first reports a
-  status, so workers stay quiet. It never mutes a tab that only runs a command:
-  Rex shows Tyler a pop-up for each mute that fails, and such a tab has often
-  closed by then. Rex keeps a mute when an app reconnects or relaunches. Claude Code and
-  Codex turn off their own local terminal bells. Its log is
-  `~/Library/Logs/rex-mute-workers.log`.
+- Keep worker completions quiet. The `com.tylerlaprade.rex-mute-workers` LaunchAgent
+  runs `scripts/rex-mute-workers.lua`. In each connected app it mutes a tab outside
+  Bosses and “Needs you” once, when a program first reports a status. Leave
+  command-only tabs alone. They often close before the mute arrives, and each failed
+  mute shows Tyler a pop-up. Rex retains mutes across reconnects and relaunches. The
+  log is `~/Library/Logs/rex-mute-workers.log`.
+- Play Done where Tyler sits. Turn it on in the Air's Rex app, which shows the Pro's
+  tabs too, so a Pro lead's Done plays on the Air. Keep Done off on the closed Pro
+  where someone may be sleeping. Set `done.playsSound` in
+  `Workspace.programActivityStatusPreferences` under `com.superlogical.rex` on each
+  Mac. The defaults sync skips that JSON.
+- Error stays quiet. Blocked plays for question dialogs and “Needs you”. Claude Code
+  and Codex turn off their own local terminal bells.
