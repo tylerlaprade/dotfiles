@@ -21,19 +21,24 @@ WIFI_PORTS = (
 JOINED = "<dictionary> {\n  BSSID : <redacted>\n  SSID : {network}\n  State : BOUND\n}"
 ON_BATTERY = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=23068771)\t57%; discharging; 3:26 remaining present: true"
 ON_POWER = "Now drawing from 'AC Power'"
-REX_STATUS = {
-    "rex_version": "1.0.1",
-    "tailscale": {
-        "state": "running",
-        "dns_name": "pro-rex.example.ts.net",
-        "tailnet_name": "example.github",
-    },
+REX_NODE = {
+    "state": "running",
+    "dns_name": "pro-rex.example.ts.net",
+    "tailnet_name": "example.github",
 }
+REX_STATUS = {"rex_version": "1.0.1", "tailscale": REX_NODE}
 REX_HOSTS = {
     "hosts": [
         {"host": {"label": "pro", "endpoints": ["https://pro.example", "ssh://pro"]}}
     ]
 }
+REX_UPDATE_CHANNEL = ("defaults", "read", "com.superlogical.rex", "RexAppUpdateChannel")
+REX_OUTBOUND = (
+    "defaults",
+    "read",
+    "com.superlogical.rex",
+    "rex.server.tailnet-outbound",
+)
 NO_AUTOMATION = "execution error: Error: the app this runs in has no Automation grant for System Events (-1744), and asking would show a prompt (-2700)"
 type Window = tuple[str, str, int, int, bool, bool]
 type App = tuple[str, int, bool, list[Window]]
@@ -212,6 +217,8 @@ class MachineFacts(unittest.TestCase):
             ),
             ("rex", "server", "status", "--json"): json.dumps(REX_STATUS),
             ("rex", "hosts", "--json"): json.dumps(REX_HOSTS),
+            REX_UPDATE_CHANNEL: "preview",
+            REX_OUTBOUND: "1",
             ("osascript", "-l", "JavaScript", "-e", "WINDOWS"): json.dumps(ON_DESKTOP),
             ("osascript", "-e", "FIND_APP", "com.superlogical.rex"): str(
                 applications / "Rex.app"
@@ -254,8 +261,9 @@ class MachineFacts(unittest.TestCase):
                 "Power: Battery Power, 57%; discharging; 3:26 remaining",
                 "Wi-Fi: en0 has joined a network, whose name is unknown: macOS shows it only to an app with a Location Services grant",
                 "Rex server: 1.0.1 running",
-                "Tailscale, Rex's node: running as pro-rex.example.ts.net on tailnet example.github",
-                f"Rex app: {self.answers[('osascript', '-e', 'FIND_APP', 'com.superlogical.rex')]}, 1.0.0 (build 2275), stable channel",
+                "Tailscale, Rex's inbound node: running as pro-rex.example.ts.net on tailnet example.github",
+                "Tailscale, Rex outbound: unreported (requested on)",
+                f"Rex app: {facts_path('Rex.app')}, 1.0.0 (build 2275), installed release channel stable, configured update channel preview",
                 "Rex hosts: pro (https://pro.example, ssh://pro)",
                 f"Xcode: 26.0.1 (17A400) at {facts_path('Xcode.app')}, needs macOS 15.6; xcode-select points at /Applications/Xcode.app/Contents/Developer",
                 "Newest Xcode this macOS runs: 26.3, which needs macOS 15.6, by xcodereleases.com",
@@ -264,6 +272,43 @@ class MachineFacts(unittest.TestCase):
                 "Windows of Finder (hidden): “Downloads” 800x600, minimized",
                 "Windows on 1 desktop Space not on screen: unknown (System Events reads only the Spaces on screen)",
             ],
+        )
+
+    def test_rex_reports_explicit_outbound_states(self) -> None:
+        for outbound, preference, label in ((True, "1", "on"), (False, "0", "off")):
+            with self.subTest(outbound=outbound):
+                status = {
+                    **REX_STATUS,
+                    "tailscale": {**REX_NODE, "outbound": outbound},
+                }
+                self.answers["rex", "server", "status", "--json"] = json.dumps(status)
+                self.answers[REX_OUTBOUND] = preference
+                self.assertIn(
+                    f"Tailscale, Rex outbound: {label} (requested {label})",
+                    self.printed(),
+                )
+
+    def test_rex_with_matching_channels_reports_both(self) -> None:
+        self.answers[REX_UPDATE_CHANNEL] = "stable"
+        self.assertIn(
+            f"Rex app: {facts_path('Rex.app')}, 1.0.0 (build 2275), installed release channel stable, configured update channel stable",
+            self.printed(),
+        )
+
+    def test_missing_rex_settings_and_node_have_no_inferred_defaults(self) -> None:
+        self.answers[REX_UPDATE_CHANNEL] = facts_error("preference does not exist")
+        self.answers[REX_OUTBOUND] = facts_error("preference does not exist")
+        self.answers["rex", "server", "status", "--json"] = json.dumps(
+            {"rex_version": "1.0.1"}
+        )
+        printed = self.printed()
+        self.assertIn(
+            f"Rex app: {facts_path('Rex.app')}, 1.0.0 (build 2275), installed release channel stable, configured update channel unknown",
+            printed,
+        )
+        self.assertIn("Tailscale, Rex's inbound node: not set up in Rex", printed)
+        self.assertIn(
+            "Tailscale, Rex outbound: unreported (requested unknown)", printed
         )
 
     def test_a_full_screen_window_on_screen_is_listed_once(self) -> None:

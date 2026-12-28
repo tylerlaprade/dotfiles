@@ -5,8 +5,8 @@ Prints facts about this Mac, each read live from its source, so an agent cites
 them instead of recalling or guessing them: its names, macOS version, chip,
 memory and cores, whether it runs on battery or power, the Wi-Fi network it
 joined when macOS shows that without a prompt, Tailscale as Rex's own node sees
-it, Rex's app, version, release channel, running server and host labels, the
-installed Xcode, the newest Xcode this macOS can
+it, Rex's app, version, installed release and update channels, running server
+and host labels, the installed Xcode, the newest Xcode this macOS can
 run by xcodereleases.com's list, and each app's windows: title, size, and
 whether each is full screen or minimized. A window full screen in a Space not
 on screen is listed too, but one on a desktop Space not on screen isn't, since
@@ -220,6 +220,13 @@ def rex_command() -> str:
     return found if found is not None else output("rex-path")
 
 
+def rex_preference(key: str) -> str:
+    try:
+        return output("defaults", "read", REX_BUNDLE, key)
+    except CommandFailedError, OSError, subprocess.SubprocessError:
+        return ""
+
+
 def rex_server() -> list[str]:
     status = as_json(parse_json(output(rex_command(), "server", "status", "--json")))
     tailscale = as_json(status.get("tailscale", {}))
@@ -228,9 +235,20 @@ def rex_server() -> list[str]:
         if len(tailscale) > 0
         else "not set up in Rex"
     )
+    outbound = tailscale.get("outbound")
+    if outbound is True:
+        reported = "on"
+    elif outbound is False:
+        reported = "off"
+    else:
+        reported = "unreported"
+    requested = {"1": "on", "0": "off"}.get(
+        rex_preference("rex.server.tailnet-outbound"), "unknown"
+    )
     return [
         f"Rex server: {status['rex_version']} running",
-        f"Tailscale, Rex's node: {node}",
+        f"Tailscale, Rex's inbound node: {node}",
+        f"Tailscale, Rex outbound: {reported} (requested {requested})",
     ]
 
 
@@ -239,10 +257,14 @@ def rex_app() -> list[str]:
     if path == "":
         return ["Rex app: not installed"]
     info = plist(Path(path) / "Contents/Info.plist")
+    update_channel = rex_preference("RexAppUpdateChannel")
+    if update_channel == "":
+        update_channel = "unknown"
     return [
         (
             f"Rex app: {path}, {info.get('RexVersion')} (build {info.get('CFBundleVersion')}), "
-            f"{info.get('RexReleaseChannel')} channel"
+            f"installed release channel {info.get('RexReleaseChannel', 'unknown')}, "
+            f"configured update channel {update_channel}"
         )
     ]
 
