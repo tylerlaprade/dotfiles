@@ -4,8 +4,10 @@ import runpy
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from threading import Thread
+from typing import TYPE_CHECKING, cast, override
 from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
@@ -137,6 +139,28 @@ class RecoveryUpdatesTest(unittest.TestCase):
                         self.assertEqual(run(dry_run=False), result)
                         self.assertEqual(len(published), total)
         self.assertEqual(published, [[*risk, hex_risk, issue], risk])
+
+    def test_a_page_that_fails_once_is_asked_again(self) -> None:
+        namespace: dict[str, object] = runpy.run_path(str(SCRIPT))
+        fetch = cast("Callable[[str], str]", namespace["fetch"])
+        statuses = [200, 503]
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(statuses.pop())
+                self.end_headers()
+                _ = self.wfile.write(b"releases")
+
+            @override
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Page) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            page = fetch(f"http://127.0.0.1:{server.server_port}")
+            server.shutdown()
+        self.assertEqual(page, "releases")
+        self.assertEqual(statuses, [])
 
     def test_rex_builds_follow_feed_and_macos_version(self) -> None:
         namespace: dict[str, object] = runpy.run_path(str(SCRIPT))

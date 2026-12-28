@@ -65,7 +65,7 @@ class Check(NamedTuple):
 
 def command(*args: str) -> str:
     result = subprocess.run(
-        args, capture_output=True, text=True, timeout=15, check=True
+        args, capture_output=True, text=True, timeout=60, check=True
     )
     return result.stdout.strip()
 
@@ -79,6 +79,8 @@ def fetch(url: str) -> str:
         "--location",
         "--max-time",
         "12",
+        "--retry",
+        "2",
         url,
     )
 
