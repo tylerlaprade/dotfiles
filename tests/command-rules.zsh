@@ -104,6 +104,70 @@ for session in s-boss s-tyler s-worker; do
   done
 done
 
+ruleset_changes=(
+  'gh api -X POST repos/o/r/rulesets --input rules.json'
+  'gh api repos/o/r/rulesets/5 -X PUT -f enforcement=disabled'
+  'gh api --method PATCH orgs/o/rulesets/5'
+  'gh api --method=delete /repos/o/r/rulesets/5'
+  'gh api -XDELETE repos/o/r/branches/master/protection'
+  'gh api -iX DELETE "repos/$owner/r/branches/$branch/protection/required_status_checks"'
+  'gh api -X GET -X DELETE repos/o/r/rulesets/5'
+  'gh api repos/o/r/rulesets -f name=x'
+  'gh api repos/o/r/rulesets -F name=x'
+  'gh api repos/o/r/rulesets --field name=x'
+  'gh api repos/o/r/rulesets --raw-field=name=x'
+  'gh api repos/o/r/rulesets --input - <<<"{}"'
+  'gh api -H "Accept: application/json" https://api.github.com/repos/o/r/branches/feature%2Fx/protection --input p.json'
+  'gh-background api -X DELETE repos/o/r/rulesets/5'
+  'cd r && (GH_TOKEN=x command gh api -X DELETE repos/o/r/rulesets/5)'
+  "bash -c 'gh api -X DELETE repos/o/r/rulesets/5'"
+  'url=repos/o/r/rulesets/5; gh api -X DELETE "$url"'
+  'for path in repos/o/r/rulesets/5 repos/o/s/rulesets/6; do gh api -X DELETE $path; done'
+  "gh api repos/o/r/rulesets --jq '.[].id' | xargs -I {} gh api -X DELETE repos/o/r/rulesets/{}"
+  "gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: \"x\"}) { clientMutationId } }'"
+  "gh api graphql -f query='mutation(\$i: CreateRepositoryRulesetInput!) { createRepositoryRuleset(input: \$i) { clientMutationId } }'"
+  $'query=\'mutation { updateBranchProtectionRule(input: {}) { clientMutationId } }\'\ngh api graphql -f query="$query"'
+  $'gh api graphql --input - <<\'EOF\'\n{"query": "mutation { updateRepositoryRuleset(input: {}) { clientMutationId } }"}\nEOF'
+  'curl -X DELETE -H "Authorization: Bearer $t" https://api.github.com/repos/o/r/rulesets/5'
+  'curl -sSXPUT https://api.github.com/repos/o/r/branches/master/protection -d @p.json'
+  'curl --request PATCH --url https://api.github.com/repos/o/r/rulesets/5'
+  'curl https://api.github.com/repos/o/r/rulesets --json "{}"'
+  'curl https://api.github.com/repos/o/r/rulesets -d "{}"'
+  'api=https://api.github.com; curl -X DELETE "$api/repos/o/r/rulesets/5"'
+  "curl https://api.github.com/graphql -d '{\"query\": \"mutation { createBranchProtectionRule(input: {}) { clientMutationId } }\"}'"
+)
+ruleset_reads=(
+  'gh ruleset list' 'gh ruleset view 5 -R o/r' 'gh ruleset check master'
+  'gh api repos/o/r/rulesets' 'gh api repos/o/r/rulesets/5 --jq .enforcement' 'gh api repos/o/r/branches/master/protection'
+  'gh api --method GET repos/o/r/rulesets -f per_page=100' 'gh api -X get repos/o/r/rulesets -F page=2' 'gh api repos/o/r/rules/branches/master'
+  'gh api -i -H "X-Method: DELETE" repos/o/r/rulesets'
+  "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { rulesets(first: 9) { nodes { id } } } }'"
+  "gh api graphql -f query='{ __schema { mutationType { fields { name } } } }' --jq 'map(select(.name == \"createRepositoryRuleset\"))'"
+  'curl -s https://api.github.com/repos/o/r/rulesets' 'curl -G https://api.github.com/repos/o/r/rulesets -d per_page=100'
+  'curl -sL -o DELETE.json https://api.github.com/repos/o/r/rulesets/5'
+  'curl -X POST https://example.com/rulesets -d x' 'gh api repos/o/r/issues -f title="Protection rulesets"'
+  'gh api -X DELETE repos/o/r/branches/protection' 'gh api -X POST repos/o/protection/issues -f title=x'
+  'gh api repos/o/r/rulesets && gh api -X POST repos/o/r/issues -f title=x'
+  'echo "gh api -X DELETE repos/o/r/rulesets/5"' 'rg "branches/master/protection" docs'
+  $'cat > notes.md <<\'EOF\'\ngh api -X DELETE repos/o/r/rulesets/5\nEOF'
+  'commit-own -m "Explain rulesets and branch protection" notes.md'
+)
+for session in s-worker s-tyler s-queen; do
+  for command in $ruleset_changes; do
+    check "changes a GitHub ruleset or branch protection" $session $command
+  done
+done
+for command in $ruleset_changes; do
+  check allow s-boss $command
+done
+for session in s-worker s-boss; do
+  for command in $ruleset_reads; do
+    check allow $session $command
+  done
+done
+check allow s-root 'gh api -X DELETE repos/o/r/rulesets/5'
+check "Never commit with --no-verify" s-boss 'gh api -X DELETE repos/o/r/rulesets/5; git commit --no-verify -m x'
+
 background_event() {
   json_strings "$2"
   tool_event Bash '{"command":'$reply[1]',"run_in_background":'${3:-true}'}' $1 ${4:-}
@@ -137,6 +201,7 @@ for session in s-boss s-worker s-tyler; do
     report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(subagent_event $session 'gh run watch 123 --exit-status' $background)" $session)" "$session subagent run watch, background $background"
   done
 done
+report "changes a GitHub ruleset or branch protection" "$(decide $guard "$(subagent_event s-boss 'gh api -X DELETE repos/o/r/rulesets/5' false)" s-boss)" "s-boss subagent changes a ruleset"
 for session in s-worker s-tyler; do
   report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(shell_event $session 'gh run watch 123 --exit-status')" $session)" "$session foreground run watch"
   report "Run ci-wait <commit> instead of gh run watch" "$(decide $guard "$(background_event $session 'gh run watch 123 --exit-status')" $session)" "$session background run watch"

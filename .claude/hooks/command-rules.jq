@@ -458,6 +458,54 @@ def review_rules:
   | if ($operands[0:2] == ["window", "move"] and (option_values(["--to"]) | any(. == "Review"))) or $operands[0:2] == ["new", "Review"] or $operands[0:3] == ["session", "new", "Review"] then finding("rule"; "review-tab"; "")
     else empty end;
 
+def parsed_options($valued_shorts; $valued_longs):
+  reduce .[] as $word ({pending: null, options: [], operands: []};
+    if .pending != null then .options += [{name: .pending, value: $word}] | .pending = null
+    elif $word | test("^--[^=]+=") then .options += [$word | capture("^(?<name>--[^=]+)=(?<value>[\\s\\S]*)$")]
+    elif $word | IN($valued_longs[]) then .pending = $word
+    elif $word | startswith("--") then .options += [{name: $word, value: ""}]
+    elif $word | test("^-.") then
+      ($word | capture("^-(?<flags>[^\($valued_shorts)]*)(?<valued>[\($valued_shorts)]?)(?<value>[\\s\\S]*)$")) as $short
+      | .options += [$short.flags | split("")[] | {name: "-\(.)", value: ""}]
+      | if $short.valued == "" then .
+        elif $short.value == "" then .pending = "-" + $short.valued
+        else .options += [{name: "-" + $short.valued, value: ($short.value | ltrimstr("="))}] end
+    else .operands += [$word] end);
+
+def sends($method_names; $body_names):
+  ([.options[] | select(.name | IN($method_names[])) | .value | ascii_upcase] | last) as $method
+  | if $method != null then $method | IN("GET", "HEAD") | not
+    else any(.options[]; .name | IN($body_names[])) end;
+
+def gh_api_request:
+  select((.[0] | base | IN("gh", "gh-background")) and .[1] == "api")
+  | .[2:] | parsed_options("XfFHqtp"; ["--method", "--field", "--raw-field", "--header", "--jq", "--template", "--preview", "--cache", "--hostname", "--input"])
+  | {addresses: .operands, writes: sends(["-X", "--method"]; ["-f", "-F", "--field", "--raw-field", "--input"])};
+
+def curl_request:
+  select((.[0] | base) == "curl")
+  | .[1:] | parsed_options("AbCcDdEeFHKmoPQrTtUuwXxYyz"; ["--request", "--url", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--form", "--form-string", "--upload-file", "--header", "--user", "--output", "--write-out", "--config"])
+  | {addresses: (.operands + [.options[] | select(.name == "--url") | .value]),
+      writes: (sends(["-X", "--request"]; ["-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "-F", "--form", "--form-string", "-T", "--upload-file"])
+        and (any(.options[]; .name | IN("-X", "--request")) or (any(.options[]; .name | IN("-G", "--get")) | not)))};
+
+def xargs_calls:
+  .. | objects | select(.Type? == "CallExpr") | words | select((.[0] // "" | base) == "xargs")
+  | .[([range(length) as $at | select(.[$at] | base | IN("gh", "gh-background", "curl")) | $at][0] // length):]
+  | select(length > 0);
+
+def assigned_values: [(.. | objects | .Value? | objects | select(.Parts?) | text_of), (.. | objects | select(.Type? == "ForClause") | .Loop.Items[]? | text_of)];
+
+def names_merge_rule: test("(^|/)(rulesets|branches/[^?]+/protection)([/?]|$)");
+
+def ruleset_rules:
+  assigned_values as $assigned
+  | def reaches(matches): matches or (contains("$") and any($assigned[]; matches));
+  ((calls, xargs_calls) | (gh_api_request, (curl_request | select(any(.addresses[]; reaches(contains("api.github.com")))))))
+  | select((.writes and any(.addresses[]; reaches(names_merge_rule)))
+      or (any(.addresses[]; reaches(test("(^|/)graphql/?$"))) and ($raw | test("\\b(create|update|delete)(RepositoryRuleset|BranchProtectionRule)\\s*\\("))))
+  | finding("rule"; "ruleset"; "");
+
 def ci_polls:
   (.[0] | base) as $name | .[1:] as $arguments
   | select($name == "gh")
@@ -510,6 +558,7 @@ def applescript_rules:
     ci_rules,
     stream_rules,
     review_rules,
+    ruleset_rules,
     applescript_rules,
     (nested_code | select(length > 0) | finding("shell"; ""; @base64))
   ]

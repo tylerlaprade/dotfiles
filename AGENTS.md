@@ -441,7 +441,9 @@
   `user.name` or `user.email` override, a `diff.external` change, killing
   gpg-agent, quitting Google Chrome, `sfltool dumpbtm`, which puts an
   admin-password dialog in front of Tyler, and `gh run list --commit` with a
-  short SHA, which lists nothing and exits 0. It denies a worker turning sound
+  short SHA, which lists nothing and exits 0. It lets only a
+  Bossman's own session, not its subagents, change a GitHub ruleset or branch
+  protection with `gh api` or `curl`. It denies a worker turning sound
   on on the agent Mac. It denies a worker or subagent any `gh run watch`, naming `ci-wait <commit>`, and a lead a backgrounded `gh run watch`, a
   loop over `gh run list` or `view`, and any Monitor of a run, since the stuck scan
   reports push failures and the worker that pushed watches its own CI, and it

@@ -766,12 +766,21 @@ lead_of_event() {
   fi
 }
 
-deny_worker_run_watch() {
+lead_of_caller() {
   local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'
-  if [[ ! $1 =~ $subagent ]]; then
-    lead_of_event "$1"
-    [[ -z $named_lead ]] || return 0
-  fi
+  named_lead=''
+  [[ $1 =~ $subagent ]] || lead_of_event "$1"
+}
+
+deny_ruleset_change() {
+  lead_of_caller "$1"
+  [[ $named_lead != Bossman* ]] || return 0
+  deny_command "This changes a GitHub ruleset or branch protection, which keeps unchecked changes off master. Fix what the check found, or ask a Bossman if the rule itself is wrong."
+}
+
+deny_worker_run_watch() {
+  lead_of_caller "$1"
+  [[ -z $named_lead ]] || return 0
   deny_command "Run ci-wait <commit> instead of gh run watch: a push starts several runs, and watching one, such as dotfiles' push run Checks, can report green though a check failed. ci-wait waits for every run and exits 0 only if each succeeded."
 }
 
@@ -884,6 +893,7 @@ check_command_rules() {
       reverse-diff*) deny_command "git diff piped into git apply -R reverses the file's whole difference, other sessions' unsaved edits too. Save your own change as a patch before making it and git apply -R that file, or undo only your edit with your editing tool." ;;
       codex-queue*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>' instead: it joins the thread's running turn, on either Mac, and names you. codex queue names no sender and waits for the turn to end, often too late." ;;
       codex-send*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>', or codex-send --event with a key: both join the running turn. A plain codex-send waits for it to end, so decisions come late or out of order." ;;
+      ruleset*) deny_ruleset_change "$input" ;;
       review-tab*) deny_command "Run review-tab [-S host] <window> to move a tab to Review: it makes the session when missing and keeps it right after Needs you at the top of Rex's list, where Tyler sees it. A bare rex window move or rex new puts it at the bottom." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
@@ -996,6 +1006,7 @@ rules_for_everyone+='|rex[^;&|]*Review|codex[^;&|]*[[:space:]]queue|codex-send[^
 rules_for_everyone+='|git[^;&|]*[[:space:]](stash|reset|checkout|switch|restore|clean)([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|git[^;&]*[[:space:]]diff[^;&]*[|][^;&]*git[^;&|]*[[:space:]]apply([^[:alnum:]_.-]|$)'
 rules_for_everyone+='|sfltool|run[[:space:]]+(list|ls)[^;&|]*([[:space:]]-c|--commit)'
+rules_for_everyone+='|ruleset|protection'
 may_commit='git([[:space:]]+-[^;&|]*)?[[:space:]]+commit([^[:alnum:]_.-]|$)'
 rules_for_leads='(^|[^[:alnum:]_.-]|\\n)gh[[:space:]]'
 rules_for_workers='(^|[^[:alnum:]_.-]|\\n)(brew[^;&|]*[[:space:]](install|reinstall|uninstall|remove|rm|tap|untap|autoremove|bundle)'
