@@ -7,9 +7,11 @@ disable-model-invocation: true
 
 # Handoff
 
-One job: after this session ends, no pending work is lost. A handoff is not
-documentation; durable decisions belong in the repo, not here. Open items
-are unfinished work, not dropped requests or those decisions.
+A handoff lets the next session pick up unfinished work without losing a request or
+starting a backlog. Include what's still owed, even if this session overlooked it.
+Leave out requests the user dropped. Durable decisions belong in the repo's
+documentation. Write the handoff once at the end of the session. After that, record
+progress in the work and reports, never by adding to the handoff.
 
 ## Write mode: `/handoff [slug]`
 
@@ -80,10 +82,9 @@ flight, say so and write nothing.
 
 ## Close-out
 
-This skill is not a mode that stays loaded. After pickup, close-out is the
-duty named in that reply. A handoff is read, never added to: progress goes
-in the work itself and in the reports, not back into the file. When that
-unfinished work is gone, delete the handoff and its sibling directory,
-commit the deletion alone, and push, without being asked. Leave it in
-place while work remains. A later `/handoff` deletes it if leftovers are
-carried into a new file. Never delete an un-picked-up handoff.
+The session that picked up the handoff owns cleanup even after the skill is no
+longer loaded. Never delete a handoff nobody picked up.
+
+Keep the handoff while work remains. Once the work is finished or a later `/handoff`
+has carried the remaining items into a new file, delete the old handoff and its
+sibling directory without waiting to be asked. Commit the deletion alone and push.

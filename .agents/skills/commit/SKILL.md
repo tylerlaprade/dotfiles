@@ -6,14 +6,17 @@ disable-model-invocation: true
 
 # Commit each piece of work on its own
 
-Commit what you wrote in this session, and check every hunk of `git diff`
-against your own edits. A line you did not write never goes into your commit,
-even if it was already in the file when you first read it. When a file holds
-both, write `git diff --no-ext-diff HEAD -- <file>` to a patch file, cut it down
-to your hunks, and commit it with `commit-own --patch <file>`, which never
-touches the index other sessions stage in.
+Keep each piece of work in its own commit. Start with what you wrote this session.
+Check every hunk of `git diff` against your edits, including changes already there
+when you first read the file. Keep other sessions' lines out of the commit for your
+work.
 
-Then settle any leftover work in the tree, as the shared rules say: commit
-what is good as its own commit, delete what is trash, and leave alone what a
-running session is still editing. Afterward, verify each committed diff and
-the final working tree status.
+For a mixed file, save `git diff --no-ext-diff HEAD -- <file>` to a patch file. Keep
+just your hunks in it. Run `commit-own --patch <patch-file>` to keep other sessions'
+staged work out of your commit.
+
+Take responsibility for what's left, as the shared rules say. Leave edits a running
+session is still making with that session. When a session has left work behind,
+commit the good work separately and delete the trash.
+
+Verify each committed diff and the final working tree status.
