@@ -5,6 +5,7 @@
   "desktop.appearanceDiffMarkerStyle": "color",
   "desktop.avatar-overlay-pet-visible": false,
   "desktop.codeFontSize": 12,
+  "desktop.composer-predictions-enabled": false,
   "desktop.conversationDetailMode": "STEPS_PROSE",
   "desktop.defaultTerminalLocation": "right",
   "desktop.dictationAlwaysShowLiveTranscription": true,
