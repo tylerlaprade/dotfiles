@@ -19,7 +19,7 @@ check_session_stores() {
   )
   local home_prefix='(~|[$]HOME|[$][{]HOME[}]|'"$HOME"')'
   local store_named='\.claude[^[:alnum:]]{1,8}projects|\.codex[^[:alnum:]]{1,8}(archived_)?sessions|\.grok[^[:alnum:]]{1,8}sessions|antigravity-cli[^[:alnum:]]{1,8}(brain|conversations)|share[^[:alnum:]]{1,8}opencode|recall[^[:alnum:]]{1,8}gone|\.recall\.db|'"$home_prefix"'/Backups'
-  local parent_named="$home_prefix"'(/[.](claude|codex|grok|gemini(/antigravity-cli)?|local(/share(/recall)?)?))?/?([^[:alnum:]_./-]|$)'
+  local parent_named='((^|[^=]|[^[:space:]]=)~|[$]HOME|[$][{]HOME[}]|'"$HOME"')(/[.](claude|codex|grok|gemini(/antigravity-cli)?|local(/share(/recall)?)?))?/?([^[:alnum:]_./-]|$)'
   local code_concern="$code_removal"$'|os[.]system|os[.]popen|subprocess|execSync|spawnSync|system[(]|["\'](/bin/|/usr/bin/)?(rm|rmdir|unlink|trash|mv)["\']'
   local embedded_shell=$'(os[.]system|os[.]popen|subprocess[.][[:alpha:]_]+|execSync|spawnSync|system)[(][[:space:]]*["\']([^"\']*)(.*)$'
   local array_removal=$'["\']([^]["\'[:space:],]*/)?(rm|rmdir|unlink|trash|mv)["\'][[:space:]]*,([^]]*)(.*)$'
@@ -159,7 +159,7 @@ check_session_stores() {
   # Denies when TEXT names a session store, a path inside one or a folder holding one.
   deny_if_naming_a_store() {
     if [[ $1 =~ $store_named || $1 =~ $parent_named ]]; then
-      deny_removal "${BASH_REMATCH[0]}"
+      deny_removal "${BASH_REMATCH[0]//[^[:alnum:]_.\/~\$\{\}-]/}"
     fi
   }
 
@@ -458,7 +458,9 @@ check_session_stores() {
         agy) [[ ${words[i + 1]} == conversations && ${words[i + 2]} == clean ]] && check_session_deletion $((i + 3)) "$fed" ;;
         *)
           file=
-          if [[ $name =~ $interpreter ]]; then
+          if [[ $name =~ $shell_name && ${words[i + 1]} == -n && ${words[i + 2]} != [-+]* ]]; then
+            continue
+          elif [[ $name =~ $interpreter ]]; then
             for word in "${words[@]:i+1}"; do
               [[ $word == -* ]] && continue
               file=$word

@@ -544,6 +544,9 @@ print -r -- $'#!/bin/zsh\nrm -rf "$HOME/.grok/sessions"' > "$store_scripts/direc
 chmod +x "$store_scripts/direct.sh"
 print -r -- $'import shutil, pathlib\nshutil.rmtree(pathlib.Path.home() / ".claude" / "projects")' > "$store_scripts/clean.py"
 print -r -- $'rm -rf /tmp/scratch-output\nls ~/.claude/projects | head' > "$store_scripts/harmless.sh"
+print -r -- $'cd ~ \nrm -rf "$1"' > "$store_scripts/unknown.sh"
+print -r -- $'[[ $1 =~ ^[a-z]+$ ]] && rm -f "$1"' > "$store_scripts/pattern.sh"
+print -r -- $'root=~ other=1\nrm -rf "$1"' > "$store_scripts/assigned.sh"
 
 check_store() {
   local expected="$1" cwd="$2" command="$3" home=${4:-$HOME} got event REPLY
@@ -723,6 +726,13 @@ check_store allow "$code" 'for f in /tmp/a /tmp/b; do rm -f "$f"; done'
 check_store allow "$code" $'python3 -c \'import os; os.remove("/tmp/x")\''
 check_store allow "$code" 'xargs rm < /tmp/list'
 check_store allow "$code" "bash $store_scripts/harmless.sh"
+check_store deny "$code" "bash $store_scripts/unknown.sh"
+check_store allow "$code" "bash -n $store_scripts/unknown.sh"
+check_store allow "$code" "cd $store_scripts; bash -n unknown.sh 2>&1 | head -3"
+check_store deny "$code" "bash -n $store_scripts/clean.sh && bash $store_scripts/clean.sh"
+check_store deny "$code" "bash -n -i $store_scripts/clean.sh"
+check_store allow "$code" "bash $store_scripts/pattern.sh"
+check_store deny "$code" "bash $store_scripts/assigned.sh"
 check_store allow "$code" 'zsh tests/heavy-guard.zsh'
 check_store allow "$code" 'scripts/sync/back-up-agent-history.sh "$HOME" Tylers-MacBook-Pro.local:Backups/air/'
 check_store allow "$code" 'cd "$tmp" && rm -rf build'
