@@ -11,8 +11,10 @@ import re
 import socket
 import subprocess
 import sys
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
+from time import time
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 if TYPE_CHECKING:
@@ -270,6 +272,42 @@ def rex_updates(observed: str, feed: str) -> list[Finding]:
     return release_findings("Rex", f"build {observed}", version(observed), releases)
 
 
+def codex_worker_policy() -> list[Finding]:
+    setup = ROOT / "scripts/setup"
+    if time() >= int((setup / "codex-worker-until").read_text()):
+        return []
+    cli = command(str(Path.home() / ".local/bin/codex"), "--version")
+    match = re.fullmatch(r"codex-cli (\d+\.\d+\.\d+)", cli)
+    if match is None:
+        raise ValueError(f"unexpected Codex version: {cli!r}")
+    url = (
+        f"https://raw.githubusercontent.com/openai/codex/rust-v{match[1]}/"
+        "codex-rs/prompts/templates/guardian/policy.md"
+    )
+    upstream = fetch(url).strip()
+    if upstream == "":
+        raise ValueError(f"empty policy from {url}")
+    profile: dict[str, object] = tomllib.loads(
+        (setup / "codex-worker.config.toml").read_text()
+    )
+    policy = as_dict(profile["auto_review"])["policy"]
+    if not isinstance(policy, str):
+        raise TypeError("expected a worker policy string")
+    marker = re.search(r"^## Worker additions[ \t]*$", policy, re.MULTILINE)
+    if marker is None:
+        raise ValueError("missing ## Worker additions in worker policy")
+    if policy[: marker.start()].strip() == upstream:
+        return []
+    return [
+        Finding(
+            "Codex/worker-policy",
+            f"Codex {match[1]} auto-review policy differs from the worker profile. "
+            f"Review the changes before updating scripts/setup/codex-worker.config.toml. {url}",
+            hashlib.sha256(upstream.encode()).hexdigest(),
+        )
+    ]
+
+
 def collect() -> tuple[list[Finding], set[str], list[str]]:
     findings: list[Finding] = []
     releases_observed: set[str] = set()
@@ -295,7 +333,7 @@ def checks() -> list[Check]:
     hex_info = bundle("Hex")
     rex_info = bundle("Rex")
     claude_path = Path.home() / ".local/bin/claude"
-    result: list[Check] = []
+    result = [Check("Codex worker policy", codex_worker_policy, "Codex")]
     if len(hex_info) > 0:
         hex_version = str(hex_info["CFBundleShortVersionString"])
         print(f"Hex {hex_version}")

@@ -314,6 +314,40 @@ def project_bytes(repo: Path, folder: Path) -> int:
 
 @final
 class CarriedTest(CodexSettingsTest):
+    def test_worker_policy_only_overrides_the_default_for_an_active_exception(
+        self,
+    ) -> None:
+        setup = self.host.repo / "scripts/setup"
+        deadline = setup / "codex-worker-until"
+        _ = deadline.write_text("4102444800")
+        layer = setup / "codex-worker.config.toml"
+        prefix = "Default\n\n## Worker additions\n"
+
+        def set_policy(value: str) -> None:
+            _ = layer.write_text(f"[auto_review]\npolicy = {json.dumps(value)}\n")
+
+        base: Settings = {"approval_policy": "never", "approvals_reviewer": "user"}
+        self.host.set_live(base)
+        set_policy(prefix)
+        self.host.sync()
+        self.assertEqual(self.host.live(), base)
+        set_policy(prefix + "Local limit")
+        self.host.sync()
+        self.assertEqual(
+            self.host.live(),
+            base | {"auto_review": {"policy": prefix + "Local limit"}},
+        )
+        self.assertNotIn("auto_review.policy", self.host.shared())
+        self.host.sync()
+        self.assertNotIn("auto_review.policy", self.host.shared())
+        _ = deadline.write_text("1")
+        self.host.sync()
+        self.assertEqual(self.host.live(), base)
+        self.host.change({"auto_review": {"policy": "Personal"}})
+        _ = deadline.write_text("4102444800")
+        self.host.sync()
+        self.assertEqual(self.host.live()["auto_review"], {"policy": "Personal"})
+
     def test_project_instructions_fit_in_every_checkout(self) -> None:
         carried = cast("Settings", json.loads((REPOSITORY / CARRIED).read_text()))
         limit = carried.get("project_doc_max_bytes", 32 * 1024)

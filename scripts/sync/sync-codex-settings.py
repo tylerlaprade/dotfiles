@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import sys
+import time
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -204,6 +205,30 @@ def write(
     return None
 
 
+def apply_worker_policy(
+    local: threeway.JSONObject,
+    recorded: threeway.Sides[threeway.JSONValue] | None,
+    targets: threeway.Sides[threeway.JSONValue],
+) -> None:
+    key = "auto_review.policy"
+    if key in targets.repo:
+        return
+    if key in local and (
+        recorded is None or key in recorded.repo or recorded.live.get(key) != local[key]
+    ):
+        return
+    deadline = SETTINGS_PATH.with_name("codex-worker-until")
+    if deadline.exists() and time.time() < int(deadline.read_text()):
+        profile = read_live(SETTINGS_PATH.with_name("codex-worker.config.toml"))
+        policy = profile[key]
+        if not isinstance(policy, str) or "## Worker additions" not in policy:
+            raise ValueError("Invalid Codex worker policy")
+        if policy.partition("## Worker additions")[2].strip() != "":
+            targets.live[key] = policy
+            return
+    _ = targets.live.pop(key, None)
+
+
 def sync(config: Path) -> list[str]:
     local = read_live(config)
     own = stays_here(local)
@@ -221,6 +246,7 @@ def sync(config: Path) -> list[str]:
         else threeway.Sides(without(recorded.live, own), without(recorded.repo, own))
     )
     targets = threeway.merge(base, carried, without(shared, own))
+    apply_worker_policy(local, recorded, targets)
     to_share = {
         key: value
         for key, value in targets.repo.items()

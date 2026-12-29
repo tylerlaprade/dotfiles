@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import runpy
+import subprocess
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,116 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/check-recovery-upda
 
 
 class RecoveryUpdatesTest(unittest.TestCase):
+    def test_codex_policy_during_worker_trial(self) -> None:
+        namespace: dict[str, object] = runpy.run_path(str(SCRIPT))
+        function = cast("FunctionType", namespace["collect"])
+        collect = cast(
+            "Callable[[], tuple[list[object], set[str], list[str]]]", function
+        )
+        command = Mock(return_value="codex-cli 1.23.4")
+        fetch = Mock(return_value="  First line\nSecond line\n")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup = root / "scripts/setup"
+            setup.mkdir(parents=True)
+            (setup / "codex-worker-until").write_text("100")
+            (setup / "codex-worker.config.toml").write_text(
+                '[auto_review]\npolicy = """First line\nSecond line\n\n## Worker additions\nLocal rule"""'
+            )
+            clock = Mock(return_value=99)
+            with (
+                patch.object(Path, "home", return_value=root),
+                patch.dict(
+                    function.__globals__,
+                    {
+                        "ROOT": root,
+                        "bundle": Mock(return_value={}),
+                        "command": command,
+                        "fetch": fetch,
+                        "time": clock,
+                    },
+                ),
+            ):
+                self.assertEqual(collect(), ([], {"Codex"}, []))
+                command.assert_called_once_with(
+                    str(root / ".local/bin/codex"), "--version"
+                )
+                fetch.assert_called_once_with(
+                    "https://raw.githubusercontent.com/openai/codex/rust-v1.23.4/"
+                    "codex-rs/prompts/templates/guardian/policy.md"
+                )
+                fetch.return_value = "First line\n Second line"
+                drift, observed, errors = collect()
+                self.assertEqual(len(drift), 1)
+                self.assertEqual(observed, {"Codex"})
+                self.assertEqual(errors, [])
+                self.assertEqual(collect()[0], drift)
+                fetch.return_value = "Revised policy"
+                self.assertNotEqual(collect()[0], drift)
+                fetch.return_value = " "
+                self.assertIn("empty", collect()[2][0])
+                fetch.side_effect = OSError("offline")
+                self.assertEqual(
+                    collect(), ([], set(), ["Codex worker policy: offline"])
+                )
+                clock.return_value = 100
+                command.reset_mock()
+                findings, _, errors = collect()
+                self.assertEqual(findings, [])
+                self.assertEqual(errors, [])
+                command.assert_not_called()
+
+    def test_daily_trial_cleanup_records_denials_before_expiring_profiles(self) -> None:
+        sync = (SCRIPT.parent / "sync-dotfiles.sh").read_text()
+        self.assertIn('reported_step "Codex worker profiles" finish_worker_trial', sync)
+        body = sync.split("finish_worker_trial() {", 1)[1].split("\n}", 1)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup = root / "scripts/setup"
+            setup.mkdir(parents=True)
+            (root / "scripts/bin").mkdir()
+            for script in ("agent-sweep", "probe-purge"):
+                file = root / "scripts/bin" / script
+                file.write_text(
+                    f'#!/bin/bash\necho "{script} $*" >> "$HOME/log"\n'
+                    + ("exit ${sweep:-0}\n" if script == "agent-sweep" else "")
+                )
+                file.chmod(0o755)
+            codex = root / ".codex"
+            codex.mkdir()
+            profile = codex / "worker-probe.config.toml"
+            deadline = setup / "codex-worker-until"
+
+            def daily(sweep: int = 0) -> list[str]:
+                log = root / "log"
+                log.write_text("")
+                result = subprocess.run(
+                    [
+                        "/bin/bash",
+                        "-c",
+                        "finish_worker_trial() {" + body + "\n}\nfinish_worker_trial",
+                    ],
+                    env={"HOME": folder, "SNAPSHOT": folder, "sweep": str(sweep)},
+                    check=False,
+                )
+                self.assertEqual(result.returncode, sweep)
+                return log.read_text().splitlines()
+
+            deadline.write_text("1\n")
+            self.assertEqual(daily(), [])
+            profile.symlink_to(setup / "codex-worker.config.toml")
+            deadline.write_text("4102444800\n")
+            self.assertEqual(daily(), [])
+            deadline.write_text("1\n")
+            self.assertEqual(daily(1), ["agent-sweep --auto-mode"])
+            self.assertEqual(
+                daily(),
+                [
+                    "agent-sweep --auto-mode",
+                    "probe-purge --expire-codex-worker-profiles",
+                ],
+            )
+
     def test_report_once_and_report_an_issue_change(self) -> None:
         namespace: dict[str, object] = runpy.run_path(str(SCRIPT))
         function = cast("FunctionType", namespace["run"])
