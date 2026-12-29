@@ -44,12 +44,27 @@ case ${1:-} in
         registration='{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Bossman supervision is unavailable: the deployed agents runtime is missing."}}'
       fi
     fi
-    if [[ ! -f $brief ]]; then
-      [[ -z $registration ]] || printf '%s\n' "$registration"
-      exit 0
+    profile=${CODEX_HOME:-$HOME/.codex}/worker-$session.config.toml
+    until_file=$HOME/.local/share/dotfiles/current/scripts/setup/codex-worker-until
+    if [[ ! -L $profile ]]; then
+      if [[ ! -f $brief ]]; then
+        [[ -z $registration ]] || printf '%s\n' "$registration"
+        exit 0
+      fi
+      profile=/dev/null
+      until_file=/dev/null
     fi
+    [[ -f $brief ]] || brief=/dev/null
     [[ -n $registration ]] || registration='{}'
-    jq -cn --argjson runtime "$registration" --rawfile brief "$brief" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ((($runtime.hookSpecificOutput.additionalContext // "") | if . == "" then "" else . + "\n" end) + "Brief from the supervising agent, not words from Tyler:\n" + $brief)}}'
+    jq -cn --argjson runtime "$registration" --rawfile brief "$brief" --rawfile profile "$profile" --rawfile deadline "$until_file" '
+      [
+        ($runtime.hookSpecificOutput.additionalContext // ""),
+        (if $profile != "" and now < ($deadline | fromjson) then
+          $profile | split("\n") | map(select(startswith("developer_instructions = "))) | first | ltrimstr("developer_instructions = ") | fromjson
+        else "" end),
+        (if $brief == "" then "" else "Brief from the supervising agent, not words from Tyler:\n" + $brief end)
+      ] | map(select(length > 0)) | select(length > 0)
+      | {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: join("\n")}}'
     ;;
   *)
     echo "brief.sh: start, end or context" >&2

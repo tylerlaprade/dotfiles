@@ -75,9 +75,59 @@ _resume_is_worker() {
   [[ -n "$1" ]] && command grep -rqsF "{\"session\":\"$1\",\"worker\":true," "$state/spawned-sessions.jsonl" "$state/bossman-deputies"
 }
 
+_codex_resume() {
+  local origin="$1" name="worker-$2" cutoff
+  shift
+  local profile="${CODEX_HOME:-$HOME/.codex}/$name.config.toml"
+  local uuid='^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$'
+  if [[ $1 =~ $uuid && -L "$profile" ]]; then
+    local deadline="$HOME/.local/share/dotfiles/current/scripts/setup/codex-worker-until"
+    if [[ ! -f "$profile" || ! -r "$profile" ]]; then
+      echo "codex: cannot read worker profile $profile" >&2
+      return 1
+    fi
+    if [[ ! -f "$deadline" ]] || ! cutoff=$(< "$deadline") ||
+       [[ ! $cutoff =~ ^[0-9]{1,16}$ ]] || (( 10#$cutoff < 1 || 10#$cutoff > 9007199254740991 )); then
+      echo "codex: expected positive epoch seconds in $deadline" >&2
+      return 1
+    fi
+    zmodload zsh/datetime || return 1
+    if (( EPOCHSECONDS < 10#$cutoff )); then
+      command codex --remote unix:// -p "$name" --approve-for-me resume "$@"
+      return $?
+    fi
+  elif [[ $origin == delayed ]]; then
+    set -- --dangerously-bypass-approvals-and-sandbox "$@"
+  fi
+  command codex resume "$@"
+}
+
+_codex_bare_resume() {
+  [[ ${1:-} == resume && -n ${2:-} && $2 != -* ]] || return 1
+  shift 2
+  while (( $# )); do
+    case "$1" in
+      --model|-m) (( $# >= 2 )) || return 1; shift 2 ;;
+      --model=*|-m?*) shift ;;
+      --) break ;;
+      -*) return 1 ;;
+      *) shift ;;
+    esac
+  done
+}
+
+codex() {
+  if _codex_bare_resume "$@"; then
+    shift
+    _codex_resume interactive "$@"
+  else
+    command codex "$@"
+  fi
+}
+
 _resume_launch_codex() {
   if [[ -n "$1" ]]; then
-    _resume_cmd=(codex resume --dangerously-bypass-approvals-and-sandbox "$1")
+    _resume_cmd=(_codex_resume delayed "$1")
   else
     _resume_cmd=(codex --dangerously-bypass-approvals-and-sandbox)
   fi
@@ -422,7 +472,7 @@ _resume_sleep_until() {
   local label="$1" clock="$2" delay="$3" shell_pid="$4" wake_when="$5"
   shift 5
   sh -c '
-    label=$1; clock=$2; delay=$3; shell_pid=$4; wake_when=$5; shift 5
+    label=$1; clock=$2; delay=$3; wake_when=$4
     end=$(( $(date +%s) + delay ))
     cancel_wake() {
       [ -n "$wake_when" ] || return 0
@@ -455,9 +505,13 @@ _resume_sleep_until() {
     trap "kill $spin_pid 2>/dev/null" EXIT
     wait "$spin_pid" 2>/dev/null
     printf "\r\033[K\033]2;\007"
-    export SESSION_GUARD_SHELL_PID="$shell_pid"
-    exec "$@"
-  ' _ "$label" "$clock" "$delay" "$shell_pid" "$wake_when" "$@"
+  ' _ "$label" "$clock" "$delay" "$wake_when" || return $?
+  local -x SESSION_GUARD_SHELL_PID="$shell_pid"
+  if [[ $1 == _codex_resume ]]; then
+    "$@"
+  else
+    command "$@"
+  fi
 }
 
 _resume_last_session() {

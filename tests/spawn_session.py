@@ -2057,6 +2057,38 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertIn("unsupported harness unknown", result.stderr)
         self.assertEqual(self.spawns(), [])
 
+    def test_codex_worker_context_comes_from_its_profile_even_without_a_brief(
+        self,
+    ) -> None:
+        setup = self.home / ".local/share/dotfiles/current/scripts/setup"
+        setup.mkdir(parents=True, exist_ok=True)
+        until = setup / "codex-worker-until"
+        _ = until.write_text("4102444800\n")
+        profile = self.home / ".codex/worker-probe.config.toml"
+        profile.parent.mkdir(exist_ok=True)
+        profile.symlink_to(REPOSITORY / "scripts/setup/codex-worker.config.toml")
+        for source in ("startup", "resume", "compact"):
+            event = {"session_id": "probe", "source": source}
+            code, output = self.run_hook("context", event)
+            self.assertEqual(code, 0, output)
+            self.assertIn("commit-own, git push and heavy", output)
+            self.assertIn("require_escalated", output)
+            self.assertNotIn("Environment Profile", output)
+            self.assertEqual(
+                self.run_hook("context", event | {"agent_id": "child"}), (0, "")
+            )
+        self.briefs().mkdir(parents=True)
+        _ = (self.briefs() / "probe.md").write_text("Fix pages")
+        code, output = self.run_hook("context", {"session_id": "probe"})
+        self.assertEqual(code, 0, output)
+        self.assertIn("require_escalated", output)
+        self.assertIn("Fix pages", output)
+        _ = until.write_text("1\n")
+        code, output = self.run_hook("context", {"session_id": "probe"})
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("require_escalated", output)
+        self.assertIn("Fix pages", output)
+
     def test_codex_resume_and_compaction_restore_the_saved_brief_without_a_wake(
         self,
     ) -> None:
