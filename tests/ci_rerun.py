@@ -397,7 +397,7 @@ class RerunInfrastructureTest(StandInGitHub):
 
 
 class ReachedFromBotRunsTest(StandInGitHub):
-    def test_a_run_the_bot_started_reaches_the_rerun_when_github_gives_no_runner(
+    def test_a_push_and_a_run_the_bot_started_reach_the_rerun_when_github_gives_no_runner(
         self,
     ) -> None:
         workflows = {path.name: parsed(path) for path in WORKFLOWS.glob("*.yml")}
@@ -418,7 +418,7 @@ class ReachedFromBotRunsTest(StandInGitHub):
                 "upstream.yml",
             },
         )
-        for name in sorted(bot_started):
+        for name in sorted(bot_started | {"checks.yml"}):
             with self.subTest(workflow=name):
                 for recorded in ("reruns", "dispatches"):
                     (self.state / recorded).unlink(missing_ok=True)
@@ -479,6 +479,7 @@ class ReachedFromBotRunsTest(StandInGitHub):
         values = {
             "github.token": "token",
             "github.ref_name": "master",
+            "github.sha": COMMIT,
             "inputs.sha": COMMIT,
         }
         dispatched = self.state / "dispatches"
