@@ -87,7 +87,7 @@ def app_findings(named: dict[str, str]) -> list[str]:
         if bundle_id in named:
             if "account keeps its settings" in named[bundle_id]:
                 keys = shortcut_keys(prefs)
-                if keys:
+                if len(keys) > 0:
                     findings.append(f"{name} ({bundle_id}): {', '.join(keys)}")
             continue
         places: list[str] = []
