@@ -314,7 +314,9 @@ def project_bytes(repo: Path, folder: Path) -> int:
 
 @final
 class CarriedTest(CodexSettingsTest):
-    def test_worker_profile_limits_access_and_excludes_personal_preferences(self) -> None:
+    def test_worker_profile_limits_access_and_excludes_personal_preferences(
+        self,
+    ) -> None:
         profile = REPOSITORY / "scripts/setup/codex-worker.config.toml"
         settings = cast("Settings", tomllib.loads(profile.read_text()))
         self.assertEqual(settings["approval_policy"], "on-request")
