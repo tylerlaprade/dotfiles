@@ -55,6 +55,12 @@ class LaunchAgentTest(unittest.TestCase):
         job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
         self.assertEqual(job.get("ProcessType"), "Interactive")
 
+    def test_the_nightly_check_may_open_the_files_its_server_tests_need(self) -> None:
+        path = REPOSITORY / "LaunchAgents/agent/games.queenspawn.nightly-check.plist"
+        job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+        limits = cast("dict[str, int]", job.get("SoftResourceLimits", {}))
+        self.assertGreaterEqual(limits.get("NumberOfFiles", 256), 10240)
+
 
 if __name__ == "__main__":
     _ = unittest.main()

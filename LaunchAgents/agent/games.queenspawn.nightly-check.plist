@@ -19,6 +19,11 @@
 	</array>
 	<key>RunAtLoad</key>
 	<false/>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>10240</integer>
+	</dict>
 	<key>StandardErrorPath</key>
 	<string>/Users/tyler/Library/Logs/queenspawn-nightly-check.log</string>
 	<key>StandardOutPath</key>
