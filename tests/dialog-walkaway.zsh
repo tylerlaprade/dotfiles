@@ -53,7 +53,7 @@ printf "%s\n" "native identity is unknown" >&2
 (while kill -CONT $$ 2>/dev/null; do sleep 0.05; done) >/dev/null 2>&1 &
 kill -STOP $$
 exit 75' > "$root/home/.local/share/agents/current/bossman/bin/dialogs"
-print -r -- "$input" | output_and_status env HOME="$root/home" REX_BLOCK=block:typed "$hook"
+output_and_status env HOME="$root/home" REX_BLOCK=block:typed "$hook" <<< "$input"
 [[ $code == 75 && $output == 'native identity is unknown' ]] && pass 'old entry exposes unresolved identity instead of silently attesting human input' || fail 'old entry exposes unresolved identity instead of silently attesting human input'
 output_and_status env HOME="$root/home" "$hook" --typing-protocol
 [[ $code == 75 && $output == 'native identity is unknown' ]] && pass 'reader capability preserves the paired consumer refusal' || fail 'reader capability preserves the paired consumer refusal'

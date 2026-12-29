@@ -17,7 +17,7 @@ blocked() {
   jq -cn --arg command "$1" '{session_id: "worker", cwd: "/work", hook_event_name: "PermissionDenied", permission_mode: "auto",
     tool_name: "Bash", tool_input: {command: $command}, reason: "[Production Deploy]"}'
 }
-blocked 'make deploy' | output_and_status env HOME=$root CLAUDE_PID=41 "$hook"
+output_and_status env HOME=$root CLAUDE_PID=41 "$hook" <<< "$(blocked 'make deploy')"
 check 'a block leaves the denial as it was' "$code:$output" '0:'
 check 'a block is one line with its session, input and reason' \
   "$(jq -c '[.session, .name, .cwd, .tool, .input, .reason]' "$log")" \
