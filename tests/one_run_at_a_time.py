@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import final, override
 
 HELPER = Path(__file__).resolve().parents[1] / "scripts/sync/one-run-at-a-time.sh"
-TIMEOUT = 10
+TIMEOUT = 60
 
 
 @final

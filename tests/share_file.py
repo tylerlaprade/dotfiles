@@ -13,7 +13,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Protocol, cast, override
+from typing import IO, Protocol, cast, override
 from unittest import mock
 
 sys.path.insert(
@@ -351,8 +351,8 @@ class ForTylerTest(ShareFileTestCase):
             if not copying.is_set():
                 copying.set()
                 started.append(self.share_from_another_process(second))
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    _ = started[0].wait(timeout=2)
+                turn = cast("IO[str]", started[0].stdout).readline()
+                self.assertEqual(turn, "asking for its turn\n")
 
         with mock.patch.object(shutil, "copyfile", share_in_the_middle):
             status, _, _ = self.share(str(first), "tyler")
@@ -374,6 +374,11 @@ script.ICLOUD_DRIVE = Path({str(self.script.ICLOUD_DRIVE)!r})
 script.STATE = Path({str(self.script.STATE)!r})
 script.this_host = lambda: tests.HERE
 tests.mac_in_use.survey = lambda: tests.mac_in_use.Survey([tests.mac(tests.PRO, 1, None)], [])
+take_turn = script.fcntl.flock
+def say_then_take_turn(lock, kind):
+    print("asking for its turn", flush=True)
+    take_turn(lock, kind)
+script.fcntl.flock = say_then_take_turn
 sys.argv = ["share-file", {str(path)!r}, "tyler"]
 sys.exit(script.main())
 """

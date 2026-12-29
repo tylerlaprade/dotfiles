@@ -8,12 +8,11 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import uuid
 from compression import zstd
 from pathlib import Path
-from typing import cast, final, override
+from typing import IO, cast, final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PROBE_PURGE = REPOSITORY / "scripts" / "probe-purge.py"
@@ -36,8 +35,8 @@ class ProbePurgeTest(unittest.TestCase):
         self.fake_bin.mkdir()
         self.calls = self.root / "calls.log"
         self.calls.touch()
-        self.tabs: list[subprocess.Popen[bytes]] = []
-        self.addCleanup(self.stop_tabs)
+        self.tabs: list[subprocess.Popen[str]] = []
+        self.addCleanup(self.stop_tabs, self.tabs)
         self.fake("codex", 'echo "codex $*" >>"$CALLS"')
         self.fake("grok", 'echo "grok $*" >>"$CALLS"')
         self.fake(
@@ -97,10 +96,11 @@ class ProbePurgeTest(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
-    def stop_tabs(self) -> None:
-        for tab in self.tabs:
+    def stop_tabs(self, tabs: list[subprocess.Popen[str]]) -> None:
+        for tab in tabs:
             tab.kill()
             _ = tab.wait()
+            cast("IO[str]", tab.stdout).close()
 
     def environment(self) -> dict[str, str]:
         return {
@@ -147,7 +147,7 @@ class ProbePurgeTest(unittest.TestCase):
     ) -> None:
         program = self.root / "tab-programs" / harness / harness
         program.parent.mkdir(parents=True, exist_ok=True)
-        program.write_text("import time\ntime.sleep(300)\n")
+        program.write_text('import time\nprint("open", flush=True)\ntime.sleep(300)\n')
         environment = {
             name: value for name, value in os.environ.items() if name != "REX_BLOCK"
         }
@@ -160,10 +160,12 @@ class ProbePurgeTest(unittest.TestCase):
             cwd=started_in,
             env=environment,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            text=True,
         )
         self.tabs.append(tab)
+        self.assertEqual(cast("IO[str]", tab.stdout).readline(), "open\n")
         if block is not None:
             (self.root / "tabs" / block).write_text(str(tab.pid))
             foreground = {
@@ -173,7 +175,6 @@ class ProbePurgeTest(unittest.TestCase):
             (self.root / "tabs" / f"{block}.json").write_text(
                 json.dumps({"foreground": foreground})
             )
-        time.sleep(0.3)
 
     def guard(self, harness: str, session: str) -> None:
         records = self.home / ".config/session-guard/active-sessions.json"

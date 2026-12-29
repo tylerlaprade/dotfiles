@@ -15,18 +15,15 @@ export CALLS=$root/calls
 pass() { print -- "ok - $1"; }
 fail() { print -u2 -- "not ok - $1"; (( failures++ )); }
 calls_after() {
-  local input=$1 wait_seconds=$2
+  local input=$1 until_hook_and_child_end
   rm -f "$CALLS"
-  print -r -- "$input" | env HOME="$root/home" REX_BLOCK=block:typed "$hook" codex
-  local code=$?
-  local deadline=$(( SECONDS + wait_seconds ))
-  while [[ ! -s $CALLS ]] && (( SECONDS < deadline )); do sleep 0.1; done
-  print -r -- "$code:$(cat "$CALLS" 2>/dev/null)"
+  until_hook_and_child_end=$(print -r -- "$input" | env HOME="$root/home" REX_BLOCK=block:typed "$hook" codex 9>&1; print -r -- $?)
+  print -r -- "$until_hook_and_child_end:$(cat "$CALLS" 2>/dev/null)"
 }
 check() {
   local name="$1" input="$2" expected="$3"
   local got
-  got=$(calls_after "$input" $(( ${#expected} > 2 ? 5 : 1 )))
+  got=$(calls_after "$input")
   [[ $got == "$expected" ]] && pass "$name" || fail "$name: got [$got], wanted [$expected]"
 }
 protocol=$(env HOME="$root/home" "$hook" --typing-protocol)

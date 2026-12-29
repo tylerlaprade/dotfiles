@@ -13,7 +13,6 @@ import sqlite3
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
@@ -101,13 +100,22 @@ class LockBehavior(unittest.TestCase):
         self.corpus.claude_session(
             "11111111-1111-1111-1111-111111111111", [claude_entry("a turn")]
         )
-        with lock_held_elsewhere(self.lock):
-            started = time.monotonic()
-            with pointed_at(self.corpus, self.db), recall.index_lock() as have_lock:
-                self.assertFalse(have_lock)
-            waited = time.monotonic() - started
+        naps: list[float] = []
+
+        def clock() -> float:
+            return 100 + sum(naps)
+
+        with (
+            lock_held_elsewhere(self.lock),
+            pointed_at(self.corpus, self.db),
+            mock.patch.object(recall.time, "monotonic", clock),
+            mock.patch.object(recall.time, "sleep", naps.append),
+            recall.index_lock() as have_lock,
+        ):
+            self.assertFalse(have_lock)
+        waited = sum(naps)
         self.assertGreaterEqual(waited, recall.LOCK_WAIT_SECONDS)
-        self.assertLess(waited, recall.LOCK_WAIT_SECONDS + 5)
+        self.assertLess(waited, recall.LOCK_WAIT_SECONDS + 0.2)
 
     def test_a_waiter_that_gave_up_still_searches(self) -> None:
         """Degrading to a slightly stale index beats printing nothing."""
