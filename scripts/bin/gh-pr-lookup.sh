@@ -56,23 +56,24 @@ refresh() {
   rmdir "$fetch_lock"
 }
 
-entry=$(awk -F '\t' -v key="$key" '$1 == key { print; exit }' "$pr_map" 2>/dev/null)
-cached=""
-age=300
-if [[ -n "$entry" ]]; then
-  cached="${entry#*$'\t'}"
-  ts="${cached##*$'\t'}"
-  cached="${cached%$'\t'*}"
-  age=$(( now - ts ))
-fi
+read_fresh_entry() {
+  local entry age=300 ttl
+  entry=$(awk -F '\t' -v key="$key" '$1 == key { print; exit }' "$pr_map" 2>/dev/null)
+  cached=""
+  if [[ -n "$entry" ]]; then
+    cached="${entry#*$'\t'}"
+    age=$(( now - ${cached##*$'\t'} ))
+    cached="${cached%$'\t'*}"
+  fi
+  case "$cached" in
+    __NONE__) ttl=30 ;;
+    __LOGIN__|__ERROR__) ttl=60 ;;
+    *) ttl=300 ;;
+  esac
+  [[ -n "$cached" && $age -ge 0 && $age -lt $ttl ]]
+}
 
-case "$cached" in
-  __NONE__) ttl=30 ;;
-  __LOGIN__|__ERROR__) ttl=60 ;;
-  *) ttl=300 ;;
-esac
-
-if [[ -n "$cached" && $age -ge 0 && $age -lt $ttl ]]; then
+if read_fresh_entry; then
   emit_entry "$cached"
   exit 0
 fi
@@ -81,7 +82,10 @@ mkdir -p "${pr_map%/*}"
 cache_key=$(printf '%s' "$key" | shasum -a 256)
 fetch_lock="${pr_map}.fetch.${cache_key%% *}"
 if claim_lock "$fetch_lock" 30; then
-  if (( async )); then
+  now=$(date +%s)
+  if read_fresh_entry; then
+    rmdir "$fetch_lock"
+  elif (( async )); then
     (
       exec >/dev/null 2>&1 </dev/null
       refresh

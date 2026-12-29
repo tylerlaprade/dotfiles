@@ -291,6 +291,35 @@ class BackgroundHelpersTest(unittest.TestCase):
         self.assertIn("__LOGIN__", self.wait_for_map())
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
+    def test_a_request_that_read_the_cache_before_another_answered_asks_nothing(
+        self,
+    ) -> None:
+        self.environment.update(FAKE_STATUS="0", FAKE_RESULT="42\tImprove widgets\n")
+        real = shutil.which("shasum")
+        read = self.root / "read"
+        answered = self.root / "answered"
+        os.mkfifo(read)
+        os.mkfifo(answered)
+        late = self.root / "late"
+        late.mkdir()
+        slow = late / "shasum"
+        slow.write_text(
+            f'#!/bin/bash\necho >{read}\ncat {answered} >/dev/null\nexec {real} "$@"\n'
+        )
+        slow.chmod(0o755)
+        request = subprocess.Popen(
+            [str(self.bin / "gh-pr-lookup"), "example", "main"],
+            env=self.environment | {"PATH": f"{late}:{self.environment['PATH']}"},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        _ = read.read_text()
+        first = self.run_helper("gh-pr-lookup", "example", "main")
+        _ = answered.write_text("")
+        output, _ = request.communicate(timeout=60)
+        self.assertEqual((first.stdout, output), ("42\tImprove widgets\n",) * 2)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
     def test_successful_pr_and_no_pr_are_distinct_from_failure(self) -> None:
         self.environment.update(FAKE_STATUS="0", FAKE_RESULT="42\tImprove widgets\n")
         self.assertEqual(
