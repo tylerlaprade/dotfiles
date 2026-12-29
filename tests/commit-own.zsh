@@ -166,6 +166,17 @@ as_session() {
   export RACE_FLAGS="$flags" AGENT_TRAILERS="$agent_trailers"
   export ACTOR_TRAILERS_FIXTURE="$scratch/actor-trailers.py"
 }
+start_as() {
+  local session=$1 name=$2
+  shift 2
+  (
+    as_session $session
+    sh -c 'echo $$ > "$0"; exec "$@"' "$flags/$name.pid" "$@" 2> "$flags/$name.err"
+    print $? > "$flags/$name.ending"
+    mv "$flags/$name.ending" "$flags/$name.status"
+  ) &
+}
+ended() { test -e "$flags/$1.status" }
 session_of() { git log -1 --format="%(trailers:key=$2,valueonly,separator=%x2C)" --grep="^$1\$" }
 expect_own_trailers() {
   local subject="$1" id="$2" name="$3"
@@ -174,42 +185,38 @@ expect_own_trailers() {
 }
 
 new_race "two commit-owns"
-( as_session 4101; exec "$commit_own" -m "work of session A" a.txt 2> "$flags/first.err" ) &
-first=$!
+start_as 4101 first "$commit_own" -m "work of session A" a.txt
 expect "first commit-own reaches its message hook" wait_until test -e "$flags/4101"
-( as_session 4102; exec "$commit_own" -m "work of session B" b.txt 2> "$flags/second.err" ) &
-second=$!
+start_as 4102 second "$commit_own" -m "work of session B" b.txt
 second_waits_or_races() { grep -q "waiting for" "$flags/second.err" || test -e "$flags/4102" }
 expect "second commit-own either waits or reaches its hook" wait_until second_waits_or_races
 expect "second commit-own has not reached its hook while the first is in it" test ! -e "$flags/4102"
 touch "$flags/release"
-wait $first; first_status=$?
-wait $second; second_status=$?
-expect "first commit-own exits 0" test $first_status -eq 0
-expect "second commit-own exits 0" test $second_status -eq 0
+expect "first commit ends" wait_until ended first
+expect "second commit ends" wait_until ended second
+expect "first commit-own exits 0" test "$(<"$flags/first.status")" -eq 0
+expect "second commit-own exits 0" test "$(<"$flags/second.status")" -eq 0
 expect "both commits land, one on the other" test "$(git rev-list --count "$base"..HEAD)" -eq 2
 expect_own_trailers "work of session A" session-a "Session A"
 expect_own_trailers "work of session B" session-b "Session B"
 expect "second commit-own says once that it waits for the first" \
-  test "$(grep -c "^commit-own: waiting for commit-own (process $first), which is committing in this checkout" "$flags/second.err")" -eq 1
+  test "$(grep -c "^commit-own: waiting for commit-own (process $(<"$flags/first.pid")), which is committing in this checkout" "$flags/second.err")" -eq 1
 
 new_race "a plain commit during a commit-own"
 git add b.txt
-( as_session 4101; exec "$commit_own" -m "commit-own while a plain commit tries" a.txt 2> "$flags/own.err" ) &
-own=$!
+start_as 4101 own "$commit_own" -m "commit-own while a plain commit tries" a.txt
 expect "commit-own reaches its message hook" wait_until test -e "$flags/4101"
-( as_session 4102; exec git commit -qm "plain commit refused" 2> "$flags/plain.err" ) &
-plain=$!
-plain_ends_or_races() { ! kill -0 $plain 2>/dev/null || test -e "$flags/4102" }
+start_as 4102 plain git commit -qm "plain commit refused"
+plain_ends_or_races() { ended plain || test -e "$flags/4102" }
 expect "plain commit either ends or reaches its hook" wait_until plain_ends_or_races
 expect "refused commit never reaches its message hook" test ! -e "$flags/4102"
 expect "refusal names the commit-own holding the turn" \
-  grep -q "^commit-turn: commit-own (process $own) is committing in this checkout" "$flags/plain.err"
+  grep -q "^commit-turn: commit-own (process $(<"$flags/own.pid")) is committing in this checkout" "$flags/plain.err"
 touch "$flags/release"
-wait $plain; plain_status=$?
-wait $own; own_status=$?
-expect "plain commit is refused while commit-own holds the turn" test $plain_status -ne 0
-expect "commit-own lands after the refusal" test $own_status -eq 0
+expect "plain commit ends" wait_until ended plain
+expect "commit-own ends" wait_until ended own
+expect "plain commit is refused while commit-own holds the turn" test "$(<"$flags/plain.status")" -ne 0
+expect "commit-own lands after the refusal" test "$(<"$flags/own.status")" -eq 0
 expect_own_trailers "commit-own while a plain commit tries" session-a "Session A"
 expect "plain commit's staged file stays staged" test "$(git diff --cached --name-only)" = b.txt
 ( as_session 4102; exec git commit -qm "plain commit after its turn" 2> "$flags/plain.err" )
@@ -218,19 +225,17 @@ expect_own_trailers "plain commit after its turn" session-b "Session B"
 
 new_race "a commit-own during a plain commit"
 git add b.txt
-( as_session 4102; exec git commit -qm "plain commit holding the turn" 2> "$flags/plain.err" ) &
-plain=$!
+start_as 4102 plain git commit -qm "plain commit holding the turn"
 expect "plain commit reaches its message hook" wait_until test -e "$flags/4102"
-( as_session 4101; exec "$commit_own" -m "commit-own after a plain commit" a.txt 2> "$flags/own.err" ) &
-own=$!
+start_as 4101 own "$commit_own" -m "commit-own after a plain commit" a.txt
 expect "commit-own says it waits for the plain commit's git process" \
-  wait_until grep -q "^commit-own: waiting for git commit (process $plain), which is committing in this checkout" "$flags/own.err"
+  wait_until grep -q "^commit-own: waiting for git commit (process $(<"$flags/plain.pid")), which is committing in this checkout" "$flags/own.err"
 expect "commit-own has not reached its hook while the plain commit holds the turn" test ! -e "$flags/4101"
 touch "$flags/release"
-wait $plain; plain_status=$?
-wait $own; own_status=$?
-expect "plain commit lands" test $plain_status -eq 0
-expect "waiting commit-own lands on it" test $own_status -eq 0
+expect "plain commit ends" wait_until ended plain
+expect "commit-own ends" wait_until ended own
+expect "plain commit lands" test "$(<"$flags/plain.status")" -eq 0
+expect "waiting commit-own lands on it" test "$(<"$flags/own.status")" -eq 0
 expect "commit-own builds on the plain commit" test "$(git log -2 --format=%s | tr '\n' '|')" = "commit-own after a plain commit|plain commit holding the turn|"
 expect_own_trailers "plain commit holding the turn" session-b "Session B"
 expect_own_trailers "commit-own after a plain commit" session-a "Session A"
