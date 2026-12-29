@@ -314,6 +314,17 @@ def project_bytes(repo: Path, folder: Path) -> int:
 
 @final
 class CarriedTest(CodexSettingsTest):
+    def test_worker_profile_limits_access_and_excludes_personal_preferences(self) -> None:
+        profile = REPOSITORY / "scripts/setup/codex-worker.config.toml"
+        settings = cast("Settings", tomllib.loads(profile.read_text()))
+        self.assertEqual(settings["approval_policy"], "on-request")
+        self.assertEqual(settings["approvals_reviewer"], "auto_review")
+        self.assertEqual(settings["sandbox_mode"], "workspace-write")
+        sandbox = cast("Settings", settings.get("sandbox_workspace_write", {}))
+        self.assertFalse(sandbox.get("network_access", False))
+        self.assertEqual(sandbox.get("writable_roots", []), [])
+        self.assertNotIn("tui", settings)
+
     def test_worker_policy_only_overrides_the_default_for_an_active_exception(
         self,
     ) -> None:
