@@ -106,6 +106,7 @@ class ProbePurgeTest(unittest.TestCase):
         return {
             **os.environ,
             "HOME": str(self.home),
+            "CODEX_HOME": str(self.home / ".codex"),
             "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "TABS": str(self.root / "tabs"),
@@ -244,6 +245,94 @@ class ProbePurgeTest(unittest.TestCase):
         result = self.probe_purge(self.root / "empty")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("nothing to purge", result.stdout)
+
+    def worker_link(self, session: str) -> Path:
+        setup = self.home / ".local/share/dotfiles/current/scripts/setup"
+        setup.mkdir(parents=True, exist_ok=True)
+        target = setup / "codex-worker.config.toml"
+        target.touch()
+        link = self.home / ".codex" / f"worker-{session}.config.toml"
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(target)
+        return link
+
+    def test_codex_purge_removes_only_the_deleted_probes_profile(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        link = self.worker_link(session)
+        other = self.worker_link(str(uuid.uuid4()))
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(other.is_symlink())
+        self.assertTrue(other.is_file())
+
+    def test_failed_or_unverified_purge_keeps_the_profile(self) -> None:
+        session = str(uuid.uuid4())
+        link = self.worker_link(session)
+        self.assertEqual(self.probe_purge("--codex", session).returncode, 0)
+        self.assertTrue(link.is_symlink())
+        self.add_codex(session, str(self.root / "probe"))
+        self.fake("codex", "exit 1")
+        self.assertEqual(self.probe_purge("--codex", session).returncode, REFUSED)
+        self.assertTrue(link.is_symlink())
+
+    def test_expiry_refuses_early_invalid_or_combined_requests(self) -> None:
+        session = str(uuid.uuid4())
+        link = self.worker_link(session)
+        cutoff = link.readlink().with_name("codex-worker-until")
+        for value in (None, "4102444800", "0", "-1", "bad"):
+            with self.subTest(value=value):
+                if value is not None:
+                    cutoff.write_text(value)
+                result = self.probe_purge("--expire-codex-worker-profiles")
+                self.assertEqual(result.returncode, REFUSED, result.stderr)
+                self.assertIn("codex-worker-until", result.stderr)
+                self.assertTrue(link.is_symlink())
+        cutoff.write_text("1")
+        result = self.probe_purge("--expire-codex-worker-profiles", "--codex", session)
+        self.assertEqual(result.returncode, USAGE_ERROR)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.call_log(), [])
+
+    def test_expiry_removes_only_canonical_owned_links_and_no_history(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, "/Users/tyler/Code/agents")
+        link = self.worker_link(session)
+        second = self.worker_link(str(uuid.uuid4()))
+        target = link.readlink()
+        target.with_name("codex-worker-until").write_text("1\n")
+        kept = [
+            link.with_suffix(".toml.bak"),
+            link.with_name("worker-" + "a" * 36 + ".config.toml"),
+            link.with_name("worker-AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA.config.toml"),
+            link.with_name("custom.config.toml"),
+        ]
+        for path in kept:
+            path.symlink_to(target)
+        alias = self.root / "alias"
+        alias.symlink_to(target)
+        foreign = link.with_name(f"worker-{uuid.uuid4()}.config.toml")
+        foreign.symlink_to(alias)
+        indirect = link.with_name(f"worker-{uuid.uuid4()}.config.toml")
+        indirect.symlink_to(f"{target.parent}/./{target.name}")
+        ordinary = link.with_name(f"worker-{uuid.uuid4()}.config.toml")
+        ordinary.write_text("keep")
+        (rollout,) = link.parent.rglob("*.jsonl")
+        history = rollout.read_bytes()
+        for _ in range(2):
+            result = self.probe_purge("--expire-codex-worker-profiles")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(link.is_symlink())
+            self.assertFalse(second.is_symlink())
+            self.assertTrue(target.is_file())
+            for path in kept:
+                self.assertEqual(path.readlink(), target)
+            self.assertEqual(foreign.readlink(), alias)
+            self.assertTrue(indirect.is_symlink())
+            self.assertEqual(ordinary.read_text(), "keep")
+            self.assertEqual(rollout.read_bytes(), history)
+            self.assertEqual(self.call_log(), [])
 
     def test_deletes_a_codex_probe_and_closes_its_tab(self) -> None:
         session = str(uuid.uuid4())
@@ -415,20 +504,24 @@ class ProbePurgeTest(unittest.TestCase):
         doubled.mkdir(parents=True)
         (rollout,) = day.glob("*.jsonl")
         rollout.rename(doubled / rollout.name)
+        link = self.worker_link(session)
         self.open_tab("codex", ["resume", session], "tab-five")
         result = self.probe_purge("--codex", session)
         self.assertEqual(result.returncode, REFUSED)
         self.assertIn("working history, not a probe", result.stderr)
+        self.assertTrue(link.is_symlink())
         self.assertEqual(self.call_log(), [])
         self.assertIsNone(self.tabs[0].poll())
 
     def test_reports_a_process_that_runs_in_no_rex_tab(self) -> None:
         session = str(uuid.uuid4())
         self.add_codex(session, str(self.root / "probe"))
+        link = self.worker_link(session)
         self.open_tab("codex", ["resume", session], None)
         result = self.probe_purge("--codex", session)
         self.assertEqual(result.returncode, REFUSED)
         self.assertIn("is not a Rex tab's own program", result.stderr)
+        self.assertTrue(link.is_symlink())
         self.assertIsNone(self.tabs[0].poll())
 
     def test_closes_a_tab_from_a_session_without_rex_on_its_path(self) -> None:

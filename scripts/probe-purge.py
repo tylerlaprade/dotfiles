@@ -1,5 +1,9 @@
 #!/opt/homebrew/bin/python3
 """Usage: probe-purge [FOLDER | --codex THREAD_ID | --grok SESSION_ID]...
+       probe-purge --expire-codex-worker-profiles
+
+After the trial ends, --expire-codex-worker-profiles removes only the trial's
+profile links. It leaves sessions and their history alone.
 
 --codex and --grok clean up a Codex or Grok probe: they delete its session the
 native way (codex delete --force, grok sessions delete), then close every Rex
@@ -30,6 +34,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import struct
 import subprocess
 import sys
@@ -65,6 +70,11 @@ class PurgeError(Exception):
 
 
 SESSION_ID = re.compile(r"^[0-9a-fA-F-]{36}$")
+WORKER_PROFILE = re.compile(
+    r"worker-([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.config\.toml"
+)
+WORKER_SETUP = Path.home() / ".local/share/dotfiles/current/scripts/setup"
+MAX_SAFE_INTEGER = 9_007_199_254_740_991
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
 PROCESS_END_SECONDS = 5.0
@@ -401,6 +411,38 @@ def delete_session(harness: str, session: str) -> None:
     print(f"probe-purge: deleted {harness} session {session}")
 
 
+def remove_worker_profiles(session: str | None) -> None:
+    target = WORKER_SETUP / "codex-worker.config.toml"
+    home = Path.home() / ".codex"
+    if not home.exists():
+        return
+    for link in home.iterdir():
+        match = WORKER_PROFILE.fullmatch(link.name)
+        if match is None or (session is not None and match[1] != session):
+            continue
+        metadata = link.lstat()
+        if (
+            stat.S_ISLNK(metadata.st_mode)
+            and metadata.st_size == len(os.fsencode(target))
+            and link.readlink() == target
+        ):
+            link.unlink()
+            print(f"probe-purge: removed {link}")
+
+
+def expire_worker_profiles() -> None:
+    deadline = WORKER_SETUP / "codex-worker-until"
+    value = deadline.read_text().strip()
+    if (
+        re.fullmatch(r"[0-9]{1,16}", value) is None
+        or not 0 < int(value) <= MAX_SAFE_INTEGER
+    ):
+        raise PurgeError(f"Expected positive epoch seconds in {deadline}")
+    if time.time() < int(value):
+        raise PurgeError(f"The trial has not reached the cutoff in {deadline}")
+    remove_worker_profiles(None)
+
+
 def purge_session(harness: str, session: str) -> None:
     if SESSION_ID.match(session) is None:
         raise PurgeError(f"{session} is not a {harness} session id")
@@ -418,6 +460,14 @@ def purge_session(harness: str, session: str) -> None:
     else:
         check_probe(harness, session, folder)
         delete_session(harness, session)
+    finish_processes(harness, session, running, tabs)
+    if harness == "codex" and folder is not None:
+        remove_worker_profiles(session)
+
+
+def finish_processes(
+    harness: str, session: str, running: dict[int, str | None], tabs: dict[int, str]
+) -> None:
     if len(running) == 0:
         print("probe-purge: found no process running it")
         return
@@ -454,6 +504,12 @@ def parse_targets(arguments: list[str]) -> list[tuple[str, str]] | None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--expire-codex-worker-profiles"]:
+        try:
+            expire_worker_profiles()
+        except (PurgeError, OSError, UnicodeError) as error:
+            sys.exit(f"probe-purge: {error}")
+        return
     targets = parse_targets(sys.argv[1:])
     if targets is None:
         print(__doc__, file=sys.stderr)
@@ -465,7 +521,7 @@ def main() -> None:
                 purge(Path(target).expanduser().resolve())
             else:
                 purge_session(harness, target)
-        except PurgeError as error:
+        except (PurgeError, OSError) as error:
             print(f"probe-purge: {error}", file=sys.stderr)
             failed = True
     sys.exit(FAILED if failed else 0)

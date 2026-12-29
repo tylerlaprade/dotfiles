@@ -230,9 +230,27 @@ if [[ $settings_only -eq 1 ]]; then
   exit
 fi
 
+finish_worker_trial() {
+  local profile end now target
+  end=$(<"$SNAPSHOT/scripts/setup/codex-worker-until") || return 1
+  [[ $end =~ ^[1-9][0-9]*$ ]] || return 1
+  now=$(date +%s) || return 1
+  (( now >= end )) || return 0
+  for profile in "$HOME"/.codex/worker-*.config.toml; do
+    [[ -L $profile ]] || continue
+    target=$(readlink "$profile") || return 1
+    [[ $target == "$SNAPSHOT/scripts/setup/codex-worker.config.toml" ]] || continue
+    "$SNAPSHOT/scripts/bin/agent-sweep" --auto-mode >/dev/null || return 1
+    "$SNAPSHOT/scripts/bin/probe-purge" --expire-codex-worker-profiles
+    return $?
+  done
+  return 0
+}
+
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  reported_step "Codex worker profiles" finish_worker_trial
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
   github_step "recovery update check" "$SNAPSHOT/scripts/sync/check-recovery-updates.py"
   if [[ $ROLE == agent ]]; then
