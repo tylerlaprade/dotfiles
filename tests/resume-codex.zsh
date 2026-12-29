@@ -20,7 +20,7 @@ expect() {
   : > "$HOME/argv"
 }
 expect_worker() {
-  expect --remote unix:// -p "$profile" --approve-for-me resume "$id" "$@"
+  expect --remote unix:// --approve-for-me resume "$id" "$@"
 }
 reject() {
   if codex resume "$id" 2>"$HOME/error"; then

@@ -3,9 +3,6 @@ approvals_reviewer = "auto_review"
 sandbox_mode = "workspace-write"
 developer_instructions = "For commit-own, git push and heavy, request sandbox_permissions=require_escalated on the first call with a reason for the specific action. A review denial stands."
 
-[sandbox_workspace_write]
-writable_roots = ["/Users/tyler/.local/state/agents"]
-
 [auto_review]
 policy = '''
 ## Environment Profile
@@ -76,6 +73,3 @@ policy = '''
 
 ## Worker additions
 '''
-
-[tui]
-screen_reader_detection_done = true

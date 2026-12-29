@@ -93,7 +93,7 @@ _codex_resume() {
     fi
     zmodload zsh/datetime || return 1
     if (( EPOCHSECONDS < 10#$cutoff )); then
-      command codex --remote unix:// -p "$name" --approve-for-me resume "$@"
+      command codex --remote unix:// --approve-for-me resume "$@"
       return $?
     fi
   elif [[ $origin == delayed ]]; then
