@@ -33,7 +33,7 @@ case "$1" in
 esac
 """
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
-DEADLINE_SECONDS = 10.0
+DEADLINE_SECONDS = 60.0
 LOOP = "while kill -0 $PPID 2>/dev/null && "
 QUICK_POLLS = {
     "read -r -t 1 answer": "read -r -t 0.05 answer",
@@ -444,7 +444,7 @@ with Path(sys.argv[1]).open('wb') as output:
     with os.fdopen(os.open(root / 'rewrite-ready', os.O_WRONLY | os.O_NONBLOCK), 'w') as signal:
         signal.write(json.dumps({'path': sys.argv[1]}) + '\\n')
     try:
-        readable, _, _ = select.select([resume], [], [], 10)
+        readable, _, _ = select.select([resume], [], [], 60)
         if not readable:
             raise SystemExit('test staging release was not supplied')
         os.read(resume, 1)

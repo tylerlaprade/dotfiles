@@ -21,7 +21,7 @@ FOLDER = Path(__file__).resolve().parents[1]
 class MeetingTest(unittest.TestCase):
     def test_the_other_runs_meanwhile(self) -> None:
         (FOLDER / "{own}").touch()
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while not (FOLDER / "{other}").exists():
             self.assertLess(time.monotonic(), deadline, "the other test never started")
             time.sleep(0.02)

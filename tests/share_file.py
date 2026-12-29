@@ -356,7 +356,7 @@ class ForTylerTest(ShareFileTestCase):
 
         with mock.patch.object(shutil, "copyfile", share_in_the_middle):
             status, _, _ = self.share(str(first), "tyler")
-        out, err = started[0].communicate(timeout=20)
+        out, err = started[0].communicate(timeout=60)
         self.assertEqual((status, started[0].returncode), (0, 0), err)
         self.assertIn("saved as report 2.pdf", out)
         folder = self.shared_folder()

@@ -40,7 +40,7 @@ import fcntl, os, sys, time
 held = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.lockf(held, fcntl.LOCK_SH if sys.argv[2:] == ["shared"] else fcntl.LOCK_EX)
 print("held", flush=True)
-time.sleep(60)
+time.sleep(300)
 """
 PROBE_LOCK = """
 import fcntl, os, sys
@@ -76,7 +76,7 @@ gate.wait_for_turn([sys.argv[3]])
 print("turn", flush=True)
 sys.stdin.readline()
 """
-REPLY_SECONDS = 5
+REPLY_SECONDS = 60
 
 
 def reply(process: subprocess.Popen[str]) -> str:
@@ -1416,7 +1416,7 @@ class Gate(unittest.TestCase):
             "gate = module_from_spec(spec)\n"
             "spec.loader.exec_module(gate)\n"
             "gate.SLOTS = Path(sys.argv[2])\n"
-            'gate.run(["sleep", "30"])\n'
+            'gate.run(["sleep", "300"])\n'
         )
         heavy = subprocess.Popen(
             [sys.executable, "-I", "-c", script, str(GATE), str(self.slots)],

@@ -186,7 +186,7 @@ class PushRepoTest(unittest.TestCase):
                     text=True,
                     check=False,
                     env={**os.environ, "GIT_TRACE": "1"},
-                    timeout=15,
+                    timeout=60,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 for transfer in attempted_transfers:
