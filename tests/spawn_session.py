@@ -802,7 +802,7 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(
             typed[0],
-            f"|send -b block:1 claude --name Lobby\\ design --model opus --session-id {owner}\n\n",
+            f"|send -b block:1 claude --name Lobby\\ design --model opus --session-id {owner} --permission-mode auto\n\n",
         )
         self.assertRegex(owner, r"^[0-9a-f-]{36}$")
 
@@ -1404,7 +1404,9 @@ class SpawnSessionTest(unittest.TestCase):
                     typed[:6],
                     ["claude", "--name", name, "--model", "opus", "--session-id"],
                 )
-                self.assertEqual(len(typed), 7)
+                self.assertEqual(
+                    typed[7:], ["--permission-mode", "auto"] if worker else []
+                )
                 session = typed[6]
                 marked = f'{{"session":"{session}","worker":true,'
                 self.assertEqual(
@@ -1415,6 +1417,28 @@ class SpawnSessionTest(unittest.TestCase):
                 if worker:
                     expected["worker"] = True
                 self.assertEqual(self.spawns()[-1], expected)
+
+    def test_only_a_new_worker_without_a_permission_mode_gets_auto_mode(self) -> None:
+        self.caller(CLAUDE_PID, "Queen")
+        for options in (
+            ("--permission-mode", "plan"),
+            ("--permission-mode=bypassPermissions",),
+            ("--dangerously-skip-permissions",),
+            ("--resume", "4f2a"),
+        ):
+            with self.subTest(options=options):
+                result = self.run_command(
+                    "spawn-session",
+                    str(self.folder),
+                    "--name",
+                    "Kid tabs",
+                    "--model",
+                    "opus",
+                    *options,
+                    CLAUDE_PID=CLAUDE_PID,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("auto", self.typed_command())
 
     def test_a_session_no_lead_started_leaves_no_record(self) -> None:
         result = self.run_command(

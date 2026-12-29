@@ -279,6 +279,15 @@ test_claude_session_with_prompt() {
   expect_cmd $claude_resume claude-session "custom prompt"
 }
 
+test_claude_worker_comes_back_in_the_permission_mode_it_had() {
+  mkdir -p "$HOME/.local/state/agents"
+  print -r -- '{"session":"worker-session","worker":true,"spawner":{"name":"Queen"}}' \
+    > "$HOME/.local/state/agents/spawned-sessions.jsonl"
+  run_resume claude --session worker-session 0s
+  expect_status 0
+  expect_cmd claude --resume worker-session continue
+}
+
 test_claude_new_with_prompt() {
   run_resume --new 0s claude "new prompt"
   expect_status 0
@@ -546,6 +555,7 @@ run_case "codex --new starts fresh without prompt" test_codex_new_without_prompt
 run_case "claude default resumes with continue" test_claude_continue
 run_case "claude prompt resumes instead of starting new" test_claude_prompt_resumes
 run_case "claude explicit session accepts prompt" test_claude_session_with_prompt
+run_case "claude worker comes back in the permission mode it had" test_claude_worker_comes_back_in_the_permission_mode_it_had
 run_case "claude --new starts fresh with prompt" test_claude_new_with_prompt
 run_case "grok default resumes with continue" test_grok_continue
 run_case "grok prompt resumes instead of starting new" test_grok_prompt_resumes

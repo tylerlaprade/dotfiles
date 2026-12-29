@@ -412,6 +412,17 @@
           }
         ]
       }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/auto-mode-block.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "statusLine": {

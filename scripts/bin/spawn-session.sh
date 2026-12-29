@@ -15,7 +15,10 @@
 # `leads is-lead` reads it, and the claude function in .zshrc gives a session
 # started or resumed under that id a 300,000-token compaction window instead
 # of the shared autoCompactWindow, since every request re-reads the whole
-# context. Claude is the shell's own command there: run from a wrapper, it
+# context. A new worker so recorded also gets --permission-mode auto, unless its
+# options already set a permission mode, so a classifier reviews its risky
+# actions, and Claude Code brings it back in auto mode when it is resumed.
+# Claude is the shell's own command there: run from a wrapper, it
 # would keep no transcript. A session under such a lead's name, or one the lead
 # registry binds to a lead, has that lead's powers, such as approving installs,
 # so spawn-session starts or resumes one only for Tyler, a lead, or a session
@@ -419,6 +422,7 @@ session_name=
 resumed=
 unnamed_resume=
 model=
+permission_mode=
 previous=
 for option in "$@"; do
   case $option in
@@ -429,6 +433,7 @@ for option in "$@"; do
     --name=*) session_name=${option#--name=} ;;
     --effort=*) check_effort "${option#--effort=}" low medium high xhigh max ;;
     --model=*) model=${option#--model=} ;;
+    --permission-mode | --permission-mode=* | --dangerously-skip-permissions) permission_mode=$option ;;
     *)
       case $previous in
         --session-id) session_id=$option ;;
@@ -494,6 +499,9 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
   jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" \
     '{session: $session} + (if $worker then {worker: true} else {} end)
       + {spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
+  if [[ "$worker" == true && -z "$permission_mode" ]]; then
+    set -- "$@" --permission-mode auto
+  fi
 fi
 
 host_brief=

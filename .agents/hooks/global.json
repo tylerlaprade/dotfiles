@@ -311,6 +311,14 @@
       "timeout": 604800
     }
   },
+  "auto-mode-block": {
+    "event": "PermissionDenied",
+    "claude": {
+      "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/auto-mode-block.sh",
+      "timeout": 10
+    },
+    "reason": "Only Claude Code has an auto mode whose blocks reach a hook."
+  },
   "elicitation": {
     "event": "Notification",
     "claude": {

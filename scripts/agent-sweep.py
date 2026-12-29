@@ -1,14 +1,24 @@
 #!/opt/homebrew/bin/python3
-"""Report live agent health, native turn failures, prompts and work left in flight."""
+"""Report live agent health, native turn failures, prompts and work left in flight.
+
+With --auto-mode, report instead on this Mac's Claude sessions that ran in auto
+mode in the last --days days: the sessions, the tool calls made in auto mode,
+each block with its reason and input, and the approval prompts. Auto mode turns
+its third block in a row into a prompt, which the block log never sees, so a
+prompt that follows two or more logged blocks counts as one after repeated
+blocks. Probes, the sessions in a temporary folder, are left out.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
+import mmap
 import os
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -26,6 +36,11 @@ TAIL_BYTES = 400_000
 RECENT_MESSAGES = 6
 SUBAGENT_WINDOW_HOURS = 6
 LISTED = ("problems", "subagents", "background_tasks")
+AUTO_MODE = b'"permissionMode":"auto"'
+TEMPORARY = ("/private/tmp/", "/private/var/folders/")
+QUESTIONS = {"AskUserQuestion", "ExitPlanMode"}
+REPEATED = 2
+SECONDS_PER_DAY = 86_400
 
 
 def read_json(path: Path) -> JSON | None:
@@ -245,6 +260,184 @@ def sweep() -> list[JSON]:
     return report
 
 
+def rows_of(path: Path) -> list[JSON]:
+    if not path.exists():
+        return []
+    rows: list[JSON] = []
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            try:
+                value = parse_json(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                rows.append(cast("JSON", value))
+    return rows
+
+
+def ran_in_auto_mode(transcript: Path) -> bool:
+    if transcript.stat().st_size == 0:
+        return False
+    with (
+        transcript.open("rb") as handle,
+        mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as text,
+    ):
+        return text.find(AUTO_MODE) >= 0
+
+
+def seconds(row: JSON) -> float | None:
+    stamp = row.get("timestamp", row.get("time"))
+    return datetime.fromisoformat(stamp).timestamp() if isinstance(stamp, str) else None
+
+
+def tool_calls(row: JSON) -> list[str]:
+    message = row.get("message")
+    content = (
+        cast("JSON", message).get("content") if isinstance(message, dict) else None
+    )
+    if row.get("type") != "assistant" or not isinstance(content, list):
+        return []
+    return [
+        str(block.get("id"))
+        for block in cast("list[JSON]", content)
+        if block.get("type") == "tool_use"
+    ]
+
+
+def auto_mode_session(transcript: Path, start: float) -> JSON | None:
+    rows = rows_of(transcript)
+    cwd = next((str(row["cwd"]) for row in rows if row.get("cwd") is not None), "")
+    if cwd.startswith(TEMPORARY):
+        return None
+    name = "-"
+    mode: object = None
+    switches: list[tuple[float, object]] = []
+    calls: set[str] = set()
+    for row in rows:
+        name = str(row.get("customTitle", name))
+        mode = row.get("permissionMode", mode)
+        at = seconds(row)
+        if at is None:
+            continue
+        if len(switches) == 0 or switches[-1][1] != mode:
+            switches.append((at, mode))
+        if mode == "auto" and at >= start:
+            calls.update(tool_calls(row))
+    for path in (transcript.with_suffix("") / "subagents").rglob("*.jsonl"):
+        for row in rows_of(path):
+            at = seconds(row)
+            if at is None or at < start:
+                continue
+            modes = [switched for since, switched in switches if since <= at]
+            if len(modes) > 0 and modes[-1] == "auto":
+                calls.update(tool_calls(row))
+    in_span = any(
+        switched == "auto"
+        and (index + 1 == len(switches) or switches[index + 1][0] >= start)
+        for index, (_, switched) in enumerate(switches)
+    )
+    return (
+        {"session": transcript.stem, "name": name, "cwd": cwd, "tool_calls": len(calls)}
+        if in_span
+        else None
+    )
+
+
+def auto_mode_prompts(start: float, blocks: list[JSON]) -> list[JSON]:
+    blocked: dict[object, list[float]] = defaultdict(list)
+    for block in blocks:
+        blocked[block.get("session")].append(seconds(block) or 0)
+    prompts: dict[object, JSON] = {}
+    last: dict[object, float] = {}
+    for row in rows_of(HOME / ".local/state/agents/claude-permission-prompts.jsonl"):
+        if (
+            row.get("permission_mode") != "auto"
+            or row.get("tool_name") in QUESTIONS
+            or str(row.get("cwd")).startswith(TEMPORARY)
+            or row.get("prompt_id") in prompts
+        ):
+            continue
+        session = row.get("session_id")
+        at = float(str(row["prompt_id"])[:10])
+        before = sum(
+            1 for time in blocked[session] if last.get(session, 0) < time <= at + 1
+        )
+        last[session] = at
+        prompts[row.get("prompt_id")] = {
+            "session": session,
+            "time": datetime.fromtimestamp(at, UTC).isoformat(),
+            "tool": row.get("tool_name"),
+            "input": json.dumps(row.get("tool_input")),
+            "blocks_before": before,
+        }
+    return [prompt for prompt in prompts.values() if (seconds(prompt) or 0) >= start]
+
+
+def auto_mode(days: float) -> JSON:
+    start = time.time() - days * SECONDS_PER_DAY
+    blocks = [
+        block
+        for block in rows_of(HOME / ".local/state/agents/auto-mode/blocks.jsonl")
+        if not str(block.get("cwd")).startswith(TEMPORARY)
+    ]
+    sessions = [
+        session
+        for transcript in sorted((HOME / ".claude/projects").glob("*/*.jsonl"))
+        if transcript.stat().st_mtime >= start and ran_in_auto_mode(transcript)
+        for session in [auto_mode_session(transcript, start)]
+        if session is not None
+    ]
+    return {
+        "days": days,
+        "sessions": sessions,
+        "blocks": [block for block in blocks if (seconds(block) or 0) >= start],
+        "prompts": auto_mode_prompts(start, blocks),
+    }
+
+
+def shown_input(entry: JSON) -> str:
+    text = str(entry.get("input"))
+    try:
+        value = parse_json(text)
+    except ValueError:
+        return text
+    command = cast("JSON", value).get("command") if isinstance(value, dict) else None
+    return command if isinstance(command, str) else text
+
+
+def print_auto_mode(report: JSON) -> None:
+    sessions = cast("list[JSON]", report["sessions"])
+    blocks = cast("list[JSON]", report["blocks"])
+    prompts = cast("list[JSON]", report["prompts"])
+    names = {session["session"]: session["name"] for session in sessions}
+    calls = sum(cast("int", session["tool_calls"]) for session in sessions)
+    repeated = [
+        prompt for prompt in prompts if cast("int", prompt["blocks_before"]) >= REPEATED
+    ]
+    print(
+        f"Last {report['days']:g} days: {len(sessions)} sessions in auto mode, {calls} tool calls, {len(blocks)} blocks, "
+        f"{len(prompts)} approval prompts, {len(repeated)} of them after repeated blocks."
+    )
+    for session in sessions:
+        print(
+            f"  {session['name']} [{str(session['session'])[:8]}] {session['tool_calls']} calls, {session['cwd']}"
+        )
+    reasons: dict[str, list[JSON]] = defaultdict(list)
+    for block in blocks:
+        reasons[str(block.get("reason"))].append(block)
+    for reason, listed in sorted(reasons.items(), key=lambda item: -len(item[1])):
+        print(f"{len(listed)} blocked: {reason}")
+        for block in listed:
+            print(
+                f"  {block['time']} {block.get('name')} {block.get('tool')}: {shown_input(block)}"
+            )
+    for prompt in prompts:
+        print(
+            f"prompt after {prompt['blocks_before']} blocks: {prompt['time']} {names.get(prompt['session'], prompt['session'])} "
+            f"{prompt['tool']}: {shown_input(prompt)}"
+        )
+
+
 def has_news(entry: JSON) -> bool:
     return (
         any(len(cast("list[str]", entry[label])) > 0 for label in LISTED)
@@ -255,6 +448,8 @@ def has_news(entry: JSON) -> bool:
 class Args(argparse.Namespace):
     json: bool = False
     all: bool = False
+    auto_mode: bool = False
+    days: float = 7
 
 
 def main() -> int:
@@ -263,7 +458,20 @@ def main() -> int:
     parser.add_argument(
         "--all", action="store_true", help="include sessions with nothing to report"
     )
+    parser.add_argument(
+        "--auto-mode", action="store_true", help="report on auto mode instead"
+    )
+    parser.add_argument(
+        "--days", type=float, default=7, help="how far back --auto-mode looks"
+    )
     args = parser.parse_args(namespace=Args())
+    if args.auto_mode:
+        found = auto_mode(args.days)
+        if args.json:
+            print(json.dumps(found, indent=1))
+        else:
+            print_auto_mode(found)
+        return 0
     report = sweep()
     if args.json:
         print(json.dumps(report, indent=1))

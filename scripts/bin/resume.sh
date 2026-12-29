@@ -65,8 +65,14 @@
 _RESUME_TOOLS="claude codex grok opencode"
 
 _resume_launch_claude() {
-  _resume_cmd=(claude --dangerously-skip-permissions)
+  _resume_cmd=(claude)
+  _resume_is_worker "$1" || _resume_cmd+=(--dangerously-skip-permissions)
   [[ -n "$1" ]] && _resume_cmd+=(--resume "$1")
+}
+
+_resume_is_worker() {
+  local state="$HOME/.local/state/agents"
+  [[ -n "$1" ]] && command grep -rqsF "{\"session\":\"$1\",\"worker\":true," "$state/spawned-sessions.jsonl" "$state/bossman-deputies"
 }
 
 _resume_launch_codex() {
