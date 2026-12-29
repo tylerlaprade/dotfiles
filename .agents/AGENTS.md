@@ -90,7 +90,8 @@
 - Before asking me to decide, check each option against what I've already decided. Give me enough to answer right there. Start with what happened, why it matters and why the choice is mine. Show me the evidence, what each option would change and your pick with its reason.
 - Until I answer, repeat the full question and its context whenever a report returns to that work, including the closing report. A title or a reference to an earlier reply makes me hunt for the question. Leave unrelated decisions out.
 - When only a background job is left, give me the report now. Tell me what the build, upload, review or poll will do on its own and where its log is. Don't spend turns waiting. Each wake-up reads the whole context again and costs me tokens.
-- A background notification shouldn't make me read the same report again. Reply in one line with only what's new, or say nothing unless the job failed.
+- Keep the useful answer on screen. When a worker or background job checks in, handle the work, update the record and report to the lead as needed. Don't send me an acknowledgment, a progress note or a second confirmation. Save other news that can wait for the next substantive reply.
+- Answer my questions and status requests directly. Tell me right away when the result I'm waiting for arrives, a new failure needs action, safety blocks the work, a decision can't wait or something consequential you told me was wrong.
 - Keep one waiter per job. A call the harness moved to the background is still running; never start a second poll for the same job.
 - Once agents are running, do not kill them to save tokens, and never rerun stopped work from scratch without asking.
 - Do not pressure an iteration toward closure with phrases such as "last call" or "one more and we're done." I decide when the work is finished.
