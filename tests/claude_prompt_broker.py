@@ -245,12 +245,12 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.released(broker), "")
         self.assertEqual(list(self.fake.glob("*-fails")), [])
 
-    def native_hold(self) -> subprocess.Popen[str]:
+    def native_hold(self, transcript: str | None = None) -> subprocess.Popen[str]:
         broker = self.start("--harness", "codex")
         fields = {
             "session_id": SESSION,
             "turn_id": "native-turn",
-            "transcript_path": None,
+            "transcript_path": transcript,
             "cwd": "/native/workspace",
             "hook_event_name": "PermissionRequest",
             "tool_name": "Bash",
@@ -259,6 +259,42 @@ class BrokerTest(unittest.TestCase):
         _ = cast("IO[str]", broker.stdin).write(json.dumps(fields))
         cast("IO[str]", broker.stdin).close()
         return broker
+
+    def test_enrolled_worker_leaves_only_the_reviewed_turn_to_codex(self) -> None:
+        codex = self.fake / "codex"
+        codex.mkdir()
+        self.environment["CODEX_HOME"] = str(codex)
+        profile = codex / f"worker-{SESSION}.config.toml"
+        profile.symlink_to(self.fake / "profile")
+        (self.fake / "no-lead").touch()
+        for turn, reviewer in (("earlier", "user"), ("native-turn", "auto_review")):
+            append(
+                self.transcript,
+                {
+                    "type": "turn_context",
+                    "payload": {"turn_id": turn, "approvals_reviewer": reviewer},
+                },
+            )
+        log = self.state / "claude-permission-prompts.jsonl"
+        self.assertEqual(self.released(self.native_hold(str(self.transcript))), "")
+        self.assertFalse(log.exists())
+        profile.unlink()
+        self.assertEqual(self.released(self.native_hold(str(self.transcript))), "")
+        self.assertTrue(log.is_file())
+        profile.symlink_to(self.fake / "profile")
+        (self.fake / "no-lead").unlink()
+        self.transcript.unlink()
+        for turn, reviewer in (("earlier", "auto_review"), ("native-turn", "user")):
+            append(
+                self.transcript,
+                {
+                    "type": "turn_context",
+                    "payload": {"turn_id": turn, "approvals_reviewer": reviewer},
+                },
+            )
+        broker = self.native_hold(str(self.transcript))
+        _ = self.held_prompt().write_text("ask\n")
+        self.assertEqual(self.released(broker), "")
 
     def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
         self,

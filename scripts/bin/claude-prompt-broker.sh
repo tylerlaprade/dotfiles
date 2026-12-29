@@ -44,6 +44,13 @@ id=${EPOCHREALTIME/./}-$$
 broker_protocol=''
 [[ ! -r $bin/../../lib/prompt_responses.py ]] || broker_protocol=bossman-fifo/2
 IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
+if [[ $harness == codex && $tool == Bash && -L ${CODEX_HOME:-$HOME/.codex}/worker-$session.config.toml && -r $transcript ]]; then
+  if rg -F '"turn_context"' -- "$transcript" | jq -e --arg turn "$turn" '
+    select(.type == "turn_context" and .payload.turn_id == $turn)
+    | .payload.approvals_reviewer == "auto_review"' >/dev/null; then
+    exit 0
+  fi
+fi
 size=(0)
 zstat -A size +size -- $transcript 2>/dev/null
 start=$size[1]
