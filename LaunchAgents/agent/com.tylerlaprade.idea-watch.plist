@@ -11,7 +11,9 @@
 	<string>com.tylerlaprade.idea-watch</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Users/tyler/.local/share/agents/current/idea_watch/watch.py</string>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>exec "$HOME/.local/share/agents/current/idea_watch/watch.py"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

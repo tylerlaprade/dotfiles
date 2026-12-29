@@ -11,7 +11,9 @@
 	<string>com.tylerlaprade.scout</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Users/tyler/.local/share/agents/current/scout/run.py</string>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>exec "$HOME/.local/share/agents/current/scout/run.py"</string>
 	</array>
 	<key>StandardErrorPath</key>
 	<string>/Users/tyler/Library/Logs/scout.log</string>

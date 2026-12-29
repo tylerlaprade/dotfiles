@@ -11,7 +11,9 @@
 	<string>games.queenspawn.social-trends</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Users/tyler/Code/QueenspawnGames/social/bin/trend-scan</string>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>exec /Users/tyler/Code/QueenspawnGames/social/bin/trend-scan</string>
 	</array>
 	<key>RunAtLoad</key>
 	<false/>

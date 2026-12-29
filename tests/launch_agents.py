@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Tyler Laprade. SPDX-License-Identifier: GPL-3.0-only
-"""macOS knows a background item by its program's signature, so a launch agent whose program an installer replaces is
-announced as newly added after every upgrade. Each launch agent here starts from a program no installer replaces."""
+"""macOS announces a background item as newly added whenever its program's file changes, as an upgrade or a commit to one
+of our scripts does. Each launch agent here starts from a program that comes with macOS."""
 
 from __future__ import annotations
 
@@ -10,14 +10,7 @@ from pathlib import Path
 from typing import cast, final
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-INSTALLED = (
-    "/opt/homebrew/",
-    "/usr/local/",
-    "/.cargo/bin/",
-    "/.local/bin/",
-    "/.bun/bin/",
-    "/.opencode/bin/",
-)
+MACOS_PROGRAMS = ("/bin/", "/usr/bin/")
 
 
 @final
@@ -40,15 +33,13 @@ class LaunchAgentTest(unittest.TestCase):
                 job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
                 self.assertIn("Label", job)
 
-    def test_no_job_starts_from_a_program_an_installer_replaces(self) -> None:
+    def test_each_job_starts_from_a_program_that_comes_with_macos(self) -> None:
         for path in sorted((REPOSITORY / "LaunchAgents").rglob("*.plist")):
             with self.subTest(path.relative_to(REPOSITORY).as_posix()):
                 job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
                 arguments = cast("list[str]", job.get("ProgramArguments", []))
                 program = cast("str", job.get("Program", arguments[0]))
-                self.assertFalse(
-                    any(folder in program for folder in INSTALLED), program
-                )
+                self.assertTrue(program.startswith(MACOS_PROGRAMS), program)
 
     def test_the_nightly_check_runs_at_full_speed_for_its_timed_tests(self) -> None:
         path = REPOSITORY / "LaunchAgents/agent/games.queenspawn.nightly-check.plist"
