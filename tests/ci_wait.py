@@ -104,6 +104,8 @@ NO_MACHINE = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
 
+HANG_SECONDS = 120
+
 
 class CiWaitTest(unittest.TestCase):
     state: Path
@@ -131,7 +133,7 @@ class CiWaitTest(unittest.TestCase):
     def wait_given(
         self,
         listings: list[list[dict[str, str]] | dict[str, str] | str],
-        timeout: str = "5",
+        timeout: str | None = None,
         commit: str = COMMIT,
         options: tuple[str, ...] = (),
         steps: tuple[dict[str, str], ...] = (),
@@ -150,13 +152,13 @@ class CiWaitTest(unittest.TestCase):
                 *options,
                 "--interval",
                 "0",
-                "--timeout",
-                timeout,
+                *(() if timeout is None else ("--timeout", timeout)),
             ],
             capture_output=True,
             text=True,
             env=self.environment,
             cwd=self.state,
+            timeout=HANG_SECONDS,
             check=False,
         )
 

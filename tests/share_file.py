@@ -34,6 +34,19 @@ REMOTE_HOME = "/Users/remote"
 ONE_DIGEST = hashlib.sha256(b"one").hexdigest()
 
 
+WAIT_ENDS_AT_THE_SECOND_PAUSE = """
+import signal, time
+start_timer, pause = signal.setitimer, time.sleep
+pauses = []
+def end_at_the_second_pause(_):
+    pauses.append(1)
+    if len(pauses) == 2:
+        signal.raise_signal(signal.SIGALRM)
+signal.setitimer = lambda *_: None
+time.sleep = end_at_the_second_pause
+"""
+
+
 class ShareFileScript(Protocol):
     ICLOUD_DRIVE: Path
     STATE: Path
@@ -545,13 +558,11 @@ class RemoteSnippetTest(ShareFileTestCase):
         _ = self.run_snippet(home, self.script.PREPARE_INBOX, "new1", "14")
         self.assertEqual(recent.read_text(), "recent")
 
-    def shown_for(
-        self, home: Path, size: int, mtime: int, seconds: str, setup: str = ""
-    ) -> str:
+    def shown_for(self, home: Path, size: int, mtime: int, setup: str = "") -> str:
         return self.run_snippet(
             home,
-            setup + self.script.CHECK_ARRIVAL,
-            seconds,
+            WAIT_ENDS_AT_THE_SECOND_PAUSE + setup + self.script.CHECK_ARRIVAL,
+            "1",
             "report.pdf",
             str(size),
             str(mtime),
@@ -568,15 +579,15 @@ class RemoteSnippetTest(ShareFileTestCase):
 
     def test_arrival_is_confirmed_by_reading_the_expected_bytes(self) -> None:
         home, stamp = self.remote_file("one")
-        self.assertEqual(self.shown_for(home, 3, stamp, "1"), "arrived")
+        self.assertEqual(self.shown_for(home, 3, stamp), "arrived")
 
     def test_a_batch_with_only_one_arrival_is_pending(self) -> None:
         home, stamp = self.remote_file("one")
         expected = ("3", str(stamp), ONE_DIGEST)
         shown = self.run_snippet(
             home,
-            self.script.CHECK_ARRIVAL,
-            "0.2",
+            WAIT_ENDS_AT_THE_SECOND_PAUSE + self.script.CHECK_ARRIVAL,
+            "1",
             "report.pdf",
             *expected,
             "missing.pdf",
@@ -586,7 +597,7 @@ class RemoteSnippetTest(ShareFileTestCase):
 
     def test_same_size_and_time_with_other_bytes_is_pending(self) -> None:
         home, stamp = self.remote_file("two")
-        self.assertEqual(self.shown_for(home, 3, stamp, "0.2"), "missing")
+        self.assertEqual(self.shown_for(home, 3, stamp), "missing")
 
     def test_the_same_stale_copy_is_hashed_once_until_replaced(self) -> None:
         home, stamp = self.remote_file("two")
@@ -609,9 +620,7 @@ def replace_on_second_pause(_):
 replace_on_second_pause.count = 0
 time.sleep = replace_on_second_pause
 """
-        self.assertEqual(
-            self.shown_for(home, 3, stamp, "1", setup), "hash\nhash\narrived"
-        )
+        self.assertEqual(self.shown_for(home, 3, stamp, setup), "hash\nhash\narrived")
 
     def test_a_placeholder_gets_one_request_and_still_needs_a_read(self) -> None:
         home, stamp = self.remote_file("one")
@@ -629,10 +638,8 @@ def request(command, **kwargs):
 Path.lstat = placeholder
 subprocess.run = request
 """
-        self.assertEqual(
-            self.shown_for(home, 3, stamp, "1.2", setup), "request\nmissing"
-        )
-        self.assertEqual(self.shown_for(home, 4, stamp, "0.2", setup), "missing")
+        self.assertEqual(self.shown_for(home, 3, stamp, setup), "request\nmissing")
+        self.assertEqual(self.shown_for(home, 4, stamp, setup), "missing")
         materialize = (
             setup
             + """
@@ -643,12 +650,15 @@ subprocess.run = download
 """
         )
         self.assertEqual(
-            self.shown_for(home, 3, stamp, "2", materialize), "request\narrived"
+            self.shown_for(home, 3, stamp, materialize), "request\narrived"
         )
 
     def test_a_blocked_or_unreadable_file_cannot_confirm_delivery(self) -> None:
         home, stamp = self.remote_file("one")
-        for action in ("raise BlockingIOError(11, 'try again')", "time.sleep(300)"):
+        for action in (
+            "raise BlockingIOError(11, 'try again')",
+            "start_timer(signal.ITIMER_REAL, 0.1); time.sleep = pause; pause(300)",
+        ):
             with self.subTest(action):
                 setup = f"""
 import time
@@ -657,19 +667,26 @@ def unavailable(*args):
     {action}
 Path.open = unavailable
 """
-                self.assertEqual(
-                    self.shown_for(home, 3, stamp, "0.2", setup), "missing"
-                )
+                self.assertEqual(self.shown_for(home, 3, stamp, setup), "missing")
 
     def test_a_file_of_another_size_or_time_is_not_the_one(self) -> None:
         home, stamp = self.remote_file("one")
-        self.assertEqual(self.shown_for(home, 4, stamp, "0.2"), "missing")
-        self.assertEqual(self.shown_for(home, 3, stamp - 5, "0.2"), "missing")
+        self.assertEqual(self.shown_for(home, 4, stamp), "missing")
+        self.assertEqual(self.shown_for(home, 3, stamp - 5), "missing")
 
     def test_a_file_that_never_appears_is_reported_missing_after_the_wait(self) -> None:
         home = self.root / "remote-home"
         home.mkdir()
-        self.assertEqual(self.shown_for(home, 3, 1, "0.2"), "missing")
+        shown = self.run_snippet(
+            home,
+            self.script.CHECK_ARRIVAL,
+            "0.2",
+            "report.pdf",
+            "3",
+            "1",
+            ONE_DIGEST,
+        )
+        self.assertEqual(shown.strip(), "missing")
 
 
 if __name__ == "__main__":
