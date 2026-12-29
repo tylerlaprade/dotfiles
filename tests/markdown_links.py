@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/markdown-links.py"
 README = """# Notes
 
@@ -57,7 +59,7 @@ class MarkdownLinksTest(unittest.TestCase):
                 for name, value in os.environ.items()
                 if not name.startswith("GIT_")
             },
-            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG,
         }
 
     def check(self, files: dict[str, str]) -> subprocess.CompletedProcess[str]:

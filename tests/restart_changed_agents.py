@@ -20,6 +20,7 @@ from typing import cast, final, override
 from unittest import mock
 
 from scripts.sync import launch_agents
+from tests.lib.git_config import TEST_GIT_CONFIG
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts/sync/restart-changed-agents.py"
@@ -103,7 +104,7 @@ class RestartChangedAgentsTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.enterContext(
-            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG})
         )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

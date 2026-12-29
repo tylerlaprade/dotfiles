@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import override
 from unittest import mock
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts" / "sync" / "trust-brew-taps.sh"
 BREW = """
@@ -47,7 +49,7 @@ class TrustBrewTapsTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.enterContext(
-            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG})
         )
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

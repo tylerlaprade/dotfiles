@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import final, override
 from unittest import mock
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 SETUP_FILES = REPOSITORY / "scripts/ci/offline-mac/setup_files.py"
 HOOKED = "\n\nAgent-Harness: Claude Code"
@@ -23,7 +25,7 @@ class MacWorkTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.enterContext(
-            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG})
         )
         self.checkout = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         for folder in ("scripts", "tests"):

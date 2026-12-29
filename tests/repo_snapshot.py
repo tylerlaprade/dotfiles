@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import final, override
 from unittest import mock
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "repo-snapshot.sh"
 
 PAUSED_WITH_ITS_PARENT = """\
@@ -22,7 +24,7 @@ class RepoSnapshotTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.enterContext(
-            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG})
         )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -48,6 +50,18 @@ class RepoSnapshotTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", text)
         return self.git("rev-parse", "HEAD")
+
+    def codex_that_reports_each_trust(self) -> None:
+        codex = self.home / "bin" / "codex"
+        codex.parent.mkdir()
+        codex.write_text("#!/bin/sh\n")
+        codex.chmod(0o755)
+        trust = self.repository / "scripts" / "sync" / "trust-codex-hooks.py"
+        trust.parent.mkdir(parents=True)
+        trust.write_text(
+            '#!/bin/sh\n""":"\nreadlink "$HOME/.local/share/agents/current"\nexit 1\n":"""\n'
+        )
+        trust.chmod(0o755)
 
     def failure(self) -> Path:
         return self.home / ".local" / "state" / "repo-snapshot" / "agents.failed"
@@ -87,18 +101,19 @@ class RepoSnapshotTest(unittest.TestCase):
     def test_a_snapshot_is_built_though_it_is_paused_while_it_reads_from_a_program(
         self,
     ) -> None:
-        _ = self.committed("first = 1\n")
+        self.codex_that_reports_each_trust()
+        _ = self.committed("{}\n", ".codex/hooks/global.json")
         self.refreshed()
         commit = self.committed("second = 2\n")
         programs = self.home / "bin"
-        programs.mkdir()
         for name in ("git", "mktemp"):
             program = programs / name
             program.write_text(
                 f'#!/bin/sh\n{PAUSED_WITH_ITS_PARENT}exec /usr/bin/{name} "$@"\n'
             )
             program.chmod(0o755)
-        self.refreshed()
+        ran = self.snapshot()
+        self.assertEqual((ran.returncode, ran.stdout), (0, ""), ran.stderr)
         self.assertEqual((self.snapshots / "current").readlink(), Path(commit))
 
     def test_an_uncommitted_edit_never_reaches_the_snapshot(self) -> None:
@@ -185,16 +200,7 @@ class RepoSnapshotTest(unittest.TestCase):
     def test_changed_codex_hooks_are_trusted_once_they_are_live_and_a_failed_trust_fails_nothing(
         self,
     ) -> None:
-        codex = self.home / "bin" / "codex"
-        codex.parent.mkdir()
-        codex.write_text("#!/bin/sh\n")
-        codex.chmod(0o755)
-        trust = self.repository / "scripts" / "sync" / "trust-codex-hooks.py"
-        trust.parent.mkdir(parents=True)
-        trust.write_text(
-            '#!/bin/sh\n""":"\nreadlink "$HOME/.local/share/agents/current"\nexit 1\n":"""\n'
-        )
-        trust.chmod(0o755)
+        self.codex_that_reports_each_trust()
         self.committed("ONE = 1\n")
         self.assertEqual(self.snapshot().stdout, "")
         hooks = self.committed("{}\n", ".codex/hooks/global.json")

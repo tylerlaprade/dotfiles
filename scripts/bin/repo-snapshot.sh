@@ -38,7 +38,9 @@ if [[ ! -d $snapshots/$commit ]]; then
   staging=$(mktemp -d $snapshots/.staging-XXXXXX) || [[ -d $staging ]]
   git -C $repository archive --format=tar $commit | tar -x -C $staging
   : > $staging/.in-use
-  if (( $#live )) && since_live=$(git -C $repository diff --name-only --no-renames --diff-filter=d ${live[1]} $commit -- 2>/dev/null); then
+  since_live='|failed'
+  (( ! $#live )) || since_live=$(git -C $repository diff --name-only --no-renames --diff-filter=d ${live[1]} $commit -- 2>/dev/null || print -rn -- '|failed') || true
+  if [[ $since_live != *'|failed' ]]; then
     changed=(${(f)since_live})
   else
     changed=(${(f)"$(git -C $repository ls-tree -r --name-only $commit)"}) || (( $#changed ))

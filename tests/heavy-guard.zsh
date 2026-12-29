@@ -364,7 +364,7 @@ make_repo() {
   git -C "$repo" config user.email test@example.com
   print first > "$repo/file"
   git -C "$repo" add file
-  GIT_CONFIG_GLOBAL=/dev/null git -C "$repo" commit -q -m "$message"
+  GIT_CONFIG_GLOBAL="$repo_root/tests/lib/test.gitconfig" git -C "$repo" commit -q -m "$message"
 }
 make_repo mine $'Mine\n\nAgent-Session: Amender\nAgent-Session-Id: s-mine'
 make_repo other $'Theirs\n\nAgent-Session: Durable machinery\nAgent-Session-Id: s-other'

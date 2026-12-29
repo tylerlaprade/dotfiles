@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import override
 from unittest import mock
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci-wait.py"
 COMMIT = "a" * 40
 OTHER = "b" * 40
@@ -197,7 +199,7 @@ class CiWaitTest(unittest.TestCase):
 
     def pushed_in_turn(self, count: int) -> list[str]:
         self.enterContext(
-            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull})
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG})
         )
         self.git("init", "--quiet")
         self.git("config", "user.name", "Test")

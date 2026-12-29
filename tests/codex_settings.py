@@ -484,6 +484,7 @@ class ConflictTest(CodexSettingsTest):
             git("commit", "--quiet", "-m", "Synced", at=at)
 
         git("init", "--quiet", "--initial-branch=master")
+        git("config", "maintenance.auto", "false")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.com")
         commit({"review_model": "gpt-7", "personality": "friendly"}, at=0)

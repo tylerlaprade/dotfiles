@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 HOOK = REPOSITORY / "scripts" / "comment-check.sh"
 APPROVE_CODE = REPOSITORY / "scripts" / "approve-code.py"
@@ -43,7 +45,7 @@ class ApproveCodeTest(unittest.TestCase):
         self.environment = {
             "PATH": os.environ["PATH"],
             "HOME": str(self.home),
-            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG,
             "GIT_CONFIG_SYSTEM": os.devnull,
         }
         self.git("init", "--quiet", "--initial-branch=main")

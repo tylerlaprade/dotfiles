@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from typing import final, override
 
+from tests.lib.git_config import TEST_GIT_CONFIG
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 HOOK = REPOSITORY / "scripts" / "private-strings-check.sh"
 COMMENT_CHECK = REPOSITORY / "scripts" / "comment-check.sh"
@@ -38,7 +40,7 @@ class PrivateStringsCheckTest(unittest.TestCase):
         self.environment = {
             "PATH": f"{self.fake_bin}:{os.environ['PATH']}",
             "HOME": str(root),
-            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_GLOBAL": TEST_GIT_CONFIG,
             "GIT_CONFIG_SYSTEM": os.devnull,
             "PRIVATE_STRINGS_FOLDER": str(self.private),
         }

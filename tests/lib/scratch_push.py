@@ -91,6 +91,8 @@ CONFIG = """[user]
 \tgpgsign = false
 [init]
 \tdefaultBranch = master
+[maintenance]
+\tauto = false
 """
 
 
