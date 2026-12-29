@@ -69,6 +69,7 @@
   "plugins.\"sentry@openai-curated\".enabled": true,
   "plugins.\"statsig@openai-curated\".enabled": true,
   "plugins.\"template-creator@openai-primary-runtime\".enabled": false,
+  "project_doc_max_bytes": 98304,
   "sandbox_mode": "danger-full-access",
   "service_tier": "default",
   "shell_environment_policy.inherit": "core",
