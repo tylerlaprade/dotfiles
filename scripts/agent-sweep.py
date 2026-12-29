@@ -285,9 +285,9 @@ def ran_in_auto_mode(transcript: Path) -> bool:
         return text.find(AUTO_MODE) >= 0
 
 
-def seconds(row: JSON) -> float | None:
+def seconds(row: JSON) -> float:
     stamp = row.get("timestamp", row.get("time"))
-    return datetime.fromisoformat(stamp).timestamp() if isinstance(stamp, str) else None
+    return datetime.fromisoformat(stamp).timestamp() if isinstance(stamp, str) else 0
 
 
 def tool_calls(row: JSON) -> list[str]:
@@ -317,7 +317,7 @@ def auto_mode_session(transcript: Path, start: float) -> JSON | None:
         name = str(row.get("customTitle", name))
         mode = row.get("permissionMode", mode)
         at = seconds(row)
-        if at is None:
+        if at == 0:
             continue
         if len(switches) == 0 or switches[-1][1] != mode:
             switches.append((at, mode))
@@ -326,7 +326,7 @@ def auto_mode_session(transcript: Path, start: float) -> JSON | None:
     for path in (transcript.with_suffix("") / "subagents").rglob("*.jsonl"):
         for row in rows_of(path):
             at = seconds(row)
-            if at is None or at < start:
+            if at < start:
                 continue
             modes = [switched for since, switched in switches if since <= at]
             if len(modes) > 0 and modes[-1] == "auto":
@@ -346,7 +346,7 @@ def auto_mode_session(transcript: Path, start: float) -> JSON | None:
 def auto_mode_prompts(start: float, blocks: list[JSON]) -> list[JSON]:
     blocked: dict[object, list[float]] = defaultdict(list)
     for block in blocks:
-        blocked[block.get("session")].append(seconds(block) or 0)
+        blocked[block.get("session")].append(seconds(block))
     prompts: dict[object, JSON] = {}
     last: dict[object, float] = {}
     for row in rows_of(HOME / ".local/state/agents/claude-permission-prompts.jsonl"):
@@ -370,7 +370,7 @@ def auto_mode_prompts(start: float, blocks: list[JSON]) -> list[JSON]:
             "input": json.dumps(row.get("tool_input")),
             "blocks_before": before,
         }
-    return [prompt for prompt in prompts.values() if (seconds(prompt) or 0) >= start]
+    return [prompt for prompt in prompts.values() if seconds(prompt) >= start]
 
 
 def auto_mode(days: float) -> JSON:
@@ -390,7 +390,7 @@ def auto_mode(days: float) -> JSON:
     return {
         "days": days,
         "sessions": sessions,
-        "blocks": [block for block in blocks if (seconds(block) or 0) >= start],
+        "blocks": [block for block in blocks if seconds(block) >= start],
         "prompts": auto_mode_prompts(start, blocks),
     }
 
@@ -415,7 +415,7 @@ def print_auto_mode(report: JSON) -> None:
         prompt for prompt in prompts if cast("int", prompt["blocks_before"]) >= REPEATED
     ]
     print(
-        f"Last {report['days']:g} days: {len(sessions)} sessions in auto mode, {calls} tool calls, {len(blocks)} blocks, "
+        f"Last {report['days']} days: {len(sessions)} sessions in auto mode, {calls} tool calls, {len(blocks)} blocks, "
         f"{len(prompts)} approval prompts, {len(repeated)} of them after repeated blocks."
     )
     for session in sessions:
