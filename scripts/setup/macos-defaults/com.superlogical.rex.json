@@ -3,6 +3,16 @@
     "type": "string",
     "value": "done"
   },
+  "PortForwarding.blocks": {
+    "type": "plist",
+    "value": [
+      "6A948068-6E17-40AA-9020-418FB685CF6A\tsession:01a23d31-77f3-79df-8498-26f9a626ed2b\tblock:01a2c2eb-dc7b-7868-9b2b-ad8372b80741"
+    ]
+  },
+  "PortForwarding.localPort.6A948068-6E17-40AA-9020-418FB685CF6A|localhost:43179": {
+    "type": "int",
+    "value": 43179
+  },
   "RexAppUpdateChannel": {
     "type": "string",
     "value": "preview"
