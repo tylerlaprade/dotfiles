@@ -253,6 +253,16 @@ class PushTestsTest(ScratchPush):
         )
 
 
+FLAKY_TEST = """import unittest
+from pathlib import Path
+
+
+class WidgetTest(unittest.TestCase):
+    def test_widget(self) -> None:
+        self.assertFalse((Path.home() / "weather").exists(), "scripts/bin/widget")
+"""
+
+
 @final
 class RememberedPassTest(ScratchPush):
     def start_two_widgets(self) -> None:
@@ -323,6 +333,27 @@ class RememberedPassTest(ScratchPush):
                 self.assertIn("push-tests: tests/widget.py FAILED", pushed.stderr)
                 self.assertFalse(self.remote_has(commit))
                 self.assertEqual(len(self.heavy_runs()), attempt)
+
+    def test_only_a_failure_that_passes_on_the_same_content_is_kept_as_a_flake(
+        self,
+    ) -> None:
+        steady = "WEATHER = ''\n"
+        self.start({"scripts/bin/widget": WIDGET, "tests/widget.py": FLAKY_TEST})
+        weather = self.home / "weather"
+        _ = weather.write_text("rain")
+        _ = self.commit_with_snapshot({"scripts/bin/widget": WIDGET + "\n"})
+        self.assertNotEqual(self.push().returncode, 0)
+        _ = self.commit_with_snapshot({"tests/widget.py": steady + FLAKY_TEST})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertEqual(self.flakes(), [])
+        weather.unlink()
+        self.assertEqual(self.push().returncode, 0)
+        [flake] = self.flakes()
+        self.assertEqual(flake.parent.name, "tests+widget.py")
+        self.assertIn("FAIL: test_widget", flake.read_text())
+        self.assertTrue(
+            (self.results() / flake.relative_to(self.results() / "flakes")).exists()
+        )
 
     def test_a_pass_in_the_working_tree_is_not_remembered(self) -> None:
         self.start_two_widgets()
@@ -619,6 +650,12 @@ echo checked >>"$HOME/checks"
 """
 
 
+FLAKY_CHECK = """#!/bin/sh
+cat "$HOME/weather"
+! grep -q FAILED "$HOME/weather"
+"""
+
+
 @final
 class CargoPushTestsTest(ScratchPush):
     repository_name = "session-guard"
@@ -656,6 +693,23 @@ class CargoPushTestsTest(ScratchPush):
                 self.assertEqual(self.remote_has(commit), paused, pushed.stderr)
                 self.assertEqual("so it runs once more" in pushed.stderr, paused)
                 self.assertEqual(self.paused_check_runs(), runs)
+
+    def test_a_check_that_fails_and_then_passes_on_the_same_tree_is_kept_as_a_flake(
+        self,
+    ) -> None:
+        self.start({"check": FLAKY_CHECK, "README.md": "Notes\n"})
+        weather = self.home / "weather"
+        _ = weather.write_text("test in_the_rain ... FAILED\n")
+        _ = self.commit({"src/main.rs": "good\n"})
+        pushed = self.push()
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("test in_the_rain ... FAILED", pushed.stderr)
+        self.assertEqual(self.flakes(), [])
+        _ = weather.write_text("")
+        self.assertEqual(self.push().returncode, 0)
+        [flake] = self.flakes()
+        self.assertEqual(flake.parent.name, "check")
+        self.assertIn("test in_the_rain ... FAILED", flake.read_text())
 
     def test_a_push_of_prose_runs_nothing(self) -> None:
         self.start_project()

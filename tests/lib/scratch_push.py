@@ -232,6 +232,12 @@ class ScratchPush(unittest.TestCase):
             self.heavy_log.read_text().splitlines() if self.heavy_log.exists() else []
         )
 
+    def results(self) -> Path:
+        return self.home / ".local/state/push-tests"
+
+    def flakes(self) -> list[Path]:
+        return sorted((self.results() / "flakes").glob("*/*/*"))
+
     def remote_has(self, commit: str) -> bool:
         heads = subprocess.run(
             ["git", "--git-dir", self.origin, "rev-parse", "master"],

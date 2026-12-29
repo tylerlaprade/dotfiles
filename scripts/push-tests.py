@@ -49,7 +49,10 @@ A test that passed in a snapshot never runs again on the same content: the test 
 it, each by path, mode and blob. ~/.local/state/push-tests/REPOSITORY keeps one file per test and content, which the run
 holds locked until it has written how it ended. A push that finds one locked runs its other tests, then takes that run's
 result, pass or failure. A failure counts only for the pushes that waited on it, a run that died leaves no result, and a
-run in the working tree is never kept.
+run in the working tree is never kept, except a cargo project's ./check of a tree that is exactly the commit.
+
+A test that failed and then passed on the same content is flaky. Its failure's output moves to
+~/.local/state/push-tests/flakes/REPOSITORY/TEST/CONTENT, dated when it failed, where the stuck scan finds it.
 """
 
 from __future__ import annotations
@@ -96,6 +99,8 @@ LINK_MODE = "120000"
 PASSED = "passed\n"
 FAILED = "failed\n"
 RESULTS_KEPT_PER_TEST = 50
+RESULTS = Path.home() / ".local" / "state" / "push-tests"
+FLAKES = RESULTS / "flakes"
 TESTS_AT_ONCE = 3
 JOB_STARTED = "HEAVY_STARTED"
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
@@ -148,7 +153,7 @@ class Repository:
 
     @property
     def results(self) -> Path:
-        return Path.home() / ".local" / "state" / "push-tests" / self.name
+        return RESULTS / self.name
 
 
 DOTFILES = Repository(
@@ -208,6 +213,12 @@ def locks(descriptor: int, kind: int) -> bool:
 
 
 @dataclass(frozen=True)
+class Failure:
+    output: str
+    at: float
+
+
+@dataclass(frozen=True)
 class Result:
     path: Path
 
@@ -216,6 +227,26 @@ class Result:
             return self.path.read_text().startswith(PASSED)
         except FileNotFoundError:
             return False
+
+    def failure(self) -> Failure | None:
+        try:
+            text = self.path.read_text()
+            failed_at = self.path.stat().st_mtime
+        except FileNotFoundError:
+            return None
+        if not text.startswith(FAILED):
+            return None
+        return Failure(text.removeprefix(FAILED), failed_at)
+
+    def keep_flake(self, failure: Failure) -> None:
+        kept = FLAKES / self.path.relative_to(RESULTS)
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", dir=FLAKES, prefix=".", delete=False
+        ) as written:
+            _ = written.write(failure.output)
+        os.utime(written.name, (failure.at, failure.at))
+        _ = Path(written.name).replace(kept)
 
     def is_under_way(self) -> bool:
         try:
@@ -598,11 +629,14 @@ def run_unless_under_way(
     with run.result.claim() as descriptor:
         if descriptor is None or run.result.passed():
             return True, []
+        failure = run.result.failure()
         os.ftruncate(descriptor, 0)
         passed, lines = run_test_again_if_paused(repository, folder, run.test)
         _ = os.write(
             descriptor, ((PASSED if passed else FAILED) + "\n".join(lines)).encode()
         )
+    if passed and failure is not None:
+        run.result.keep_flake(failure)
     run.result.drop_older()
     return passed, lines
 
@@ -793,27 +827,35 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
         say(f"push-tests: {commit[:8]} changes only prose")
         return 0
     tree = git("rev-parse", f"{commit}^{{tree}}").strip()
-    result = Result(
-        Path.home() / ".local/state/push-tests" / working_tree.name / CARGO_CHECK / tree
-    )
+    result = Result(RESULTS / working_tree.name / CARGO_CHECK / tree)
     if result.passed():
         say(f"push-tests: ./{CARGO_CHECK} already passed on the same content")
         return 0
     before = is_as_committed(working_tree, tree)
     say(f"push-tests: running ./{CARGO_CHECK} in the working tree")
-    status = subprocess.run(
+    failure = result.failure()
+    output: list[str] = []
+    with subprocess.Popen(
         [HEAVY, "--pre-push", __file__, "--check", working_tree],
         cwd=working_tree,
         env=outside_git(),
-        check=False,
         stdin=subprocess.DEVNULL,
-        stdout=sys.stderr,
-    ).returncode
-    if status == 0:
-        if before and is_as_committed(working_tree, tree):
-            result.path.parent.mkdir(parents=True, exist_ok=True)
-            _ = result.path.write_text(PASSED)
-            result.drop_older()
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as check:
+        while check.stdout is not None and (line := check.stdout.readline()) != "":
+            output.append(line)
+            print(line, end="", file=sys.stderr, flush=True)
+    passed = check.returncode == 0
+    if before and is_as_committed(working_tree, tree):
+        result.path.parent.mkdir(parents=True, exist_ok=True)
+        _ = result.path.write_text(PASSED if passed else FAILED + "".join(output))
+        if passed and failure is not None:
+            result.keep_flake(failure)
+        result.drop_older()
+    if passed:
         return 0
     refuse([PurePosixPath(CARGO_CHECK)])
     say_uncommitted(working_tree)
