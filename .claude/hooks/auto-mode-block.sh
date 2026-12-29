@@ -16,5 +16,6 @@ record=$(jq -c --rawfile native "$native" '{
   tool: .tool_name,
   input: (.tool_input | tojson | .[:2000]),
   reason
-}') || exit 1
+}')
+[[ -n $record ]] || exit 1
 zf_mkdir -p -m 700 ${log:h} && sysopen -a -o creat -m 600 -u file "$log" && syswrite -o $file -- "$record"$'\n' || exit 1

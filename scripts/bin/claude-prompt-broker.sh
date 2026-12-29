@@ -25,11 +25,12 @@ input=$(cat)
 bin=$HOME/.local/share/agents/current/bossman/bin
 if [[ $harness == codex ]]; then
   IFS=$'\x1f' read -r scope turn < <(print -r -- "$input" | jq -r '[.session_id, .turn_id] | map(. // "") | join("\u001f")')
-  if ! subject=$($bin/leads hook-session "$scope" "$turn"); then
+  subject=$($bin/leads hook-session "$scope" "$turn")
+  if [[ -z $subject ]]; then
     print -u2 'claude-prompt-broker: native owning thread is unverified; the normal approval remains available'
     exit 0
   fi
-  if [[ -z $subject || $subject == *[[:space:]]* ]]; then
+  if [[ $subject == *[[:space:]]* ]]; then
     print -u2 'claude-prompt-broker: native owning thread is invalid; the normal approval remains available'
     exit 0
   fi

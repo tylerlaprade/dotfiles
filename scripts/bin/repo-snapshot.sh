@@ -30,12 +30,12 @@ mkdir -p $snapshots
 : >> $snapshots/.lock
 zsystem flock $snapshots/.lock
 rm -rf $snapshots/.staging-*(N/)
-commit=$(git -C $repository rev-parse HEAD)
+commit=$(git -C $repository rev-parse --verify HEAD) || [[ -n $commit ]]
 live=()
 changed=()
 zstat -L -A live +link $snapshots/current 2>/dev/null || live=()
 if [[ ! -d $snapshots/$commit ]]; then
-  staging=$(mktemp -d $snapshots/.staging-XXXXXX)
+  staging=$(mktemp -d $snapshots/.staging-XXXXXX) || [[ -d $staging ]]
   git -C $repository archive --format=tar $commit | tar -x -C $staging
   : > $staging/.in-use
   if (( $#live )) && since_live=$(git -C $repository diff --name-only --no-renames --diff-filter=d ${live[1]} $commit -- 2>/dev/null); then
@@ -53,10 +53,12 @@ if [[ ! -d $snapshots/$commit ]]; then
     shell=${words[1]:-}
     [[ ${shell:t} == env ]] && shell=${${words[2,-1]:#-*}[1]:-}
     if [[ ${shell:t} == (bash|sh|zsh) ]]; then
-      said=$($shell -n $staging/$file 2>&1) || problems+=$said$'\n'
+      said=$($shell -n $staging/$file 2>&1 || print -rn -- '|failed') || true
+      [[ $said != *'|failed' ]] || problems+=${said%'|failed'}
     fi
   done
-  compiled=$(/opt/homebrew/bin/python3 -I -m compileall -q -s $staging -p $snapshots/$commit $staging 2>&1) || problems+=$compiled
+  compiled=$(/opt/homebrew/bin/python3 -I -m compileall -q -s $staging -p $snapshots/$commit $staging 2>&1 || print -rn -- '|failed') || true
+  [[ $compiled != *'|failed' ]] || problems+=$(print -r -- ${compiled%'|failed'}) || true
   if [[ -n $problems ]]; then
     rm -rf $staging
     problems=${${problems//$staging\//}//$snapshots\/$commit\//}

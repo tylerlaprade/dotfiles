@@ -99,7 +99,8 @@ _resume_launch_opencode() {
 _resume_wait_claude() {
   local now usage seven_day resets_5h resets_7d fable resets_fable
   now=$(date +%s)
-  usage=$(_resume_claude_usage) || return 1
+  usage=$(_resume_claude_usage)
+  [[ -n "$usage" ]] || return 1
   IFS=$'\t' read -r seven_day resets_5h resets_7d fable resets_fable <<<"$usage"
 
   local weekly_hit=0 target=0
@@ -252,7 +253,8 @@ resume() {
 
   local selected_session="$session"
   if (( ! new_session )) && [[ -z "$selected_session" ]]; then
-    selected_session=$(_resume_last_session "$tool" "$$") || return 1
+    selected_session=$(_resume_last_session "$tool" "$$")
+    [[ -n "$selected_session" ]] || return 1
   fi
 
   local delay
@@ -281,7 +283,7 @@ resume() {
       [mM])                 delay=$(( num * 60 )) ;;
       [hH])                 delay=$(( num * 3600 )) ;;
       [dD])                 delay=$(( num * 86400 )) ;;
-      [aApP]|[aApP][mM])    delay=$(_resume_clock_delay "$num" "${rest:0:1}") || return 1 ;;
+      [aApP]|[aApP][mM])    delay=$(_resume_clock_delay "$num" "${rest:0:1}"); [[ -n "$delay" ]] || return 1 ;;
       *)
         echo "resume: unrecognized time/duration '$time_str' — use 3000s, 45m, 2h, 3d, or a clock time like 7p" >&2
         return 1 ;;

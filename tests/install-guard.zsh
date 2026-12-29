@@ -5,6 +5,7 @@
 
 repo_root="${0:A:h:h}"
 source "$repo_root/tests/lib/guard-sessions.zsh"
+source "$repo_root/tests/lib/output-and-status.zsh"
 
 # Each kind of install, removal, download and new dependency, with the item a lead approves for it.
 installs=(
@@ -333,9 +334,9 @@ native_child_after=$(jq -c '.dependencies["native-child-package"]="latest"' $pro
 native_child_patch=$(patch_event $native_child $'*** Begin Patch\n*** Update File: package.json\n@@\n-'"$native_child_before"$'\n+'"$native_child_after"$'\n*** End Patch' | jq --arg turn "turn-$native_child" '.turn_id=$turn')
 report "' native-child-package" "$(decide $manifest_guard "$native_child_patch" s-boss)" "manifest policy gates a native child of a retired nonworker root"
 
-native_classification=$(env $hook_env /bin/bash -c 'source "$1"; find_worker "$2" "" "" codex; printf "%s\t%s\n" "$worker_lead" "$worker_target"' \
-  bash "$repo_root/.claude/hooks/command-rules.sh" "$native_child" 2>&1)
-native_classification_code=$?
+output_and_status env $hook_env /bin/bash -c 'source "$1"; find_worker "$2" "" "" codex; printf "%s\t%s\n" "$worker_lead" "$worker_target"' \
+  bash "$repo_root/.claude/hooks/command-rules.sh" "$native_child"
+native_classification=$output native_classification_code=$code
 if ((native_classification_code != 0)) || [[ $native_classification != "Bossman Pro"$'\t'"$native_child" ]]; then
   print -u2 -- "not ok - native child classification lost its own target: $native_classification"
   ((failures++))

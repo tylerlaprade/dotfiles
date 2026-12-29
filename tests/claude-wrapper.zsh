@@ -2,6 +2,7 @@
 set -u
 
 repo_root=${0:A:h:h}
+source "$repo_root/tests/lib/output-and-status.zsh"
 fixture=$(mktemp -d /tmp/claude-wrapper-test.XXXXXX)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin"
@@ -71,9 +72,9 @@ mkdir -p "$fixture/.local/share/agents/current/ended"
 print -r -- 'Tyler ended this one.' > "$fixture/.local/share/agents/current/ended/ended-session"
 for launch in '--resume ended-session' '--resume=ended-session' '-r ended-session'; do
     : > "$fixture/calls"
-    refusal=$(WRAPPER_CALLS="$fixture/calls" PATH="$fixture/bin:$PATH" /bin/zsh -f -c 'source "$1"; shift; claude "$@"' \
-        wrapper-test "$fixture/wrapper.zsh" ${=launch} 2>&1)
-    [[ $? == 1 && $refusal == 'claude: not resumed. Tyler ended this one.' && ! -s "$fixture/calls" ]] ||
+    output_and_status env WRAPPER_CALLS="$fixture/calls" PATH="$fixture/bin:$PATH" /bin/zsh -f -c 'source "$1"; shift; claude "$@"' \
+        wrapper-test "$fixture/wrapper.zsh" ${=launch}
+    [[ $code == 1 && $output == 'claude: not resumed. Tyler ended this one.' && ! -s "$fixture/calls" ]] ||
         { print -u2 -- "An ended session started with $launch"; exit 1; }
 done
 

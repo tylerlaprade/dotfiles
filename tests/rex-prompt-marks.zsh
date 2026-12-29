@@ -2,10 +2,10 @@
 set -eu
 
 repo_root=${0:A:h:h}
-block=$(awk '/^if \[\[ \$TERM_PROGRAM == rex \]\]; then$/ { copying=1 } copying { print } copying && /^fi$/ { exit }' "$repo_root/.zshrc")
+block=$(awk '/^if \[\[ \$TERM_PROGRAM == rex \]\]; then$/ { copying=1 } copying { print } copying && /^fi$/ { exit }' "$repo_root/.zshrc") || [[ -n $block ]]
 [[ -n $block ]]
 
-fixture=$(mktemp -d /tmp/rex-prompt-marks-test.XXXXXX)
+fixture=$(mktemp -d /tmp/rex-prompt-marks-test.XXXXXX) || [[ -d $fixture ]]
 trap 'rm -f "$fixture/.zshrc"; rmdir "$fixture"' EXIT
 print -r -- "$block" > "$fixture/.zshrc"
 

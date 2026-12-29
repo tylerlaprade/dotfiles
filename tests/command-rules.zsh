@@ -303,9 +303,10 @@ for emitter_case emitter_stdout emitter_stderr emitter_status emitter_expected i
   jq -nc --arg stdout "$emitter_stdout" --arg stderr "$emitter_stderr" --argjson status "$emitter_status" \
     '{stdout:$stdout,stderr:$stderr,status:$status}' >"$emitter_fixture/scripts/result.json"
   : >"$emitter_fixture/scripts/calls"
-  emitter_output=$(HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
-    bash "$emitter_linked_hooks/command-rules.sh" "$emitter_fixture" 2>"$emitter_fixture/stderr")
+  HOME=$fake /bin/bash -c 'cd "$2" || exit; source "$1"; native_hook_harness; printf "resolved:%s\n" "$event_harness"' \
+    bash "$emitter_linked_hooks/command-rules.sh" "$emitter_fixture" >"$emitter_fixture/stdout" 2>"$emitter_fixture/stderr"
   emitter_code=$?
+  emitter_output=$(<"$emitter_fixture/stdout")
   emitter_calls=("${(@f)$(<"$emitter_fixture/scripts/calls")}")
   if ((emitter_code != 0 || ${#emitter_calls} != 1)) || [[ -s "$emitter_fixture/stderr" || -e "$emitter_fixture/unwanted" ]]; then
     print -u2 -- "not ok - emitter $emitter_case: caller status, helper call count or stderr changed"

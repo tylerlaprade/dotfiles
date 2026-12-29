@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
 repo_root="${0:A:h:h}"
+source "$repo_root/tests/lib/output-and-status.zsh"
 hook="$repo_root/.claude/hooks/auto-mode-block.sh"
 failures=0
 root=$(mktemp -d)
@@ -16,8 +17,8 @@ blocked() {
   jq -cn --arg command "$1" '{session_id: "worker", cwd: "/work", hook_event_name: "PermissionDenied", permission_mode: "auto",
     tool_name: "Bash", tool_input: {command: $command}, reason: "[Production Deploy]"}'
 }
-printed=$(blocked 'make deploy' | HOME=$root CLAUDE_PID=41 "$hook" 2>&1)
-check 'a block leaves the denial as it was' "$?:$printed" '0:'
+blocked 'make deploy' | output_and_status env HOME=$root CLAUDE_PID=41 "$hook"
+check 'a block leaves the denial as it was' "$code:$output" '0:'
 check 'a block is one line with its session, input and reason' \
   "$(jq -c '[.session, .name, .cwd, .tool, .input, .reason]' "$log")" \
   '["worker","Kid tabs","/work","Bash","{\"command\":\"make deploy\"}","[Production Deploy]"]'

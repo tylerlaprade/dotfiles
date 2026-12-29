@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root=${0:A:h:h}
-fixture=$(mktemp -d)
+fixture=$(mktemp -d) || [[ -d $fixture ]]
 trap 'rm -rf "$fixture"' EXIT
 cat > "$fixture/provider.py" <<'PY'
 import json
@@ -21,7 +21,8 @@ print -r -- "${hook/$original/$replacement}" > "$fixture/guard.sh"
 cp "$repo_root/.claude/hooks/session-store-guard.sh" "$fixture/session-store-guard.sh"
 
 offered() {
-  guard_result=$(print -r -- "$1" | bash "$fixture/guard.sh" 2>"$fixture/stderr") || return $?
+  print -r -- "$1" | bash "$fixture/guard.sh" >"$fixture/stdout" 2>"$fixture/stderr" || return $?
+  guard_result=$(<"$fixture/stdout")
   [[ ! -s "$fixture/stderr" ]] || {
     cat "$fixture/stderr" >&2
     print -u2 -- 'Guard fixture wrote unexpected stderr'
@@ -33,13 +34,13 @@ for command in \
   'node -e '\''import {createQueueClient} from "./scripts/queue-client.mjs"'\' \
   'cat ./scripts/queue-client.mjs' \
   'node --check ./scripts/queue-client.mjs'; do
-  event=$(jq -nc --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}')
+  event=$(jq -nc --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || [[ -n $event ]]
   offered "$event"
   [[ $guard_result == selector-reached ]] || { print -u2 -- "Selector missed: $command"; exit 1; }
 done
 
 for command in 'pwd' 'node --check ./ordinary.mjs'; do
-  event=$(jq -nc --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}')
+  event=$(jq -nc --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || [[ -n $event ]]
   offered "$event"
   [[ -z $guard_result ]] || { print -u2 -- "Ordinary command invoked queue provider: $command"; exit 1; }
 done

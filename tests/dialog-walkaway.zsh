@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
 repo_root="${0:A:h:h}"
+source "$repo_root/tests/lib/output-and-status.zsh"
 hook="$repo_root/.claude/hooks/dialog-walkaway.sh"
 failures=0
 root=$(mktemp -d)
@@ -50,20 +51,16 @@ code=$?
 print -r -- '#!/bin/sh
 printf "%s\n" "native identity is unknown" >&2
 exit 75' > "$root/home/.local/share/agents/current/bossman/bin/dialogs"
-error=$(print -r -- "$input" | env HOME="$root/home" REX_BLOCK=block:typed "$hook" 2>&1)
-code=$?
-[[ $code == 75 && $error == 'native identity is unknown' ]] && pass 'old entry exposes unresolved identity instead of silently attesting human input' || fail 'old entry exposes unresolved identity instead of silently attesting human input'
-error=$(env HOME="$root/home" "$hook" --typing-protocol 2>&1)
-code=$?
-[[ $code == 75 && $error == 'native identity is unknown' ]] && pass 'reader capability preserves the paired consumer refusal' || fail 'reader capability preserves the paired consumer refusal'
+print -r -- "$input" | output_and_status env HOME="$root/home" REX_BLOCK=block:typed "$hook"
+[[ $code == 75 && $output == 'native identity is unknown' ]] && pass 'old entry exposes unresolved identity instead of silently attesting human input' || fail 'old entry exposes unresolved identity instead of silently attesting human input'
+output_and_status env HOME="$root/home" "$hook" --typing-protocol
+[[ $code == 75 && $output == 'native identity is unknown' ]] && pass 'reader capability preserves the paired consumer refusal' || fail 'reader capability preserves the paired consumer refusal'
 print -r -- '#!/bin/sh
 printf "%s\n" "Usage: dialogs typed SESSION BLOCK PID TRANSCRIPT" >&2
 exit 1' > "$root/home/.local/share/agents/current/bossman/bin/dialogs"
-error=$(env HOME="$root/home" "$hook" --typing-protocol 2>&1)
-code=$?
-[[ $code == 1 && $error == 'Usage: dialogs typed SESSION BLOCK PID TRANSCRIPT' ]] && pass 'old paired consumer cannot advertise protocol2 through a new shell reader' || fail 'old paired consumer cannot advertise protocol2 through a new shell reader'
+output_and_status env HOME="$root/home" "$hook" --typing-protocol
+[[ $code == 1 && $output == 'Usage: dialogs typed SESSION BLOCK PID TRANSCRIPT' ]] && pass 'old paired consumer cannot advertise protocol2 through a new shell reader' || fail 'old paired consumer cannot advertise protocol2 through a new shell reader'
 rm "$root/home/.local/share/agents/current/bossman/bin/dialogs"
-error=$(env HOME="$root/home" "$hook" --typing-protocol 2>&1)
-code=$?
-[[ $code == 127 && $error != 2 ]] && pass 'missing paired consumer cannot advertise protocol2' || fail 'missing paired consumer cannot advertise protocol2'
+output_and_status env HOME="$root/home" "$hook" --typing-protocol
+[[ $code == 127 && $output != 2 ]] && pass 'missing paired consumer cannot advertise protocol2' || fail 'missing paired consumer cannot advertise protocol2'
 exit $(( failures > 0 ))

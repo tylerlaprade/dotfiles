@@ -2,9 +2,9 @@
 set -eu
 
 repo_root=${0:A:h:h}
-fixture=$(mktemp -d /tmp/session-guard-startup-test.XXXXXX)
-trap 'rm -f "$fixture/.zshrc"; rmdir "$fixture"' EXIT
-startup=$(awk '/^if \[\[ \$ZSH_EVAL_CONTEXT == file / { copying=1 } copying { print } copying && /^fi$/ { exit }' "$repo_root/.zshrc")
+fixture=$(mktemp -d /tmp/session-guard-startup-test.XXXXXX) || [[ -d $fixture ]]
+trap 'rm -f "$fixture/.zshrc" "$fixture/output"; rmdir "$fixture"' EXIT
+startup=$(awk '/^if \[\[ \$ZSH_EVAL_CONTEXT == file / { copying=1 } copying { print } copying && /^fi$/ { exit }' "$repo_root/.zshrc") || [[ -n $startup ]]
 [[ -n $startup ]]
 print -rl -- 'typeset -gi _ghostty_state=${TEST_PROMPT_STATE:-0}' \
     'session-guard() { print -r -- "CALLED:$*"; }' "$startup" > "$fixture/.zshrc"
@@ -12,9 +12,9 @@ print -rl -- 'typeset -gi _ghostty_state=${TEST_PROMPT_STATE:-0}' \
 check() {
     local expected=$1
     shift
-    local output count
-    output=$(ZDOTDIR="$fixture" TERM_PROGRAM=ghostty "$@" </dev/null 2>/dev/null)
-    count=$(print -r -- "$output" | awk '/^CALLED:shell-start$/ { count++ } END { print count+0 }')
+    local count
+    ZDOTDIR="$fixture" TERM_PROGRAM=ghostty "$@" </dev/null >"$fixture/output" 2>/dev/null
+    count=$(awk '/^CALLED:shell-start$/ { count++ } END { print count+0 }' "$fixture/output") || [[ -n $count ]]
     [[ $count == $expected ]] || { print -u2 -- "Expected $expected calls, got $count: $*"; return 1; }
 }
 
