@@ -67,8 +67,9 @@ the moment it ends. One that fails after that hears it was slowed.
 
 --for-tyler counts only while Tyler waits: his newest message in the session
 that runs the job, or in one that started it, is newer than that session's last
-final reply. Agents' lib/awaited.py works that out. Otherwise the job runs as an
-ordinary one, and heavy says so. When it can't be worked out, the mark counts,
+final reply. A message another session passed on for him counts as his. Agents'
+lib/awaited.py works that out. Otherwise the job runs as an ordinary one, and
+heavy says so. When it can't be worked out, the mark counts,
 since slowing Tyler down is the worse mistake.
 
 With --pre-push, which push-tests.py gives the checks it runs before a push,
