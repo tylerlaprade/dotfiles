@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from compression import zstd
+from contextlib import closing, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -36,6 +38,34 @@ def loaded() -> Sweep:
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return cast("Sweep", module)
+
+
+def review(turn: str, outcome: str, stamp: str) -> str:
+    action = {"tool": "exec_command", "command": ["/bin/zsh", "-lc", turn]}
+    request = {
+        "role": "user",
+        "type": "message",
+        "internal_chat_message_metadata_passthrough": {"turn_id": turn},
+        "content": [
+            {"text": value}
+            for value in (
+                "Planned action JSON:\n",
+                json.dumps(action),
+                ">>> APPROVAL REQUEST END\n",
+            )
+        ],
+    }
+    done = {
+        "type": "task_complete",
+        "turn_id": turn,
+        "last_agent_message": json.dumps(
+            {"outcome": outcome, "rationale": "Outside scope"}
+        ),
+    }
+    return "".join(
+        json.dumps({"type": kind, "timestamp": stamp, "payload": row}) + "\n"
+        for kind, row in (("response_item", request), ("event_msg", done))
+    )
 
 
 class NativeSweepTest(unittest.TestCase):
@@ -102,6 +132,93 @@ class NativeSweepTest(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "native failure"),
             ):
                 module.runtime_records()
+
+    def test_codex_worker_denials_join_claude_once_per_review(self) -> None:
+        module = loaded()
+        at = datetime.now(UTC).isoformat()
+        with tempfile.TemporaryDirectory() as folder:
+            module.HOME = Path(folder)
+            codex = module.HOME / ".codex"
+            codex.mkdir()
+            (codex / "worker-worker.config.toml").symlink_to("trial.config.toml")
+            (codex / "worker-lead.config.toml").touch()
+            log = module.HOME / ".local/state/agents/auto-mode/blocks.jsonl"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                json.dumps(
+                    {
+                        "session": "claude",
+                        "time": at,
+                        "cwd": "/work",
+                        "reason": "Deploy",
+                    }
+                )
+                + "\n"
+            )
+            with closing(sqlite3.connect(codex / "state_5.sqlite")) as db:
+                db.execute(
+                    "CREATE TABLE threads(thread_source TEXT, rollout_path TEXT)"
+                )
+                for parent, cwd in (
+                    ("worker", "/work"),
+                    ("lead", "/work"),
+                    ("worker", "/private/tmp/probe"),
+                ):
+                    path = codex / f"{parent}-{Path(cwd).name}.jsonl"
+                    db.execute(
+                        "INSERT INTO threads VALUES ('guardian_review', ?)",
+                        (str(path),),
+                    )
+                    meta = {
+                        "parent_thread_id": parent,
+                        "cwd": cwd,
+                        "thread_source": "guardian_review",
+                    }
+                    path.write_text(
+                        json.dumps({"type": "session_meta", "payload": meta})
+                        + "\n"
+                        + review(
+                            "first" if path.name == "worker-work.jsonl" else path.name,
+                            "deny",
+                            at,
+                        )
+                        + review("second", "allow", at)
+                    )
+                db.commit()
+            first = module.auto_mode(1)
+            self.assertEqual(module.auto_mode(1), first)
+            blocks = cast("list[dict[str, object]]", first["blocks"])
+            self.assertEqual([b["session"] for b in blocks], ["claude", "worker"])
+            self.assertEqual(
+                [blocks[1][key] for key in ("time", "tool", "reason")],
+                [at, "exec_command", "Outside scope"],
+            )
+            self.assertEqual(
+                cast("dict[str, list[str]]", json.loads(str(blocks[1]["input"])))[
+                    "command"
+                ][-1],
+                "first",
+            )
+            with (codex / "worker-work.jsonl").open("a") as handle:
+                handle.write(review("third", "deny", at))
+            raw = codex / "worker-work.jsonl"
+            compressed = raw.with_suffix(".jsonl.zst")
+            compressed.write_bytes(zstd.compress(raw.read_bytes()))
+            raw.unlink()
+            with closing(sqlite3.connect(codex / "state_5.sqlite")) as db:
+                db.execute(
+                    "UPDATE threads SET rollout_path = ? WHERE rollout_path = ?",
+                    (str(compressed), str(raw)),
+                )
+                db.commit()
+            report = module.auto_mode(1)
+            self.assertEqual(len(log.read_text().splitlines()), 3)
+            printed = io.StringIO()
+            with redirect_stdout(printed):
+                module.print_auto_mode(report)
+            self.assertIn("3 blocks", printed.getvalue())
+            self.assertIn("2 blocked: Outside scope", printed.getvalue())
+            self.assertIn("Codex worker", printed.getvalue())
 
     def test_auto_mode_counts_its_calls_blocks_and_prompts_and_leaves_out_probes(
         self,

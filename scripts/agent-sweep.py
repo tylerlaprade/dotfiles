@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Report live agent health, native turn failures, prompts and work left in flight.
 
-With --auto-mode, report instead on this Mac's Claude sessions that ran in auto
+With --auto-mode, import Codex worker denials and report Claude sessions in auto
 mode in the last --days days: the sessions, the tool calls made in auto mode,
 each block with its reason and input, and the approval prompts. Auto mode turns
 its third block in a row into a prompt, which the block log never sees, so a
@@ -12,19 +12,23 @@ blocks. Probes, the sessions in a temporary folder, are left out.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import mmap
 import os
+import sqlite3
 import subprocess
 import sys
 import time
 from collections import defaultdict
+from compression import zstd
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 type JSON = dict[str, object]
 
@@ -45,10 +49,9 @@ SECONDS_PER_DAY = 86_400
 
 def read_json(path: Path) -> JSON | None:
     try:
-        value = parse_json(path.read_text())
-    except OSError, ValueError:
+        return json_object(path.read_text())
+    except OSError, UnicodeDecodeError:
         return None
-    return cast("JSON", value) if isinstance(value, dict) else None
 
 
 def alive(pid: object) -> bool:
@@ -260,19 +263,27 @@ def sweep() -> list[JSON]:
     return report
 
 
-def rows_of(path: Path) -> list[JSON]:
+def json_object(text: object) -> JSON | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        value = parse_json(text)
+    except ValueError:
+        return None
+    return cast("JSON", value) if isinstance(value, dict) else None
+
+
+def rows_of(path: Path) -> Iterator[JSON]:
     if not path.exists():
-        return []
-    rows: list[JSON] = []
-    with path.open(encoding="utf-8", errors="replace") as handle:
+        return
+    with (
+        zstd.open(path, "rt", encoding="utf-8", errors="replace")
+        if path.suffix == ".zst"
+        else path.open(encoding="utf-8", errors="replace")
+    ) as handle:
         for line in handle:
-            try:
-                value = parse_json(line)
-            except ValueError:
-                continue
-            if isinstance(value, dict):
-                rows.append(cast("JSON", value))
-    return rows
+            if (row := json_object(line)) is not None:
+                yield row
 
 
 def ran_in_auto_mode(transcript: Path) -> bool:
@@ -305,7 +316,7 @@ def tool_calls(row: JSON) -> list[str]:
 
 
 def auto_mode_session(transcript: Path, start: float) -> JSON | None:
-    rows = rows_of(transcript)
+    rows = list(rows_of(transcript))
     cwd = next((str(row["cwd"]) for row in rows if row.get("cwd") is not None), "")
     if cwd.startswith(TEMPORARY):
         return None
@@ -373,11 +384,105 @@ def auto_mode_prompts(start: float, blocks: list[JSON]) -> list[JSON]:
     return [prompt for prompt in prompts.values() if seconds(prompt) >= start]
 
 
+def review_action(payload: JSON) -> JSON | None:
+    if payload.get("role") != "user":
+        return None
+    match cast("list[JSON]", payload.get("content", [])):
+        case [
+            *_,
+            {"text": "Planned action JSON:\n"},
+            {"text": action},
+            {"text": ">>> APPROVAL REQUEST END\n"},
+        ]:
+            return json_object(action)
+        case _:
+            return None
+
+
+def codex_denials(path: Path, workers: set[str]) -> Iterator[JSON]:
+    rows = rows_of(path)
+    meta = cast("JSON", next(rows, {}).get("payload", {}))
+    parent = str(meta.get("parent_thread_id"))
+    cwd = str(meta.get("cwd"))
+    if parent not in workers or str(Path(cwd).resolve()).startswith(TEMPORARY):
+        return
+    actions: dict[str, JSON] = {}
+    for row in rows:
+        payload = cast("JSON", row.get("payload", {}))
+        if (
+            row.get("type") == "response_item"
+            and (action := review_action(payload)) is not None
+        ):
+            metadata = cast(
+                "JSON", payload.get("internal_chat_message_metadata_passthrough", {})
+            )
+            if isinstance(turn := metadata.get("turn_id"), str):
+                actions[turn] = action
+        if row.get("type") != "event_msg" or payload.get("type") != "task_complete":
+            continue
+        turn = str(payload.get("turn_id"))
+        action = actions.pop(turn, None)
+        decision = json_object(payload.get("last_agent_message"))
+        if (
+            action is not None
+            and decision is not None
+            and decision.get("outcome") == "deny"
+        ):
+            yield {
+                "time": row["timestamp"],
+                "session": parent,
+                "name": f"Codex {parent}",
+                "cwd": cwd,
+                "tool": action["tool"],
+                "input": json.dumps(action, ensure_ascii=False)[:2000],
+                "reason": decision.get("rationale"),
+                "review_turn": turn,
+                "harness": "codex",
+            }
+
+
+def import_codex_denials(log: Path) -> None:
+    home = HOME / ".codex"
+    workers = {
+        p.name.removeprefix("worker-").removesuffix(".config.toml")
+        for p in home.glob("worker-*.config.toml")
+        if p.is_symlink()
+    }
+    if len(workers) == 0:
+        return
+    state = home / "state_5.sqlite"
+    with closing(sqlite3.connect(f"{state.as_uri()}?mode=ro", uri=True)) as db:
+        paths = cast(
+            "list[tuple[str]]",
+            db.execute(
+                "SELECT rollout_path FROM threads WHERE thread_source='guardian_review'"
+            ).fetchall(),
+        )
+    blocks = [
+        block for (path,) in paths for block in codex_denials(Path(path), workers)
+    ]
+    if len(blocks) == 0:
+        return
+    log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with os.fdopen(
+        os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab", buffering=0
+    ) as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        seen = {row.get("review_turn") for row in rows_of(log)}
+        for block in blocks:
+            turn = block["review_turn"]
+            if turn not in seen:
+                handle.write((json.dumps(block, ensure_ascii=False) + "\n").encode())
+                seen.add(turn)
+
+
 def auto_mode(days: float) -> JSON:
     start = time.time() - days * SECONDS_PER_DAY
+    log = HOME / ".local/state/agents/auto-mode/blocks.jsonl"
+    import_codex_denials(log)
     blocks = [
         block
-        for block in rows_of(HOME / ".local/state/agents/auto-mode/blocks.jsonl")
+        for block in rows_of(log)
         if not str(block.get("cwd")).startswith(TEMPORARY)
     ]
     sessions = [
@@ -397,11 +502,14 @@ def auto_mode(days: float) -> JSON:
 
 def shown_input(entry: JSON) -> str:
     text = str(entry.get("input"))
-    try:
-        value = parse_json(text)
-    except ValueError:
-        return text
-    command = cast("JSON", value).get("command") if isinstance(value, dict) else None
+    value = json_object(text)
+    command = value.get("command") if value is not None else None
+    if isinstance(command, list):
+        match cast("list[object]", command):
+            case [_, "-lc", str(script)]:
+                return script
+            case _:
+                return text
     return command if isinstance(command, str) else text
 
 
@@ -418,6 +526,10 @@ def print_auto_mode(report: JSON) -> None:
         f"Last {report['days']} days: {len(sessions)} sessions in auto mode, {calls} tool calls, {len(blocks)} blocks, "
         f"{len(prompts)} approval prompts, {len(repeated)} of them after repeated blocks."
     )
+    if (codex_count := sum(block.get("harness") == "codex" for block in blocks)) > 0:
+        print(
+            f"  {codex_count} of the blocks came from Codex workers. Session, tool and prompt counts cover Claude only."
+        )
     for session in sessions:
         print(
             f"  {session['name']} [{str(session['session'])[:8]}] {session['tool_calls']} calls, {session['cwd']}"
