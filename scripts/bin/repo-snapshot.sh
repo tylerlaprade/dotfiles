@@ -41,7 +41,7 @@ if [[ ! -d $snapshots/$commit ]]; then
   if (( $#live )) && since_live=$(git -C $repository diff --name-only --no-renames --diff-filter=d ${live[1]} $commit -- 2>/dev/null); then
     changed=(${(f)since_live})
   else
-    changed=(${(f)"$(git -C $repository ls-tree -r --name-only $commit)"})
+    changed=(${(f)"$(git -C $repository ls-tree -r --name-only $commit)"}) || (( $#changed ))
   fi
   problems=""
   for file in $changed; do

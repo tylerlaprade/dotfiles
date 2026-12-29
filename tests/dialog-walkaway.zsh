@@ -50,6 +50,8 @@ code=$?
 [[ $code == 0 && $(<"$CALLS") == "submitted|auto|block:typed|pid||$input" ]] && pass 'old entry without a harness uses synchronous native auto resolution' || fail 'old entry without a harness uses synchronous native auto resolution'
 print -r -- '#!/bin/sh
 printf "%s\n" "native identity is unknown" >&2
+(while kill -CONT $$ 2>/dev/null; do sleep 0.05; done) >/dev/null 2>&1 &
+kill -STOP $$
 exit 75' > "$root/home/.local/share/agents/current/bossman/bin/dialogs"
 print -r -- "$input" | output_and_status env HOME="$root/home" REX_BLOCK=block:typed "$hook"
 [[ $code == 75 && $output == 'native identity is unknown' ]] && pass 'old entry exposes unresolved identity instead of silently attesting human input' || fail 'old entry exposes unresolved identity instead of silently attesting human input'

@@ -11,6 +11,11 @@ from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bin" / "repo-snapshot.sh"
 
+PAUSED_WITH_ITS_PARENT = """\
+(while kill -CONT $$ $PPID; do sleep 0.05; done) >/dev/null 2>&1 &
+kill -STOP $PPID $$
+"""
+
 
 @final
 class RepoSnapshotTest(unittest.TestCase):
@@ -78,6 +83,23 @@ class RepoSnapshotTest(unittest.TestCase):
             any((self.snapshots / commit / "lib" / "__pycache__").glob("memory.*.pyc"))
         )
         self.assertTrue((self.snapshots / commit / ".in-use").exists())
+
+    def test_a_snapshot_is_built_though_it_is_paused_while_it_reads_from_a_program(
+        self,
+    ) -> None:
+        _ = self.committed("first = 1\n")
+        self.refreshed()
+        commit = self.committed("second = 2\n")
+        programs = self.home / "bin"
+        programs.mkdir()
+        for name in ("git", "mktemp"):
+            program = programs / name
+            program.write_text(
+                f'#!/bin/sh\n{PAUSED_WITH_ITS_PARENT}exec /usr/bin/{name} "$@"\n'
+            )
+            program.chmod(0o755)
+        self.refreshed()
+        self.assertEqual((self.snapshots / "current").readlink(), Path(commit))
 
     def test_an_uncommitted_edit_never_reaches_the_snapshot(self) -> None:
         commit = self.committed("ONE = 1\n")

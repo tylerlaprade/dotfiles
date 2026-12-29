@@ -35,6 +35,10 @@ esac
 """
 OTHER_COMMAND = {"command": "touch other", "description": "Make another marker"}
 DEADLINE_SECONDS = 60.0
+PAUSED_ONCE = """\
+(while kill -CONT $$ 2>/dev/null; do sleep 0.05; done) >/dev/null 2>&1 &
+kill -STOP $$
+"""
 LOOP = "while kill -0 $PPID 2>/dev/null && "
 QUICK_POLLS = {
     "read -r -t 1 answer": "read -r -t 0.05 answer",
@@ -301,6 +305,14 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertEqual(self.holding(), [])
         self.assertFalse((self.fake / "holder-calls").exists())
+
+    def test_a_pause_while_the_codex_subject_is_read_still_makes_a_hold(self) -> None:
+        leads = self.tools / "leads"
+        shebang, program = leads.read_text().split("\n", 1)
+        leads.write_text(f"{shebang}\n{PAUSED_ONCE}{program}")
+        broker = self.native_hold()
+        _ = self.held_prompt().write_text("allow\n")
+        self.assertIn("allow", self.released(broker))
 
     def test_codex_native_denial_returns_message_and_releases_the_hold(self) -> None:
         broker = self.native_hold()
