@@ -28,6 +28,7 @@ PATH_STATES = re.compile(r'"PathState" => \{\n((?:\t+".*" => (?:true|false)\n)+)
 PATH_STATE = re.compile(r'"(.*)" => (true|false)')
 ENVIRONMENT = re.compile(r"^\tenvironment = \{\n(.*?)^\t\}$", re.MULTILINE | re.DOTALL)
 VARIABLE = re.compile(r"^\t\t(\w+) => (.*)$", re.MULTILINE)
+OPEN_FILES = re.compile(r"^\t\tmaxfiles \(soft\) => (\d+)$", re.MULTILINE)
 UNDERSTOOD = {
     "Label",
     "ProgramArguments",
@@ -39,6 +40,7 @@ UNDERSTOOD = {
     "KeepAlive",
     "ProcessType",
     "EnvironmentVariables",
+    "SoftResourceLimits",
     *SCHEDULES,
 }
 
@@ -94,6 +96,11 @@ def held_environment(printed: str) -> dict[str, str]:
     return {name: held[name] for name in held.keys() - LAUNCHD_VARIABLES}
 
 
+def held_limits(printed: str) -> dict[str, int]:
+    files = OPEN_FILES.search(printed)
+    return {} if files is None else {"NumberOfFiles": int(files.group(1))}
+
+
 def arguments_block(job: dict[str, object]) -> str:
     listed = job.get("ProgramArguments")
     words = cast("list[object]", listed) if isinstance(listed, list) else []
@@ -106,6 +113,11 @@ def outdated(job: dict[str, object], printed: str) -> list[str]:
     conditions = cast("dict[str, object]", kept) if isinstance(kept, dict) else {}
     unknown += [
         f"KeepAlive {name}" for name in sorted(conditions.keys() - {"PathState"})
+    ]
+    limits = cast("dict[str, int]", job.get("SoftResourceLimits", {}))
+    unknown += [
+        f"SoftResourceLimits {name}"
+        for name in sorted(limits.keys() - {"NumberOfFiles"})
     ]
     if len(unknown) > 0:
         raise ValueError(
@@ -135,6 +147,7 @@ def outdated(job: dict[str, object], printed: str) -> list[str]:
         "ProcessType": spawned is not None
         and spawned.split()[0] == SPAWN_TYPES[str(job.get("ProcessType", "Standard"))],
         "EnvironmentVariables": held_environment(printed) == environment,
+        "SoftResourceLimits": held_limits(printed) == limits,
         "StartCalendarInterval": in_order(held_calendars(printed))
         == in_order(calendars(job.get("StartCalendarInterval"))),
         "WatchPaths": cast("list[str]", WATCHED.findall(printed))

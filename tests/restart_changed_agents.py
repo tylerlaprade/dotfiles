@@ -61,6 +61,10 @@ def shown(job: dict[str, object], process: int | None) -> str:
     lines += [f"\t\t{name} => {value}" for name, value in variables.items()]
     lines += [f"\t\tXPC_SERVICE_NAME => {job['Label']}", "\t}", ""]
     lines += [f"\tminimum runtime = {job.get('ThrottleInterval', 10)}"]
+    if "SoftResourceLimits" in job:
+        limits = cast("dict[str, int]", job["SoftResourceLimits"])
+        lines += ["\tresource limits = {"]
+        lines += [f"\t\tmaxfiles (soft) => {limits['NumberOfFiles']}", "\t}", ""]
     if process is not None:
         lines += [f"\tpid = {process}"]
     if "StartCalendarInterval" in job:
@@ -359,6 +363,11 @@ class RestartChangedAgentsTest(unittest.TestCase):
                 "test.path",
                 {"EnvironmentVariables": {"PATH": "/bin"}},
                 {"EnvironmentVariables": {"PATH": "/usr/bin"}},
+            ),
+            (
+                "test.files",
+                {"SoftResourceLimits": {"NumberOfFiles": 256}},
+                {"SoftResourceLimits": {"NumberOfFiles": 10240}},
             ),
         ]
         for label, before, after in cases:
