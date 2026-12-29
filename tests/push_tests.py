@@ -509,6 +509,9 @@ class PausedForMemoryTest(ScratchPush):
         self.assertIn("push-tests: tests/paused.py passed in", said)
         self.assertEqual(self.paused_check_runs(), 2)
         self.assertEqual(said.count("push-tests: tests/other.py passed in"), 1)
+        [flake] = self.flakes()
+        self.assertEqual(flake.parent.name, "tests+paused.py")
+        self.assertIn("FAIL: test_paused_check_passes", flake.read_text())
 
     def test_a_test_that_fails_again_after_a_memory_pause_refuses_the_push(
         self,
@@ -692,6 +695,7 @@ class CargoPushTestsTest(ScratchPush):
                 pushed = self.push()
                 self.assertEqual(self.remote_has(commit), paused, pushed.stderr)
                 self.assertEqual("so it runs once more" in pushed.stderr, paused)
+                self.assertEqual(len(self.flakes()), int(paused))
                 self.assertEqual(self.paused_check_runs(), runs)
 
     def test_a_check_that_fails_and_then_passes_on_the_same_tree_is_kept_as_a_flake(

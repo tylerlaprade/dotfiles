@@ -611,27 +611,30 @@ def runs_once_more(name: str) -> str:
 
 
 def run_test_again_if_paused(
-    repository: Repository, folder: Path, test: PurePosixPath
+    repository: Repository, folder: Path, run: TestRun
 ) -> tuple[bool, list[str]]:
     started = datetime.now(UTC)
-    passed, lines = run_test(repository, folder, test)
+    passed, lines = run_test(repository, folder, run.test)
     if passed or not paused_for_memory_since(started):
         return passed, lines
-    passed, again = run_test(repository, folder, test)
-    return passed, [*lines, runs_once_more(str(test)), *again]
+    failure = Failure("\n".join(lines), time.time())
+    passed, again = run_test(repository, folder, run.test)
+    if passed and run.result is not None:
+        run.result.keep_flake(failure)
+    return passed, [*lines, runs_once_more(str(run.test)), *again]
 
 
 def run_unless_under_way(
     repository: Repository, folder: Path, run: TestRun
 ) -> tuple[bool, list[str]]:
     if run.result is None:
-        return run_test_again_if_paused(repository, folder, run.test)
+        return run_test_again_if_paused(repository, folder, run)
     with run.result.claim() as descriptor:
         if descriptor is None or run.result.passed():
             return True, []
         failure = run.result.failure()
         os.ftruncate(descriptor, 0)
-        passed, lines = run_test_again_if_paused(repository, folder, run.test)
+        passed, lines = run_test_again_if_paused(repository, folder, run)
         _ = os.write(
             descriptor, ((PASSED if passed else FAILED) + "\n".join(lines)).encode()
         )
@@ -849,6 +852,9 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
             output.append(line)
             print(line, end="", file=sys.stderr, flush=True)
     passed = check.returncode == 0
+    once_more = runs_once_more(f"./{CARGO_CHECK}") + "\n"
+    if once_more in output:
+        failure = Failure("".join(output[: output.index(once_more)]), time.time())
     if before and is_as_committed(working_tree, tree):
         result.path.parent.mkdir(parents=True, exist_ok=True)
         _ = result.path.write_text(PASSED if passed else FAILED + "".join(output))
