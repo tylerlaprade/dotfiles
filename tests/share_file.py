@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import IO, Protocol, cast, override
@@ -50,6 +51,8 @@ time.sleep = end_at_the_second_pause
 class ShareFileScript(Protocol):
     ICLOUD_DRIVE: Path
     STATE: Path
+    PORT: int
+    Preview: type[BaseHTTPRequestHandler]
     PREPARE_INBOX: str
     CHECK_ARRIVAL: str
 
@@ -79,6 +82,10 @@ class ShareFileTestCase(unittest.TestCase):
         self.script.ICLOUD_DRIVE = self.root / "iCloud"
         self.script.STATE = self.root / "state"
         self.script.ICLOUD_DRIVE.mkdir()
+        self.enterContext(
+            mock.patch.object(self.script, "start_service", self.start_service)
+        )
+        self.server: ThreadingHTTPServer | None = None
         self.sources = self.root / "work"
         self.sources.mkdir()
         self.session_terminal = "block:abc"
@@ -97,6 +104,17 @@ class ShareFileTestCase(unittest.TestCase):
         ):
             self.enterContext(mock.patch.object(self.script, name, replacement))
         self.enterContext(mock.patch.object(mac_in_use, "survey", self.current_survey))
+
+    def start_service(self) -> None:
+        if self.server is None:
+            self.server = self.enterContext(
+                ThreadingHTTPServer(("127.0.0.1", 0), self.script.Preview)
+            )
+            self.script.PORT = self.server.server_port
+            worker = threading.Thread(target=self.server.serve_forever, args=(0.01,))
+            worker.start()
+            self.addCleanup(worker.join)
+            self.addCleanup(self.server.shutdown)
 
     def current_survey(self) -> mac_in_use.Survey:
         return self.survey
@@ -258,6 +276,12 @@ class ForAnAgentTest(ShareFileTestCase):
 
 
 class ForTylerTest(ShareFileTestCase):
+    def test_pending_icloud_still_gives_a_browser_link(self) -> None:
+        self.survey = mac_in_use.Survey([mac(PRO, 1, None)], ["air"])
+        status, out, _ = self.share(str(self.source("song.wav", "one")), "tyler")
+        self.assertEqual(status, 3)
+        self.assertRegex(out, r"http://localhost:\d+/[a-f0-9]{32}\b")
+
     def test_the_file_lands_in_icloud_drive_under_its_own_name(self) -> None:
         report = self.source("Quarterly report.pdf", "one")
         status, out, _ = self.share(str(report), "tyler")
@@ -386,6 +410,8 @@ script = tests.load_script()
 script.ICLOUD_DRIVE = Path({str(self.script.ICLOUD_DRIVE)!r})
 script.STATE = Path({str(self.script.STATE)!r})
 script.this_host = lambda: tests.HERE
+script.start_service = lambda: None
+script.link = lambda item: item.name
 tests.mac_in_use.survey = lambda: tests.mac_in_use.Survey([tests.mac(tests.PRO, 1, None)], [])
 take_turn = script.fcntl.flock
 def say_then_take_turn(lock, kind):

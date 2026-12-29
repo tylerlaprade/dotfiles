@@ -4,8 +4,8 @@
 Puts each PATH where WHO can open it and prints what to say about it. WHO is `tyler`, or the name or id of another
 session. A folder travels as one zip.
 
-  share-file report.pdf tyler    iCloud Drive > From agents, which both Macs and his phone sync. Nothing opens or
-                                 sounds; Tyler finds it when he looks. It prints the words to tell him.
+  share-file report.pdf tyler    iCloud Drive > From agents, which both Macs and his phone sync. Include the browser
+                                 link in the reply along with the iCloud delivery status. Nothing opens by itself.
   share-file report.pdf builder  Prints the file's full path for the session named builder. On that session's own
                                  Mac nothing is copied. On the other Mac the file is copied into
                                  ~/.local/state/share-file/inbox and the path printed is that Mac's.
@@ -21,19 +21,31 @@ other Mac did not answer or iCloud has not delivered it yet; do not tell Tyler i
 
 from __future__ import annotations
 
+import ctypes
 import fcntl
 import hashlib
 import json
+import mimetypes
+import os
+import plistlib
+import re
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from http import HTTPStatus
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast, override
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from typing import BinaryIO
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
@@ -156,6 +168,204 @@ class Placed(NamedTuple):
     size: int
     mtime: int
     sha256: str
+    token: str
+
+
+CHUNK = 256 * 1024
+PORT = 43179
+BIND = "127.0.0.1"
+LABEL = "com.tylerlaprade.share-file"
+POLICY = (
+    "sandbox allow-scripts allow-downloads; default-src 'none'; "
+    "script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; "
+    "img-src data: blob:; media-src data: blob:; font-src data:; "
+    "connect-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+
+def start_service() -> None:
+    domain = f"gui/{os.getuid()}"
+    plist = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
+    job = plistlib.dumps(
+        {
+            "Label": LABEL,
+            "ProgramArguments": [
+                "/bin/bash",
+                "-c",
+                'exec /opt/homebrew/bin/python3 -I "$HOME/.local/share/dotfiles/current/scripts/share-file.py" --serve',
+            ],
+            "Sockets": {"Preview": {"SockNodeName": BIND, "SockServiceName": PORT}},
+        }
+    )
+    if plist.exists() and plist.read_bytes() != job:
+        raise ShareError(f"unexpected settings in {plist}")
+    if not plist.exists():
+        _ = plist.write_bytes(job)
+    elif (
+        subprocess.run(
+            ["/bin/launchctl", "print", f"{domain}/{LABEL}"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        return
+    result = subprocess.run(
+        ["/bin/launchctl", "bootstrap", domain, str(plist)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ShareError(f"could not load {LABEL}: {result.stderr.strip()}")
+
+
+def check_path(token: str) -> str:
+    return "/check/" + hashlib.sha256(token.encode()).hexdigest()
+
+
+def link(item: Placed) -> str:
+    with closing(HTTPConnection(BIND, PORT, timeout=15)) as client:
+        client.request("HEAD", check_path(item.token))
+        response = client.getresponse()
+        if response.status != HTTPStatus.OK or response.headers.get(
+            "Content-Length"
+        ) != str(item.size):
+            raise ShareError(
+                f"{item.name} failed its browser check (HTTP {response.status})"
+            )
+    return f"http://localhost:{PORT}/{item.token}"
+
+
+def byte_range(value: str, size: int) -> tuple[int, int] | None:
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", value)
+    if match is None or not any(match.groups()):
+        return None
+    first, last = match.groups()
+    if first == "":
+        return max(0, size - int(last)), size
+    return int(first), min(size, int(last) + 1) if last != "" else size
+
+
+def registered(path: str, *, head: bool) -> dict[str, str] | None:
+    for record in read_records().values():
+        token = record.get("token")
+        if token is not None and (
+            path == f"/{token}" or (head and path == check_path(token))
+        ):
+            return record
+    return None
+
+
+def preview_file(record: dict[str, str], copy: BinaryIO) -> bool:
+    folder = ICLOUD_DRIVE / SHARED_FOLDER
+    path = folder / record["name"]
+    if (
+        path.parent != folder
+        or folder.is_symlink()
+        or path.is_symlink()
+        or not path.is_file()
+    ):
+        return False
+    content = hashlib.sha256()
+    with path.open("rb") as source:
+        while (chunk := source.read(CHUNK)) != b"":
+            content.update(chunk)
+            copy.write(chunk)
+    return content.hexdigest() == record["sha256"]
+
+
+class Preview(BaseHTTPRequestHandler):
+    timeout = 15
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        host = self.headers.get("Host", "")
+        if (
+            re.fullmatch(r"(?:localhost|127[.]0[.]0[.]1|\[::1\])(?::[0-9]+)?", host)
+            is None
+        ):
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        record = registered(self.path, head=self.command == "HEAD")
+        with tempfile.TemporaryFile() as copy:
+            try:
+                available = record is not None and preview_file(record, copy)
+            except OSError:
+                available = False
+            if not available or record is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.respond(record["name"], copy)
+
+    def respond(self, name: str, copy: BinaryIO) -> None:
+        size = copy.seek(0, os.SEEK_END)
+        part = byte_range(self.headers.get("Range", ""), size)
+        start, stop = (0, size) if part is None else part
+        if start >= stop and part is not None:
+            self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return
+        self.send_response(
+            HTTPStatus.OK if part is None else HTTPStatus.PARTIAL_CONTENT
+        )
+        if part is not None:
+            self.send_header("Content-Range", f"bytes {start}-{stop - 1}/{size}")
+        mime, _ = mimetypes.guess_file_type(name)
+        inline = mime is not None and (
+            mime.startswith(("audio/", "video/", "image/"))
+            or mime in {"application/pdf", "text/plain", "text/html"}
+        )
+        disposition = "inline" if inline else "attachment"
+        self.send_header(
+            "Content-Disposition", f"{disposition}; filename*=UTF-8''{quote(name)}"
+        )
+        self.send_header(
+            "Content-Type",
+            mime if inline and mime is not None else "application/octet-stream",
+        )
+        if mime in {"text/html", "image/svg+xml"}:
+            self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(stop - start))
+        self.end_headers()
+        if self.command == "GET":
+            copy.seek(start)
+            while start < stop:
+                chunk = copy.read(min(stop - start, CHUNK))
+                self.wfile.write(chunk)
+                start += len(chunk)
+
+
+def serve() -> None:
+    system = ctypes.CDLL(None)
+    descriptors = ctypes.POINTER(ctypes.c_int)()
+    count = ctypes.c_size_t()
+    error = cast(
+        "int",
+        system.launch_activate_socket(
+            b"Preview", ctypes.byref(descriptors), ctypes.byref(count)
+        ),
+    )
+    if error != 0 or count.value != 1:
+        raise ShareError(f"launchd socket error {error}, {count.value} listeners")
+    with ThreadingHTTPServer((BIND, PORT), Preview, bind_and_activate=False) as server:
+        server.socket.close()
+        server.socket = socket.socket(fileno=cast("int", descriptors[0]))
+        server.daemon_threads = False
+        server.timeout = 30
+        while select.select([server.socket], [], [], server.timeout)[0] != []:
+            server.handle_request()
 
 
 def existing(argument: str) -> Path:
@@ -262,8 +472,9 @@ def read_records() -> dict[str, dict[str, str]]:
 def write_records(records: dict[str, dict[str, str]]) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     path = STATE / "tyler.json"
-    partial = path.with_suffix(".json.partial")
-    _ = partial.write_text(json.dumps(records, indent=2, sort_keys=True))
+    with tempfile.NamedTemporaryFile(dir=STATE, mode="w", delete=False) as handle:
+        partial = Path(handle.name)
+        json.dump(records, handle, indent=2, sort_keys=True)
     partial.replace(path)
 
 
@@ -292,7 +503,7 @@ def place(
     target = folder / name
     current = digest(target) if target.is_file() else None
     ours = current is None or (record is not None and current == record["sha256"])
-    if not ours and current != content:
+    if target.is_symlink() or (not ours and current != content):
         other = free_name(folder, name)
         said.append(
             f"{name} in {SHARED_FOLDER} is a different file, "
@@ -304,12 +515,19 @@ def place(
     if current == content:
         said.append(f"{name} is already there and unchanged.")
     else:
-        partial = folder / f".{name}.partial"
+        partial = folder / f".{os.urandom(16).hex()}.partial"
         shutil.copyfile(sendable, partial)
         partial.replace(target)
-    records[origin] = {"name": name, "sha256": content}
+    token = os.urandom(16).hex()
+    for other in records.values():
+        if other["name"] == name:
+            if current == content and other["sha256"] == content:
+                token = other.get("token", token)
+            else:
+                other.pop("token", None)
+    records[origin] = {"name": name, "sha256": content, "token": token}
     found = target.stat()
-    return Placed(name, found.st_size, int(found.st_mtime), content)
+    return Placed(name, found.st_size, int(found.st_mtime), content, token)
 
 
 def in_words(names: list[str]) -> tuple[str, str]:
@@ -329,12 +547,30 @@ def arrived_on(host: str, placed: list[Placed]) -> bool:
         return False
 
 
+def print_links(placed: list[Placed]) -> None:
+    try:
+        start_service()
+    except (OSError, ShareError) as error:
+        print(f"share-file: browser links unavailable: {error}", file=sys.stderr)
+    else:
+        for item in placed:
+            try:
+                print(f"Command-click {item.name}: {link(item)}", flush=True)
+            except (OSError, HTTPException, ShareError) as error:
+                print(
+                    f"share-file: browser link unavailable for {item.name}: {error}",
+                    file=sys.stderr,
+                )
+
+
 def for_tyler(sources: list[Path]) -> int:
     if not ICLOUD_DRIVE.is_dir():
         raise ShareError(
             "iCloud Drive is not on this Mac, so there is nowhere to put it"
         )
     folder = ICLOUD_DRIVE / SHARED_FOLDER
+    if folder.is_symlink():
+        raise ShareError(f"{folder} is a symbolic link")
     folder.mkdir(exist_ok=True)
     said: list[str] = []
     placed: list[Placed] = []
@@ -346,6 +582,7 @@ def for_tyler(sources: list[Path]) -> int:
                 place(packed(source, Path(scratch)), origin, folder, records, said)
             )
             write_records(records)
+        print_links(placed)
     for line in said:
         print(line)
     names, verb = in_words([item.name for item in placed])
@@ -392,4 +629,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--serve"]:
+        serve()
+    else:
+        sys.exit(main())
