@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import plistlib
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from typing import cast, final, override
@@ -12,6 +14,120 @@ from typing import cast, final, override
 from tests.lib.settings_mac import DOMAIN, SettingsTest
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+@final
+class ShortcutsTest(SettingsTest):
+    def test_account_shortcuts_report_only_names(self) -> None:
+        home = self.host.home
+        domain = "com.zeitalabs.jottleai"
+        app = home / "Applications/Monologue.app/Contents"
+        app.mkdir(parents=True)
+        _ = (app / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": domain})
+        )
+        prefs = home / "Library/Preferences"
+        prefs.mkdir(parents=True)
+        _ = (prefs / f"{domain}.plist").write_bytes(
+            plistlib.dumps(
+                {"myHotKey": "private", "shortcut": "private", "other": "private"}
+            )
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(REPOSITORY / "scripts/sync/check-app-settings.py"),
+                "--dry-run",
+            ],
+            env={"HOME": str(home)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn(f"Monologue ({domain}): myHotKey, shortcut", result.stdout)
+        self.assertNotIn("private", result.stdout)
+
+    def test_seeded_mac_waits_for_other_mac(self) -> None:
+        domain = "com.meta.endo"
+        bindings = Path(".codex/keybindings.json")
+        rules = REPOSITORY / "scripts/setup/macos-defaults.conf"
+        script = "sync-app-settings.py"
+
+        def sync_apps(home: Path) -> None:
+            _ = subprocess.run(
+                [sys.executable, str(home / "Code/dotfiles/scripts/sync" / script)],
+                env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+        for mac, option, command in (
+            (self.host, "holdOption", "LeftCommand"),
+            (self.laptop, "doubleTapRightOption", "RightCommand"),
+        ):
+            (mac.home / "Code").mkdir()
+            (mac.home / "Code/dotfiles").symlink_to(mac.repo)
+            (mac.home / bindings).parent.mkdir()
+            _ = (mac.home / bindings).write_text(
+                json.dumps([{"command": "globalDictationHold", "key": command}])
+            )
+            _ = (mac.repo / "scripts/setup/macos-defaults.conf").write_text(
+                rules.read_text()
+            )
+            mac.set_repo(domain)
+            mac.set_live(
+                domain,
+                endo_dictation_key=option,
+                endo_vanilla_quick_invoke_binding="optionSpace",
+                endo_analytics_session_id="private",
+                **dict.fromkeys(("future_token", "unexpected"), "private"),
+            )
+        base = self.host.home / ".local/state/dotfiles-sync/chatgpt-keybindings.json"
+        _ = self.host.sync("sync-macos-defaults.py", "--seed")
+        _ = base.write_text(
+            json.dumps(
+                {
+                    "text": "",
+                    "live": {"[]": (self.host.home / bindings).read_text()},
+                    "repo": {},
+                }
+            )
+        )
+        for _ in range(2):
+            self.host.sync()
+            sync_apps(self.host.home)
+            self.assertFalse((self.host.repo / bindings).exists())
+            self.assertEqual(self.host.get_repo(domain), {})
+        self.laptop.sync()
+        sync_apps(self.laptop.home)
+        self.assertEqual(
+            self.laptop.get_repo(domain),
+            {
+                "endo_dictation_key": "doubleTapRightOption",
+                "endo_vanilla_quick_invoke_binding": "optionSpace",
+            },
+        )
+        self.host.pull_from(self.laptop)
+        (self.host.repo / bindings).parent.mkdir()
+        shared = self.laptop.repo / bindings
+        local = self.host.repo / bindings
+        _ = local.write_text(shared.read_text())
+        self.host.sync()
+        sync_apps(self.host.home)
+        self.assertEqual(
+            self.host.get_live(domain)["endo_dictation_key"], "doubleTapRightOption"
+        )
+        self.assertEqual(self.host.get_live(domain)["unexpected"], "private")
+        self.assertEqual(
+            (self.host.home / bindings).read_text(),
+            (self.laptop.home / bindings).read_text(),
+        )
+        _ = (self.host.home / bindings).write_text("[]")
+        sync_apps(self.host.home)
+        _ = shared.write_text(local.read_text())
+        sync_apps(self.laptop.home)
+        self.assertEqual((self.laptop.home / bindings).read_text(), "[]")
 
 
 @final

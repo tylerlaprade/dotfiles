@@ -35,6 +35,7 @@ SETTINGS_FILES = (
     "scripts/setup/hex-settings.json",
     "scripts/setup/login-items.json",
     "scripts/setup/night-shift.json",
+    ".codex/keybindings.json",
     ".config/graphite/preferences.json",
     ".config/helix/languages.toml",
     "hex/vocabulary.json",

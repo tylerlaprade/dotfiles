@@ -29,11 +29,11 @@ REPORTED = HOME / ".local" / "state" / "dotfiles-sync" / "app-settings-reported.
 APP_FOLDERS = (Path("/Applications"), HOME / "Applications")
 
 
-def manifest() -> set[str]:
-    named: set[str] = set()
+def manifest() -> dict[str, str]:
+    named: dict[str, str] = {}
     for line in (SETUP / "app-settings.conf").read_text().splitlines():
         if line.strip() != "" and not line.startswith("#"):
-            named.add(line.split()[0])
+            named[line.split()[0]] = line
     return named
 
 
@@ -63,16 +63,34 @@ def installed_apps() -> list[tuple[str, str]]:
     return apps
 
 
-def app_findings(named: set[str]) -> list[str]:
+def shortcut_keys(prefs: Path) -> list[str]:
+    try:
+        values: object = plistlib.loads(prefs.read_bytes())
+    except OSError, ValueError:
+        return []
+    if not isinstance(values, dict):
+        return []
+    return sorted(
+        key
+        for key in cast("dict[str, object]", values)
+        if "shortcut" in key.lower() or "hotkey" in key.lower()
+    )
+
+
+def app_findings(named: dict[str, str]) -> list[str]:
     tracked = {path.stem for path in (SETUP / "macos-defaults").glob("*.json")}
     blacklist = blacklisted_domains()
     support = HOME / "Library" / "Application Support"
     findings: list[str] = []
     for bundle_id, name in installed_apps():
+        prefs = HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
         if bundle_id in named:
+            if "account keeps its settings" in named[bundle_id]:
+                keys = shortcut_keys(prefs)
+                if keys:
+                    findings.append(f"{name} ({bundle_id}): {', '.join(keys)}")
             continue
         places: list[str] = []
-        prefs = HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
         handled = bundle_id in tracked or any(
             fnmatch.fnmatchcase(bundle_id, pattern) for pattern in blacklist
         )
@@ -139,7 +157,7 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     dry_run = parser.parse_args(namespace=Options()).dry_run
     named = manifest()
-    findings = app_findings(named) + config_findings(named)
+    findings = app_findings(named) + config_findings(set(named))
     for finding in findings:
         print(f"settings not carried: {finding}")
     if dry_run:

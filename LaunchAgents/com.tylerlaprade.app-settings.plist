@@ -23,6 +23,7 @@
 		<string>/Users/tyler/Code/dotfiles/.claude/settings.json</string>
 		<string>/Users/tyler/Code/dotfiles/.config/zed/settings.json</string>
 		<string>/Users/tyler/Code/dotfiles/.gemini/antigravity-cli/settings.json</string>
+		<string>/Users/tyler/Code/dotfiles/.codex/keybindings.json</string>
 		<string>/Users/tyler/Code/dotfiles/.grok/config.toml</string>
 	</array>
 	<key>ThrottleInterval</key>

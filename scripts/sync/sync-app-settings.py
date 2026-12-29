@@ -54,7 +54,16 @@ class Copy:
     patch: Callable[[str, dict[KeyPath, object]], str | None]
 
 
+KEYBINDINGS = Copy(
+    "chatgpt-keybindings",
+    DOTFILES / ".codex/keybindings.json",
+    HOME / ".codex/keybindings.json",
+    json.loads,
+    patch_json,
+)
+
 COPIES = (
+    KEYBINDINGS,
     Copy(
         "claude-settings",
         DOTFILES / ".claude/settings.json",
@@ -383,7 +392,28 @@ def report_given_up(copy: Copy, given_up: list[str]) -> None:
         )
 
 
+def publish_first_bindings(copy: Copy, *, live_only: bool) -> None:
+    if live_only or threeway.takes_only() or load_agreed(copy) is not None:
+        return
+    text = live_text(copy)
+    if text is None:
+        return
+    try:
+        bindings: object = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(bindings, list):
+        return
+    copy.repo.parent.mkdir(parents=True, exist_ok=True)
+    with copy.repo.open("x") as output:
+        output.write(text)
+    threeway.record_written(copy.repo)
+
+
 def carry(copy: Copy, *, live_only: bool) -> None:
+    if copy == KEYBINDINGS and not copy.repo.exists():
+        publish_first_bindings(copy, live_only=live_only)
+        return
     both = read_both(copy)
     if both is None:
         return

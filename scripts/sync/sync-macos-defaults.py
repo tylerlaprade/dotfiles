@@ -185,6 +185,7 @@ DOMAIN_DIR.mkdir(parents=True, exist_ok=True)
 # ---------------------------------------------------------------------------
 
 apple_whitelist: dict[str, list[str]] = {}
+key_whitelists: dict[str, set[str]] = {}
 domain_blacklist: set[str] = set()
 key_blacklists: dict[str, list[str]] = {}
 global_key_blacklist: list[str] = []
@@ -193,6 +194,11 @@ with CONF_PATH.open() as f:
     for raw_line in f:
         line = raw_line.strip()
         if line == "" or line.startswith("#"):
+            continue
+
+        if line.startswith("only "):
+            _, whitelisted_domain, *keys = line.split()
+            key_whitelists[whitelisted_domain] = set(keys)
             continue
 
         if " !" in line:
@@ -580,7 +586,10 @@ def export_domain(
         return None
 
     entries: Entries = {}
+    whitelist = key_whitelists.get(domain)
     for key in sorted(exported):
+        if whitelist is not None and key not in whitelist:
+            continue
         val = exported[key]
         if is_untracked(key, blacklist):
             continue
