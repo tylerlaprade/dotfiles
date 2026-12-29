@@ -238,7 +238,11 @@ spawn_codex() {
       if .actorKind == "agent" then {sessionId, harness, name: (if $lead == "" then .name // "" else $lead end), cwd: (.cwd // "")}
       elif $lead == "" then null
       else {name: $lead, harness: "claude"} end' <<<"$caller") || return
-    created=$("${provider[@]}" --create "$folder" "$name" ${model:+"$model"}) || return
+    local create=--create
+    if [[ "$worker" == true ]] && jq -e '.actorKind == "agent"' <<<"$caller" >/dev/null; then
+      create=--create-worker
+    fi
+    created=$("${provider[@]}" "$create" "$folder" "$name" ${model:+"$model"}) || return
     session_id=$(jq -er '.threadId' <<<"$created") || return
     if [[ "$spawner" != null ]]; then
       mkdir -p "$HOME/.local/state/agents"

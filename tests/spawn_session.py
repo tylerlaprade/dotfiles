@@ -1686,7 +1686,7 @@ class SpawnSessionTest(unittest.TestCase):
             self.leads.with_name("codex-send"),
             'printf "%s\\n" "$@" >> "$CALLS.codex-runtime"\n'
             'case "$1" in\n'
-            '  --create) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'
+            '  --create|--create-worker) echo \'{"threadId":"00000000-0000-0000-0000-000000000001"}\' ;;\n'
             '  --event-file) [ -r "$4" ] || exit 3\n'
             '    kept="$CALLS.events/$2/$3"; mkdir -p "${kept%/*}"\n'
             '    [ ! -e "$kept" ] || cmp -s "$4" "$kept" || { echo "Event key already has a different message" >&2; exit 75; }\n'
@@ -1792,6 +1792,10 @@ class SpawnSessionTest(unittest.TestCase):
                     self.spawns()[-1],
                     {"session": thread, "worker": worker, "spawner": spawner},
                 )
+                self.assertEqual(
+                    self.runtime_commands()[-1],
+                    "--create-worker" if worker else "--create",
+                )
 
     def test_a_codex_session_a_person_starts_without_a_lead_leaves_no_record(
         self,
@@ -1800,7 +1804,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.codex_runtime()
         result = self.run_codex("Decision queue")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--create", self.recorded("codex-runtime"))
+        self.assertEqual(self.runtime_commands(), ["--create"])
         self.assertEqual(self.spawns(), [])
         self.assertEqual(self.recorded("leads"), "actor\nis-lead Decision queue\n")
 
