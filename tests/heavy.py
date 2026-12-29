@@ -1416,7 +1416,7 @@ class Gate(unittest.TestCase):
             "gate = module_from_spec(spec)\n"
             "spec.loader.exec_module(gate)\n"
             "gate.SLOTS = Path(sys.argv[2])\n"
-            'gate.run(["sleep", "300"])\n'
+            """gate.run(["/bin/sh", "-c", 'while [ -e "$0" ]; do sleep 0.1; done', sys.argv[2]])\n"""
         )
         heavy = subprocess.Popen(
             [sys.executable, "-I", "-c", script, str(GATE), str(self.slots)],
