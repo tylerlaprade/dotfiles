@@ -66,13 +66,18 @@ $question || [[ -n $holder ]] || exit 0
 answered_by_hand() {
   [[ $harness == claude ]] || return 1
   zstat -A size +size -- $transcript 2>/dev/null && (( size[1] != seen )) || return 1
-  seen=$size[1]
-  local results=(${(f)"$(tail -c +$((start + 1)) -- $transcript | jq -rR 'fromjson? | select(.type == "user") | .message.content[]? | select(.type? == "tool_result") | .tool_use_id')"})
-  (( $#results )) || return 1
-  rg -F ${results/#/--regexp=\"id\":\"} -- $transcript | jq -enR --slurpfile held <(print -r -- "$input") --args '
-    [inputs | fromjson? | select(.type == "assistant") | .message.content[]?
-      | select(.type? == "tool_use" and IN(.id; $ARGS.positional[]) and .name == $held[0].tool_name and .input == $held[0].tool_input)]
-    | length > 0' $results >/dev/null
+  local reading=$size[1] results answered=false
+  results=$(tail -c +$((start + 1)) -- $transcript | jq -rR 'fromjson? | select(.type == "user") | .message.content[]? | select(.type? == "tool_result") | .tool_use_id') || return 1
+  if [[ -n $results ]]; then
+    results=(${(f)results})
+    answered=$(rg -F ${results/#/--regexp=\"id\":\"} -- $transcript | jq -nR --slurpfile held <(print -r -- "$input") --args '
+      [inputs | fromjson? | select(.type == "assistant") | .message.content[]?
+        | select(.type? == "tool_use" and IN(.id; $ARGS.positional[]) and .name == $held[0].tool_name and .input == $held[0].tool_input)]
+      | length > 0' $results)
+    (( $? <= 1 )) || return 1
+  fi
+  [[ $answered != false ]] || seen=$reading
+  [[ $answered == true ]]
 }
 
 fifo=$dir/$id.fifo

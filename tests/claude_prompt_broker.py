@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -96,6 +97,8 @@ class BrokerTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.ended, self.running = os.pipe()
+        self.addCleanup(self.wait_for_every_child)
         self.state = root / "home" / ".local" / "state" / "agents"
         self.held = self.state / "claude-prompts"
         self.transcript = root / "projects" / f"{SESSION}.jsonl"
@@ -145,15 +148,28 @@ class BrokerTest(unittest.TestCase):
         }
         return json.dumps(fields | ({} if agent is None else {"agent_id": agent}))
 
-    def hold(self, agent: str | None = None) -> subprocess.Popen[str]:
+    def wait_for_every_child(self) -> None:
+        os.close(self.running)
+        ending = select.poll()
+        ending.register(self.ended)
+        ended = ending.poll(DEADLINE_SECONDS * 1000)
+        os.close(self.ended)
+        self.assertNotEqual(ended, [], "a child of the broker never ended")
+
+    def start(self, *arguments: str) -> subprocess.Popen[str]:
         broker = subprocess.Popen(
-            [self.broker],
+            [self.broker, *arguments],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             env=self.environment,
+            pass_fds=(self.running,),
             text=True,
         )
         self.addCleanup(self.end, broker)
+        return broker
+
+    def hold(self, agent: str | None = None) -> subprocess.Popen[str]:
+        broker = self.start()
         _ = cast("IO[str]", broker.stdin).write(self.request(agent))
         cast("IO[str]", broker.stdin).close()
         self.held_prompt()
@@ -203,15 +219,30 @@ class BrokerTest(unittest.TestCase):
         append(self.transcript, tool_result("toolu_held"))
         self.assertEqual(self.released(broker), "")
 
+    def test_an_answer_is_still_found_after_each_program_that_looks_for_it_fails(
+        self,
+    ) -> None:
+        programs = self.fake / "programs"
+        programs.mkdir()
+        looking = ("tail", "jq", "rg")
+        for name in looking:
+            program = programs / name
+            program.write_text(
+                f'#!/bin/sh\nif rm "$FAKE/{name}-fails" 2>/dev/null; then exit 2; fi\n'
+                f'exec {shutil.which(name)} "$@"\n'
+            )
+            program.chmod(0o755)
+        self.environment["PATH"] = f"{programs}:{self.environment['PATH']}"
+        append(self.transcript, tool_use("toolu_held", HELD_COMMAND))
+        broker = self.hold()
+        for name in looking:
+            (self.fake / f"{name}-fails").touch()
+        append(self.transcript, tool_result("toolu_held"))
+        self.assertEqual(self.released(broker), "")
+        self.assertEqual(list(self.fake.glob("*-fails")), [])
+
     def native_hold(self) -> subprocess.Popen[str]:
-        broker = subprocess.Popen(
-            [self.broker, "--harness", "codex"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            env=self.environment,
-            text=True,
-        )
-        self.addCleanup(self.end, broker)
+        broker = self.start("--harness", "codex")
         fields = {
             "session_id": SESSION,
             "turn_id": "native-turn",
@@ -514,6 +545,7 @@ sys.stdout.buffer.write(data)
         claude = subprocess.Popen(
             ["/bin/sh", "-c", '"$0" < "$1" > /dev/null & wait', self.broker, request],
             env=self.environment,
+            pass_fds=(self.running,),
         )
         broker = int(self.held_prompt().stem.rpartition("-")[2])
         self.addCleanup(kill_if_alive, broker)
@@ -526,14 +558,7 @@ sys.stdout.buffer.write(data)
         self.assertEqual(list(self.held.iterdir()), [])
 
     def ask(self) -> subprocess.Popen[str]:
-        broker = subprocess.Popen(
-            [self.broker],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            env=self.environment,
-            text=True,
-        )
-        self.addCleanup(self.end, broker)
+        broker = self.start()
         _ = cast("IO[str]", broker.stdin).write(self.request(question=True))
         cast("IO[str]", broker.stdin).close()
         deadline = time.monotonic() + DEADLINE_SECONDS
