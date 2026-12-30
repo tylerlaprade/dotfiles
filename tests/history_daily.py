@@ -72,6 +72,7 @@ class DailyTest(unittest.TestCase):
         with (
             patch.object(history, "quota", return_value=10**12),
             patch.object(subprocess, "check_call") as check,
+            patch.object(history, "enable_downloads") as enable,
             patch.object(
                 history,
                 "confirm",
@@ -84,6 +85,7 @@ class DailyTest(unittest.TestCase):
             self.assertTrue((history.CLOUD / "snapshots" / ("a" * 64)).exists())
             history.publish()
             self.assertEqual(check.call_count, 3)
+            enable.assert_called_once()
 
     def test_stale_quota_cannot_spend_reserve(self) -> None:
         self.fixture()

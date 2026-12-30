@@ -1,6 +1,7 @@
 #!/opt/homebrew/bin/python3 -I
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import sqlite3
@@ -23,6 +24,9 @@ SSH = "-oBatchMode=yes -oConnectTimeout=10 -oStrictHostKeyChecking=yes"
 RESTIC = ["restic", "--no-cache", "--retry-lock=10m"]
 COPY = ["rsync", "--mkpath", "--ignore-existing", "--bwlimit=1024", "--files-from=-"]
 RESERVE = 200_000_000_000
+MATERIALIZE_DATALESS_FILES = 3
+PROCESS_SCOPE = 0
+ENABLE = 2
 KEYCHAIN = "/usr/bin/security find-generic-password -a tyler -s com.tylerlaprade.agent-history.restic -w"
 UPLOADED = """
 ObjC.import("Foundation");
@@ -106,6 +110,12 @@ def confirm(files: list[Path]) -> None:
             raise TimeoutError("Unconfirmed iCloud history upload")
 
 
+def enable_downloads() -> None:
+    policy = ctypes.CDLL(None, use_errno=True).setiopolicy_np
+    if policy(MATERIALIZE_DATALESS_FILES, PROCESS_SCOPE, ENABLE) != 0:
+        raise OSError(ctypes.get_errno(), "Cannot fetch iCloud placeholders on demand")
+
+
 def publish() -> None:
     if not CLOUD.parent.is_dir():
         raise ValueError("iCloud Drive unavailable")
@@ -133,6 +143,7 @@ def publish() -> None:
     log = STATE / "monthly.tsv"
     rows = log.read_text().splitlines() if log.exists() else []
     if len(rows) == 0 or rows[-1].split()[0] != month:
+        enable_downloads()
         cmd = [*RESTIC, "--no-lock", "-r", str(CLOUD), "check", "--read-data-subset=5%"]
         subprocess.check_call(cmd)
         size = sum((CLOUD / p).stat().st_size for group in groups for p in group)
