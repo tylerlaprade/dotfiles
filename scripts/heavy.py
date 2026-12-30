@@ -83,10 +83,12 @@ lib/awaited.py works that out. Otherwise the job runs as an ordinary one, and
 heavy says so. When it can't be worked out, the mark counts,
 since slowing Tyler down is the worse mistake.
 
-With --timed, a test takes its ordinary place in line. While it uses less than
-half a core and a sixteenth of RAM including children, memory-watch spares it from processor pauses, quiet requests and slowdowns.
+Use --timed on the outer test command, including a test that starts a server.
+For a standalone server, wrap only its build. A timed test waits its ordinary
+turn. Memory-watch spares it from processor pauses, quiet requests and
+slowdowns until it and its children reach half a core or a sixteenth of RAM.
 Strained memory can still pause it. A paused timed run exits 75 and reports
-how long it stood still. Use this on the outer command.
+how long it stood still.
 
 With --pre-push, which push-tests.py gives the checks it runs before a push,
 the job's record says so, and memory-watch never pauses it for processor
