@@ -245,11 +245,14 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(self.released(broker), "")
         self.assertEqual(list(self.fake.glob("*-fails")), [])
 
-    def native_hold(self, transcript: str | None = None) -> subprocess.Popen[str]:
+    def native_hold(
+        self, transcript: str | None = None, helper: str | None = None
+    ) -> subprocess.Popen[str]:
         broker = self.start("--harness", "codex")
         fields = {
             "session_id": SESSION,
             "turn_id": "native-turn",
+            "agent_id": helper,
             "transcript_path": transcript,
             "cwd": "/native/workspace",
             "hook_event_name": "PermissionRequest",
@@ -268,13 +271,7 @@ class BrokerTest(unittest.TestCase):
         profile.symlink_to(self.fake / "profile")
         (self.fake / "no-lead").touch()
         for turn, reviewer in (("earlier", "user"), ("native-turn", "auto_review")):
-            append(
-                self.transcript,
-                {
-                    "type": "turn_context",
-                    "payload": {"turn_id": turn, "approvals_reviewer": reviewer},
-                },
-            )
+            self.turn_context("on-request", reviewer, "workspace-write", turn)
         log = self.state / "claude-permission-prompts.jsonl"
         self.assertEqual(self.released(self.native_hold(str(self.transcript))), "")
         self.assertFalse(log.exists())
@@ -285,16 +282,68 @@ class BrokerTest(unittest.TestCase):
         (self.fake / "no-lead").unlink()
         self.transcript.unlink()
         for turn, reviewer in (("earlier", "auto_review"), ("native-turn", "user")):
-            append(
-                self.transcript,
-                {
-                    "type": "turn_context",
-                    "payload": {"turn_id": turn, "approvals_reviewer": reviewer},
-                },
-            )
+            self.turn_context("on-request", reviewer, "workspace-write", turn)
         broker = self.native_hold(str(self.transcript))
         _ = self.held_prompt().write_text("ask\n")
         self.assertEqual(self.released(broker), "")
+
+    def enrolled_parent(self) -> None:
+        codex = self.fake / "codex"
+        codex.mkdir()
+        self.environment["CODEX_HOME"] = str(codex)
+        (codex / f"worker-{SESSION}.config.toml").symlink_to(self.fake / "profile")
+        (self.fake / "own-session").write_text("helper")
+
+    def turn_context(
+        self, policy: str, reviewer: str, sandbox: str, turn: str = "native-turn"
+    ) -> None:
+        append(
+            self.transcript,
+            {
+                "type": "turn_context",
+                "payload": {
+                    "turn_id": turn,
+                    "approval_policy": policy,
+                    "approvals_reviewer": reviewer,
+                    "sandbox_policy": {"type": sandbox},
+                },
+            },
+        )
+
+    def test_helper_of_enrolled_parent_defers_without_granting_permission(self) -> None:
+        self.enrolled_parent()
+        (self.fake / "no-lead").touch()
+        self.turn_context("never", "user", "danger-full-access", "earlier")
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        broker = self.native_hold(str(self.transcript), "helper")
+        self.assertEqual(self.released(broker), "")
+        self.assertFalse((self.fake / "holder-calls").exists())
+        self.assertFalse((self.state / "claude-permission-prompts.jsonl").exists())
+
+    def test_helper_missing_each_review_setting_stays_held_with_reason(self) -> None:
+        self.enrolled_parent()
+        for missing in ("unknown", "never", "user", "read-only"):
+            with self.subTest(missing=missing):
+                self.transcript.unlink(missing_ok=True)
+                self.turn_context(
+                    "on-request", "auto_review", "workspace-write", "earlier"
+                )
+                if missing != "unknown":
+                    self.turn_context(
+                        "never" if missing == "never" else "on-request",
+                        "user" if missing == "user" else "auto_review",
+                        "read-only" if missing == "read-only" else "workspace-write",
+                    )
+                broker = self.native_hold(str(self.transcript), "helper")
+                fifo = self.held_prompt()
+                held = cast(
+                    "dict[str, object]",
+                    parse_json(fifo.with_suffix(".json").read_text()),
+                )
+                _ = fifo.write_text("ask\n")
+                self.assertEqual(self.released(broker), "")
+                self.assertEqual(held["session_id"], "helper")
+                self.assertIn(missing, str(held["review_issue"]))
 
     def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
         self,
