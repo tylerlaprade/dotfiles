@@ -842,6 +842,18 @@ def load_domain_base(domain: str) -> threeway.Sides[Entry] | None:
         return None
 
 
+def domain_base(domain: str, repo: Entries) -> threeway.Sides[Entry] | None:
+    base = load_domain_base(domain)
+    whitelist = key_whitelists.get(domain)
+    if base is None or whitelist is None:
+        return base
+    retained = whitelist - (base.repo.keys() - repo.keys())
+    return threeway.Sides(
+        {key: value for key, value in base.live.items() if key in retained},
+        {key: value for key, value in base.repo.items() if key in retained},
+    )
+
+
 def displayed_value(entry: Entry) -> object:
     if entry["type"] == "plist-file":
         return entry
@@ -912,8 +924,8 @@ for domain in sorted(domains_to_export):
                 )
         continue
 
-    base = load_domain_base(domain)
     repo = no_entries() if repo_entries is None else repo_entries
+    base = domain_base(domain, repo)
     recorded = no_entries() if base is None else base.live
     local_entries = export_domain(domain, blacklist, {**repo, **recorded}, recorded)
     if (

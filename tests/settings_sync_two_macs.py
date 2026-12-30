@@ -18,6 +18,24 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 
 @final
 class ShortcutsTest(SettingsTest):
+    def test_old_base_cannot_erase_whitelisted_settings(self) -> None:
+        domain = "com.meta.endo"
+        rules = Path("scripts/setup/macos-defaults.conf")
+        _ = (self.laptop.repo / rules).write_text((REPOSITORY / rules).read_text())
+        values = {
+            "endo_dictation_key": "holdRightOption",
+            "endo_vanilla_quick_invoke_binding": "optionSpace",
+            "endo_layout_ambient": "hidden",
+            "endo_show_menu_bar_item": "yes",
+        }
+        self.laptop.set_live(domain, **values)
+        self.laptop.set_repo(domain, **values)
+        self.laptop.sync("sync-macos-defaults.py", "--seed")
+        self.laptop.set_repo(domain)
+        self.laptop.sync()
+        self.assertEqual(self.laptop.get_live(domain), values)
+        self.assertEqual(self.laptop.get_repo(domain), values)
+
     def test_account_shortcuts_report_only_names(self) -> None:
         home = self.host.home
         domain = "com.zeitalabs.jottleai"
