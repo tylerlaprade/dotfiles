@@ -71,7 +71,7 @@ class NewMacTest(SettingsTest):
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.assertEqual(self.host.working_copy(), before)
 
-    def test_the_settings_only_it_has_reach_the_repo(self) -> None:
+    def test_new_domains_stay_local_but_known_apps_still_export_edits(self) -> None:
         self.host.set_live(DOMAIN, extra="local")
         self.host.set_live("com.example.other", theme="light")
         self.host.set_login_items("Tailscale")
@@ -80,7 +80,12 @@ class NewMacTest(SettingsTest):
             self.host.get_repo(DOMAIN),
             {"theme": "dark", "size": "18", "extra": "local"},
         )
-        self.assertEqual(self.host.get_repo("com.example.other"), {"theme": "light"})
+        self.assertFalse(
+            (
+                self.host.repo / "scripts/setup/macos-defaults/com.example.other.json"
+            ).exists()
+        )
+        self.assertEqual(self.host.get_live("com.example.other"), {"theme": "light"})
         self.assertEqual(self.host.login_items(), ["Rex", "Tailscale"])
         self.assertEqual(self.host.repo_login_items(), ["Rex", "Tailscale"])
 

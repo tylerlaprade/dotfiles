@@ -24,6 +24,12 @@
   ledger feedback once for each installed app or `~/.config` folder whose
   settings no sync carries. Carry it, or record in
   `scripts/setup/app-settings.conf` how it travels or why it stays.
+- New app defaults domains stay local until reviewed. The monthly lead
+  runs `review-settings` to check both Macs for untracked preferences,
+  disagreements and writes waiting a week for an app to close. Run
+  `review-settings --reviewed` after the review. It records names and
+  statuses locally. Differences and overdue writes stay on the list
+  until resolved. An unreachable Mac makes the command fail.
 - The private settings sync uses `scripts/sync/private_settings.py` to
   select typed preferences from mixed files and defaults domains. It uses
   the same merge and undo records as the other settings. Only validated

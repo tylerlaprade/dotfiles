@@ -357,6 +357,6 @@ def sync(
             continue
         try:
             sync_store(store, repo / "settings", read, write)
-        except STORE_ERRORS:
-            failed.append(f"{store}: private settings pending")
+        except STORE_ERRORS as error:
+            failed.append(f"{store}: private settings pending ({type(error).__name__})")
     return failed

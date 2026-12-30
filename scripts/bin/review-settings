@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+mode=--monthly
+case "${1:-}" in
+  '') ;;
+  --reviewed) mode=--reviewed ;;
+  *) echo "Usage: review-settings [--reviewed]" >&2; exit 2 ;;
+esac
+case "$(machine-role)" in
+  agent) here=Pro; peer=air ;;
+  personal) here=Air; peer="MacBook Pro" ;;
+  *) exit 1 ;;
+esac
+check="$HOME/Code/dotfiles/scripts/sync/check-app-settings.py"
+"$check" "$mode" | sed "s/^/$here  /"
+run-on-host "$peer" "$check" "$mode" | sed "/^$/d;s/^/$peer  /"

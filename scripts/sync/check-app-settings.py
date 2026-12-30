@@ -22,6 +22,9 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import private_settings
+import review_settings
+
 REPO = Path(__file__).absolute().parents[2]
 SETUP = REPO / "scripts" / "setup"
 HOME = Path.home()
@@ -32,7 +35,7 @@ APP_FOLDERS = (Path("/Applications"), HOME / "Applications")
 def manifest() -> dict[str, str]:
     named: dict[str, str] = {}
     for line in (SETUP / "app-settings.conf").read_text().splitlines():
-        if line.strip() != "" and not line.startswith("#"):
+        if line.strip() != "" and not line.startswith(("#", "local ")):
             named[line.split()[0]] = line
     return named
 
@@ -53,12 +56,23 @@ def bundle_identifier(app: Path) -> str | None:
     return bundle_id if isinstance(bundle_id, str) else None
 
 
-def installed_apps() -> list[tuple[str, str]]:
+def installed_apps(*, include_system: bool = False) -> list[tuple[str, str]]:
     apps: list[tuple[str, str]] = []
-    for folder in APP_FOLDERS:
+    folders = APP_FOLDERS + (
+        (
+            Path("/System/Applications"),
+            Path("/System/Applications/Utilities"),
+            Path("/Applications/Utilities"),
+        )
+        if include_system
+        else ()
+    )
+    for folder in folders:
         for app in sorted(folder.glob("*.app")):
             bundle_id = bundle_identifier(app)
-            if bundle_id is not None and not bundle_id.startswith("com.apple."):
+            if bundle_id is not None and (
+                include_system or not bundle_id.startswith("com.apple.")
+            ):
                 apps.append((bundle_id, app.stem))
     return apps
 
@@ -86,7 +100,12 @@ def app_findings(named: dict[str, str]) -> list[str]:
         prefs = HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
         if bundle_id in named:
             if "account keeps its settings" in named[bundle_id]:
-                keys = shortcut_keys(prefs)
+                keys = [
+                    key
+                    for key in shortcut_keys(prefs)
+                    if review_settings.safe(key)
+                    and key not in private_settings.names(bundle_id)
+                ]
                 if len(keys) > 0:
                     findings.append(f"{name} ({bundle_id}): {', '.join(keys)}")
             continue
@@ -150,12 +169,24 @@ def report(new: list[str]) -> bool:
 
 class Options(argparse.Namespace):
     dry_run: bool = False
+    monthly: bool = False
+    reviewed: bool = False
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
-    dry_run = parser.parse_args(namespace=Options()).dry_run
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--monthly", action="store_true")
+    mode.add_argument("--reviewed", action="store_true")
+    options = parser.parse_args(namespace=Options())
+    if options.monthly or options.reviewed:
+        review_settings.report(
+            review_settings.inventory(HOME, SETUP, installed_apps(include_system=True)),
+            reviewed=options.reviewed,
+        )
+        return
+    dry_run = options.dry_run
     named = manifest()
     findings = app_findings(named) + config_findings(set(named))
     for finding in findings:

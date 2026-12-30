@@ -417,7 +417,7 @@ class TwoMacsTest(SettingsTest):
         before = self.host.working_copy()
         said = self.host.sync("sync-macos-defaults.py", "--dry-run")
         self.assertIn(f'would carry {DOMAIN} size = "14" to the repo', said)
-        self.assertIn('would carry com.example.other theme = "light" to the repo', said)
+        self.assertNotIn("would carry com.example.other", said)
         self.assertIn("would carry login item", said)
         self.assertEqual(self.host.working_copy(), before)
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "14"})
