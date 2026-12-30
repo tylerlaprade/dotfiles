@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
 
-BRAVE = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+HEADLESS = Path(__file__).resolve().parent / "bin/playwright-headless"
 REX_RESOURCES = Path("/Applications/Rex.app/Contents/Resources")
 THEMES = (
     REX_RESOURCES / "SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json"
@@ -854,7 +854,7 @@ def completed_picture(channel: int, picture: Path) -> bytes:
                 ):
                     return data
     detail = b"\n".join(diagnostics).decode(errors="replace")
-    raise ScreenshotError(f"Brave wrote no complete picture:\n{detail}")
+    raise ScreenshotError(f"Chromium wrote no complete picture:\n{detail}")
 
 
 def chrome_picture(command: list[str], picture: Path) -> bytes:
@@ -866,7 +866,7 @@ def chrome_picture(command: list[str], picture: Path) -> bytes:
     ) as browser:
         messages = browser.stdout
         if messages is None:
-            raise ScreenshotError("Brave output pipe is missing")
+            raise ScreenshotError("Chromium output pipe is missing")
         try:
             return completed_picture(messages.fileno(), picture)
         finally:
@@ -882,7 +882,7 @@ def photograph(markup: str, grid: Grid, output: Path) -> None:
         picture = Path(folder) / "screen.png"
         data = chrome_picture(
             [
-                BRAVE,
+                str(HEADLESS),
                 "--headless",
                 "--hide-scrollbars",
                 "--force-device-scale-factor=1",

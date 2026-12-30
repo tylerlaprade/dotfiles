@@ -65,6 +65,7 @@ FIXED_ANSWERS = {
         "install --agent claude codex grok opencode antigravity --no-open --no-wait --no-modify-path": "",
     },
     "bun": {"upgrade": ""},
+    "bunx": {"playwright@latest install --only-shell chromium": ""},
     "claude": {"update": ""},
     "codex": {"update": ""},
     "grok": {"update": ""},

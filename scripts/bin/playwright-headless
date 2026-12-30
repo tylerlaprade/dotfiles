@@ -1,0 +1,27 @@
+#!/opt/homebrew/bin/python3
+import os
+import sys
+from pathlib import Path
+
+cache = Path.home() / "Library/Caches/ms-playwright"
+shell = max(
+    cache.glob(
+        "chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell"
+    ),
+    key=lambda path: int(path.parents[1].name.rsplit("-", 1)[1]),
+    default=None,
+)
+if sys.argv[1:] == ["--install"]:
+    if shell is None:
+        os.execlp(
+            "bunx", "bunx", "playwright@latest", "install", "--only-shell", "chromium"
+        )
+    sys.exit(0)
+if shell is None:
+    sys.exit(
+        "Run playwright-headless --install to install the Chromium shell for Playwright"
+    )
+if sys.argv[1:] == ["--path"]:
+    print(shell)
+    sys.exit(0)
+os.execv(shell, [str(shell), *sys.argv[1:]])
