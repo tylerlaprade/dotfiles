@@ -28,7 +28,6 @@ import argparse
 import json
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,6 +80,8 @@ def set_path(tree: threeway.JSONObject, dotted: str, value: threeway.JSONValue) 
     node = tree
     for part in parents:
         child = node.get(part)
+        if part in node and not isinstance(child, dict):
+            raise ValueError(f"Cannot replace parent of {dotted}")
         if not isinstance(child, dict):
             child = {}
             node[part] = child
@@ -97,13 +98,6 @@ def delete_path(tree: threeway.JSONObject, dotted: str) -> None:
             return
         node = child
     node.pop(leaf, None)
-
-
-def write_local_state(path: Path, tree: threeway.JSONObject) -> None:
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
-        json.dump(tree, tmp, separators=(",", ":"))
-        tmp_path = Path(tmp.name)
-    tmp_path.replace(path)
 
 
 def export_entries(tree: threeway.JSONObject) -> threeway.JSONObject:
@@ -128,23 +122,34 @@ def browser_running(process_name: str) -> bool:
 
 
 def apply_entries(
-    browser: str, config: Browser, updates: threeway.JSONObject, removals: list[str]
+    browser: str,
+    config: Browser,
+    updates: threeway.JSONObject,
+    expected: threeway.JSONObject,
+    removals: list[str],
 ) -> bool:
     if browser_running(config.process):
         print(
             f"\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  {browser}: repo settings differ but {config.process} is running; "
-            "quit it and run sync-dotfiles to apply"
+            "the next sync after it closes will retry"
         )
         return False
-    tree = threeway.read_json_object(config.local_state)
-    if tree is None:
+    before = config.local_state.read_bytes()
+    tree = threeway.parse_json(before.decode())
+    if not isinstance(tree, dict) or tree != expected:
         print(f"{browser}: {config.local_state} is not a JSON object; leaving it alone")
         return False
     for dotted, value in updates.items():
         set_path(tree, dotted, value)
     for dotted in removals:
         delete_path(tree, dotted)
-    write_local_state(config.local_state, tree)
+    if browser_running(config.process):
+        return False
+    threeway.replace_file(
+        config.local_state, before, json.dumps(tree, separators=(",", ":")).encode()
+    )
+    if threeway.read_json_object(config.local_state) != tree:
+        return False
     threeway.log_applied("browser-local-state", browser, updates, removals)
     print(f"✅ {browser}: applied {', '.join(sorted([*updates, *removals]))}")
     return True
@@ -180,7 +185,7 @@ for browser, config in BROWSERS.items():
     targets = threeway.merge(threeway.load_base(base_name), local_entries, repo)
     updates, removals = threeway.changes(local_entries, targets.live)
     if (len(updates) > 0 or len(removals) > 0) and not apply_entries(
-        browser, config, updates, removals
+        browser, config, updates, tree, removals
     ):
         continue
     if targets.repo != repo and (repo_entries is not None or len(targets.repo) > 0):

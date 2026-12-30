@@ -11,25 +11,10 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-type JSONValue = (
-    bool | int | float | str | list[JSONValue] | dict[str, JSONValue] | None
-)
-parse_json: Callable[[str], JSONValue] = json.loads
-
-
-def read_settings(path: Path) -> JSONValue:
-    return parse_json(path.read_text())
-
+import threeway
 
 path = Path(sys.argv[1])
-data = read_settings(path)
-
-text = json.dumps(data, indent=2)
-text += "\n"
-
-path.write_text(text)
+before = path.read_bytes()
+data = threeway.parse_json(before.decode())
+threeway.replace_file(path, before, (json.dumps(data, indent=2) + "\n").encode())

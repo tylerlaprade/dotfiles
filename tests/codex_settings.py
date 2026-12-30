@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,8 @@ import tomllib
 import unittest
 from pathlib import Path
 from typing import cast, final, override
+
+from tests.lib.settings_mac import SettingsHome
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SYNC = "scripts/sync/sync-codex-settings.py"
@@ -264,7 +267,7 @@ class Mac:
         return (self.home / "Library/Logs/dotfiles-sync.log").read_text()
 
 
-class CodexSettingsTest(unittest.TestCase):
+class CodexSettingsTest(SettingsHome):
     @override
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -366,9 +369,7 @@ class CarriedTest(CodexSettingsTest):
         limit = carried.get("project_doc_max_bytes", 32 * 1024)
         if type(limit) is not int:
             self.fail("project_doc_max_bytes must be an integer")
-        repos = {
-            git.parent for git in (Path.home() / "Code").glob("*/.git") if git.is_dir()
-        }
+        repos = {git.parent for git in REPOSITORY.parent.glob("*/.git") if git.is_dir()}
         for repo in sorted(repos | {REPOSITORY}):
             for folder in sorted(instruction_folders(repo)):
                 with self.subTest(folder=folder):
@@ -402,7 +403,7 @@ class CarriedTest(CodexSettingsTest):
         self.assertNotIn("model", self.host.live())
         self.assertEqual(self.host.live()["model_reasoning_effort"], "xhigh")
 
-    def test_a_setting_no_code_names_reaches_the_other_mac_and_leaves_it_again(
+    def test_an_unnamed_setting_survives_disappearance_on_the_other_mac(
         self,
     ) -> None:
         self.both_start_with({"review_model": "gpt-6.3-astra"})
@@ -418,7 +419,8 @@ class CarriedTest(CodexSettingsTest):
         )
         self.host.set_live({"review_model": "gpt-6.3-astra"})
         self.send(self.host, self.laptop)
-        self.assertEqual(self.laptop.live(), {"review_model": "gpt-6.3-astra"})
+        self.assertEqual(self.laptop.live()["brand_new"], {"setting": ["a", "b"]})
+        self.assertEqual(self.laptop.live()["another"], 3)
 
     def test_names_that_need_quotes_arrive_as_they_were(self) -> None:
         self.both_start_with({"review_model": "gpt-6.3-astra"})
@@ -597,6 +599,10 @@ class ConflictTest(CodexSettingsTest):
             git("merge", "--no-edit", "other")
         _ = subprocess.run(
             [sys.executable, str(repo / "scripts/sync/merge-settings.py"), str(repo)],
+            env={
+                "HOME": str(self.laptop.home),
+                "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            },
             check=True,
         )
         self.assertEqual(
@@ -637,6 +643,31 @@ class WritingTest(CodexSettingsTest):
             self.host.live(), {"review_model": "gpt-7", "personality": "friendly"}
         )
         self.assertEqual(self.host.shared(), self.host.live())
+
+    def test_undo_codex_refuses_newer_settings_and_restores_exact_bytes(self) -> None:
+        self.both_start_with({"personality": "friendly"})
+        original = self.host.config.read_bytes()
+        self.laptop.change({"personality": "none"})
+        self.send(self.laptop, self.host)
+        (record,) = [
+            p
+            for p in (self.host.state / "undo").glob("*.plist")
+            if cast("dict[str,object]", plistlib.loads(p.read_bytes()))["kind"]
+            == "codex"
+        ]
+        command = [
+            sys.executable,
+            str(self.host.repo / "scripts/sync/undo-settings.py"),
+            record.stem,
+        ]
+        env = {"HOME": str(self.host.home), "PATH": "/opt/homebrew/bin:/usr/bin:/bin"}
+        self.host.set_live({"personality": "newer"})
+        result = subprocess.run(command, env=env, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.host.live(), {"personality": "newer"})
+        self.host.set_live({"personality": "none"})
+        _ = subprocess.run(command, env=env, capture_output=True, check=True)
+        self.assertEqual(self.host.config.read_bytes(), original)
 
     def test_a_mac_without_codex_settings_gets_them_all(self) -> None:
         self.laptop.set_live({"review_model": "gpt-7", "tui": {"theme": "dracula"}})

@@ -34,7 +34,7 @@ class ShortcutsTest(SettingsTest):
         self.laptop.set_repo(domain)
         self.laptop.sync()
         self.assertEqual(self.laptop.get_live(domain), values)
-        self.assertEqual(self.laptop.get_repo(domain), values)
+        self.assertEqual(self.laptop.get_repo(domain), {})
 
     def test_account_shortcuts_report_only_names(self) -> None:
         home = self.host.home
@@ -154,11 +154,14 @@ class ShortcutsTest(SettingsTest):
             (self.host.home / bindings).read_text(),
             (self.laptop.home / bindings).read_text(),
         )
+        self.assertEqual(local.read_text(), shared.read_text())
+        original = shared.read_text()
         _ = (self.host.home / bindings).write_text("[]")
         sync_apps(self.host.home)
         _ = shared.write_text(local.read_text())
         sync_apps(self.laptop.home)
-        self.assertEqual((self.laptop.home / bindings).read_text(), "[]")
+        self.assertEqual((self.laptop.home / bindings).read_text(), original)
+        self.assertEqual((self.host.home / bindings).read_text(), "[]")
 
 
 @final
@@ -218,6 +221,31 @@ class TwoMacsTest(SettingsTest):
         self.host.pull_from(self.laptop)
         self.host.sync()
         self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+
+    def test_missing_store_and_unreadable_domain_do_not_remove_settings(self) -> None:
+        (self.host.repo / f"scripts/setup/macos-defaults/{DOMAIN}.json").unlink()
+        self.host.sync()
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark", "size": "18"})
+        self.laptop.sync(UNREADABLE_DOMAIN=DOMAIN)
+        self.assertEqual(self.laptop.get_repo(DOMAIN), {"theme": "dark", "size": "18"})
+
+    def test_imagent_exclusion_applies_to_old_bases_and_adopt(self) -> None:
+        domain = "com.apple.imagent"
+        key = "com.apple.messages-cache-delete.purge_markers"
+        rules = Path("scripts/setup/macos-defaults.conf")
+        path = self.host.repo / rules
+        _ = path.write_text(f"+{domain}\n")
+        self.host.set_live(domain, **{key: "local", "other": "keep"})
+        self.host.set_repo(domain, **{key: "local", "other": "keep"})
+        self.host.sync("sync-macos-defaults.py", "--seed")
+        _ = path.write_text((REPOSITORY / rules).read_text())
+        self.host.set_repo(domain, other="keep")
+        self.host.sync()
+        self.assertEqual(self.host.get_live(domain)[key], "local")
+        self.assertNotIn(key, self.host.get_repo(domain))
+        self.host.set_repo(domain, **{key: "ignored", "other": "keep"})
+        self.host.sync("sync-macos-defaults.py", "--adopt")
+        self.assertEqual(self.host.get_live(domain)[key], "local")
 
     def test_an_app_gone_from_one_mac_removes_none_of_its_settings(self) -> None:
         for mac in (self.laptop, self.host):

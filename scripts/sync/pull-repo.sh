@@ -34,6 +34,9 @@ if [[ -n $waiting ]]; then
   printf '%s' "$waiting"
   exit 0
 fi
+if [[ "$repo" == "$HOME/Code/dotfiles" ]]; then
+  "$(dirname "$0")/merge-settings.py" "$repo" --protect-links
+fi
 # What git says while it merges, such as "Auto-merging", goes to stderr: stdout lists only the files the pull waits on.
 if git -C "$repo" merge-base --is-ancestor HEAD '@{upstream}'; then
   git -C "$repo" merge --ff-only --quiet '@{upstream}' >&2

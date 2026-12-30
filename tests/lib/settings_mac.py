@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import cast, final, override
+from unittest import mock
 from urllib.parse import quote, unquote
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -38,7 +40,8 @@ case $1 in
     echo "$domains"
     ;;
   export)
-    [[ -f $LIVE/$2.plist ]] || exit 1
+    [[ $2 != "$UNREADABLE_DOMAIN" ]] || exit 1
+    [[ -f $LIVE/$2.plist ]] || { echo '<plist version="1.0"><dict/></plist>'; exit 0; }
     exec cat "$LIVE/$2.plist"
     ;;
   *) exec defaults-changes "$@" ;;
@@ -101,8 +104,7 @@ if "make login item" in script:
 else:
     if os.environ.get("REFUSE_LOGIN_ITEMS"):
         sys.exit("refused")
-    name = re.search('name is "([^"]+)"', script)[1]
-    items = [item for item in items if Path(item).stem != name]
+    items.remove(re.search('path is "([^"]+)"', script)[1])
 live.write_text("\\n".join(items))
 """
 
@@ -255,7 +257,7 @@ class Mac:
             ("default-apps-handlers", FAKE_DEFAULT_APPS_HANDLERS),
             ("scutil", f"#!/bin/bash\necho {host_name}\n"),
             ("pgrep", "#!/bin/bash\nexit 1\n"),
-            ("killall", "#!/bin/bash\nexit 0\n"),
+            ("killall", '#!/bin/bash\ntouch "$LIVE/restarted"\n'),
             ("swiftc", FAKE_SWIFTC),
             ("built-default-apps.swift", FAKE_DEFAULT_APPS),
             ("built-night-shift.swift", FAKE_NIGHT_SHIFT),
@@ -488,7 +490,34 @@ class Mac:
                 shutil.copy(path, self.repo / relative)
 
 
-class SettingsTest(unittest.TestCase):
+class SettingsHome(unittest.TestCase):
+    @classmethod
+    @override
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        home = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.enterClassContext(
+            mock.patch.dict(
+                os.environ,
+                {"HOME": str(home), "DOTFILES_SYNC_WRITTEN": str(home / "written")},
+            )
+        )
+        for name in ("scripts.sync.threeway", "threeway"):
+            module = sys.modules.get(name)
+            if module is not None and hasattr(module, "BASE_DIR"):
+                cls.enterClassContext(
+                    mock.patch.object(
+                        module, "BASE_DIR", home / ".local/state/dotfiles-sync"
+                    )
+                )
+                cls.enterClassContext(
+                    mock.patch.object(
+                        module, "LOG_PATH", home / "Library/Logs/dotfiles-sync.log"
+                    )
+                )
+
+
+class SettingsTest(SettingsHome):
     @override
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

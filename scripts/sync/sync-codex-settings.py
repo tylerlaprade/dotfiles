@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import re
 import shutil
 import sys
 import time
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import codex_app_server
 import threeway
@@ -189,7 +190,10 @@ def edits_for(
 
 
 def write(
-    config: Path, local: threeway.JSONObject, edits: list[codex_app_server.JSON]
+    config: Path,
+    local: threeway.JSONObject,
+    edits: list[codex_app_server.JSON],
+    expected: threeway.JSONObject,
 ) -> str | None:
     if config.exists() and not FIRST_BACKUP.exists():
         FIRST_BACKUP.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +203,14 @@ def write(
             version = server.user_config_version()
             if read_live(config) != local:
                 return "Codex changed its settings while they were being synced"
+            before = threeway.contents(config)
+            threeway.backup_setting(
+                "codex",
+                str(config),
+                "config.toml",
+                before if before is not None else threeway.ABSENT,
+                expected,
+            )
             server.write_user_config(edits, version)
     except codex_app_server.AppServerError as error:
         return str(error)
@@ -229,6 +241,20 @@ def apply_worker_policy(
     _ = targets.live.pop(key, None)
 
 
+def resolve_policy_shape(
+    target: threeway.JSONObject, previous: threeway.JSONObject
+) -> None:
+    key = "approval_policy"
+    nested = [name for name in target if name.startswith(f"{key}.")]
+    if key not in target or len(nested) == 0:
+        return
+    if key in previous:
+        del target[key]
+    else:
+        for child in nested:
+            del target[child]
+
+
 def sync(config: Path) -> list[str]:
     local = read_live(config)
     own = stays_here(local)
@@ -245,7 +271,14 @@ def sync(config: Path) -> list[str]:
         if recorded is None
         else threeway.Sides(without(recorded.live, own), without(recorded.repo, own))
     )
-    targets = threeway.merge(base, carried, without(shared, own))
+    targets = threeway.merge(
+        base,
+        carried,
+        without(shared, own),
+        can_remove=config.is_file() and repo_file is not None,
+    )
+    resolve_policy_shape(targets.live, carried)
+    resolve_policy_shape(targets.repo, shared)
     apply_worker_policy(local, recorded, targets)
     to_share = {
         key: value
@@ -257,7 +290,10 @@ def sync(config: Path) -> list[str]:
     refusal: str | None = None
     landed = local
     if len(updates) > 0 or len(removals) > 0:
-        refusal = write(config, local, edits_for(local, own, updates, removals))
+        expected = without(local, set(removals)) | updates
+        refusal = write(
+            config, local, edits_for(local, own, updates, removals), expected
+        )
         landed = read_live(config)
     missed = [key for key, value in updates.items() if landed.get(key) != value]
     missed += [key for key in removals if key in landed]
@@ -283,7 +319,40 @@ def sync(config: Path) -> list[str]:
     return ([] if refusal is None else [refusal]) + missed
 
 
+class UndoRecord(TypedDict):
+    kind: str
+    target: str
+    after: threeway.JSONObject
+    before: bytes
+
+
+def undo(path: Path) -> None:
+    record = cast(
+        "UndoRecord", plistlib.loads(path.read_bytes(), fmt=plistlib.FMT_BINARY)
+    )
+    config = codex_app_server.codex_home() / "config.toml"
+    current = threeway.contents(config)
+    if (
+        record["kind"] != "codex"
+        or str(config) != record["target"]
+        or current is None
+        or flattened(tomllib.loads(current.decode())) != record["after"]
+    ):
+        sys.exit("Codex config changed since the sync")
+    threeway.replace_file(config, current, record.get("before"))
+    if threeway.contents(config) != record.get("before"):
+        sys.exit("Codex undo readback failed")
+
+
 def main() -> None:
+    match sys.argv[1:]:
+        case ["--undo", record]:
+            undo(Path(record))
+            return
+        case []:
+            pass
+        case _:
+            sys.exit("Expected --undo RECORD or no arguments")
     if shutil.which("codex") is None:
         return
     not_landed = sync(codex_app_server.codex_home() / "config.toml")

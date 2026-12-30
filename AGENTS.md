@@ -31,8 +31,8 @@
   `com.tylerlaprade.app-settings` launch agent merges into the app's copy within seconds.
   `scripts/sync/sync-app-settings.py` merges the two key by key against the text they last agreed on: a key
   changed on one side takes that side's value, and a key changed on both takes the repo's. It changes each
-  setting in the file's own text, so comments and formatting stay. An app value that gives way is printed and
-  filed once to the agent ledger with its file, key and both values, so a lead brings it to Tyler. The daily
+  setting in the file's own text, so comments and formatting stay. A conflict goes to the ledger once
+  without either value. ChatGPT shortcuts merge by command. The daily
   sync carries the apps' changes into the repo and commits them, so an app's write never blocks a pull.
 - For Claude Code flags, model settings, or hook behavior, check current official
   docs and the installed bundle under `~/.local/share/claude/versions/` before
@@ -143,8 +143,19 @@
   again until it lands or its entry leaves `scripts/setup/default-apps.json`.
   That file lists only the schemes and file types Tyler chose apps for; apps
   claim others for themselves, and neither Mac's export adds them.
+- A removal travels only after the Mac and repo agreed on the value,
+  both stores were readable and at least half the previous keys remain.
+  A changed list replaces the old list. Git keeps the repo copies.
+  Before writing a live setting, the sync saves the previous state
+  and the expected result in `~/.local/state/dotfiles-sync/undo/`. Those
+  private records can contain entire files. Never share them. Run
+  `undo-settings` on the affected Mac to list them newest first, then
+  `undo-settings ID` to restore one. Undo refuses to overwrite a later
+  edit and saves the inverse before writing. A listed attempt may have
+  failed or been refused by the app. Changes to a running app can wait
+  until its next start.
 - The settings syncs (macOS defaults, login items, default apps, Dock, Night
-  Shift, Hex, Codex, browser Local State, Graphite, Helix) carry every setting both
+  Shift, Hex, Codex, browser Local State, Graphite, Helix) carry settings both
   ways: a change made on either Mac reaches the repo and then the other Mac
   at its next sync, and when both Macs changed the same setting since they
   last agreed, the newer change wins on both. Newer means the change a sync
@@ -154,7 +165,7 @@
   the first to see, beats a repo change the other Mac pushed before. A
   setting neither side changed stays as each side has it, so a difference
   already in the base, such as a setting only one Mac has, stays until one
-  side changes it. With no base, a Mac takes every value the repo has and
+  side changes it. With no base, a Mac takes compatible repo values and
   carries the settings only it has. A change carried either way files
   nothing to the agent ledger. Besides the daily run, the
   `com.tylerlaprade.settings-watch` launch agent runs the daily sync's
@@ -194,8 +205,8 @@
   when it first saw each change. A conflict in any other file still undoes
   the merge. Every write to the live machine is logged in
   `~/Library/Logs/dotfiles-sync.log`. `sync-macos-defaults.py --dry-run`
-  previews both directions; `--adopt` forces every repo value over the live
-  machine, and nothing runs it automatically. `--seed` on the defaults,
+  previews both directions. `--adopt` tries compatible repo values,
+  and nothing runs it automatically. `--seed` on the defaults,
   browser and Hex syncs records both sides as they stand and changes
   neither, for a Mac whose settings were kept apart from the repo, so only
   changes made after it carry. VS Code is not installed or synced.

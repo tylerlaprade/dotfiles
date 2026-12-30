@@ -10,7 +10,9 @@ threeway.py), while the token never touches the repo.
 from __future__ import annotations
 
 import sys
+import tomllib
 from pathlib import Path
+from typing import cast
 
 import threeway
 
@@ -26,9 +28,17 @@ def read(path: Path) -> str:
     return path.read_text()
 
 
-def write(path: Path, content: str) -> None:
+def write(path: Path, before: str, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
+    previous = cast("threeway.JSONObject", tomllib.loads(before))
+    candidate = cast("threeway.JSONObject", tomllib.loads(content))
+    if (previous.keys() - candidate.keys()) != threeway.removals(
+        previous, candidate, previous
+    ):
+        sys.exit(f"Helix merge would lose settings in {path}")
+    threeway.replace_file(
+        path, before.encode() if path.exists() else None, content.encode()
+    )
     threeway.record_written(path)
 
 
@@ -60,6 +70,15 @@ repo_content = read(repo_path)
 local_content = read(local_path)
 
 local_redacted = redact(local_content, token) if local_content != "" else ""
+for text in (repo_content, local_redacted):
+    servers = cast("threeway.JSONObject", tomllib.loads(text)).get("language-server")
+    if (
+        isinstance(servers, dict)
+        and isinstance(server := servers.get("sourcery"), dict)
+        and isinstance(config := server.get("config"), dict)
+        and config.get("token", PLACEHOLDER) != PLACEHOLDER
+    ):
+        sys.exit("Helix: local credential cannot be separated from settings")
 recorded = threeway.load_base("helix-languages")
 # The text is wrapped in a dict, and a dict holding "" is still truthy, so a
 # merge with no base would adopt an empty repo file and wipe the live one.
@@ -70,18 +89,22 @@ else:
     base = threeway.Sides(
         threeway.strings(recorded.live), threeway.strings(recorded.repo)
     )
-    targets = threeway.merge(base, {"text": local_redacted}, {"text": repo_content})
+    targets = threeway.merge(
+        base,
+        {"text": local_redacted} if local_redacted.strip() != "" else {},
+        {"text": repo_content} if repo_content.strip() != "" else {},
+    )
 
 shared = targets.repo.get("text", "")
 if shared not in {"", repo_content}:
-    write(repo_path, shared)
+    write(repo_path, repo_content, shared)
 
 # Always write live file with real token
-live_content = inject(targets.live.get("text", ""), token)
+live_content = inject(targets.live.get("text", local_redacted), token)
 if live_content != local_content:
     threeway.log_applied(
         "helix-languages", str(local_path), {"text": "updated from repo"}
     )
-    write(local_path, live_content)
+    write(local_path, local_content, live_content)
 
 threeway.save_base("helix-languages", targets)

@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import final, override
+from typing import cast, final, override
+
+from tests.lib.settings_mac import SettingsHome
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -88,6 +91,17 @@ class Mac:
             (self.fakes / name).write_text(body)
             (self.fakes / name).chmod(0o755)
 
+    def records(self, kind: str, key: str) -> list[Path]:
+        return [
+            path
+            for path in self.home.rglob("*.plist")
+            if (
+                record := cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+            ).get("kind")
+            == kind
+            and record["key"] == key
+        ]
+
     def clone_private(self) -> None:
         self.private.mkdir(parents=True)
 
@@ -142,7 +156,7 @@ class Mac:
         shutil.copy(other.repo_file(), self.repo_file())
 
 
-class VocabularyTest(unittest.TestCase):
+class VocabularyTest(SettingsHome):
     @override
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -155,7 +169,7 @@ class VocabularyTest(unittest.TestCase):
 
 
 @final
-class WithoutThePrivateRepoTest(unittest.TestCase):
+class WithoutThePrivateRepoTest(SettingsHome):
     def test_nothing_syncs_and_nothing_is_recorded(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             laptop = Mac(Path(directory), "Laptop", "personal")
@@ -171,6 +185,37 @@ class WithoutThePrivateRepoTest(unittest.TestCase):
 
 @final
 class SettingsCompatibilityTest(VocabularyTest):
+    def test_undo_checks_current_settings_and_backs_up_the_reversal(self) -> None:
+        repo = self.host.repo / "scripts/setup/hex-settings.json"
+        live = self.host.live / "settings.json"
+        repo.write_text(json.dumps({"mode": True}))
+        live.write_text(json.dumps({"mode": False}))
+        self.host.sync()
+        (record,) = self.host.records("hex", "mode")
+        live.write_text(json.dumps({"mode": 1}))
+        self.assertNotEqual(self.host.run_sync("--undo", str(record)).returncode, 0)
+        self.assertEqual(live.read_text(), json.dumps({"mode": 1}))
+        live.write_text(repo.read_text())
+        self.host.sync("--undo", str(record))
+        self.assertEqual(live.read_text(), json.dumps({"mode": False}))
+        self.assertEqual(len(self.host.records("hex", "mode")), 2)
+
+    def test_failed_backup_blocks_settings_and_vocabulary_writes(self) -> None:
+        undo = self.host.home / ".local/state/dotfiles-sync/undo"
+        undo.parent.mkdir(parents=True)
+        undo.touch()
+        repo = self.host.repo / "scripts/setup/hex-settings.json"
+        live = self.host.live / "settings.json"
+        repo.write_text(json.dumps({"mode": True}))
+        live.write_text(json.dumps({"mode": False}))
+        self.assertNotEqual(self.host.run_sync().returncode, 0)
+        self.assertEqual(live.read_text(), json.dumps({"mode": False}))
+        live.write_text(repo.read_text())
+        self.host.repo_file().parent.mkdir()
+        self.host.repo_file().write_text(json.dumps({"Quillon": []}))
+        self.assertNotEqual(self.host.run_sync().returncode, 0)
+        self.assertEqual(self.host.live_vocabulary(), {})
+
     def test_each_mac_applies_a_shared_setting_once_its_hex_supports_it(self) -> None:
         shared = {"indicator_position": "bottom", "labs.airpods_stereo": True}
         repo_settings = self.host.repo / "scripts/setup/hex-settings.json"
@@ -267,12 +312,19 @@ class TwoMacsTest(VocabularyTest):
 
     def test_a_term_removed_on_the_other_mac_goes(self) -> None:
         self.host.sync()
+        prior = self.host.records("hex-vocabulary", "dotfiles")
         self.laptop.set_live({"Quillon": [], "Codex": ["codecs"]})
         self.laptop.sync()
         self.host.pull_from(self.laptop)
         self.host.sync()
         self.assertEqual(
             self.host.live_vocabulary(), {"Quillon": [], "Codex": ["codecs"]}
+        )
+
+        (removal,) = set(self.host.records("hex-vocabulary", "dotfiles")) - set(prior)
+        self.host.sync("--undo", str(removal))
+        self.assertEqual(
+            self.host.live_vocabulary()["dotfiles"], [".files", "dot files"]
         )
 
     def test_a_spelling_dropped_on_the_other_mac_goes(self) -> None:
@@ -326,12 +378,52 @@ class TwoMacsTest(VocabularyTest):
             self.host.repo_vocabulary(), {**shared, "Ghostty": ["ghost tea", "ghosty"]}
         )
 
+    def test_missing_store_and_mass_disappearance_keep_live_terms(self) -> None:
+        self.host.sync()
+        initial = self.host.live_vocabulary()
+        self.host.repo_file().unlink()
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary(), initial)
+        self.host.pull_from(self.laptop)
+        self.host.sync()
+        self.host.repo_file().write_text(json.dumps({"Quillon": []}))
+        self.host.sync()
+        self.assertEqual(self.host.live_vocabulary(), initial)
+
+    def test_incomplete_live_entries_do_not_remove_repo_terms(self) -> None:
+        self.host.sync()
+        initial = self.host.repo_vocabulary()
+        (self.host.live / "vocabulary.json").write_text(
+            json.dumps(
+                [{"term": "Quillon"}, {"term": "Codex", "sounds_like": ["codecs"]}, {}]
+            )
+        )
+        self.assertNotEqual(self.host.run_sync().returncode, 0)
+        self.assertEqual(self.host.repo_vocabulary(), initial)
+
+    def test_undo_new_term_and_added_spelling(self) -> None:
+        self.host.set_live({"Codex": []})
+        self.host.sync()
+        (term,) = self.host.records("hex-vocabulary", "Quillon")
+        (spelling,) = self.host.records("hex-vocabulary", "Codex")
+        self.host.sync("--undo", str(term))
+        self.assertNotIn("Quillon", self.host.live_vocabulary())
+        self.host.sync("--undo", str(spelling))
+        self.assertEqual(self.host.live_vocabulary()["Codex"], [])
+        self.assertEqual(len(self.host.records("hex-vocabulary", "Codex")), 3)
+        self.assertNotEqual(self.host.run_sync("--undo", str(spelling)).returncode, 0)
+
+    def test_bad_vocabulary_is_never_rewritten(self) -> None:
+        path = self.host.repo_file()
+        path.write_text('{"broken":null}')
+        self.host.set_live({"Quillon": []})
+        self.assertNotEqual(self.host.run_sync().returncode, 0)
+        self.assertEqual(path.read_text(), '{"broken":null}')
+
     def test_a_refused_term_fails_the_run_and_lands_on_the_next(self) -> None:
         result = self.host.run_sync(REFUSE_TERMS="Quillon")
         self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            "vocabulary term Quillon: not written: Hex refused Quillon", result.stderr
-        )
+        self.assertNotIn("Quillon", result.stderr)
         self.assertNotIn("Quillon", self.host.live_vocabulary())
         self.host.sync()
         self.assertEqual(self.host.live_vocabulary()["Quillon"], [])

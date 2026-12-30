@@ -55,6 +55,17 @@ if prefs != repo_prefs:
     threeway.write_json(prefs_path, repo_prefs)
 
 merged_config = {**local_only, **merged_prefs}
+original = config.get("gtiConfigs")
+incoming = merged_config.get("gtiConfigs")
+if isinstance(original, list) and incoming != original:
+    machine = [item for item in original if is_local_only_gti_config(item)]
+    if len(machine) > 0:
+        carried = (
+            []
+            if not isinstance(incoming, list)
+            else [item for item in incoming if not is_local_only_gti_config(item)]
+        )
+        merged_config["gtiConfigs"] = [*carried, *machine]
 
 if config != merged_config:
     threeway.log_applied(
@@ -67,4 +78,14 @@ if config != merged_config:
             "\N{INFORMATION SOURCE}\N{VARIATION SELECTOR-16}  Graphite preferences adopted. Run 'gt auth' to add your auth token."
         )
 
-threeway.save_base("graphite", targets)
+threeway.save_base(
+    "graphite",
+    threeway.Sides(
+        {
+            key: value
+            for key, value in merged_config.items()
+            if key not in LOCAL_ONLY_KEYS
+        },
+        repo_prefs,
+    ),
+)

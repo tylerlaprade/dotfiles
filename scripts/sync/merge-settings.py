@@ -17,10 +17,12 @@ import fnmatch
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import threeway
+from settings_text import parse_jsonc
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -93,16 +95,10 @@ def merge_keys(
     *,
     theirs_newer: bool,
 ) -> dict[str, threeway.JSONValue]:
-    merged: dict[str, threeway.JSONValue] = {}
-    for key in sorted(set(base) | set(ours) | set(theirs)):
-        ours_changed = not threeway.same(ours, base, key)
-        theirs_changed = not threeway.same(theirs, base, key)
-        source = (
-            theirs if theirs_changed and (theirs_newer or not ours_changed) else ours
-        )
-        if key in source:
-            merged[key] = source[key]
-    return merged
+    left, right = (ours, theirs) if theirs_newer else (theirs, ours)
+    agreed = threeway.Sides(dict(base), dict(base))
+    result = threeway.reconcile(agreed, left, right, repo_wins=True)
+    return result.live | result.repo
 
 
 def item_order(item: threeway.JSONValue) -> tuple[str, str]:
@@ -125,7 +121,9 @@ def settled_text(
 ) -> str | None:
     """The settled file, or None when the file goes."""
     sides = [keyed(text, path) for text in (base, ours, theirs)]
-    if ours is None or theirs is None or any(side is None for side in sides):
+    if ours is None or theirs is None:
+        return theirs if ours is None else ours
+    if any(side is None for side in sides):
         return theirs if theirs_newer else ours
     base_keys, our_keys, their_keys = (
         side if side is not None else {} for side in sides
@@ -137,8 +135,59 @@ def settled_text(
     return json.dumps(value, indent=2) + "\n"
 
 
+def linked_setting(repo: Path, path: str) -> bool:
+    sources = [Path.home() / path]
+    if path.startswith(".config/KeyBindings/"):
+        sources.append(Path.home() / "Library/KeyBindings" / Path(path).name)
+    return any(
+        source.is_symlink() and source.resolve() == (repo / path).resolve()
+        for source in sources
+    )
+
+
+def protect_links(repo: Path) -> None:
+    incoming = git(
+        repo, "diff", "--no-renames", "--name-only", "HEAD...@{upstream}"
+    ).splitlines()
+    for path in incoming:
+        if not path.startswith(".") or not linked_setting(repo, path):
+            continue
+        target = repo / path
+        before = threeway.contents(target)
+        if before is None:
+            continue
+        if not git(repo, "ls-tree", "@{upstream}", "--", path).startswith("100"):
+            sys.exit(f"Pull would remove linked settings in {path}")
+        if git(repo, "diff", "--name-only", "@{upstream}...HEAD", "--", path) != "":
+            sys.exit(f"Both Macs edited linked settings in {path}")
+        after = subprocess.run(
+            ["git", "-C", str(repo), "show", f"@{{upstream}}:{path}"],
+            capture_output=True,
+            check=True,
+        ).stdout
+        if after.strip() == b"" and before.strip() != b"":
+            sys.exit(f"Pull would empty linked settings in {path}")
+        parse = {
+            ".json": parse_jsonc,
+            ".jsonc": parse_jsonc,
+            ".toml": tomllib.loads,
+        }.get(target.suffix)
+        if parse is not None:
+            old = cast("threeway.JSONValue", parse(before.decode()))
+            new = cast("threeway.JSONValue", parse(after.decode()))
+            if (
+                isinstance(old, dict)
+                and isinstance(new, dict)
+                and old.keys() - new.keys() != threeway.removals(old, new, old)
+            ):
+                sys.exit(f"Pull would discard linked settings in {path}")
+
+
 def main() -> None:
     repo = Path(sys.argv[1])
+    if sys.argv[2:] == ["--protect-links"]:
+        protect_links(repo)
+        return
     conflicted = git(repo, "diff", "--name-only", "--diff-filter=U").splitlines()
     others = [
         path
@@ -166,7 +215,9 @@ def main() -> None:
         if text is None:
             git(repo, "rm", "--quiet", "--", path)
             continue
-        (repo / path).write_text(text)
+        threeway.replace_file(
+            repo / path, threeway.contents(repo / path), text.encode()
+        )
         git(repo, "add", "--", path)
 
 

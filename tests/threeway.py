@@ -9,13 +9,14 @@ from typing import final, override
 from unittest import mock
 
 from scripts.sync import threeway
+from tests.lib.settings_mac import SettingsHome
 
 
 def agreed(values: dict[str, int]) -> threeway.Sides[int]:
     return threeway.Sides(values, values)
 
 
-class MergeTest(unittest.TestCase):
+class MergeTest(SettingsHome):
     @override
     def setUp(self) -> None:
         self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
@@ -73,11 +74,43 @@ class MergeTest(unittest.TestCase):
     def test_key_added_live_reaches_the_repo(self) -> None:
         self.assertEqual(threeway.merge(agreed({}), {"a": 1}, {}), agreed({"a": 1}))
 
-    def test_key_removed_live_is_removed_from_the_repo(self) -> None:
-        self.assertEqual(threeway.merge(agreed({"a": 1}), {}, {"a": 1}), agreed({}))
+    def test_removal_requires_intact_agreement_and_a_complete_source(self) -> None:
+        original = {"a": 1, "b": 2, "c": 3}
+        fewer = {"b": 2, "c": 3}
+        base = agreed(original)
+        self.assertEqual(threeway.merge(base, original, fewer), agreed(fewer))
+        self.assertEqual(threeway.merge(base, fewer, original), agreed(fewer))
+        self.assertEqual(
+            threeway.merge(base, original, fewer, can_remove=False),
+            threeway.Sides(original, fewer),
+        )
+        sources: list[dict[str, int]] = [{}, {"c": 3}]
+        for source in sources:
+            self.assertEqual(
+                threeway.merge(base, source, original), threeway.Sides(source, original)
+            )
+            self.assertEqual(
+                threeway.merge(base, original, source), threeway.Sides(original, source)
+            )
+        for previous in ({"a": 4, "b": 2, "c": 3}, fewer):
+            split = threeway.Sides(original, previous)
+            self.assertEqual(
+                threeway.merge(split, original, fewer), threeway.Sides(original, fewer)
+            )
 
-    def test_key_removed_in_repo_is_removed_live(self) -> None:
-        self.assertEqual(threeway.merge(agreed({"a": 1}), {"a": 1}, {}), agreed({}))
+    def test_removing_a_list_member_is_a_change(self) -> None:
+        full = {"shortcuts": ["one", "two"]}
+        single = {"shortcuts": ["two"]}
+        self.assertEqual(
+            threeway.merge(threeway.Sides(full, full), full, single),
+            threeway.Sides(single, single),
+        )
+
+    def test_newer_explicit_choice_survives_a_concurrent_removal(self) -> None:
+        base = agreed({"a": 1, "b": 2})
+        self.assertEqual(
+            threeway.merge(base, {"b": 2}, {"a": 3, "b": 2}), agreed({"a": 3, "b": 2})
+        )
 
     def test_a_key_the_repo_starts_carrying_takes_the_repos_value(self) -> None:
         self.assertEqual(
@@ -125,7 +158,7 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(removals, ["b"])
 
 
-class BaseStoreTest(unittest.TestCase):
+class BaseStoreTest(SettingsHome):
     @override
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -147,10 +180,10 @@ class BaseStoreTest(unittest.TestCase):
             threeway.Sides({"a": 1}, {"b": 2}),
         )
 
-    def test_a_base_from_before_it_held_both_sides_stands_for_both(self) -> None:
+    def test_a_base_without_both_sides_cannot_establish_agreement(self) -> None:
         threeway.BASE_DIR.mkdir(parents=True)
         threeway.base_path("dock").write_text('{"a": 1}')
-        self.assertEqual(threeway.load_base("dock"), threeway.Sides({"a": 1}, {"a": 1}))
+        self.assertIsNone(threeway.load_base("dock"))
 
     def test_corrupt_base_is_none(self) -> None:
         threeway.BASE_DIR.mkdir(parents=True)
@@ -176,13 +209,16 @@ class BaseStoreTest(unittest.TestCase):
 
 
 @final
-class WrittenListTest(unittest.TestCase):
+class WrittenListTest(SettingsHome):
     @override
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.folder: Path = Path(directory.name)
         self.listed: Path = self.folder / "written"
+        self.enterContext(
+            mock.patch.object(threeway, "BASE_DIR", self.folder / "state")
+        )
 
     def test_each_file_written_is_listed_by_its_absolute_path(self) -> None:
         with mock.patch.dict(os.environ, {"DOTFILES_SYNC_WRITTEN": str(self.listed)}):

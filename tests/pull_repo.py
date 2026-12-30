@@ -13,12 +13,13 @@ from typing import final, override
 from unittest import mock
 
 from tests.lib.git_config import TEST_GIT_CONFIG
+from tests.lib.settings_mac import SettingsHome
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sync/pull-repo.sh"
 
 
 @final
-class PullRepoTest(unittest.TestCase):
+class PullRepoTest(SettingsHome):
     @override
     def setUp(self) -> None:
         self.enterContext(
@@ -27,9 +28,10 @@ class PullRepoTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(root)}))
         self.origin = root / "origin.git"
         self.author = root / "author"
-        self.checkout = root / "checkout"
+        self.checkout = root / "Code/dotfiles"
         self.git(root, "init", "--quiet", "--bare", str(self.origin))
         self.git(root, "clone", "--quiet", str(self.origin), str(self.author))
         self.identify(self.author)
@@ -71,6 +73,18 @@ class PullRepoTest(unittest.TestCase):
 
     def head(self, repo: Path) -> str:
         return self.git(repo, "rev-parse", "HEAD").strip()
+
+    def test_linked_settings_use_git_history_and_cannot_disappear(self) -> None:
+        path = ".editor.toml"
+        self.commit_upstream(path, "size=1\n")
+        self.assertEqual(self.pull().returncode, 0)
+        (Path.home() / path).symlink_to(self.checkout / path)
+        self.commit_upstream(path, "size=2\n")
+        self.assertEqual(self.pull().returncode, 0)
+        self.assertFalse((Path.home() / ".local/state/dotfiles-sync/undo").exists())
+        self.commit_upstream(path, "theme=1\n")
+        self.assertNotEqual(self.pull().returncode, 0)
+        self.assertEqual((Path.home() / path).read_text(), "size=2\n")
 
     def test_it_pulls_past_edits_to_other_files(self) -> None:
         self.commit_upstream("a.txt", "upstream\n")
@@ -175,7 +189,7 @@ class PullRepoTest(unittest.TestCase):
 
 
 @final
-class SettingsConflictTest(unittest.TestCase):
+class SettingsConflictTest(SettingsHome):
     """Both Macs' sync commits change one settings file before either has the other's."""
 
     DOMAIN_FILE = "scripts/setup/macos-defaults/com.example.app.json"
@@ -189,9 +203,10 @@ class SettingsConflictTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(root)}))
         self.origin = root / "origin.git"
         self.other_mac = root / "other"
-        self.checkout = root / "checkout"
+        self.checkout = root / "Code/dotfiles"
         self.git(root, "init", "--quiet", "--bare", str(self.origin))
         self.git(root, "clone", "--quiet", str(self.origin), str(self.other_mac))
         self.identify(self.other_mac)
@@ -257,6 +272,15 @@ class SettingsConflictTest(unittest.TestCase):
         self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 4, "b": 5, "c": 3})
         self.git(self.checkout, "merge-base", "--is-ancestor", "@{upstream}", "HEAD")
         self.assertEqual(self.git(self.checkout, "status", "--porcelain"), "")
+
+    def test_missing_key_does_not_win_a_conflict(self) -> None:
+        self.commit(
+            self.checkout, self.DOMAIN_FILE, {"a": 4, "b": 1, "c": 1}, "@1700001000"
+        )
+        self.commit(self.other_mac, self.DOMAIN_FILE, {"b": 2, "c": 1}, "@1700002000")
+        self.git(self.other_mac, "push", "--quiet")
+        self.assertEqual(self.pull().returncode, 0)
+        self.assertEqual(self.read(self.DOMAIN_FILE), {"a": 4, "b": 2, "c": 1})
 
     def test_the_other_macs_newer_change_wins(self) -> None:
         self.commit(

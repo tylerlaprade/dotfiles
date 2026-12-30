@@ -1,27 +1,8 @@
 #!/opt/homebrew/bin/python3
-"""Carries the settings files apps write for themselves between each app's own copy and the repo's.
-
-Each app reads and writes a live copy outside the repo, and sessions edit the repo's.
-Each run merges the two against the text they last agreed on, key by key: a key changed on one side takes that side's
-value, and a key changed on both takes the repo's, since a session's deliberate edit beats an app's toggle. The text
-written is one side's own, the two sides merged as text, or the repo's text with each change of the app's made to
-that key alone, whichever holds the merged values first, so comments and formatting stay. When none does, the repo's
-text wins. Each app value that gives way, there or to a repo change of the same key, is printed and filed once to
-the agent ledger with its file, key and both values, so a lead brings it to Tyler.
-
-Run by the daily sync, it writes both files and records the text they agree on, and the sync commits the repo file
-with its other settings files. With --live-only, as the com.tylerlaprade.app-settings launch agent runs it when a
-session edits a repo file, it writes only the live copy, so the edit applies within seconds. A file that does not
-parse, such as one a session is halfway through editing, leaves both files as they are until the next run. A file is
-written only when its text changes, and a live copy is replaced whole, never written in place, so its app never reads
-half a file.
-"""
-
 from __future__ import annotations
 
 import fcntl
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -104,12 +85,11 @@ COPIES = (
 
 def leaves(value: object, path: KeyPath = ()) -> dict[KeyPath, object]:
     """Each setting as its path of keys and its value; a list, like any value that is not a table, is one setting."""
-    table = cast("dict[object, object]", value) if isinstance(value, dict) else {}
-    if len(table) == 0:
+    if not isinstance(value, dict):
         return {path: value}
     found: dict[KeyPath, object] = {}
-    for key, child in table.items():
-        found |= leaves(child, (*path, str(key)))
+    for key, child in cast("dict[str, object]", value).items():
+        found |= leaves(child, (*path, key))
     return found
 
 
@@ -119,14 +99,6 @@ def canonical(value: object) -> str:
         if value is MISSING
         else json.dumps(value, sort_keys=True, default=str)
     )
-
-
-def same(first: object, second: object) -> bool:
-    return canonical(first) == canonical(second)
-
-
-def shown(value: object) -> str:
-    return "no value" if value is MISSING else canonical(value)
 
 
 def path_key(path: KeyPath) -> str:
@@ -143,13 +115,35 @@ def recorded(values: dict[KeyPath, object]) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Agreed:
-    """What the sync last left on each side: the repo's text as it last read it, which the live copy holds too apart
-    from the apps' changes, and each side's values. The live side's values leave out an app's change no run has
-    carried to the repo yet, so it still counts as the app's."""
-
     text: str
     live: dict[str, str]
     repo: dict[str, str]
+
+
+def settings(copy: Copy, text: str) -> dict[KeyPath, object]:
+    value = copy.parse(text)
+    if copy != KEYBINDINGS:
+        if not isinstance(value, dict):
+            raise TypeError
+        return leaves(cast("dict[str, object]", value))
+    if not isinstance(value, list):
+        raise TypeError
+    bindings: dict[KeyPath, object] = {}
+    for item in cast("list[object]", value):
+        if not isinstance(item, dict):
+            raise TypeError
+        command = cast("dict[str, object]", item).get("command")
+        if not isinstance(command, str) or command == "" or (command,) in bindings:
+            raise TypeError
+        bindings[command,] = cast("dict[str, object]", item)
+    return bindings
+
+
+def base_record(copy: Copy, side: dict[str, str]) -> dict[str, str]:
+    root = side.get(path_key(()))
+    if copy == KEYBINDINGS and root is not None:
+        return recorded(settings(copy, root))
+    return {key: value for key, value in side.items() if value != "{}"}
 
 
 def load_agreed(copy: Copy) -> Agreed | None:
@@ -157,66 +151,32 @@ def load_agreed(copy: Copy) -> Agreed | None:
         loaded = cast(
             "dict[str, object]", json.loads(threeway.base_path(copy.name).read_text())
         )
-    except OSError, ValueError:
+    except FileNotFoundError:
         return None
+    if not isinstance(loaded, dict):
+        raise TypeError
     text, live, repo = loaded.get("text"), loaded.get("live"), loaded.get("repo")
     if (
         not isinstance(text, str)
         or not isinstance(live, dict)
         or not isinstance(repo, dict)
     ):
-        return None
-    return Agreed(text, cast("dict[str, str]", live), cast("dict[str, str]", repo))
+        raise TypeError
+    return Agreed(
+        text,
+        base_record(copy, cast("dict[str, str]", live)),
+        base_record(copy, cast("dict[str, str]", repo)),
+    )
 
 
 def save_agreed(copy: Copy, agreed: Agreed) -> None:
     path = threeway.base_path(copy.name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {"text": agreed.text, "live": agreed.live, "repo": agreed.repo},
-            sort_keys=True,
-        )
+    threeway.write_json(
+        path,
+        {"text": agreed.text, "live": agreed.live, "repo": agreed.repo},
+        sort_keys=True,
     )
-
-
-def moved(value: object, side: dict[str, str], path: KeyPath) -> bool:
-    return canonical(value) != side.get(path_key(path), canonical(MISSING))
-
-
-@dataclass(frozen=True)
-class Merged:
-    values: dict[KeyPath, object]
-    given_up: list[str]
-    app_kept: set[KeyPath]
-
-
-def given_way(path: KeyPath, app: object, session: object) -> str:
-    return f"{'.'.join(path)}: the app's {shown(app)} gave way to the repo's {shown(session)}"
-
-
-def merge(
-    agreed: Agreed, live: dict[KeyPath, object], repo: dict[KeyPath, object]
-) -> Merged:
-    """Each setting takes the app's value when only the app changed it, and the repo's otherwise."""
-    values: dict[KeyPath, object] = {}
-    given_up: list[str] = []
-    app_kept: set[KeyPath] = set()
-    agreed_paths = {key_path(key) for key in (*agreed.live, *agreed.repo)}
-    for path in sorted(set(live) | set(repo) | agreed_paths):
-        app, session = live.get(path, MISSING), repo.get(path, MISSING)
-        app_moved, session_moved = (
-            moved(app, agreed.live, path),
-            moved(session, agreed.repo, path),
-        )
-        chosen = app if app_moved and not session_moved else session
-        if app_moved and session_moved and not same(app, session):
-            given_up.append(given_way(path, app, session))
-        if app_moved and same(chosen, app):
-            app_kept.add(path)
-        if chosen is not MISSING:
-            values[path] = chosen
-    return Merged(values, given_up, app_kept)
 
 
 def merged_as_text(base_text: str, live_text: str, repo_text: str) -> str | None:
@@ -233,67 +193,9 @@ def merged_as_text(base_text: str, live_text: str, repo_text: str) -> str | None
     return result.stdout if result.returncode == 0 else None
 
 
-def parses_to(copy: Copy, text: str, values: dict[KeyPath, object]) -> bool:
-    try:
-        found = leaves(copy.parse(text))
-    except ValueError, IndexError:
-        return False
-    return found.keys() == values.keys() and all(
-        same(found[path], values[path]) for path in values
-    )
-
-
-@dataclass(frozen=True)
-class Settled:
-    text: str
-    given_up: list[str]
-    app_kept: set[KeyPath]
-
-
-def settled(
-    copy: Copy,
-    agreed: Agreed,
-    texts: tuple[str, str],
-    sides: tuple[dict[KeyPath, object], dict[KeyPath, object]],
-) -> Settled:
-    """The text both files take, each value of the app's it gives up, and each app change it keeps."""
-    live_text, repo_text = texts
-    if threeway.takes_only():
-        return Settled(repo_text, [], set())
-    live, repo = sides
-    merged = merge(agreed, live, repo)
-    app_changes = {path: live.get(path, MISSING) for path in merged.app_kept}
-    candidates = (
-        lambda: repo_text,
-        lambda: live_text,
-        lambda: merged_as_text(agreed.text, live_text, repo_text),
-        lambda: copy.patch(repo_text, app_changes),
-    )
-    for candidate in candidates:
-        text = candidate()
-        if text is not None and parses_to(copy, text, merged.values):
-            return Settled(text, merged.given_up, merged.app_kept)
-    lost = [
-        path
-        for path in sorted(merged.app_kept)
-        if not same(live.get(path, MISSING), repo.get(path, MISSING))
-    ]
-    return Settled(
-        repo_text,
-        merged.given_up
-        + [
-            given_way(path, live.get(path, MISSING), repo.get(path, MISSING))
-            for path in lost
-        ],
-        set(),
-    )
-
-
 def live_text(copy: Copy) -> str | None:
-    """The live copy's text, or None when there is no copy of its own yet, as before the switch from a link."""
-    if copy.live.is_symlink() or not copy.live.exists():
-        return None
-    return copy.live.read_text()
+    data = threeway.contents(copy.live)
+    return None if data is None else data.decode()
 
 
 def replace_live(copy: Copy, text: str, read: str | None) -> bool:
@@ -301,28 +203,11 @@ def replace_live(copy: Copy, text: str, read: str | None) -> bool:
     if live_text(copy) != read:
         return False
     copy.live.parent.mkdir(parents=True, exist_ok=True)
-    temporary = copy.live.with_name(f".{copy.live.name}.{os.getpid()}")
-    temporary.write_text(text)
-    temporary.replace(copy.live)
+    threeway.replace_file(
+        copy.live, None if read is None else read.encode(), text.encode()
+    )
     threeway.log_applied(copy.name, str(copy.live), {"text": "merged with the repo's"})
     return True
-
-
-def alike(text: str, values: dict[KeyPath, object]) -> Agreed:
-    return Agreed(text, recorded(values), recorded(values))
-
-
-def live_record(
-    agreed: Agreed, final: dict[KeyPath, object], app_kept: set[KeyPath]
-) -> dict[str, str]:
-    """The live copy's values as the sync left them, keeping the record from before each app change it kept, so the
-    change still counts as the app's until a run carries it to the repo."""
-    record = recorded(
-        {path: value for path, value in final.items() if path not in app_kept}
-    )
-    return record | {
-        key: value for key, value in agreed.live.items() if key_path(key) in app_kept
-    }
 
 
 @dataclass(frozen=True)
@@ -338,15 +223,13 @@ def read_both(copy: Copy) -> Read | None:
     if not copy.repo.exists():
         print(f"{copy.name}: {copy.repo} is missing, so its live copy is left as it is")
         return None
-    repo_text = copy.repo.read_text()
-    read = live_text(copy)
     try:
-        repo = leaves(copy.parse(repo_text))
-        live = repo if read is None else leaves(copy.parse(read))
-    except (ValueError, IndexError) as error:
-        print(
-            f"{copy.name}: left both files as they are, since one does not parse ({error}); the next run tries again"
-        )
+        repo_text = copy.repo.read_bytes().decode()
+        read = live_text(copy)
+        repo = settings(copy, repo_text)
+        live = repo if read is None else settings(copy, read)
+    except TypeError, ValueError, IndexError:
+        print(f"{copy.name}: left both files as they are, since one does not parse")
         return None
     return Read(repo_text, read, repo, live)
 
@@ -373,12 +256,11 @@ def file_to_ledger(copy: Copy, given_up: list[str]) -> bool:
         check=False,
     )
     if result.returncode != 0:
-        print(f"{copy.name}: agent-ledger: {result.stderr.strip()}", file=sys.stderr)
+        print(f"{copy.name}: agent-ledger failed", file=sys.stderr)
     return result.returncode == 0
 
 
 def report_given_up(copy: Copy, given_up: list[str]) -> None:
-    """Prints each app value that gave way, and files the ones not filed before to the agent ledger."""
     for line in given_up:
         print(f"{copy.name}: {line}")
     reported: list[str] = []
@@ -387,8 +269,8 @@ def report_given_up(copy: Copy, given_up: list[str]) -> None:
     new = [line for line in given_up if f"{copy.name}: {line}" not in reported]
     if len(new) > 0 and file_to_ledger(copy, new):
         GIVEN_UP.parent.mkdir(parents=True, exist_ok=True)
-        GIVEN_UP.write_text(
-            json.dumps([*reported, *(f"{copy.name}: {line}" for line in new)], indent=2)
+        threeway.write_json(
+            GIVEN_UP, [*reported, *(f"{copy.name}: {line}" for line in new)]
         )
 
 
@@ -399,57 +281,109 @@ def publish_first_bindings(copy: Copy, *, live_only: bool) -> None:
     if text is None:
         return
     try:
-        bindings: object = json.loads(text)
-    except ValueError:
-        return
-    if not isinstance(bindings, list):
+        bindings = settings(copy, text)
+    except TypeError, ValueError:
         return
     copy.repo.parent.mkdir(parents=True, exist_ok=True)
-    with copy.repo.open("x") as output:
-        output.write(text)
+    if live_text(copy) != text:
+        return
+    threeway.replace_file(copy.repo, None, text.encode())
     threeway.record_written(copy.repo)
+    if copy.repo.read_bytes() != text.encode() or live_text(copy) != text:
+        raise ValueError
+    record = recorded(bindings)
+    save_agreed(copy, Agreed(text, record, record))
+
+
+def rendered(
+    copy: Copy, both: Read, agreed: Agreed | None, target: dict[str, str], *, live: bool
+) -> str | None:
+    read = both.repo_text if both.live_text is None else both.live_text
+    text, current, source = (
+        (read, both.live, both.repo) if live else (both.repo_text, both.repo, both.live)
+    )
+    updates, removals = threeway.changes(recorded(current), target)
+    if len(updates) == 0 and len(removals) == 0:
+        return text
+    if copy == KEYBINDINGS:
+        if recorded(source) == target:
+            return both.repo_text if live else read
+        bindings = [threeway.parse_json(value) for value in target.values()]
+        return json.dumps(bindings, indent=2 if "\n" in text.rstrip() else None) + (
+            "\n" if text.endswith("\n") else ""
+        )
+    changes = {key_path(key): source[key_path(key)] for key in updates}
+    changes.update(dict.fromkeys(map(key_path, removals), MISSING))
+    candidate = copy.patch(text, changes)
+    if candidate is None and agreed is not None:
+        candidate = merged_as_text(agreed.text, read, both.repo_text)
+    if candidate is not None and recorded(settings(copy, candidate)) == target:
+        return candidate
+    return None
+
+
+def apply_changes(copy: Copy, both: Read, live: str, repo: str) -> None:
+    if (
+        copy.repo.read_bytes() != both.repo_text.encode()
+        or live_text(copy) != both.live_text
+    ):
+        raise ValueError
+    if live != both.live_text and not replace_live(copy, live, both.live_text):
+        raise ValueError
+    if repo != both.repo_text:
+        threeway.replace_file(copy.repo, both.repo_text.encode(), repo.encode())
+        threeway.record_written(copy.repo)
+    if live_text(copy) != live or copy.repo.read_bytes() != repo.encode():
+        raise ValueError
 
 
 def carry(copy: Copy, *, live_only: bool) -> None:
+    if copy.live.is_symlink() or copy.repo.is_symlink():
+        print(f"{copy.name}: leaving linked settings untouched")
+        return
     if copy == KEYBINDINGS and not copy.repo.exists():
         publish_first_bindings(copy, live_only=live_only)
         return
     both = read_both(copy)
     if both is None:
         return
-    read, repo_text, repo = both.live_text, both.repo_text, both.repo
     agreed = load_agreed(copy)
-    if read is None and not replace_live(copy, repo_text, read):
+    base = None if agreed is None else threeway.Sides(agreed.live, agreed.repo)
+    local, shared = recorded(both.live), recorded(both.repo)
+    merged = threeway.merge(
+        base, local, shared, can_remove=both.live_text is not None, repo_wins=True
+    )
+    live = rendered(copy, both, agreed, merged.live, live=True)
+    repo = (
+        both.repo_text
+        if live_only
+        else rendered(copy, both, agreed, merged.repo, live=False)
+    )
+    if live is None or repo is None:
         print(
-            f"{copy.name}: its app wrote {copy.live} during the switch to a copy, so the next run merges it"
+            f"{copy.name}: cannot preserve both files in this format, leaving them unchanged"
         )
         return
-    if read is None or read == repo_text:
-        if agreed != alike(repo_text, repo):
-            save_agreed(copy, alike(repo_text, repo))
-        return
-    if agreed is None:
-        agreed = Agreed(repo_text, recorded(both.live), recorded(repo))
-    result = settled(copy, agreed, (read, repo_text), (both.live, repo))
-    report_given_up(copy, result.given_up)
-    if result.text != read and not replace_live(copy, result.text, read):
-        print(
-            f"{copy.name}: its app wrote {copy.live} during the merge, so the next run merges it"
-        )
-        return
-    final = leaves(copy.parse(result.text))
+    apply_changes(copy, both, live, repo)
+    record = merged.live
     if live_only:
-        save_agreed(
-            copy,
-            Agreed(
-                repo_text, live_record(agreed, final, result.app_kept), recorded(repo)
-            ),
+        updates, removals = threeway.changes(shared, merged.repo)
+        record = threeway.settled(
+            {} if agreed is None else agreed.live, record, [*updates, *removals]
         )
-        return
-    if result.text != repo_text:
-        copy.repo.write_text(result.text)
-        threeway.record_written(copy.repo)
-    save_agreed(copy, alike(result.text, final))
+    updated = Agreed(repo, record, shared if live_only else merged.repo)
+    if updated != agreed:
+        save_agreed(copy, updated)
+    if agreed is not None and not threeway.takes_only():
+        given_up = [
+            "A binding changed on both sides"
+            if copy == KEYBINDINGS
+            else f"{'.'.join(key_path(key))}: the repo's change won"
+            for key in sorted(local.keys() & shared.keys())
+            if local[key] != agreed.live.get(key) and local[key] != merged.live.get(key)
+        ]
+        if len(given_up) > 0:
+            report_given_up(copy, given_up)
 
 
 def main() -> None:
@@ -459,8 +393,18 @@ def main() -> None:
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("w") as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX)
+        failed = False
         for copy in COPIES:
-            carry(copy, live_only=live_only)
+            try:
+                carry(copy, live_only=live_only)
+            except OSError, TypeError, ValueError, IndexError:
+                print(
+                    f"{copy.name}: could not safely sync settings, retrying next run",
+                    file=sys.stderr,
+                )
+                failed = True
+        if failed:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

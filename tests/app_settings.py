@@ -3,16 +3,19 @@ from __future__ import annotations
 import io
 import json
 import os
+import plistlib
 import sys
 import tempfile
 import tomllib
 import unittest
 from collections.abc import Callable
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Protocol, cast, override
 from unittest import mock
+
+from tests.lib.settings_mac import SettingsHome
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "scripts" / "sync" / "sync-app-settings.py"
@@ -75,7 +78,7 @@ script = load_script()
 threeway = sys.modules["threeway"]
 
 
-class AppSettingsTest(unittest.TestCase):
+class AppSettingsTest(SettingsHome):
     root: Path
     repo: Path
     live: Path
@@ -107,9 +110,9 @@ class AppSettingsTest(unittest.TestCase):
         self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
 
     def use(self, name: str, parse: Callable[[str], object], patch: Patch) -> None:
-        self.repo = self.root / "repo" / name
+        self.repo = Path.home() / "Code/dotfiles" / self.root.name / name
         self.live = self.root / "live" / name
-        self.repo.parent.mkdir(exist_ok=True)
+        self.repo.parent.mkdir(parents=True, exist_ok=True)
         self.live.parent.mkdir(exist_ok=True)
         patcher = mock.patch.object(
             script, "COPIES", (script.Copy("app", self.repo, self.live, parse, patch),)
@@ -134,16 +137,164 @@ class AppSettingsTest(unittest.TestCase):
     def written(self) -> list[str]:
         listed = self.root / "written"
         return (
-            [line for line in listed.read_text().splitlines() if "/repo/" in line]
+            [
+                line
+                for line in listed.read_text().splitlines()
+                if Path(line).parent == self.repo.parent
+            ]
             if listed.exists()
             else []
         )
 
-    def test_the_switch_replaces_the_link_with_a_copy_of_the_repo_file(self) -> None:
+    def test_a_single_removal_and_whole_list_edit_travel_both_ways(self) -> None:
+        for source in (self.live, self.repo):
+            with self.subTest(live=source == self.live):
+                self.agreed('{"ui":{"a":1,"b":2},"items":[1,2],"extra":true}')
+                source.write_text('{"ui":{"a":1},"items":[3],"extra":true}')
+                for arguments in (("--live-only",), ("--live-only",), ()):
+                    self.sync(*arguments)
+                for target in (self.live, self.repo):
+                    self.assertEqual(
+                        script.parse_jsonc(target.read_text()),
+                        {"ui": {"a": 1}, "items": [3], "extra": True},
+                    )
+
+    def test_initial_mismatch_empty_and_majority_loss_do_not_delete(self) -> None:
+        self.live.write_text('{"a":1,"b":2}')
+        self.repo.write_text('{"c":3,"d":4}')
+        self.sync()
+        for target in (self.live, self.repo):
+            self.assertEqual(
+                script.parse_jsonc(target.read_text()), {"a": 1, "b": 2, "c": 3, "d": 4}
+            )
+        for source in (self.live, self.repo):
+            for partial in ("{}", '{"a":1}'):
+                self.agreed('{"a":1,"b":2,"c":3,"d":4}')
+                source.write_text(partial)
+                other = self.repo if source == self.live else self.live
+                for arguments in (("--live-only",), (), ()):
+                    self.sync(*arguments)
+                self.assertEqual(
+                    script.parse_jsonc(other.read_text()),
+                    {"a": 1, "b": 2, "c": 3, "d": 4},
+                )
+
+    def test_binding_additions_survive_a_concurrent_clear(self) -> None:
+        self.use("bindings.json", json.loads, script.patch_json)
+        self.enterContext(mock.patch.object(script, "KEYBINDINGS", script.COPIES[0]))
+        self.agreed('[{"command":"a","key":"x"}]')
+        self.live.write_text("[]")
+        self.repo.write_text('[{"command":"a","key":"x"},{"command":"b","key":"y"}]')
+        self.sync()
+        self.assertEqual(
+            script.parse_jsonc(self.live.read_text()), [{"command": "b", "key": "y"}]
+        )
+        self.assertEqual(
+            len(cast("list[object]", script.parse_jsonc(self.repo.read_text()))), 2
+        )
+
+    def test_equivalent_bindings_do_not_swap_formatting(self) -> None:
+        self.use("bindings.json", json.loads, script.patch_json)
+        self.enterContext(mock.patch.object(script, "KEYBINDINGS", script.COPIES[0]))
+        self.live.write_text("[]")
+        self.repo.write_text("[]\n")
+        self.sync()
+        self.assertEqual((self.live.read_text(), self.repo.read_text()), ("[]", "[]\n"))
+
+    def test_concurrent_rebindings_replace_the_right_commands(self) -> None:
+        self.use("bindings.json", json.loads, script.patch_json)
+        self.enterContext(mock.patch.object(script, "KEYBINDINGS", script.COPIES[0]))
+        original = '[{"command":"a","key":"x"},{"command":"b","key":"y"}]'
+        self.agreed(original)
+        self.live.write_text(original.replace('"x"', '"z"'))
+        self.repo.write_text(original.replace('"y"', '"w"'))
+        self.sync()
+        for target in (self.live, self.repo):
+            self.assertEqual(
+                script.parse_jsonc(target.read_text()),
+                [{"command": "a", "key": "z"}, {"command": "b", "key": "w"}],
+            )
+
+    def test_only_live_writes_have_private_preimages_and_expected_bytes(self) -> None:
+        self.repo.write_text(ZED)
+        self.sync()
+        self.live.write_text(ZED.replace("14", "15"))
+        self.repo.write_text(ZED.replace("false", "true"))
+        self.sync()
+        records = [
+            cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+            for path in sorted((self.root / "state/undo").glob("*.plist"))
+        ]
+        self.assertEqual(len(records), 2)
+        self.assertFalse(records[0]["present"])
+        self.assertEqual(records[0]["after"], ZED.encode())
+        self.assertEqual(records[1]["kind"], "file")
+        self.assertEqual(records[1]["target"], str(self.live))
+        self.assertEqual(records[1]["before"], ZED.replace("14", "15").encode())
+        self.assertEqual(records[1]["after"], self.live.read_bytes())
+
+    def test_failed_backup_prevents_a_write_and_a_base_advance(self) -> None:
+        self.agreed(ZED)
+        self.live.write_text(ZED.replace("14", "15"))
+        with (
+            mock.patch.object(threeway, "backup_file", side_effect=PermissionError),
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            self.sync()
+        self.assertEqual(self.repo.read_text(), ZED)
+        self.sync()
+        self.assertEqual(self.repo.read_text(), self.live.read_text())
+
+    def test_a_repo_edit_during_backup_wins_over_the_stale_write(self) -> None:
+        self.agreed(ZED)
+        self.live.write_text(ZED.replace("14", "15"))
+        changed = ZED.replace("false", "true")
+
+        def edit(path: Path, _after: bytes) -> None:
+            path.write_text(changed)
+
+        with (
+            mock.patch.object(threeway, "backup_file", side_effect=edit),
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            self.sync()
+        self.assertEqual(self.repo.read_text(), changed)
+        self.sync()
+        self.assertEqual(self.live.read_text(), changed.replace("14", "15"))
+
+    def test_missing_repo_and_unreadable_live_store_leave_the_other_side_alone(
+        self,
+    ) -> None:
+        self.live.write_text(ZED)
+        self.sync()
+        self.assertEqual(self.live.read_text(), ZED)
+        self.assertFalse(self.repo.exists())
+        self.repo.write_text(ZED)
+        self.live.write_bytes(bytes([255]))
+        self.sync()
+        self.assertEqual(self.live.read_bytes(), bytes([255]))
+        self.assertEqual(self.repo.read_text(), ZED)
+
+    def test_first_bindings_publish_has_a_base_and_uses_git_history(self) -> None:
+        self.use("bindings.json", json.loads, script.patch_json)
+        self.enterContext(mock.patch.object(script, "KEYBINDINGS", script.COPIES[0]))
+        self.live.write_text('[{"command":"a","key":"x"}]')
+        self.sync()
+        self.assertEqual(self.repo.read_text(), self.live.read_text())
+        self.assertFalse((self.root / "state/undo").exists())
+        published = self.repo.read_bytes()
+        self.live.write_text("[]")
+        self.sync()
+        self.assertEqual(self.live.read_text(), "[]")
+        self.assertEqual(self.repo.read_bytes(), published)
+
+    def test_a_link_stays_until_undo_can_restore_links(self) -> None:
         self.repo.write_text(ZED)
         self.live.symlink_to(self.repo)
         self.sync()
-        self.assertFalse(self.live.is_symlink())
+        self.assertTrue(self.live.is_symlink())
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (ZED, ZED))
 
     def test_a_ci_runner_takes_the_repo_file_and_carries_none_of_its_apps_changes(
@@ -194,7 +345,7 @@ class AppSettingsTest(unittest.TestCase):
         self.live.write_text(ZED.replace('"light"', '"dark"'))
         self.repo.write_text(ZED.replace('"light"', '"one"'))
         said = self.sync()
-        given_up = 'theme: the app\'s "dark" gave way to the repo\'s "one"'
+        given_up = "theme: the repo's change won"
         self.assertEqual(said, f"app: {given_up}\n")
         self.assertEqual(
             (self.live.read_text(), self.repo.read_text()),
@@ -221,7 +372,13 @@ class AppSettingsTest(unittest.TestCase):
         )
         self.assertEqual(self.sync(), "")
         both = '{\n  "model": "fable",\n  "theme": "dark",\n  "hooks": {\n    "Stop": ["chime"]\n  },\n  "verbose": true\n}\n'
-        self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
+        self.assertEqual(self.repo.read_text(), both)
+        self.assertEqual(
+            script.parse_jsonc(self.live.read_text()), script.parse_jsonc(both)
+        )
+        self.assertLess(
+            self.live.read_text().index("verbose"), self.live.read_text().index("hooks")
+        )
 
     def test_an_apps_change_beside_a_sessions_edit_in_commented_json_both_stay(
         self,
@@ -252,7 +409,7 @@ class AppSettingsTest(unittest.TestCase):
         )
         self.assertEqual((self.live.read_text(), self.repo.read_text()), (both, both))
 
-    def test_an_apps_change_the_text_cannot_hold_is_filed_with_both_values(
+    def test_an_unpatchable_file_keeps_each_sides_changes(
         self,
     ) -> None:
         self.use("grok.toml", tomllib.loads, script.patch_toml)
@@ -263,13 +420,13 @@ class AppSettingsTest(unittest.TestCase):
             noted.replace("compact_mode = true", "compact_mode = false")
         )
         said = self.sync()
-        given_up = 'ui.theme: the app\'s "dark" gave way to the repo\'s "auto"'
-        self.assertEqual(said, f"app: {given_up}\n")
+        self.assertIn("leaving them unchanged", said)
+        self.assertEqual(self.live.read_text(), noted.replace('"auto"', '"dark"'))
         self.assertEqual(
-            self.live.read_text(),
+            self.repo.read_text(),
             noted.replace("compact_mode = true", "compact_mode = false"),
         )
-        self.assertEqual(cast("list[str]", self.filed.call_args.args[1]), [given_up])
+        self.filed.assert_not_called()
 
     def test_toml_changes_on_both_sides_both_stay(self) -> None:
         self.use("grok.toml", tomllib.loads, script.patch_toml)

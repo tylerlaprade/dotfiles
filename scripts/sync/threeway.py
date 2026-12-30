@@ -24,7 +24,11 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
+import stat
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -80,10 +84,93 @@ def record_written(path: Path) -> None:
         f.write(f"{path.absolute()}\n")
 
 
+ABSENT = object()
+
+
+def backup_setting(
+    kind: str, target: str, key: str, before: object, after: object
+) -> None:
+    record: dict[str, object] = {
+        "kind": kind,
+        "target": target,
+        "key": key,
+        "present": before is not ABSENT,
+        "after": after,
+    }
+    if before is not ABSENT:
+        record["before"] = before
+    directory = BASE_DIR / "undo"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if directory.is_symlink() or directory.stat().st_mode & 0o077 != 0:
+        raise PermissionError("Settings undo folder must be private")
+    data = plistlib.dumps(record, fmt=plistlib.FMT_BINARY)
+    with tempfile.NamedTemporaryFile(
+        dir=directory, prefix=f"{time.time_ns()}-", suffix=".plist", delete=False
+    ) as output:
+        output.write(data)
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def contents(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def backup_file(path: Path, after: bytes | None) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to replace a settings link: {path}")
+    code = Path.home() / "Code"
+    if any(
+        folder in path.absolute().parents
+        for folder in (BASE_DIR, code / "dotfiles", code / "dotfiles-private")
+    ):
+        return
+    before = contents(path)
+    if before != after:
+        mode = stat.S_IMODE(path.stat().st_mode) if before is not None else 0o600
+        backup_setting(
+            "file",
+            str(path.absolute()),
+            str(mode),
+            before if before is not None else ABSENT,
+            after,
+        )
+
+
+def replace_file(
+    path: Path, before: bytes | None, after: bytes | None, mode: int = 0o600
+) -> None:
+    if before == after:
+        return
+    if contents(path) != before:
+        raise ValueError(f"Settings changed before write: {path}")
+    backup_file(path, after)
+    if after is None:
+        if contents(path) != before:
+            raise ValueError(f"Settings changed before undo: {path}")
+        path.unlink()
+        return
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        stage = Path(folder) / "settings"
+        with stage.open("wb") as output:
+            output.write(after)
+            os.fchmod(
+                output.fileno(),
+                stat.S_IMODE(path.stat().st_mode) if before is not None else mode,
+            )
+            output.flush()
+            os.fsync(output.fileno())
+        if contents(path) != before or path.is_symlink():
+            raise ValueError(f"Settings changed during write: {path}")
+        stage.replace(path)
+
+
 def write_json(path: Path, value: object, *, sort_keys: bool = False) -> None:
-    with path.open("w") as f:
-        json.dump(value, f, indent=2, sort_keys=sort_keys)
-        f.write("\n")
+    data = (json.dumps(value, indent=2, sort_keys=sort_keys) + "\n").encode()
+    replace_file(path, contents(path), data)
     record_written(path)
 
 
@@ -96,7 +183,6 @@ def base_path(name: str) -> Path:
 
 
 def load_base(name: str) -> Sides[JSONValue] | None:
-    """A base recorded before it held both sides was what this Mac and the repo agreed on, so it stands for both."""
     try:
         loaded = read_json_object(base_path(name))
     except ValueError:
@@ -111,7 +197,7 @@ def load_base(name: str) -> Sides[JSONValue] | None:
         and isinstance(repo, dict)
     ):
         return Sides(live, repo)
-    return Sides(loaded, loaded)
+    return None
 
 
 def save_base(name: str, sides: Sides[Value]) -> None:
@@ -143,31 +229,55 @@ def takes_only() -> bool:
     )
 
 
+def removals(
+    previous: Mapping[str, Value],
+    current: Mapping[str, Value],
+    peer: Mapping[str, Value],
+) -> set[str]:
+    gone = previous.keys() - current.keys()
+    if len(gone) * 2 > len(previous):
+        return set()
+    return {key for key in gone if same(previous, peer, key)}
+
+
 def merge(
-    base: Sides[Value] | None, local: Mapping[str, Value], repo: Mapping[str, Value]
+    base: Sides[Value] | None,
+    local: Mapping[str, Value],
+    repo: Mapping[str, Value],
+    *,
+    can_remove: bool = True,
+    repo_wins: bool = False,
 ) -> Sides[Value]:
-    """What each side holds after the run, as the module docstring describes."""
     if takes_only():
         return Sides({**local, **repo}, dict(repo))
+    return reconcile(base, local, repo, can_remove=can_remove, repo_wins=repo_wins)
+
+
+def reconcile(
+    base: Sides[Value] | None,
+    local: Mapping[str, Value],
+    repo: Mapping[str, Value],
+    *,
+    can_remove: bool = True,
+    repo_wins: bool = False,
+) -> Sides[Value]:
     agreed: Sides[Value] = Sides({}, {}) if base is None else base
-    live: dict[str, Value] = {}
-    shared: dict[str, Value] = {}
-    for key in sorted(set(agreed.live) | set(agreed.repo) | set(local) | set(repo)):
-        live_moved = not same(local, agreed.live, key)
-        repo_moved = not same(repo, agreed.repo, key)
-        if live_moved and (key in agreed.live or key in agreed.repo or key not in repo):
-            winner = local
-        elif live_moved or repo_moved:
-            winner = repo
-        else:
-            if key in local:
-                live[key] = local[key]
-            if key in repo:
-                shared[key] = repo[key]
-            continue
-        if key in winner:
-            live[key] = winner[key]
-            shared[key] = winner[key]
+    live, shared = dict(local), dict(repo)
+    deleted_here = removals(agreed.live, local, agreed.repo) if can_remove else set()
+    deleted_there = removals(agreed.repo, repo, agreed.live) if can_remove else set()
+    for key in sorted(local.keys() | repo.keys()):
+        here = key in local and not same(local, agreed.live, key)
+        there = key in repo and not same(repo, agreed.repo, key)
+        if here and not (
+            there and (repo_wins or (key not in agreed.live and key not in agreed.repo))
+        ):
+            shared[key] = local[key]
+        elif there:
+            live[key] = repo[key]
+        elif key in deleted_here:
+            shared.pop(key, None)
+        elif key in deleted_there:
+            live.pop(key, None)
     return Sides(live, shared)
 
 

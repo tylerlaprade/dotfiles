@@ -11,6 +11,7 @@ it. Every change runs under one sudo, which, while sudo needs Tyler, waits on hi
 from __future__ import annotations
 
 import argparse
+import plistlib
 import shlex
 import subprocess
 import sys
@@ -30,6 +31,7 @@ LATER = 75
 
 
 class Options(argparse.Namespace):
+    undo: Path | None = None
     adopt: bool = False
     dry_run: bool = False
 
@@ -51,11 +53,15 @@ def read_power() -> dict[str, str] | None:
         elif scope != "" and line.startswith(" "):
             setting, _, value = line.strip().rpartition(" ")
             live[f"{scope} {setting.strip()}"] = value
+    if len(live) == 0 or "System-wide power settings:" not in current.stdout:
+        return None
     live["-a disablesleep"] = "0"
     for line in current.stdout.splitlines():
-        setting, _, value = line.strip().partition("\t")
-        if setting == "SleepDisabled":
-            live["-a disablesleep"] = value.strip()
+        fields = line.split()
+        if fields[:1] == ["SleepDisabled"]:
+            if fields[1:] not in (["0"], ["1"]):
+                return None
+            live["-a disablesleep"] = fields[1]
     return live
 
 
@@ -88,14 +94,69 @@ def as_root(command: list[str]) -> list[str]:
     )
 
 
+def apply(before: dict[str, str], updates: dict[str, str]) -> tuple[list[str], bool]:
+    if len(updates) == 0:
+        return [], False
+    for key, value in updates.items():
+        if key not in before or not before[key].isdecimal() or not value.isdecimal():
+            sys.exit("power settings: missing or unsupported value")
+        threeway.backup_setting("power", "pmset", key, before[key], value)
+    writes = "; ".join(
+        shlex.join(["pmset", *key.split(" "), value]) for key, value in updates.items()
+    )
+    written = subprocess.run(
+        as_root(["/bin/sh", "-c", writes]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    after = read_power()
+    missed = [
+        key
+        for key, value in updates.items()
+        if after is None or after.get(key) != value
+    ]
+    return missed, written.returncode == LATER
+
+
+def undo(path: Path, current: dict[str, str]) -> None:
+    record: dict[str, object] = plistlib.loads(
+        path.read_bytes(), fmt=plistlib.FMT_BINARY
+    )
+    key = record["key"]
+    before = record.get("before")
+    if (
+        not isinstance(key, str)
+        or not isinstance(before, str)
+        or record["kind"] != "power"
+        or record["target"] != "pmset"
+        or record["present"] is not True
+        or key not in current
+        or current[key] != record["after"]
+    ):
+        sys.exit("power settings: invalid undo record or setting changed")
+    missed, later = apply(current, {key: before})
+    if len(missed) > 0:
+        if later:
+            sys.exit(LATER)
+        sys.exit("power settings: undo readback failed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--adopt", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--undo", type=Path)
+    mode.add_argument("--adopt", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     options = parser.parse_args(namespace=Options())
+    if options.undo is not None and options.dry_run:
+        parser.error("--undo cannot be combined with --dry-run")
     before = read_power()
     if before is None:
         sys.exit("power settings: pmset could not read them")
+    if options.undo is not None:
+        undo(options.undo, before)
+        return
     # A setting for a power source this Mac lacks, such as a battery, does not apply here.
     scopes = {"-a"} | {key.split(" ")[0] for key in before}
     role_settings = read_role_settings(threeway.machine_role())
@@ -117,30 +178,15 @@ def main() -> None:
     updates, _ = threeway.changes(local, targets.live)
 
     if options.dry_run:
-        for key, value in updates.items():
-            print(f"would run pmset {key} {value}")
+        for key in updates:
+            print(f"would run pmset {key}")
         return
 
-    left_for_later = False
-    if len(updates) > 0:
-        writes = "; ".join(
-            shlex.join(["pmset", *key.split(" "), value])
-            for key, value in updates.items()
-        )
-        written = subprocess.run(
-            as_root(["/bin/sh", "-c", writes]),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        left_for_later = written.returncode == LATER
-    after = read_power() if len(updates) > 0 else before
-    after = before if after is None else after
-    missed = [key for key, value in updates.items() if after.get(key) != value]
+    missed, left_for_later = apply(before, updates)
     threeway.log_applied(
         "power",
         "pmset",
-        {key: value for key, value in updates.items() if key not in missed},
+        dict.fromkeys((key for key in updates if key not in missed), "updated"),
     )
     threeway.save_base(POWER_BASE, targets.landed(local, missed))
     if len(missed) > 0 and left_for_later:
@@ -156,7 +202,7 @@ def main() -> None:
         )
         for key in missed:
             print(
-                f"  power setting {key}: wrote {updates[key]}, reads back {after.get(key, 'nothing')}",
+                f"  power setting {key}: readback failed",
                 file=sys.stderr,
             )
         sys.exit(1)

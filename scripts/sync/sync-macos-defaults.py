@@ -7,7 +7,7 @@
 Each tracked domain gets its own JSON file under scripts/setup/macos-defaults/.
 Direction is decided per key by a three-way merge against the state recorded
 at the last run (see threeway.py): a change made on either Mac reaches the repo
-and then the other Mac, a key removed on one is removed on the other, and when
+and then the other Mac, a verified removal can reach the other side, and when
 both changed a key the newer change wins. A domain written as host:<name> in
 the config is per-host (defaults -currentHost).
 
@@ -44,7 +44,7 @@ import tempfile
 from datetime import datetime
 from math import isclose
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, Union
+from typing import TYPE_CHECKING, Literal, TypedDict, Union, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.parsers.expat import ExpatError
 
@@ -147,11 +147,8 @@ Entries = dict[str, Entry]
 NumberKind = Literal["int", "float"]
 
 
-def unexpected(value: NoReturn) -> NoReturn:
-    raise ValueError(f"unexpected value: {value!r}")
-
-
 class Options(argparse.Namespace):
+    undo: Path | None = None
     adopt: bool = False
     seed: bool = False
     dry_run: bool = False
@@ -162,6 +159,7 @@ class Options(argparse.Namespace):
 SCRIPT_DIR = Path(__file__).absolute().parent
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--undo", type=Path)
 parser.add_argument("--adopt", action="store_true")
 parser.add_argument("--seed", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
@@ -173,6 +171,15 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 SETUP_DIR = REPO_ROOT / "scripts" / "setup"
 CONF_PATH = SETUP_DIR / "macos-defaults.conf"
 DOMAIN_DIR = SETUP_DIR / "macos-defaults"
+
+if options.undo is not None and (
+    options.adopt
+    or options.seed
+    or options.dry_run
+    or options.confirm_default_apps
+    or options.watch_run
+):
+    parser.error("--undo requires only a record path")
 
 if not CONF_PATH.exists():
     sys.exit(0)
@@ -634,7 +641,7 @@ def run_defaults(args: list[str]) -> str | None:
 
 
 def import_plist_value(
-    command: list[str], name: str, key: str, value: threeway.JSONValue
+    command: list[str], name: str, key: str, value: object
 ) -> str | None:
     with tempfile.NamedTemporaryFile(suffix=".plist", delete=False) as tmp:
         plistlib.dump({key: value}, tmp, fmt=plistlib.FMT_XML)
@@ -644,37 +651,58 @@ def import_plist_value(
     return refusal
 
 
-DEFAULTS_FLAGS = {
-    "bool": "-bool",
-    "int": "-int",
-    "float": "-float",
-    "string": "-string",
+DEFAULTS_FLAGS: dict[type[object], str] = {
+    bool: "-bool",
+    int: "-int",
+    float: "-float",
+    str: "-string",
 }
 SHOWN_LENGTH = 80
 
 
-def apply_entry(command: list[str], name: str, key: str, entry: Entry) -> str | None:
+def entry_value(key: str, entry: Entry) -> PlistValue:
     if entry["type"] == "plist-file":
-        return run_defaults([*command, "import", name, str(SETUP_DIR / entry["file"])])
-    if entry["type"] == "plist":
-        return import_plist_value(command, name, key, entry["value"])
-    if entry["type"] == "datetime":
-        return None
-    if (
-        entry["type"] == "bool"
-        or entry["type"] == "int"
-        or entry["type"] == "float"
-        or entry["type"] == "string"
+        contents = parse_plist((SETUP_DIR / entry["file"]).read_bytes())
+        if (
+            not isinstance(contents, dict)
+            or set(contents) != {key}
+            or binary_digest(contents) != entry["sha256"]
+        ):
+            raise ValueError("Missing or changed binary preference")
+        return contents[key]
+    return cast("PlistValue", entry["value"])
+
+
+def set_preference(
+    domain: str, key: str, value: object, expected: object = threeway.ABSENT
+) -> str | None:
+    current = read_system_domain(domain)
+    if current is None or (
+        len(current) == 0 and domain in all_domains and options.undo is None
     ):
-        value = (
-            str(entry["value"]).lower()
-            if entry["type"] == "bool"
-            else str(entry["value"])
+        return "could not read preferences"
+    if expected is not threeway.ABSENT:
+        verify_undo(current.get(key), expected)
+    elif (
+        value is None
+        and key in current
+        and (
+            isinstance(current[key], (bytes, plistlib.UID))
+            or is_uncarried_value(current[key])
         )
-        return run_defaults(
-            [*command, "write", name, key, DEFAULTS_FLAGS[entry["type"]], value]
-        )
-    unexpected(entry)
+    ):
+        return "excluded preference"
+    threeway.backup_setting(
+        "macos-defaults", domain, key, current.get(key, threeway.ABSENT), value
+    )
+    command, name = defaults_command(domain)
+    if value is None:
+        return run_defaults([*command, "delete", name, key])
+    flag = DEFAULTS_FLAGS.get(type(value))
+    if flag is None:
+        return import_plist_value(command, name, key, value)
+    text = str(value).lower() if isinstance(value, bool) else str(value)
+    return run_defaults([*command, "write", name, key, flag, text])
 
 
 def same_number(entry: BoolEntry | IntEntry | FloatEntry, live: PlistValue) -> bool:
@@ -714,13 +742,13 @@ def shown(value: object) -> str:
 
 
 def write_default(
-    command: list[str], name: str, key: str, entry: Entry, before: Entry | None
+    domain: str, key: str, entry: Entry, before: Entry | None
 ) -> str | None:
-    operation = json.dumps([command, name, key, before, entry], sort_keys=True)
+    operation = json.dumps([domain, key, before, entry], sort_keys=True)
     fingerprint = hashlib.sha256(operation.encode()).hexdigest()
     refusal = prior_refusals.get(fingerprint)
     if refusal is None:
-        refusal = apply_entry(command, name, key, entry)
+        refusal = set_preference(domain, key, entry_value(key, entry))
     if refusal is not None:
         current_refusals[fingerprint] = refusal
     return refusal
@@ -730,15 +758,12 @@ def apply_domain(
     domain: str, entries: Entries, removals: list[str], before: Entries
 ) -> set[str]:
     """Write entries and remove keys with `defaults`, then read each back. Returns the keys that did not land."""
-    command, name = defaults_command(domain)
     refusals = {
-        key: write_default(command, name, key, entry, before.get(key))
+        key: write_default(domain, key, entry, before.get(key))
         for key, entry in entries.items()
         if entry["type"] != "datetime"
     }
-    removal_refusals = {
-        key: run_defaults([*command, "delete", name, key]) for key in removals
-    }
+    removal_refusals = {key: set_preference(domain, key, None) for key in removals}
     exported = read_system_domain(domain)
     live: dict[str, PlistValue] = {} if exported is None else exported
     missed: set[str] = set()
@@ -759,8 +784,8 @@ def apply_domain(
             not_landed.append(
                 f"{domain} {key}: defaults refused to remove it: {refusal}"
             )
-        elif key in live:
-            not_landed.append(f"{domain} {key}: removed, reads back {shown(live[key])}")
+        elif exported is None or key in live:
+            not_landed.append(f"{domain} {key}: removal could not be verified")
         else:
             continue
         missed.add(key)
@@ -791,7 +816,7 @@ def read_domain_file(domain: str) -> Entries | None:
         if path.exists():
             raise ValueError(f"{path}: expected a JSON object")
         return None
-    entries = parse_entries(raw_entries)
+    entries = tracked(domain, parse_entries(raw_entries))
     for entry in entries.values():
         if entry["type"] == "plist-file":
             entry["sha256"] = repo_binary_digest(entry["file"])
@@ -811,10 +836,8 @@ def write_domain_file(domain: str, entries: Entries, repo_entries: Entries) -> N
             continue
         path = SETUP_DIR / entry["file"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("wb") as written:
-            plistlib.dump(
-                exported_binaries[entry["file"]], written, fmt=plistlib.FMT_XML
-            )
+        data = plistlib.dumps(exported_binaries[entry["file"]], fmt=plistlib.FMT_XML)
+        threeway.replace_file(path, threeway.contents(path), data)
         threeway.record_written(path)
     threeway.write_json(
         domain_path(domain), {key: stored(entry) for key, entry in entries.items()}
@@ -824,6 +847,7 @@ def write_domain_file(domain: str, entries: Entries, repo_entries: Entries) -> N
 # ---------------------------------------------------------------------------
 # Two-way sync — per key, three-way against the last reconciled state
 # ---------------------------------------------------------------------------
+
 
 applied_domains: set[str] = set()
 
@@ -837,21 +861,22 @@ def load_domain_base(domain: str) -> threeway.Sides[Entry] | None:
     if base is None:
         return None
     try:
-        return threeway.Sides(parse_entries(base.live), parse_entries(base.repo))
+        return threeway.Sides(
+            tracked(domain, parse_entries(base.live)),
+            tracked(domain, parse_entries(base.repo)),
+        )
     except (TypeError, ValueError):
         return None
 
 
-def domain_base(domain: str, repo: Entries) -> threeway.Sides[Entry] | None:
-    base = load_domain_base(domain)
+def tracked(domain: str, entries: Entries) -> Entries:
     whitelist = key_whitelists.get(domain)
-    if base is None or whitelist is None:
-        return base
-    retained = whitelist - (base.repo.keys() - repo.keys())
-    return threeway.Sides(
-        {key: value for key, value in base.live.items() if key in retained},
-        {key: value for key, value in base.repo.items() if key in retained},
-    )
+    blacklist = global_key_blacklist + domains_to_export[domain]
+    return {
+        k: v
+        for k, v in entries.items()
+        if (whitelist is None or k in whitelist) and not is_untracked(k, blacklist)
+    }
 
 
 def displayed_value(entry: Entry) -> object:
@@ -904,13 +929,19 @@ def preview_repo(
         print(f"would remove {what} {key} from the repo")
 
 
-for domain in sorted(domains_to_export):
+for domain in sorted(domains_to_export) if options.undo is None else ():
     blacklist = global_key_blacklist + domains_to_export[domain]
     repo_entries = read_domain_file(domain)
 
     if options.adopt:
         if repo_entries is not None:
-            missed = write_to_system(domain, repo_entries, [], {})
+            current = read_system_domain(domain)
+            updates = {
+                key: entry
+                for key, entry in repo_entries.items()
+                if current is None or not reads_back(entry, key, current.get(key))
+            }
+            missed = write_to_system(domain, updates, [], {})
             if not options.dry_run:
                 after = (
                     export_domain(domain, blacklist, repo_entries, repo_entries)
@@ -925,7 +956,7 @@ for domain in sorted(domains_to_export):
         continue
 
     repo = no_entries() if repo_entries is None else repo_entries
-    base = domain_base(domain, repo)
+    base = load_domain_base(domain)
     recorded = no_entries() if base is None else base.live
     local_entries = export_domain(domain, blacklist, {**repo, **recorded}, recorded)
     if (
@@ -943,7 +974,12 @@ for domain in sorted(domains_to_export):
         threeway.save_base(base_name(domain), threeway.Sides(local_entries, repo))
         continue
 
-    targets = threeway.merge(base, local_entries, repo)
+    targets = threeway.merge(
+        base,
+        local_entries,
+        repo,
+        can_remove=repo_entries is not None and len(local_entries) > 0,
+    )
     updates, removals = threeway.changes(local_entries, targets.live)
     missed = write_to_system(domain, updates, removals, local_entries)
     if options.dry_run:
@@ -959,7 +995,12 @@ for domain in sorted(domains_to_export):
         write_domain_file(domain, targets.repo, repo)
     threeway.save_base(base_name(domain), landed)
 
-if not options.dry_run and not options.seed and not options.adopt:
+if (
+    options.undo is None
+    and not options.dry_run
+    and not options.seed
+    and not options.adopt
+):
     if len(current_refusals) == 0:
         REFUSED_WRITES.unlink(missing_ok=True)
     elif current_refusals != prior_refusals:
@@ -967,22 +1008,6 @@ if not options.dry_run and not options.seed and not options.adopt:
         pending = REFUSED_WRITES.with_suffix(".tmp")
         pending.write_text(json.dumps(current_refusals) + "\n")
         pending.replace(REFUSED_WRITES)
-
-# Restart affected services if we applied anything
-if len(applied_domains) > 0 and not options.dry_run:
-    needs_restart: set[str] = set()
-    for domain in applied_domains:
-        if "dock" in domain.lower():
-            needs_restart.add("Dock")
-        if "finder" in domain.lower():
-            needs_restart.add("Finder")
-        if "systemuiserver" in domain.lower():
-            needs_restart.add("SystemUIServer")
-    for proc in needs_restart:
-        subprocess.run(["killall", proc], stderr=subprocess.DEVNULL, check=False)
-
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
 
 # Apps that register their own login item (SMAppService). A SharedFileList
 # entry beside that registration opens the app twice, and System Events lists
@@ -1045,7 +1070,11 @@ def read_live_login_items() -> dict[str, str] | None:
         return None
     if raw.stdout.strip() == "":
         return {}
-    lines = raw.stdout.rstrip("\n").split("\n")
+    lines = raw.stdout.removesuffix("\n").split("\n")
+    if len(lines) % 2 != 0 and lines[-1] == "":
+        lines.pop()
+    if len(lines) % 2 != 0:
+        return None
     tracked: dict[str, str] = {}
     for name, path in zip(lines[0::2], lines[1::2]):
         if name == "":
@@ -1105,9 +1134,9 @@ def add_login_item(path: str) -> subprocess.CompletedProcess[str]:
     return run_osascript(script)
 
 
-def delete_login_item(name: str) -> subprocess.CompletedProcess[str]:
-    escaped = applescript_string(name)
-    script = f'tell application "System Events" to delete (every login item whose name is "{escaped}")'
+def delete_login_item(path: str) -> subprocess.CompletedProcess[str]:
+    escaped = applescript_string(path)
+    script = f'tell application "System Events" to delete (first login item whose path is "{escaped}")'
     return run_osascript(script)
 
 
@@ -1125,7 +1154,10 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> list
     missed: list[str] = []
     removed: list[str] = []
     for path in sorted(set(local_map) - set(merged)):
-        result = delete_login_item(local_map[path])
+        threeway.backup_setting(
+            "login-items", "System Events", path, local_map[path], None
+        )
+        result = delete_login_item(path)
         if result.returncode != 0:
             not_landed.append(
                 f"login item {local_map[path]}: not removed: {result.stderr.strip()}"
@@ -1140,12 +1172,21 @@ def apply_login_items(local_map: dict[str, str], merged: dict[str, str]) -> list
         if not is_installed(path):
             missed.append(path)
             continue
+        threeway.backup_setting(
+            "login-items", "System Events", path, threeway.ABSENT, name
+        )
         result = add_login_item(path)
         if result.returncode != 0:
             not_landed.append(f"login item {name}: not added: {result.stderr.strip()}")
             missed.append(path)
             continue
         added[path] = name
+    if len(added) + len(removed) > 0:
+        after = read_live_login_items()
+        for path in [*added, *removed]:
+            if after is None or after.get(path) != added.get(path):
+                missed.append(path)
+                not_landed.append("Login item readback differed")
     threeway.log_applied("login-items", "System Events", added, removed)
     return missed
 
@@ -1171,7 +1212,9 @@ def sync_login_items() -> None:
         threeway.save_base(LOGIN_ITEMS_BASE, threeway.Sides(local_map, repo_map))
         return
     comparable = keep_uninstalled(local_map, repo_map, base)
-    targets = threeway.merge(base, comparable, repo_map)
+    targets = threeway.merge(
+        base, comparable, repo_map, can_remove=LOGIN_ITEMS_PATH.is_file()
+    )
     if threeway.machine_role() == "agent":
         for path in targets.live.keys() | targets.repo.keys() | repo_map.keys():
             if Path(path).name == "Discord.app":
@@ -1353,7 +1396,21 @@ def report_waiting(
         threeway.write_json(DEFAULT_APPS_REPORTED, sorted(reported))
 
 
-def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, bool]:
+def save_handlers(key: str, app: str, now: dict[str, str]) -> None:
+    threeway.backup_setting(
+        "default-apps", "LaunchServices", key, now.get(key, threeway.ABSENT), app
+    )
+    if key.startswith("scheme "):
+        for affected, previous in now.items():
+            if affected != key and previous != app:
+                threeway.backup_setting(
+                    "default-apps", "LaunchServices", affected, previous, app
+                )
+
+
+def confirm_default_apps(
+    ready: list[str], merged: dict[str, str], expected: str | None = None
+) -> dict[str, bool]:
     """Asks macOS for each change in turn, which shows the person at the Mac a dialog, and returns whether each was
     confirmed. Schemes come first, since confirming a new browser or mail app also changes the types that go with it."""
     if not in_desktop_session():
@@ -1366,10 +1423,18 @@ def confirm_default_apps(ready: list[str], merged: dict[str, str]) -> dict[str, 
         return {}
     answers: dict[str, bool] = {}
     for key in sorted(ready, key=lambda key: (not key.startswith("scheme "), key)):
-        now = ask_launch_services([key])
-        if now is not None and now.get(key) == merged[key].lower():
+        now = ask_launch_services(
+            sorted(merged.keys() | read_repo_default_apps().keys())
+        )
+        if now is None:
+            not_landed.append(f"default app for {key}: could not read handlers")
+            continue
+        if expected is not None:
+            verify_undo(now.get(key), expected)
+        if now.get(key) == merged[key].lower():
             answers[key] = True
             continue
+        save_handlers(key, merged[key].lower(), now)
         result = subprocess.run(
             [str(tool), "set", key, merged[key]],
             capture_output=True,
@@ -1421,7 +1486,7 @@ def sync_default_apps() -> None:
     if options.seed:
         threeway.save_base(DEFAULT_APPS_BASE, threeway.Sides(comparable, repo_map))
         return
-    targets = threeway.merge(base, comparable, repo_map)
+    targets = threeway.merge(base, comparable, repo_map, can_remove=False)
     # Where macOS falls back from an app this Mac lacks, as it does to Mail for mailto, the fallback is no choice of
     # Tyler's, so the repo keeps the app for the Macs that have it.
     targets.repo.update(
@@ -1499,12 +1564,14 @@ def tile_path(data: dict[str, PlistValue]) -> str | None:
 
 def read_live_dock() -> dict[str, threeway.JSONValue] | None:
     exported = read_system_domain("com.apple.dock")
-    if exported is None:
+    if exported is None or (DOCK_APPS not in exported and DOCK_FOLDERS not in exported):
         return None
     apps: list[threeway.JSONValue] = []
     folders: list[threeway.JSONValue] = []
     for key, collected in ((DOCK_APPS, apps), (DOCK_FOLDERS, folders)):
         tiles = exported.get(key)
+        if key in exported and not isinstance(tiles, list):
+            return None
         for tile in tiles if isinstance(tiles, list) else []:
             data = tile_data(tile)
             path = tile_path(data)
@@ -1519,7 +1586,11 @@ def read_live_dock() -> dict[str, threeway.JSONValue] | None:
                 if isinstance(value, int):
                     folder[view_key] = value
             collected.append(folder)
-    return {DOCK_APPS: apps, DOCK_FOLDERS: folders}
+    return {
+        key: items
+        for key, items in ((DOCK_APPS, apps), (DOCK_FOLDERS, folders))
+        if key in exported
+    }
 
 
 def item_path(item: threeway.JSONValue) -> str | None:
@@ -1586,7 +1657,7 @@ def apply_dock(updates: threeway.JSONObject) -> list[str]:
         tiles: list[threeway.JSONValue] = (
             [dock_tile(item) for item in items] if isinstance(items, list) else []
         )
-        refusal = import_plist_value(["defaults"], "com.apple.dock", key, tiles)
+        refusal = set_preference("com.apple.dock", key, tiles)
         if refusal is not None:
             not_landed.append(f"the Dock's {key}: defaults refused it: {refusal}")
             missed.append(key)
@@ -1598,7 +1669,8 @@ def apply_dock(updates: threeway.JSONObject) -> list[str]:
                 f"the Dock's {key}: wrote {shown(items)}, reads back {read}"
             )
             missed.append(key)
-    subprocess.run(["killall", "Dock"], stderr=subprocess.DEVNULL, check=False)
+    if len(updates) > len(missed):
+        applied_domains.add("com.apple.dock")
     threeway.log_applied(
         "dock",
         "com.apple.dock",
@@ -1617,6 +1689,8 @@ def sync_dock() -> None:
         return
     repo_raw = threeway.read_json_object(DOCK_PATH)
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
+    if any(not isinstance(items, list) for items in repo.values()):
+        raise ValueError("Malformed Dock settings")
     # An app or folder that is not on this Mac is left out here, lands once it is, and keeps its place in the repo.
     usable: dict[str, threeway.JSONValue] = {
         key: on_this_mac(repo[key]) for key in (DOCK_APPS, DOCK_FOLDERS) if key in repo
@@ -1625,7 +1699,7 @@ def sync_dock() -> None:
     if options.seed:
         threeway.save_base(DOCK_BASE, threeway.Sides(live, usable))
         return
-    targets = threeway.merge(recorded, live, usable)
+    targets = threeway.merge(recorded, live, usable, can_remove=False)
     carried: threeway.JSONObject = {
         key: with_absent(items, repo.get(key)) for key, items in targets.repo.items()
     }
@@ -1660,7 +1734,12 @@ def read_night_shift(tool: Path) -> threeway.JSONObject | None:
     if result.returncode != 0:
         return None
     loaded = threeway.parse_json(result.stdout)
-    return loaded if isinstance(loaded, dict) else None
+    if (
+        not isinstance(loaded, dict)
+        or not {"mode", "from", "to", "strength"} <= loaded.keys()
+    ):
+        return None
+    return loaded
 
 
 def write_night_shift(
@@ -1670,6 +1749,11 @@ def write_night_shift(
     updates: threeway.JSONObject,
 ) -> threeway.JSONObject:
     """Write Night Shift's settings, then read them back. Returns what this Mac holds after."""
+    if read_night_shift(tool) != local or not updates.keys() <= local.keys():
+        not_landed.append("Night Shift: could not verify previous settings")
+        return local
+    for key, value in updates.items():
+        threeway.backup_setting("night-shift", "CoreBrightness", key, local[key], value)
     written = subprocess.run(
         [str(tool), "write", json.dumps(wanted, sort_keys=True)],
         capture_output=True,
@@ -1717,7 +1801,7 @@ def sync_night_shift() -> None:
     if options.seed:
         threeway.save_base(NIGHT_SHIFT_BASE, threeway.Sides(local, repo))
         return
-    targets = threeway.merge(recorded, local, repo)
+    targets = threeway.merge(recorded, local, repo, can_remove=False)
     updates, _ = threeway.changes(local, targets.live)
 
     if options.dry_run:
@@ -1740,10 +1824,87 @@ def sync_night_shift() -> None:
     )
 
 
-sync_login_items()
-sync_default_apps()
-sync_dock()
-sync_night_shift()
+def verify_undo(current: object, expected: object) -> None:
+    if plistlib.dumps([current], fmt=plistlib.FMT_BINARY) != plistlib.dumps(
+        [expected], fmt=plistlib.FMT_BINARY
+    ):
+        raise ValueError("Setting differs from undo record")
+
+
+def undo_login(key: str, expected: object, before: object) -> None:
+    items = read_live_login_items()
+    if items is None or not is_installed(key):
+        raise ValueError("Login items unavailable")
+    verify_undo(items.get(key), expected)
+    wanted = dict(items)
+    if before is None:
+        wanted.pop(key)
+    else:
+        wanted[key] = str(before)
+    if len(apply_login_items(items, wanted)) > 0:
+        raise ValueError("Login item write failed")
+
+
+def undo(path: Path) -> None:
+    record = cast(
+        "dict[str, PlistValue]",
+        plistlib.loads(path.read_bytes(), fmt=plistlib.FMT_BINARY),
+    )
+    kind, target, key = (str(record[name]) for name in ("kind", "target", "key"))
+    before = record["before"] if record["present"] is True else None
+    expected = record["after"]
+    if kind == "macos-defaults":
+        if set_preference(target, key, before, expected) is not None:
+            raise ValueError("Preference write failed")
+        current = read_system_domain(target)
+        if current is None:
+            raise ValueError("Preference read failed")
+        verify_undo(current.get(key), before)
+        applied_domains.add(target)
+    elif kind == "login-items":
+        undo_login(key, expected, before)
+    elif (
+        kind == "default-apps" and isinstance(before, str) and isinstance(expected, str)
+    ):
+        if confirm_default_apps([key], {key: before}, expected).get(key) is not True:
+            raise ValueError("Default app write failed")
+        verify_undo(ask_launch_services([key]), {key: before})
+    elif kind == "night-shift" and isinstance(before, (str, int, float)):
+        tool = swift_tool("night-shift")
+        if tool is None:
+            raise ValueError("Night Shift unavailable")
+        local = read_night_shift(tool)
+        if local is None:
+            raise ValueError("Night Shift read failed")
+        verify_undo(local.get(key), expected)
+        settings = {**local, key: before}
+        verify_undo(write_night_shift(tool, local, settings, {key: before}), settings)
+    else:
+        sys.exit(
+            "No setter available. Restore this setting manually from the saved copy."
+        )
+
+
+if options.undo is not None:
+    try:
+        undo(options.undo)
+    except (KeyError, OSError, ValueError, TypeError):
+        sys.exit("Undo refused. Check whether the setting changed or is unavailable.")
+else:
+    sync_login_items()
+    sync_default_apps()
+    sync_dock()
+    sync_night_shift()
+
+services = {
+    "com.apple.dock": "Dock",
+    "com.apple.finder": "Finder",
+    "com.apple.systemuiserver": "SystemUIServer",
+}
+for domain in applied_domains & services.keys():
+    subprocess.run(
+        ["killall", services[domain]], stderr=subprocess.DEVNULL, check=False
+    )
 
 if len(not_landed) > 0:
     print(

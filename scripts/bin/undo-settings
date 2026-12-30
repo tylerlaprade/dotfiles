@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+sync="$(cd "$(dirname "$0")/../sync" && pwd)"
+exec "$sync/one-run-at-a-time.sh" "$sync/undo-settings.py" "$@"

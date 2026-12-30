@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import cast
 
 import threeway
 
@@ -64,6 +66,8 @@ def read_live(hex_command: str) -> threeway.JSONObject | None:
     for setting in settings:
         if not isinstance(setting, dict) or setting.get("writable") is not True:
             continue
+        if "value" not in setting:
+            return None
         key = setting.get("key")
         value = setting.get("value")
         if (
@@ -75,40 +79,42 @@ def read_live(hex_command: str) -> threeway.JSONObject | None:
     return live
 
 
-def apply(hex_command: str, updates: threeway.JSONObject) -> bool:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as staged:
+def apply(
+    hex_command: str, live: threeway.JSONObject, updates: threeway.JSONObject
+) -> bool:
+    for key, value in updates.items():
+        threeway.backup_setting("hex", "Hex", key, live[key], value)
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as staged:
         json.dump(updates, staged)
-    result = subprocess.run(
-        [hex_command, "settings", "apply", staged.name],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    Path(staged.name).unlink()
-    if result.returncode != 0:
-        print(f"hex settings: {result.stderr.strip()}", file=sys.stderr)
-    return result.returncode == 0
+        staged.flush()
+        return run_hex(hex_command, "settings", "apply", staged.name)
 
 
-def run_hex(hex_command: str, *arguments: str) -> str | None:
-    """Run a hex command, returning why it failed, or None."""
-    result = subprocess.run(
-        [hex_command, *arguments], capture_output=True, text=True, check=False
+def run_hex(hex_command: str, *arguments: str) -> bool:
+    return (
+        subprocess.run(
+            [hex_command, *arguments], capture_output=True, check=False
+        ).returncode
+        == 0
     )
-    if result.returncode == 0:
-        return None
-    said = result.stderr.strip()
-    return said if len(said) > 0 else f"exit status {result.returncode}"
 
 
 def vocabulary_from(value: threeway.JSONValue) -> Vocabulary:
     if not isinstance(value, dict):
-        return {}
-    return {
-        term: sorted(spelling for spelling in spellings if isinstance(spelling, str))
-        for term, spellings in value.items()
-        if isinstance(spellings, list)
-    }
+        sys.exit("Hex: invalid vocabulary")
+    for spellings in value.values():
+        if not isinstance(spellings, list) or not all(
+            isinstance(item, str)
+            and item != ""
+            and "," not in item
+            and "\0" not in item
+            for item in spellings
+        ):
+            sys.exit("Hex: invalid spellings")
+    vocabulary = cast("Vocabulary", value)
+    if any(len(set(items)) != len(items) for items in vocabulary.values()):
+        sys.exit("Hex: duplicate spellings")
+    return {term: sorted(items) for term, items in vocabulary.items()}
 
 
 def read_vocabulary(hex_command: str) -> Vocabulary | None:
@@ -126,25 +132,44 @@ def read_vocabulary(hex_command: str) -> Vocabulary | None:
     entries = reply.get("entries") if isinstance(reply, dict) else None
     if not isinstance(entries, list):
         return None
-    return vocabulary_from(
+    vocabulary = vocabulary_from(
         {
             entry["term"]: entry.get("sounds_like", [])
             for entry in entries
             if isinstance(entry, dict) and isinstance(entry.get("term"), str)
         }
     )
+    return vocabulary if len(vocabulary) == len(entries) else None
 
 
 def write_term(
-    hex_command: str, term: str, spellings: list[str], live_spellings: list[str] | None
-) -> str | None:
-    """Make Hex hold the term with exactly these spellings. `add` only ever adds spellings, so dropping one means
-    removing the term and adding it again."""
-    if live_spellings is not None and not set(live_spellings) <= set(spellings):
-        refusal = run_hex(hex_command, "vocabulary", "remove", term)
-        if refusal is not None:
-            return refusal
+    hex_command: str,
+    term: str,
+    spellings: list[str] | None,
+    live_spellings: list[str] | None,
+) -> bool:
+    if term == "" or term.startswith("-") or "\0" in term:
+        return False
+    if (
+        live_spellings is not None
+        and spellings is not None
+        and not set(live_spellings) <= set(spellings)
+    ):
+        if not write_term(hex_command, term, None, live_spellings):
+            return False
+        reread = read_vocabulary(hex_command)
+        if reread is None or term in reread:
+            return False
         live_spellings = None
+    threeway.backup_setting(
+        "hex-vocabulary",
+        "Hex",
+        term,
+        threeway.ABSENT if live_spellings is None else live_spellings,
+        spellings,
+    )
+    if spellings is None:
+        return run_hex(hex_command, "vocabulary", "remove", term)
     missing = [
         spelling
         for spelling in spellings
@@ -161,7 +186,10 @@ def sync_vocabulary(hex_command: str, *, seed: bool) -> list[str]:
     local = read_vocabulary(hex_command)
     if local is None:
         return ["the vocabulary: `hex vocabulary list --json` gave no list"]
-    repo = vocabulary_from(threeway.read_json_object(VOCABULARY_PATH))
+    raw = threeway.read_json_object(VOCABULARY_PATH)
+    repo: Vocabulary = (
+        {} if raw is None and not VOCABULARY_PATH.exists() else vocabulary_from(raw)
+    )
     if seed:
         threeway.save_base(VOCABULARY_BASE_NAME, threeway.Sides(local, repo))
         return []
@@ -173,39 +201,26 @@ def sync_vocabulary(hex_command: str, *, seed: bool) -> list[str]:
             vocabulary_from(recorded.live), vocabulary_from(recorded.repo)
         )
     )
-    targets = threeway.merge(base, local, repo)
+    targets = threeway.merge(base, local, repo, can_remove=raw is not None)
     updates, removals = threeway.changes(local, targets.live)
-    not_landed: list[str] = []
-    for term in removals:
-        refusal = run_hex(hex_command, "vocabulary", "remove", term)
-        if refusal is not None:
-            not_landed.append(f"vocabulary term {term}: not removed: {refusal}")
-    for term, spellings in updates.items():
-        refusal = write_term(hex_command, term, spellings, local.get(term))
-        if refusal is not None:
-            not_landed.append(f"vocabulary term {term}: not written: {refusal}")
+    changes = updates | dict.fromkeys(removals)
+    failed = {
+        term
+        for term, spellings in changes.items()
+        if not write_term(hex_command, term, spellings, local.get(term))
+    }
     landed = local
     missed: list[str] = []
-    if len(updates) > 0 or len(removals) > 0:
+    if len(changes) > 0:
         reread = read_vocabulary(hex_command)
-        landed = local if reread is None else reread
+        if reread is None:
+            return ["vocabulary readback failed"]
+        landed = reread
         missed = [
-            term for term, spellings in updates.items() if landed.get(term) != spellings
-        ]
-        missed += [term for term in removals if term in landed]
-        not_landed += [
-            f"vocabulary term {term}: Hex reads back {landed.get(term, 'nothing')}"
-            for term in missed
+            term for term, spellings in changes.items() if landed.get(term) != spellings
         ]
         threeway.log_applied(
-            "hex-vocabulary",
-            "Hex",
-            {
-                term: spellings
-                for term, spellings in updates.items()
-                if term not in missed
-            },
-            [term for term in removals if term not in missed],
+            "hex-vocabulary", "Hex", {"terms changed": len(changes) - len(missed)}
         )
     if targets.repo != repo:
         VOCABULARY_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -214,11 +229,18 @@ def sync_vocabulary(hex_command: str, *, seed: bool) -> list[str]:
         VOCABULARY_BASE_NAME,
         threeway.Sides(landed, threeway.settled(local, targets.repo, missed)),
     )
-    return not_landed
+    return ["vocabulary write failed"] * len(failed.union(missed))
 
 
 class Options(argparse.Namespace):
     seed: bool = False
+    undo: Path | None = None
+
+
+def matches(live: threeway.JSONObject, key: str, expected: object) -> bool:
+    return key in live and json.dumps(live[key], sort_keys=True) == json.dumps(
+        expected, sort_keys=True
+    )
 
 
 def sync_settings(hex_command: str, *, seed: bool) -> None:
@@ -226,45 +248,104 @@ def sync_settings(hex_command: str, *, seed: bool) -> None:
     if local is None:
         return
     repo_raw = threeway.read_json_object(SETTINGS_PATH)
+    if repo_raw is None and SETTINGS_PATH.exists():
+        sys.exit("Hex: invalid settings file")
     repo: threeway.JSONObject = {} if repo_raw is None else repo_raw
     supported_repo = {key: value for key, value in repo.items() if key in local}
     if seed:
         threeway.save_base(BASE_NAME, threeway.Sides(local, supported_repo))
         return
-    targets = threeway.merge(threeway.load_base(BASE_NAME), local, supported_repo)
+    targets = threeway.merge(
+        threeway.load_base(BASE_NAME), local, supported_repo, can_remove=False
+    )
     updates, _ = threeway.changes(local, targets.live)
-    landed = targets.live
+    landed = local
     if len(updates) > 0:
-        applied = apply(hex_command, updates)
-        reread = read_live(hex_command) if applied else None
-        landed = local if reread is None else reread
+        applied = apply(hex_command, local, updates)
+        reread = read_live(hex_command)
+        if reread is None:
+            sys.exit("Hex: settings readback failed")
+        landed = reread
         threeway.log_applied(
             "hex-settings",
             "Hex",
-            {key: value for key, value in updates.items() if landed.get(key) == value},
+            {
+                key: "updated"
+                for key, value in updates.items()
+                if matches(landed, key, value)
+            },
         )
+    else:
+        applied = True
     shared = targets.repo | {
         key: value for key, value in repo.items() if key not in local
     }
     if shared != repo:
         threeway.write_json(SETTINGS_PATH, shared, sort_keys=True)
-    missed = [key for key, value in updates.items() if landed.get(key) != value]
+    missed = [key for key, value in updates.items() if not matches(landed, key, value)]
     threeway.save_base(
         BASE_NAME, threeway.Sides(landed, threeway.settled(local, targets.repo, missed))
     )
+    if len(missed) > 0 or not applied:
+        sys.exit("Hex: settings write failed")
+
+
+def undo(hex_command: str, path: Path) -> None:
+    record: threeway.JSONObject = plistlib.loads(
+        path.read_bytes(), fmt=plistlib.FMT_BINARY
+    )
+    key = record["key"]
+    if (
+        not isinstance(key, str)
+        or record["target"] != "Hex"
+        or not isinstance(record["present"], bool)
+    ):
+        sys.exit("Hex: wrong undo target")
+    if record["kind"] == "hex-vocabulary":
+        before = (
+            vocabulary_from({key: record["before"]})[key]
+            if record["present"] is True
+            else None
+        )
+        current = read_vocabulary(hex_command)
+        if current is None or current.get(key) != record["after"]:
+            sys.exit("Hex: vocabulary changed or unavailable")
+        written = write_term(hex_command, key, before, current.get(key))
+        reread = read_vocabulary(hex_command)
+        if not written or reread is None or reread.get(key) != before:
+            sys.exit("Hex: vocabulary undo failed")
+        return
+    if record["kind"] != "hex" or record["present"] is not True:
+        sys.exit("Hex: invalid undo record")
+    live = read_live(hex_command)
+    if live is None or not matches(live, key, record["after"]):
+        sys.exit("Hex: setting changed or unavailable")
+    applied = apply(hex_command, live, {key: record["before"]})
+    landed = read_live(hex_command)
+    if not applied or landed is None or not matches(landed, key, record["before"]):
+        sys.exit("Hex: undo readback failed")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--seed", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--seed", action="store_true")
+    mode.add_argument("--undo", type=Path)
     options = parser.parse_args(namespace=Options())
     hex_command = shutil.which("hex")
     if hex_command is None:
+        if options.undo is not None:
+            sys.exit("Hex: command unavailable")
         return
-    sync_settings(hex_command, seed=options.seed)
     try:
+        if options.undo is not None:
+            undo(hex_command, options.undo)
+            return
+        sync_settings(hex_command, seed=options.seed)
         not_landed = sync_vocabulary(hex_command, seed=options.seed)
     except HexNotRunningError:
+        if options.undo is not None:
+            sys.exit("Hex: unavailable for undo")
         if options.seed:
             sys.exit("Hex is not running, so nothing was seeded; run `hex start`")
         return

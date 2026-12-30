@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import plistlib
 import unittest
-from typing import final
+from typing import TYPE_CHECKING, cast, final
 
-from tests.lib.settings_mac import SettingsTest
+from tests.lib.settings_mac import DOMAIN, SettingsTest
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @final
@@ -17,6 +21,145 @@ class DesktopTest(SettingsTest):
         self.host.set_repo_file(
             "default-apps.json", {"scheme http": "com.brave.browser"}
         )
+
+    def backup(self, kind: str, key: str) -> Path:
+        for path in sorted(
+            (self.host.home / ".local/state/dotfiles-sync/undo").glob("*.plist"),
+            reverse=True,
+        ):
+            record = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+            if record["kind"] == kind and record["key"] == key:
+                return path
+        raise AssertionError("missing undo record")
+
+    def restore(self, kind: str, key: str) -> None:
+        record = self.backup(kind, key)
+        self.host.sync("sync-macos-defaults.py", "--undo", str(record))
+        self.assertNotEqual(record, self.backup(kind, key))
+
+    def test_defaults_undo_checks_the_current_value_and_saves_the_inverse(self) -> None:
+        self.host.set_live(DOMAIN, theme="light")
+        self.host.set_repo(DOMAIN, theme="dark", extra="new")
+        self.host.sync()
+        self.restore("macos-defaults", "extra")
+        self.assertEqual(self.host.get_live(DOMAIN), {"theme": "dark"})
+        self.restore("macos-defaults", "extra")
+        self.assertEqual(self.host.get_live(DOMAIN)["extra"], "new")
+        self.host.set_live(DOMAIN, theme="other")
+        self.assertIn(
+            "Undo refused",
+            self.host.failing_sync(
+                "--undo", str(self.backup("macos-defaults", "theme"))
+            ),
+        )
+        self.assertEqual(self.host.get_live(DOMAIN)["theme"], "other")
+
+    def test_unreadable_domain_and_failed_backup_block_adopt(self) -> None:
+        self.host.set_live(DOMAIN, theme="light")
+        self.host.set_repo(DOMAIN, theme="dark")
+        self.host.failing_sync("--adopt", UNREADABLE_DOMAIN=DOMAIN)
+        self.assertEqual(self.host.get_live(DOMAIN)["theme"], "light")
+        folder = self.host.home / ".local/state/dotfiles-sync/undo"
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o755)
+        self.host.failing_sync("--adopt")
+        self.assertEqual(self.host.get_live(DOMAIN)["theme"], "light")
+
+    def test_dock_restarts_after_list_replacement_and_raw_tile_undo(
+        self,
+    ) -> None:
+        notes = self.host.app("Notes")
+        safari = self.host.app("Safari")
+        self.host.set_dock(safari)
+        domain = "com.apple.dock"
+        key = "persistent-apps"
+        tiles = cast("list[dict[str, object]]", self.host.get_live(domain)[key])
+        tiles[0]["opaque"] = b"data"
+        tiles.insert(0, {"tile-type": "spacer-tile"})
+        self.host.set_live(domain, **{key: tiles})
+        self.host.set_repo_file("dock.json", {key: [notes]})
+        self.host.sync()
+        self.assertEqual(self.host.dock(), [notes])
+        restarted = self.host.live / "restarted"
+        self.assertTrue(restarted.exists())
+        restarted.unlink()
+        self.restore("macos-defaults", key)
+        self.assertEqual(self.host.get_live(domain)[key], tiles)
+        self.assertTrue(restarted.exists())
+
+    def test_only_services_with_verified_changes_restart(self) -> None:
+        rules = self.host.repo / "scripts/setup/macos-defaults.conf"
+        _ = rules.write_text(
+            "+com.apple.finder\n+com.apple.systemuiserver\n+com.apple.dock\n"
+        )
+        _ = (self.host.fakes / "killall").write_text(
+            '#!/bin/bash\necho "$1" >> "$LIVE/restarted"\n'
+        )
+        for domain in (
+            "com.apple.finder",
+            "com.apple.systemuiserver",
+            "com.apple.dock",
+        ):
+            self.host.set_live(domain, theme="old")
+            self.host.set_repo(domain, theme="new")
+        self.host.set_live("com.docker.docker", mode="old")
+        self.host.set_repo("com.docker.docker", mode="new")
+        restarted = self.host.live / "restarted"
+        self.host.failing_sync(DROP_WRITES="theme")
+        self.assertEqual(self.host.get_live("com.docker.docker")["mode"], "new")
+        self.assertFalse(restarted.exists())
+        self.host.sync()
+        self.host.sync()
+        self.host.sync("sync-macos-defaults.py", "--adopt")
+        self.assertCountEqual(
+            restarted.read_text().splitlines(), ["Dock", "Finder", "SystemUIServer"]
+        )
+
+    def test_login_and_default_app_undo(self) -> None:
+        self.pending_browser()
+        self.host.set_repo_login_items("Rex")
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
+        self.restore("default-apps", "scheme http")
+        self.assertEqual(self.host.default_apps(), {"http": "com.apple.safari"})
+        self.restore("login-items", self.host.app("Rex"))
+        self.assertEqual(self.host.login_items(), [])
+        self.restore("login-items", self.host.app("Rex"))
+        self.assertEqual(self.host.login_items(), ["Rex"])
+
+    def test_unassigned_handler_requires_manual_restore(self) -> None:
+        self.host.install("Editor", "com.example.Editor")
+        self.host.set_repo_file(
+            "default-apps.json", {"scheme editor": "com.example.editor"}
+        )
+        self.host.sync("sync-macos-defaults.py", "--confirm-default-apps")
+        record = self.backup("default-apps", "scheme editor")
+        self.assertIn("manually", self.host.failing_sync("--undo", str(record)))
+        self.assertEqual(self.host.asked(), ["scheme editor"])
+
+    def test_incomplete_night_shift_read_is_never_written(self) -> None:
+        self.host.set_night_shift(mode=2)
+        self.host.set_repo_file("night-shift.json", {"mode": 1})
+        self.host.sync()
+        self.assertEqual(self.host.night_shift(), {"mode": 2})
+
+    def test_removal_undo_restores_an_agreed_key(self) -> None:
+        self.host.set_live(DOMAIN, first="keep", second="keep", third="restore")
+        self.host.set_repo(DOMAIN, first="keep", second="keep", third="restore")
+        self.host.sync()
+        self.host.set_repo(DOMAIN, first="keep", second="keep")
+        self.host.sync()
+        self.assertNotIn("third", self.host.get_live(DOMAIN))
+        self.restore("macos-defaults", "third")
+        self.assertEqual(self.host.get_live(DOMAIN)["third"], "restore")
+
+    def test_partial_night_shift_write_can_be_undone(self) -> None:
+        local = {"from": "20:00", "to": "06:30", "mode": 2, "strength": 0.5}
+        self.host.set_night_shift(**local)
+        self.host.set_repo_file("night-shift.json", {"mode": 1, "strength": 0.2})
+        self.host.sync(NO_LOCATION="1")
+        self.assertEqual(self.host.night_shift(), {**local, "strength": 0.2})
+        self.restore("night-shift", "strength")
+        self.assertEqual(self.host.night_shift(), local)
 
     def test_a_mac_lists_the_default_apps_that_wait_and_asks_nothing(self) -> None:
         self.pending_browser()
@@ -242,6 +385,7 @@ class DesktopTest(SettingsTest):
         notes = self.host.app("Notes")
         safari = self.host.app("Safari")
         self.host.set_dock(safari)
+        self.host.set_live("com.apple.dock", **{"persistent-others": []})
         self.host.set_repo_file(
             "dock.json", {"persistent-apps": [notes], "persistent-others": []}
         )
@@ -250,6 +394,7 @@ class DesktopTest(SettingsTest):
             self.host.failing_sync(DROP_WRITES="persistent-apps"),
         )
         self.assertEqual(self.host.dock(), [safari])
+        self.assertFalse((self.host.live / "restarted").exists())
         self.host.sync()
         self.assertEqual(self.host.dock(), [notes])
 
@@ -259,7 +404,7 @@ class DesktopTest(SettingsTest):
         self.laptop.sync()
         self.assertEqual(
             self.laptop.get_repo_file("dock.json"),
-            {"persistent-apps": [notes], "persistent-others": []},
+            {"persistent-apps": [notes]},
         )
 
     def test_sunset_to_sunrise_without_location_services_is_a_step_for_the_person(

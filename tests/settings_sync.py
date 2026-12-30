@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import unittest
 from pathlib import Path
 from typing import cast, final, override
@@ -180,12 +181,12 @@ class NewMacTest(SettingsTest):
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.set_repo_login_items("Chrome")
         self.assertIn(
-            "login item Rex: not removed: refused",
+            "login item Chrome: not added: refused",
             self.host.failing_sync(REFUSE_LOGIN_ITEMS="1"),
         )
         self.assertEqual(self.host.login_items(), ["Rex"])
         self.host.sync()
-        self.assertEqual(self.host.login_items(), ["Chrome"])
+        self.assertEqual(self.host.login_items(), ["Chrome", "Rex"])
 
     def test_a_write_that_does_not_stick_is_named_and_retried(self) -> None:
         said = self.host.failing_sync(DROP_WRITES="size")
@@ -287,6 +288,30 @@ class SeedTest(SettingsTest):
 
 @final
 class PowerTest(SettingsTest):
+    def test_undo_power_requires_expected_value_and_is_itself_backed_up(self) -> None:
+        self.host.set_power(POWER_TABLE["*"])
+        self.host.sync("sync-power.py")
+        records = list(self.host.home.rglob("*.plist"))
+        (record,) = [
+            path
+            for path in records
+            if cast("dict[str, object]", plistlib.loads(path.read_bytes())).get("kind")
+            == "power"
+        ]
+        undo = ("sync-power.py", "--undo", str(record))
+        self.assertNotEqual(
+            self.host.run_sync(*undo, DROP_WRITES="disablesleep").returncode, 0
+        )
+        self.host.sync(*undo)
+        self.assertEqual(self.host.power()["-a disablesleep"], "0")
+        self.assertGreater(len(list(self.host.home.rglob("*.plist"))), len(records))
+        self.assertNotEqual(self.host.run_sync(*undo).returncode, 0)
+
+    def test_unreadable_power_key_never_triggers_a_write(self) -> None:
+        self.host.set_power({"-c sleep": "1"})
+        self.assertNotEqual(self.host.run_sync("sync-power.py").returncode, 0)
+        self.assertEqual(self.host.power(), {"-c sleep": "1"})
+
     def test_each_mac_takes_its_roles_power_settings_and_keeps_its_own_changes(
         self,
     ) -> None:
@@ -350,9 +375,7 @@ class PowerTest(SettingsTest):
         self.host.set_power(POWER_TABLE["*"])
         result = self.host.run_sync("sync-power.py", DROP_WRITES="disablesleep")
         self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            "power setting -a disablesleep: wrote 1, reads back 0", result.stderr
-        )
+        self.assertIn("power setting -a disablesleep: readback failed", result.stderr)
         self.host.sync("sync-power.py")
         self.assertEqual(self.host.power()["-a disablesleep"], "1")
 
