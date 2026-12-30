@@ -64,11 +64,42 @@ class ReviewTest(SettingsHome):
         manifest = self.setup / "app-settings.conf"
         row = "com.example.Editor  sound  differs from shared copy"
         rows = {row, "com.example.Editor  launch  differs from shared copy"}
-        manifest.write_text("local com.example.Editor sound silent machine\n")
-        self.assertEqual(review_settings.unresolved(rows, manifest), rows - {row})
+        manifest.write_text("local com.example.Editor sound,volume silent machine\n")
+        self.assertEqual(
+            review_settings.unresolved(
+                rows | {"com.example.Editor  volume  untracked int"}, manifest
+            ),
+            rows - {row},
+        )
         manifest.write_text("local com.example.Editor sound\n")
         with self.assertRaises(ValueError):
             review_settings.unresolved(rows, manifest)
+
+    def test_container_value_that_matches_a_missing_base_field_is_not_a_difference(
+        self,
+    ) -> None:
+        domain = "com.apple.Preview"
+        key = "PVMarkupToolbarVisibleForImages"
+        state = threeway.BASE_DIR / "macos-defaults"
+        state.mkdir(parents=True)
+        (state / f"{domain}.json").write_text(
+            json.dumps({"live": {}, "repo": {key: {"type": "bool", "value": True}}})
+        )
+        prefs = (
+            self.home
+            / "Library/Containers"
+            / domain
+            / "Data/Library/Preferences"
+            / f"{domain}.plist"
+        )
+        prefs.parent.mkdir(parents=True)
+        prefs.write_bytes(plistlib.dumps({key: True}))
+        self.assertEqual(review_settings.differences(threeway.BASE_DIR), set())
+        prefs.write_bytes(plistlib.dumps({key: False}))
+        self.assertEqual(
+            review_settings.differences(threeway.BASE_DIR),
+            {f"{domain}  {key}  differs from shared copy"},
+        )
 
     def test_app_wait_is_visible_after_a_week(self) -> None:
         marker = threeway.BASE_DIR / "waiting/Discord"

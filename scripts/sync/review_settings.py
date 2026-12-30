@@ -33,6 +33,39 @@ def safe(name: str) -> bool:
     return VISIBLE.fullmatch(name) is not None and PRIVATE.search(name) is None
 
 
+def container_matches(path: Path, key: str, entry: threeway.JSONValue) -> bool:
+    if not isinstance(entry, dict) or "value" not in entry:
+        return False
+    if path.parent.name != "macos-defaults" or not path.stem.startswith("com.apple."):
+        return False
+    home = path.parent.parent.parents[2]
+    prefs = (
+        home
+        / "Library/Containers"
+        / path.stem
+        / "Data/Library/Preferences"
+        / f"{path.stem}.plist"
+    )
+    try:
+        contents: object = plistlib.loads(prefs.read_bytes())
+    except READ_ERRORS:
+        return False
+    if not isinstance(contents, dict):
+        return False
+    live = cast("dict[str,object]", contents).get(key, threeway.ABSENT)
+    return type(live) is type(entry["value"]) and live == entry["value"]
+
+
+def report_key(store: str, key: str) -> str:
+    if store == "codex-settings" and key.startswith("plugins."):
+        return "plugins"
+    if store == "us.zoom.xos.Hotkey" and "@" in key:
+        return "accountShortcut"
+    if store == "login-items" and key == "/Applications/Discord.app":
+        return "Discord"
+    return key if safe(key) else "private field"
+
+
 def differences(state: Path) -> set[str]:
     result: set[str] = set()
     for path in state.glob("**/*.json"):
@@ -47,7 +80,6 @@ def differences(state: Path) -> set[str]:
             continue
         if path.stem in {
             "hex-vocabulary",
-            "login-items",
             "default-apps",
             "helix-languages",
         }:
@@ -55,8 +87,10 @@ def differences(state: Path) -> set[str]:
                 result.add(f"{path.stem}  differs from shared copy")
             continue
         for key in live.keys() | repo.keys():
+            if key not in live and container_matches(path, key, repo.get(key)):
+                continue
             if not threeway.same(live, repo, key) and NOISE.search(key) is None:
-                name = key if safe(key) else "private field"
+                name = report_key(path.stem, key)
                 result.add(f"{path.stem}  {name}  differs from shared copy")
     return result
 
@@ -176,14 +210,14 @@ def config_candidates(home: Path, setup: Path) -> set[str]:
 def unresolved(rows: set[str], manifest: Path) -> set[str]:
     if not manifest.is_file():
         return rows
-    pending = rows.copy()
+    intended: set[tuple[str, str]] = set()
     for line in manifest.read_text().splitlines():
         if line.startswith("local "):
             _, store, key, reason = line.split(maxsplit=3)
             if reason.strip() == "":
                 raise ValueError("Missing reason for local setting")
-            pending.discard(f"{store}  {key}  differs from shared copy")
-    return pending
+            intended.update((store, item) for item in key.split(","))
+    return {row for row in rows if tuple(row.split("  ", 2)[:2]) not in intended}
 
 
 def report(rows: set[str], *, reviewed: bool) -> None:
