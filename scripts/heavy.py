@@ -58,6 +58,9 @@ later start runs behind it, as `LAUNCHER VAR=value... heavy --alone --pending
 COMMAND`, so a launcher such as `env` that hands the job to another program
 still hands over the one that starts later.
 
+Wrap the build or test inside an agent session. A priority wrapper around
+codex exec, codex app-server or claude -p can hold up its own work.
+
 With --for-tyler, for a job Tyler waits on, the job waits only for critical
 memory pressure and for earlier jobs Tyler waits on, of which
 FOR_TYLER_AT_ONCE run at a time. A job paused because memory is strained makes
@@ -428,6 +431,27 @@ def locked_line() -> Generator[None]:
         os.close(line)
 
 
+def check_priority_command(command: list[str]) -> None:
+    program, *arguments = command
+    if Path(program).name == "env":
+        while len(arguments) > 0 and (
+            arguments[0].startswith("-") or "=" in arguments[0]
+        ):
+            arguments.pop(0)
+        if len(arguments) == 0:
+            return
+        program, *arguments = arguments
+    name = Path(program).name
+    if (name == "codex" and not {"exec", "e", "app-server"}.isdisjoint(arguments)) or (
+        name == "claude" and not {"-p", "--print"}.isdisjoint(arguments)
+    ):
+        print(
+            "heavy: an agent session can block its own work. Use heavy --for-tyler to wrap the build or test inside it instead.",
+            file=sys.stderr,
+        )
+        sys.exit(USAGE_ERROR)
+
+
 def promote(arguments: list[str]) -> None:
     if len(arguments) != 1 or not arguments[0].isdecimal():
         sys.exit("heavy: use heavy --promote PID with the waiting heavy process ID")
@@ -442,6 +466,7 @@ def promote(arguments: list[str]) -> None:
                 break
             if not eligible:
                 sys.exit(USAGE_ERROR)
+            check_priority_command(shlex.split(str(waiter["command"])))
             if waiter.get("forTyler") is False:
                 with place.open("r+b") as mark:
                     _ = mark.write(MARKED + b" ")
@@ -1284,6 +1309,8 @@ def main() -> None:
     if command[0] in {"-h", "--help"}:
         print(__doc__)
         sys.exit(0)
+    if for_tyler:
+        check_priority_command(command)
     if shutil.which(command[0]) is None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)

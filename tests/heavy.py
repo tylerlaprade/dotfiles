@@ -309,6 +309,25 @@ class Gate(unittest.TestCase):
             gate.main()
         self.assertEqual(started, [["true"]])
 
+    def test_priority_belongs_to_the_build_inside_an_agent_session(self) -> None:
+        for command in (
+            ["codex", "exec", "test"],
+            ["/bin/codex", "--model", "test", "app-server"],
+            ["claude", "-p", "test"],
+            ["env", "NAME=value", "claude", "--print", "test"],
+        ):
+            with (
+                self.subTest(command=command),
+                mock.patch("shutil.which", return_value="/bin/true"),
+                mock.patch.object(gate, "tyler_is_waiting", return_value=True),
+                mock.patch.object(
+                    gate, "wait_for_turn", side_effect=AssertionError("queued")
+                ),
+            ):
+                status, said = self.run_main("--for-tyler", *command)
+                self.assertEqual(status, 2)
+                self.assertIn("wrap the build or test", said)
+
     def test_a_job_yields_the_cpu_unless_tyler_waits_on_it(self) -> None:
         cases: list[tuple[list[str], list[int]]] = [
             (["true"], [gate.BACKGROUND_NICENESS]),
