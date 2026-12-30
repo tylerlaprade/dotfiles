@@ -1631,6 +1631,25 @@ class Gate(unittest.TestCase):
         self.assertEqual(held_elsewhere, [True])
         self.assertEqual(list(self.slots.glob("waiting-*")), [])
 
+    def test_direct_session_guard_installs_must_use_the_signer(self) -> None:
+        folder = self.slots / "session-guard"
+        folder.mkdir()
+        for source in (
+            ["--path", str(folder)],
+            ["--path=."],
+            ["--git", "https://github.com/tylerlaprade/session-guard"],
+            ["session-guard"],
+        ):
+            with (
+                mock.patch.object(Path, "cwd", return_value=folder),
+                mock.patch.object(sys, "argv", ["heavy", "cargo", "install", *source]),
+                mock.patch.object(
+                    gate, "check_nested", side_effect=SystemExit("ran cargo")
+                ),
+                self.assertRaisesRegex(SystemExit, "heavy install-session-guard"),
+            ):
+                gate.main()
+
     def test_run_is_built_under_the_gate_and_the_program_runs_outside(self) -> None:
         for command, build in (
             (

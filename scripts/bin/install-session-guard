@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# -ne 0 ]]; then
+  echo "Usage: heavy install-session-guard" >&2
+  exit 2
+fi
+
+binary="${CARGO_HOME:-$HOME/.cargo}/bin/session-guard"
+CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install --git https://github.com/tylerlaprade/session-guard
+requirement='identifier "com.tylerlaprade.session-guard" and anchor apple generic and certificate leaf[subject.OU] = "X3DWQG862J"'
+if codesign --verify -R="$requirement" "$binary" 2>/dev/null; then
+  exit 0
+fi
+
+echo "--- Session recovery signature: codesign $binary"
+signed=$(mktemp "$binary.XXXXXXXX")
+trap 'rm -f "$signed"' EXIT
+cp -p "$binary" "$signed"
+codesign --force --sign "Developer ID Application" --identifier com.tylerlaprade.session-guard "$signed"
+codesign --verify -R="$requirement" "$signed"
+mv -f "$signed" "$binary"
+echo "--- Session recovery: session-guard install-hooks"
+"$binary" install-hooks

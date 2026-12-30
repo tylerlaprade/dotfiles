@@ -202,8 +202,10 @@ Before reporting an update as blocked, check these on the affected Mac:
    current, rebuilt it, or reported a fetch or build error. If the section is
    missing, check whether the daily job reached the upgrade step with
    `launchctl print "gui/$(id -u)/com.tylerlaprade.sync-dotfiles"` and the log.
-3. After a Session Guard rebuild, look for `Session recovery signature` and
-   `Session recovery: session-guard install-hooks`. The daily job signs the
+3. Run `heavy install-session-guard` to install the latest published commit
+   by hand. Setup and the daily upgrades use that same command.
+   After a Session Guard rebuild, look for `Session recovery signature` and
+   `Session recovery: session-guard install-hooks`. The installer signs the
    rebuilt executable with the Developer ID Application identity before
    refreshing the hooks. `install-hooks` also reloads the recovery daemon
    when it is already running. An unchanged executable skips both steps.

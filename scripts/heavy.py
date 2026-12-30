@@ -442,7 +442,7 @@ def locked_line() -> Generator[None]:
         os.close(line)
 
 
-def check_priority_command(command: list[str]) -> None:
+def check_command(command: list[str], *, for_tyler: bool) -> None:
     program, *arguments = command
     if Path(program).name == "env":
         while len(arguments) > 0 and (
@@ -453,6 +453,24 @@ def check_priority_command(command: list[str]) -> None:
             return
         program, *arguments = arguments
     name = Path(program).name
+    if name == "cargo" and "install" in arguments:
+        sources = iter(arguments[arguments.index("install") + 1 :])
+        for word in sources:
+            if word == "--path" or word.startswith("--path="):
+                path = (
+                    next(sources, "")
+                    if word == "--path"
+                    else word.removeprefix("--path=")
+                )
+                source = (Path.cwd() / path).resolve().name
+            else:
+                source = Path(word.partition("@")[0]).name.removesuffix(".git")
+            if source == "session-guard":
+                sys.exit(
+                    "heavy: use heavy install-session-guard to install the signed daemon from GitHub"
+                )
+    if not for_tyler:
+        return
     if (name == "codex" and not {"exec", "e", "app-server"}.isdisjoint(arguments)) or (
         name == "claude" and not {"-p", "--print"}.isdisjoint(arguments)
     ):
@@ -477,7 +495,7 @@ def promote(arguments: list[str]) -> None:
                 break
             if not eligible:
                 sys.exit(USAGE_ERROR)
-            check_priority_command(shlex.split(str(waiter["command"])))
+            check_command(shlex.split(str(waiter["command"])), for_tyler=True)
             if waiter.get("forTyler") is False:
                 with place.open("r+b") as mark:
                     _ = mark.write(MARKED + b" ")
@@ -1394,8 +1412,7 @@ def main() -> None:
     if command[0] in {"-h", "--help"}:
         print(__doc__)
         sys.exit(0)
-    if for_tyler:
-        check_priority_command(command)
+    check_command(command, for_tyler=for_tyler)
     if shutil.which(command[0]) is None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)

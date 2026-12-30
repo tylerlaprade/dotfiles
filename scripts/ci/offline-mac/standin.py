@@ -254,6 +254,12 @@ def signed_by_stand_in(arguments: list[str]) -> Path | None:
 
 
 def codesign(arguments: list[str]) -> None:
+    if (
+        arguments[:1] == ["--verify"]
+        and arguments[-1] == str(CARGO_BIN / "session-guard")
+        and (CARGO_BIN / "session-guard").resolve() == STANDIN
+    ):
+        return
     app = signed_by_stand_in(arguments)
     if app is None:
         os.execv("/usr/bin/codesign", ["codesign", *arguments])

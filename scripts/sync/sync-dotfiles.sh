@@ -542,6 +542,11 @@ for app_dir in "$HOME/Library/Application Support"/*/; do
   done
 done
 
+if [[ $ROLE == agent && ! -e "$HOME/.config/session-guard/log-only" ]]; then
+  mkdir -p "$HOME/.config/session-guard"
+  touch "$HOME/.config/session-guard/log-only"
+fi
+
 # LaunchAgents: the shared jobs, then the ones only this Mac's role runs
 mkdir -p "$HOME/Library/LaunchAgents"
 for plist in "$DOTFILES"/LaunchAgents/*.plist "$DOTFILES/LaunchAgents/$ROLE"/*.plist; do

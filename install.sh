@@ -258,7 +258,7 @@ if command -v cargo >/dev/null 2>&1; then
   fi
   if ! grep -qxF session-guard <<<"$installed_crates"; then
     echo "Installing session-guard..."
-    step "session-guard" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/session-guard
+    step "session-guard" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/bin/install-session-guard"
   fi
   if ! grep -qxF cw <<<"$installed_crates"; then
     echo "Installing cw..."

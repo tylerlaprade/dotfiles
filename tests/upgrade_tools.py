@@ -9,6 +9,7 @@ from typing import override
 
 REPO = Path(__file__).resolve().parents[1]
 UPGRADER = Path("scripts/sync/upgrade-tools.sh")
+INSTALLER = Path("scripts/bin/install-session-guard")
 SHELL_GUARD = Path("scripts/setup/keep-shell-files.sh")
 
 
@@ -23,11 +24,10 @@ class UpgradeToolsTest(unittest.TestCase):
         self.calls = self.home / "calls"
         self.brew_upgrade_status = self.home / "brew-upgrade-status"
         self.fixture = self.home / "fixture"
-        for script in (UPGRADER, SHELL_GUARD):
+        for script in (UPGRADER, SHELL_GUARD, INSTALLER):
             copy = self.fixture / script
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / script, copy)
-        (self.fixture / "scripts/bin").mkdir()
         self.executable(
             self.fixture / "scripts/bin/heavy",
             """[[ ${1-} == --alone ]] && shift
@@ -79,6 +79,7 @@ cat >/dev/null
 [[ -f "$HOME/rebuild" ]] || exit 0
 tool="$HOME/.cargo/bin/${3##*/}"
 test -x "$tool" || exit 92
+sed -i '' '/^signed=1$/d' "$tool"
 printf '\\nrebuilt=1\\n' >> "$tool"
 """,
         )
@@ -101,14 +102,21 @@ printf '\\nrebuilt=1\\n' >> "$tool"
 /usr/bin/grep -qx 'signed=1' "$0"
 """,
         )
+        with self.session_guard.open("a") as stream:
+            _ = stream.write("signed=1\n")
         self.cw = self.bin / "cw"
         self.executable(self.cw, "exit 94\n")
         self.executable(
             self.bin / "codesign",
-            """printf 'codesign %s\\n' "$*" >> "$HOME/calls"
+            """if [[ $1 == --verify ]]; then
+    [[ $2 == *com.tylerlaprade.session-guard* && $2 == *X3DWQG862J* ]] || exit 97
+    /usr/bin/grep -qx 'signed=1' "$3"
+    exit
+fi
+printf 'codesign %s\\n' "${*:1:5}" >> "$HOME/calls"
 [[ $# -eq 6 && $1 == --force && $2 == --sign && $3 == 'Developer ID Application' &&
     $4 == --identifier && $5 == com.tylerlaprade.session-guard &&
-    $6 == "$HOME/.cargo/bin/session-guard.signed" ]] || exit 95
+    $6 == "$HOME/.cargo/bin/session-guard."* ]] || exit 95
 /usr/bin/grep -qx 'rebuilt=1' "$6" || exit 96
 printf 'signed=1\\n' >> "$6"
 echo "$6: replacing existing signature" >&2
@@ -160,17 +168,15 @@ exit 0
         self.assertEqual(
             self.upgrade(),
             [
-                *self.cargo_calls,
-                (
-                    "codesign --force --sign Developer ID Application "
-                    f"--identifier com.tylerlaprade.session-guard {self.session_guard}.signed"
-                ),
+                *self.cargo_calls[:-1],
+                "codesign --force --sign Developer ID Application --identifier com.tylerlaprade.session-guard",
                 "session-guard install-hooks",
+                self.cargo_calls[-1],
             ],
         )
         self.assertIn("rebuilt=1\n", self.cw.read_text())
         self.assertTrue(self.session_guard.read_text().endswith("signed=1\n"))
-        self.assertFalse(self.session_guard.with_suffix(".signed").exists())
+        self.assertEqual(list(self.bin.glob("session-guard.*")), [])
 
         rebuild.unlink()
         signed = self.session_guard.stat()
