@@ -13,8 +13,20 @@ RSYNC=/opt/homebrew/bin/rsync
 rsync_options=(-aX --no-D --mkpath)
 destination="$BACKUP_DIR"
 
-# rsync exits 24 when a file it listed is gone by the time it copies it, which a
-# program writing in a carried folder can cause. Everything still there is copied.
+require_rsync() {
+  local mac=$1 version=$2 major minor patch
+  if [[ $version =~ ^rsync[[:space:]]+version[[:space:]]+([0-9]+)\.([0-9]+)\.([0-9]+)[[:space:]] ]]; then
+    major=${BASH_REMATCH[1]}
+    minor=${BASH_REMATCH[2]}
+    patch=${BASH_REMATCH[3]}
+    if ((major > 3 || (major == 3 && (minor > 5 || (minor == 5 && patch >= 3))))); then
+      return
+    fi
+  fi
+  echo "  ✗ $mac needs rsync 3.5.3 or newer. Older versions can hide failed writes when a file disappears. Run brew upgrade rsync on $mac." >&2
+  exit 1
+}
+
 copy() {
   local status=0
   "$RSYNC" "${rsync_options[@]}" "$@" || status=$?
@@ -76,17 +88,22 @@ carry_signing_identities() {
 
 echo "=== Carrying keys and settings ==="
 
+local_version=$("$RSYNC" --version)
+require_rsync "this Mac" "$local_version"
+
 if [[ -n "$other_mac" ]]; then
   echo ""
   echo "--- Connecting to $other_mac ---"
   ssh_sockets=$(mktemp -d /tmp/carry.XXXXXX)
   ssh_command=(ssh -o ControlMaster=auto -o "ControlPath=$ssh_sockets/%C" -o ControlPersist=yes)
   trap '"${ssh_command[@]}" -O exit "$other_mac" 2>/dev/null || true; rm -rf "$ssh_sockets"' EXIT
-  if ! "${ssh_command[@]}" "$other_mac" "test -x $RSYNC && mkdir -p machine-backup && chmod 700 machine-backup"; then
+  if ! remote_version=$("${ssh_command[@]}" "$other_mac" "$RSYNC --version"); then
     echo "  ✗ Cannot copy to $other_mac. On that Mac, turn on Remote Login in System Settings >"
     echo "    General > Sharing, and run bootstrap.sh, which installs $RSYNC."
     exit 1
   fi
+  require_rsync "$other_mac" "$remote_version"
+  "${ssh_command[@]}" "$other_mac" "mkdir -p machine-backup && chmod 700 machine-backup"
   rsync_options+=(-e "${ssh_command[*]}" --rsync-path="$RSYNC")
   destination="$other_mac:machine-backup"
 fi

@@ -568,21 +568,61 @@ class MacToMacTest(unittest.TestCase):
         self.copy()
         self.assertTrue((self.new / "machine-backup/Keys/AuthKey_TEST.p8").exists())
 
-    def test_a_file_that_disappears_during_the_copy_does_not_stop_it(self) -> None:
-        self.fake(
-            "rsync-with-a-vanished-file",
-            '/opt/homebrew/bin/rsync "$@" || exit\n[[ "$*" == */Keys/* ]] && exit 24\nexit 0',
-        )
+    def use_rsync(self, body: str) -> None:
+        self.fake("test-rsync", body)
         script = self.setup / "carry-keys-and-settings.sh"
         script.write_text(
             script.read_text().replace(
-                "RSYNC=/opt/homebrew/bin/rsync",
-                f"RSYNC={self.fakes}/rsync-with-a-vanished-file",
+                "RSYNC=/opt/homebrew/bin/rsync", f"RSYNC={self.fakes}/test-rsync"
             )
         )
-        result = self.run_script(
-            self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"
+
+    def test_an_old_rsync_on_either_end_stops_before_copying(self) -> None:
+        self.use_rsync(
+            'if [[ $1 == --version && -e "$HOME/old-rsync" ]]; then echo "rsync  version 3.5.2  protocol version 33"; exit 0; fi\n'
+            'exec /opt/homebrew/bin/rsync "$@"'
         )
+        for home in (self.old, self.new):
+            with self.subTest(home=home):
+                marker = home / "old-rsync"
+                marker.touch()
+                result = self.run_script(
+                    self.old, "carry-keys-and-settings.sh", "tyler@new", answers=""
+                )
+                marker.unlink()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("3.5.3", result.stdout + result.stderr)
+                self.assertFalse((self.new / "machine-backup").exists())
+                self.assertFalse((self.old / "Desktop/machine-backup").exists())
+
+    def copy_with_vanished_file(
+        self, *, writable: bool
+    ) -> subprocess.CompletedProcess[str]:
+        destination = self.new / "probe"
+        self.write(destination / "source/gone", "transient")
+        self.write(destination / "source/kept", "important")
+        blocked = self.old / "blocked"
+        blocked.mkdir(mode=0o700 if writable else 0o500)
+        self.use_rsync(
+            f"""if [[ "$*" == */Keys/* ]]; then
+  exec /opt/homebrew/bin/rsync -aX --no-D --mkpath -e ssh --rsync-path=/opt/homebrew/bin/rsync --temp-dir="$HOME/blocked" --delete-before --filter='P /source/kept' tyler@new:probe/source/ "{destination}/"
+fi
+exec /opt/homebrew/bin/rsync "$@" """
+        )
+        result = self.run_script(
+            self.old, "carry-keys-and-settings.sh", "tyler@new", answers=""
+        )
+        self.assertIn("file has vanished", result.stderr)
+        return result
+
+    def test_a_vanished_file_cannot_hide_a_failed_write(self) -> None:
+        result = self.copy_with_vanished_file(writable=False)
+        self.assertIn("Permission denied", result.stderr)
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertNotIn("~/Library/Fonts", result.stdout)
+
+    def test_a_file_that_disappears_during_the_copy_does_not_stop_it(self) -> None:
+        result = self.copy_with_vanished_file(writable=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("disappeared during the copy", result.stdout)
         self.assertEqual(
@@ -601,12 +641,8 @@ class MacToMacTest(unittest.TestCase):
         )
 
     def test_a_copy_that_fails_stops(self) -> None:
-        self.fake("failing-rsync", "exit 23")
-        script = self.setup / "carry-keys-and-settings.sh"
-        script.write_text(
-            script.read_text().replace(
-                "RSYNC=/opt/homebrew/bin/rsync", f"RSYNC={self.fakes}/failing-rsync"
-            )
+        self.use_rsync(
+            'if [[ $1 == --version ]]; then exec /opt/homebrew/bin/rsync "$@"; fi\nexit 23'
         )
         result = self.run_script(
             self.old, "carry-keys-and-settings.sh", "tyler@new", answers="y"

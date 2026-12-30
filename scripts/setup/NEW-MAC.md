@@ -50,8 +50,8 @@ make the new Mac the personal one instead, swap the two roles in
    `dotfiles-private` and `tylerbench`, into `~/Code`. After that first password, sudo asks
    for Touch ID instead. Its closing list says
    the Developer ID identity is missing; step 6 brings it.
-4. **Automatic.** As soon as `/opt/homebrew/bin/rsync` exists on the new Mac,
-   run on the old Mac:
+4. **Automatic.** Both Macs need Homebrew rsync 3.5.3 or newer. Run
+   `brew upgrade rsync` on either Mac with an older version. Then run on the old Mac:
 
    ```sh
    ssh -o StrictHostKeyChecking=accept-new tyler@<new mac> true
