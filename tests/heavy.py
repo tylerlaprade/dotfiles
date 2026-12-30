@@ -351,7 +351,10 @@ class Gate(unittest.TestCase):
         waited: list[bool] = []
         raised: list[int] = []
 
-        def stop_before_waiting(_command: list[str], *, for_tyler: bool = False) -> int:
+        def stop_before_waiting(
+            _command: list[str], *, for_tyler: bool = False, pre_push: bool = False
+        ) -> int:
+            self.assertFalse(pre_push)
             waited.append(for_tyler)
             raise SystemExit(0)
 
@@ -919,6 +922,62 @@ class Gate(unittest.TestCase):
             )
         )
 
+    def test_an_overdue_upgrade_gets_a_turn_even_with_jobs_in_line(self) -> None:
+        self.mark_pending(["brew", "upgrade"])
+        record = self.record_job(os.getpid(), datetime.now(UTC) - timedelta(hours=1))
+        check = self.hold_place(1, pre_push=True)
+        said = io.StringIO()
+
+        def drain(_seconds: float) -> None:
+            if record.exists():
+                started.assert_not_called()
+                self.assertFalse(any(self.slots.glob("quiet-*")))
+                record.unlink()
+            elif check.poll() is None:
+                started.assert_not_called()
+                check.kill()
+                _ = check.wait()
+            else:
+                started.assert_called_once()
+                self.assertFalse((self.slots / "alone-pending.json").exists())
+
+        with (
+            mock.patch("subprocess.Popen") as started,
+            mock.patch.object(gate, "LOG", self.slots / "heavy.log"),
+            mock.patch("time.sleep", drain),
+            redirect_stderr(said),
+        ):
+            os.close(wait_for_turn(["true"]))
+        started.assert_called_once()
+        self.assertIn("brew upgrade", said.getvalue())
+        self.assertIn("pending since", said.getvalue())
+
+    def test_a_pre_push_check_passes_jobs_waiting_for_an_overdue_upgrade(self) -> None:
+        self.mark_pending(["brew", "upgrade"])
+        _ = self.hold_place(1)
+        with mock.patch("time.sleep", side_effect=AssertionError("queued")):
+            self.assertEqual(self.run_main("--pre-push", "true")[0], 0)
+        self.assertEqual(self.pending()["command"], ["brew", "upgrade"])
+
+    def test_a_fresh_pending_job_does_not_hold_the_line(self) -> None:
+        _ = self.record_job(os.getpid(), datetime.now(UTC) - timedelta(hours=1))
+        self.assertEqual(self.run_main("--alone", "--pending", "true")[0], 75)
+        with mock.patch("time.sleep", side_effect=AssertionError("queued")):
+            os.close(wait_for_turn(["true"]))
+
+    def test_a_failed_launcher_releases_the_line(self) -> None:
+        self.mark_pending(["brew", "upgrade"])
+        said = io.StringIO()
+        with (
+            mock.patch("subprocess.Popen", side_effect=FileNotFoundError("launcher")),
+            mock.patch.object(gate, "LOG", self.slots / "heavy.log"),
+            mock.patch("time.sleep", side_effect=[None]),
+            redirect_stderr(said),
+        ):
+            os.close(wait_for_turn(["true"]))
+        self.assertIn("could not start pending job: launcher", said.getvalue())
+        self.assertFalse(any(self.slots.glob("alone-*.json")))
+
     def test_the_last_job_to_end_starts_the_pending_job_that_runs_alone(self) -> None:
         self.mark_pending(["brew", "upgrade", "--yes"])
         with (
@@ -1005,7 +1064,12 @@ class Gate(unittest.TestCase):
         started.assert_called_once()
 
     def hold_place(
-        self, ticket: int, *, for_tyler: bool = False, alone: bool = False
+        self,
+        ticket: int,
+        *,
+        for_tyler: bool = False,
+        alone: bool = False,
+        pre_push: bool = False,
     ) -> subprocess.Popen[str]:
         place = self.slots / f"waiting-{ticket}"
         place.write_text(
@@ -1017,6 +1081,7 @@ class Gate(unittest.TestCase):
                 }
                 | ({"forTyler": True} if for_tyler else {})
                 | ({"alone": True} if alone else {})
+                | ({"prePush": True} if pre_push else {})
             )
         )
         return self.hold_lock(place)

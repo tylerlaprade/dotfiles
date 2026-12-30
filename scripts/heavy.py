@@ -51,7 +51,9 @@ programs using them, and is never paused, since a pause would leave them half
 replaced. It runs with --pending, and does not wait: when a heavy job runs, it leaves
 a pending mark, says so and exits 75, and the next heavy job to end with no
 other running and none waiting starts it in the background, logging to
-~/Library/Logs/heavy.log. Each run alone records when it ran and how it ended.
+~/Library/Logs/heavy.log. After a day (22 hours overnight), new jobs wait
+for it while running jobs finish, except pre-push checks and jobs Tyler waits on.
+Each run alone records when it ran and how it ended.
 
 When HEAVY_PENDING_LAUNCHER holds a command, the pending mark keeps it and the
 later start runs behind it, as `LAUNCHER VAR=value... heavy --alone --pending
@@ -125,7 +127,7 @@ import sys
 import time
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypedDict, Unpack, cast
@@ -203,6 +205,7 @@ MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.j
 AGENTS_LIB = Path.home() / ".local" / "share" / "agents" / "current" / "lib"
 DOTFILES_SNAPSHOTS = Path.home() / ".local" / "share" / "dotfiles"
 USAGE_ERROR = 2
+MORNING = 6
 PENDING = 75
 PENDING_MARK = "alone-pending.json"
 LAST_ALONE = "alone-last.json"
@@ -477,7 +480,7 @@ def promote(arguments: list[str]) -> None:
 
 
 def join_line(
-    command: list[str], *, for_tyler: bool, alone: bool = False
+    command: list[str], *, for_tyler: bool, alone: bool = False, pre_push: bool = False
 ) -> tuple[int, int]:
     with locked_line():
         ticket = 1 + max(tickets_in_line(), default=0)
@@ -490,6 +493,7 @@ def join_line(
                 {"forTyler": for_tyler, "gate": os.getpid()}
                 | job_record(command)
                 | ({"alone": True} if alone else {})
+                | ({"prePush": True} if pre_push else {})
             ).encode(),
         )
         joining.rename(place_in_line(ticket))
@@ -540,14 +544,18 @@ def tyler_waits(ticket: int | None = None, *, for_tyler: bool = False) -> bool:
     )
 
 
-def jobs_ahead(ticket: int, *, for_tyler: bool = False) -> int:
+def jobs_ahead(
+    ticket: int, *, for_tyler: bool = False, priority_push: bool = False
+) -> int:
     ahead = 0
     for other, waiter in others_in_line(ticket):
         his, alone = waiter.get("forTyler") is True, waiter.get("alone") is True
         first = (
             his and not alone and other < ticket
             if for_tyler
-            else his or alone or other < ticket
+            else his
+            or alone
+            or (other < ticket and (not priority_push or waiter.get("prePush") is True))
         )
         if first and still_held(place_in_line(other)):
             ahead += 1
@@ -565,11 +573,13 @@ def alone_in_line(ticket: int | None, *, for_tyler: bool = False) -> list[int]:
     ]
 
 
-def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> tuple[int, bool]:
+def wait_for_turn(
+    command: list[str], *, for_tyler: bool = False, pre_push: bool = False
+) -> tuple[int, bool]:
     turn = Turn(command, for_tyler=for_tyler)
-    turn.take(alone=False)
+    turn.take(alone=False, pre_push=pre_push)
     try:
-        gate = wait_in_line(turn)
+        gate = wait_in_line(turn, pre_push=pre_push)
     finally:
         turn.leave_line()
     return gate, turn.for_tyler
@@ -598,9 +608,9 @@ class Turn:
         self.mark: int | None = None
         self.request: int | None = None
 
-    def take(self, *, alone: bool) -> None:
+    def take(self, *, alone: bool, pre_push: bool = False) -> None:
         self.mark, self.ticket = join_line(
-            self.command, for_tyler=self.for_tyler, alone=alone
+            self.command, for_tyler=self.for_tyler, alone=alone, pre_push=pre_push
         )
         self.since = time.monotonic()
 
@@ -699,7 +709,8 @@ def wait_for_quiet(
     said = False
     waited = Waited()
     while (
-        overloaded()
+        (due := None if pending or turn.for_tyler else overdue_pending()) is not None
+        or overloaded()
         or (not pending and memory_pressure() == CRITICAL_PRESSURE)
         or turn.yields_to_tyler()
         or not turn.can_start()
@@ -708,6 +719,14 @@ def wait_for_quiet(
         if pending:
             os.close(gate)
             return None
+        if due is not None:
+            turn.give_up()
+            start_pending_alone(overdue=True)
+            if due.cause not in waited.seconds:
+                print(f"heavy: {due.said}", file=sys.stderr, flush=True)
+            time.sleep(POLL_SECONDS)
+            waited.on(due.cause)
+            continue
         if not said:
             said = True
             print(
@@ -768,9 +787,13 @@ def ran_alone() -> str | None:
     return None if alone == "" else f"{alone}, which ran alone"
 
 
-def hold_up(ticket: int, gate: int, *, for_tyler: bool) -> Hold | None:
+def hold_up(ticket: int, gate: int, *, for_tyler: bool, pre_push: bool) -> Hold | None:
     """What keeps the job from starting now, or nothing, once it holds the gate."""
-    ahead = jobs_ahead(ticket, for_tyler=for_tyler)
+    due = None if for_tyler else overdue_pending()
+    if due is not None and not pre_push:
+        start_pending_alone(overdue=True, ticket=ticket)
+        return due
+    ahead = jobs_ahead(ticket, for_tyler=for_tyler, priority_push=due is not None)
     every = holds_every_job(for_tyler=for_tyler)
     if ahead > 0:
         alone = ran_alone()
@@ -802,13 +825,15 @@ def hold_up(ticket: int, gate: int, *, for_tyler: bool) -> Hold | None:
     )
 
 
-def wait_in_line(turn: Turn) -> int:
+def wait_in_line(turn: Turn, *, pre_push: bool) -> int:
     ticket = cast("int", turn.ticket)
     said: set[str] = set()
     waited = Waited()
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
-    while (hold := hold_up(ticket, gate, for_tyler=turn.for_tyler)) is not None:
+    while (
+        hold := hold_up(ticket, gate, for_tyler=turn.for_tyler, pre_push=pre_push)
+    ) is not None:
         if hold.kind not in said:
             said.add(hold.kind)
             print(
@@ -1018,16 +1043,46 @@ def leave_pending(command: list[str]) -> str:
     return since
 
 
-def start_pending_alone() -> None:
-    """Starts the job that waits to run alone, when no heavy job runs and none waits. The mark is claimed by renaming
-    it, so two jobs that end together start it once."""
+def overdue_pending() -> Hold | None:
     mark = SLOTS / PENDING_MARK
-    if (
-        not mark.exists()
-        or len(running_records()) > 0
-        or any(still_held(place_in_line(ticket)) for ticket in tickets_in_line())
+    if not mark.exists():
+        return None
+    pending = waiter_at(mark)
+    command, since = pending.get("command"), pending.get("since")
+    if not isinstance(command, list) or not isinstance(since, str):
+        return None
+    now = datetime.now().astimezone()
+    try:
+        started = datetime.fromisoformat(since).astimezone()
+    except ValueError:
+        return None
+    earliest = started + timedelta(hours=22)
+    if now < earliest or (
+        earliest.astimezone().hour >= MORNING and now - started < timedelta(days=1)
     ):
+        return None
+    name = shown(shlex.join(str(word) for word in cast("list[object]", command)))
+    cause = f"`{name}`, pending since {started:%b %d %H:%M}"
+    return Hold(
+        "pending",
+        f"waiting for running jobs to finish before {cause}",
+        cause,
+    )
+
+
+def start_pending_alone(*, overdue: bool = False, ticket: int | None = None) -> None:
+    mark = SLOTS / PENDING_MARK
+    if not mark.exists() or len(running_records()) > 0 or (overdue and overloaded()):
         return
+    for other, waiter in others_in_line(ticket):
+        if (
+            overdue
+            and waiter.get("forTyler") is not True
+            and waiter.get("prePush") is not True
+        ):
+            continue
+        if still_held(place_in_line(other)):
+            return
     claimed = SLOTS / f"alone-claimed-{os.getpid()}.json"
     try:
         mark.rename(claimed)
@@ -1062,23 +1117,26 @@ def start_pending_alone() -> None:
             else []
         )
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as log:
-            subprocess.Popen(
-                [
-                    *prefix,
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "--alone",
-                    "--pending",
-                    *words,
-                ],
-                cwd=str(pending.get("folder", Path.home())),
-                env={**carried, PENDING_SINCE: since},
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=log,
-                start_new_session=True,
-            )
+        try:
+            with LOG.open("a") as log:
+                subprocess.Popen(
+                    [
+                        *prefix,
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "--alone",
+                        "--pending",
+                        *words,
+                    ],
+                    cwd=str(pending.get("folder", Path.home())),
+                    env={**carried, PENDING_SINCE: since},
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
+        except OSError as error:
+            print(f"heavy: could not start pending job: {error}", file=sys.stderr)
     claimed.unlink(missing_ok=True)
 
 
@@ -1342,7 +1400,7 @@ def main() -> None:
         exit_as(status)
     build = build_for_run(command)
     gate, for_tyler = wait_for_turn(
-        command if build is None else build, for_tyler=for_tyler
+        command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
     )
     status = run(
         command if build is None else build,
