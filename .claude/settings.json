@@ -263,7 +263,7 @@
           },
           {
             "type": "command",
-            "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh claude"
+            "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/$PPID\" ] && [ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh claude"
           }
         ]
       }

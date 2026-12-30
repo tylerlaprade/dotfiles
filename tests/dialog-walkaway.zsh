@@ -31,11 +31,22 @@ protocol=$(env HOME="$root/home" "$hook" --typing-protocol)
 [[ $protocol == 2 && ! -e $CALLS ]] && pass 'protocol capability confirms the installed consumer' || fail 'protocol capability confirms the installed consumer'
 input='{"session_id":"native-session","turn_id":"native-turn","prompt":"continue"}'
 check 'no dialog or typing hint starts no child' "$input" '0:'
+mkdir -p "$root/home/.local/state/agents/scan-ready"
+print -r -- '#!/bin/sh
+cat' > "$root/home/.local/share/agents/current/bossman/bin/scan-carry"
+chmod +x "$root/home/.local/share/agents/current/bossman/bin/scan-carry"
+print ready > "$root/home/.local/state/agents/scan-ready/native-session"
+output_and_status env HOME="$root/home" CODEX_THREAD_ID=native-session "$hook" codex <<< "$input"
+[[ $code == 0 && $output == "$input" && ! -e $CALLS ]] && pass 'the pending scan reaches its native session without a dialog' || fail 'the pending scan did not reach the native hook'
 mkdir -p "$root/home/.local/state/agents/agent-typed"
 hint='{"block":"block:typed","requestId":"request","operationId":"operation","sha256":"full-text-hash","mode":"message"}'
 print -rn -- "$hint" > "$root/home/.local/state/agents/agent-typed/typed"
 check 'typing callback runs even without dialogs and preserves exact native IDs' "$input" "0:submitted|codex|block:typed|pid|$hint|$input"
 [[ $(<"$root/home/.local/state/agents/agent-typed/typed") == "$hint" ]] && pass 'hook leaves hint removal to operation CAS' || fail 'hook leaves hint removal to operation CAS'
+for harness in claude codex; do
+  output_and_status env HOME="$root/home" REX_BLOCK=block:typed CODEX_THREAD_ID=native-session zsh -fc 'print ready > "$HOME/.local/state/agents/scan-ready/$PPID"; exec "$1" "$2"' hook "$hook" "$harness" <<< "$input"
+  [[ $code == 0 && $output == "$input" ]] && pass "$harness returns one object alongside the typing hint" || fail "$harness produced [$output] with a hint"
+done
 rm "$root/home/.local/state/agents/agent-typed/typed"
 mkdir -p "$root/home/.local/state/agents/claude-dialogs"
 : > "$root/home/.local/state/agents/claude-dialogs/1-2.json"

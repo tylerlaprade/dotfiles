@@ -85,7 +85,7 @@
           },
           {
             "type": "command",
-            "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex"
+            "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/${CODEX_THREAD_ID:-$PPID}\" ] && [ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex"
           }
         ]
       }
