@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import subprocess
 import tempfile
 import unittest
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import final, override
 from unittest.mock import patch
@@ -20,125 +18,92 @@ class DailyTest(unittest.TestCase):
         for key, value in {
             "STATE": state,
             "CLOUD": state / "cloud",
-            "REPOSITORY": state / "repo",
-            "RECEIPTS": state / "receipts",
+            "REPO": state / "repo",
         }.items():
             self.enterContext(patch.object(history, key, value))
 
-    def test_no_stale_success_when_offline(self) -> None:
-        with patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess([], 255)
-        ):
+    def test_overdue_offline_backup_fails(self) -> None:
+        with patch.object(subprocess, "call", return_value=255):
             with self.assertRaisesRegex(SystemExit, "overdue"):
                 history.personal("host")
-            (history.STATE / "last-success").touch()
+            (history.STATE / "air").touch()
             history.personal("host")
 
-    def test_one_retry_then_success(self) -> None:
+    def test_retry_then_fail(self) -> None:
         with (
-            patch.object(
-                subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
-            ),
-            patch.object(
-                history,
-                "backup",
-                side_effect=[subprocess.CalledProcessError(1, "restic"), None],
-            ) as backup,
-        ):
-            history.personal("host")
-            self.assertEqual(backup.call_count, 2)
-            self.assertTrue((history.STATE / "last-success").exists())
-
-    def test_repeated_failure_is_visible(self) -> None:
-        with (
-            patch.object(
-                subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
-            ),
+            patch.object(subprocess, "call", return_value=0),
             patch.object(
                 history,
                 "backup",
                 side_effect=subprocess.CalledProcessError(1, "restic"),
             ) as backup,
+            self.assertRaises(subprocess.CalledProcessError),
         ):
-            with self.assertRaises(subprocess.CalledProcessError):
-                history.personal("host")
-            self.assertEqual(backup.call_count, 2)
-            self.assertFalse((history.STATE / "last-success").exists())
+            history.personal("host")
+        self.assertEqual(backup.call_count, 2)
+        self.assertFalse((history.STATE / "air").exists())
 
-    def test_check_each_month_only_after_publish(self) -> None:
+    def test_no_upload_below_reserve(self) -> None:
+        self.fixture()
         with (
-            patch.object(history, "run") as run,
-            patch.object(history, "confirm_delivery"),
-            patch.object(history, "cloud_paths"),
+            patch.object(history, "quota", return_value=history.RESERVE),
+            patch.object(subprocess, "check_call"),
+            self.assertRaisesRegex(SystemExit, "200 GB"),
         ):
             history.publish()
-            self.assertEqual(
-                [call.args[3] for call in run.call_args_list], ["publish", "verify"]
-            )
-            month = datetime.now(UTC).strftime("%Y-%m")
-            (history.RECEIPTS / "monthly-size.json").write_text(
-                json.dumps({month: {"bytes": 500}})
-            )
-            run.reset_mock()
-            history.publish()
-            self.assertEqual([call.args[3] for call in run.call_args_list], ["publish"])
+        self.assertFalse(history.CLOUD.exists())
 
-    def test_quota_failure_stops_before_restore(self) -> None:
-        with patch.object(
-            history, "run", side_effect=subprocess.CalledProcessError(1, "publish")
-        ) as run:
-            with self.assertRaises(subprocess.CalledProcessError):
-                history.publish()
-            self.assertEqual(run.call_count, 1)
-
-    def staged(self) -> None:
-        history.RECEIPTS.mkdir()
-        objects = ["config", "snapshots/previous"]
-        for name in objects:
-            path = history.CLOUD / name
+    def fixture(self) -> None:
+        for name in ("config", "keys/", "data/aa/", "index/", "snapshots/"):
+            path = history.REPO / (name + "a" * 64 if name.endswith("/") else name)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
-        (history.RECEIPTS / "published.json").write_text(
-            json.dumps({"objects": objects})
-        )
+            path.write_bytes(b"sample")
 
-    def test_missing_object_blocks_delivery(self) -> None:
-        self.staged()
-        (history.CLOUD / "config").unlink()
-        with self.assertRaisesRegex(ValueError, "Missing iCloud"):
-            history.confirm_delivery()
-        self.assertFalse((history.RECEIPTS / "uploaded.json").exists())
+    def test_existing_objects_are_not_replaced(self) -> None:
+        self.fixture()
+        history.CLOUD.mkdir()
+        config = history.CLOUD / "config"
+        config.write_bytes(b"old")
+        seen: list[str] = []
 
-    def test_delivery_of_old_snapshot_does_not_clear_local_failure(self) -> None:
-        self.staged()
-        (history.STATE / "pro-attempt").write_text("failed")
-        history.write_receipt(
-            history.STATE / "pro-completed.json",
-            {"attempt": "previous", "id": "previous"},
-        )
+        def observe(files: list[Path]) -> None:
+            seen.append(files[0].parts[0])
+
         with (
-            patch.object(history, "newest_snapshots", return_value={}),
-            self.assertRaisesRegex(ValueError, "latest Pro"),
-        ):
-            history.confirm_delivery()
-        self.assertTrue((history.RECEIPTS / "uploaded.json").exists())
-
-    def test_stale_air_snapshot_is_reported_after_confirmed_upload(self) -> None:
-        self.staged()
-        (history.STATE / "pro-attempt").write_text("current")
-        history.write_receipt(
-            history.STATE / "pro-completed.json",
-            {"attempt": "current", "id": "previous"},
-        )
-        with (
+            patch.object(history, "quota", return_value=10**12),
+            patch.object(subprocess, "check_call") as check,
             patch.object(
                 history,
-                "newest_snapshots",
-                return_value={
-                    "pro": datetime.now(UTC).isoformat(),
-                    "air": "2020-01-01T00:00:00Z",
-                },
+                "confirm",
+                side_effect=observe,
             ),
-            self.assertRaisesRegex(ValueError, "recent air"),
         ):
-            history.confirm_delivery()
+            history.publish()
+            self.assertEqual(seen, ["config", "keys", "data", "index", "snapshots"])
+            self.assertEqual(config.read_bytes(), b"old")
+            self.assertTrue((history.CLOUD / "snapshots" / ("a" * 64)).exists())
+            history.publish()
+            self.assertEqual(check.call_count, 3)
+
+    def test_stale_quota_cannot_spend_reserve(self) -> None:
+        self.fixture()
+        with (
+            patch.object(history, "quota", return_value=history.RESERVE + 12),
+            patch.object(subprocess, "check_call"),
+            patch.object(history, "confirm"),
+            self.assertRaises(SystemExit),
+        ):
+            history.publish()
+        self.assertFalse((history.CLOUD / "snapshots").exists())
+        self.assertFalse((history.STATE / "published").exists())
+
+    def test_unconfirmed_files_never_advance_publication(self) -> None:
+        self.fixture()
+        with (
+            patch.object(history, "quota", return_value=10**12),
+            patch.object(subprocess, "check_call"),
+            patch.object(history, "confirm", side_effect=TimeoutError),
+            self.assertRaises(TimeoutError),
+        ):
+            history.publish()
+        self.assertFalse((history.STATE / "published").exists())

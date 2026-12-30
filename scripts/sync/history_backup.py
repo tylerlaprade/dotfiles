@@ -1,220 +1,157 @@
 #!/opt/homebrew/bin/python3 -I
 from __future__ import annotations
 
-import fcntl
-import json
 import os
-import shlex
+import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-from datetime import UTC, datetime
+from contextlib import closing
 from pathlib import Path
-from typing import TypedDict
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from history_sources import sources
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / ".agents/skills/recall/scripts")
+)
+from manifest import OPENCODE_DB_RELATIVE, OPENCODE_SNAPSHOT_NAME, session_entries
 
 STATE = Path.home() / ".local/state/history-restic"
-REPOSITORY = STATE / "history"
-KEYCHAIN_COMMAND = "/usr/bin/security find-generic-password -a tyler -s com.tylerlaprade.agent-history.restic -w"
-SSH = [
-    "-o",
-    "BatchMode=yes",
-    "-o",
-    "ConnectTimeout=10",
-    "-o",
-    "StrictHostKeyChecking=yes",
-]
-WEEK = 7 * 86400
+REPO = STATE / "history"
 CLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Agent History"
-PUBLISHER = Path.home() / ".local/share/agents/current/lib/restic_mirror.py"
-RECEIPTS = STATE / "icloud"
+SSH = "-oBatchMode=yes -oConnectTimeout=10 -oStrictHostKeyChecking=yes"
+RESTIC = ["restic", "--no-cache", "--retry-lock=10m"]
+COPY = ["rsync", "--mkpath", "--ignore-existing", "--bwlimit=1024", "--files-from=-"]
+RESERVE = 200_000_000_000
+KEYCHAIN = "/usr/bin/security find-generic-password -a tyler -s com.tylerlaprade.agent-history.restic -w"
+UPLOADED = """
+ObjC.import("Foundation");
+function run(paths) {
+    for (const path of paths) {
+        const url = $.NSURL.fileURLWithPath(path), value = Ref();
+        if (!url.getResourceValueForKeyError(value, $.NSURLUbiquitousItemIsUploadedKey, Ref())
+            || ObjC.unwrap(value[0]) !== true) throw Error("iCloud upload pending");
+    }
+}
+"""
 
 
-class Snapshot(TypedDict):
-    id: str
-    tags: list[str]
-    time: str
-
-
-def write_receipt(path: Path, data: object) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-        out.write(json.dumps(data).encode())
-        out.flush()
-        os.fsync(out.fileno())
-    Path(out.name).replace(path)
-
-
-def run(*args: str) -> bytes:
-    return subprocess.check_output(
-        args,
-        env={
-            **os.environ,
-            "GOMAXPROCS": "2",
-            "RESTIC_PASSWORD_COMMAND": KEYCHAIN_COMMAND,
-        },
+def sources(home: Path, work: Path) -> list[Path]:
+    paths = [home / entry.source for entry in session_entries(home)]
+    paths.extend(
+        p
+        for p in (home / ".codex/archived_sessions", home / ".local/share/recall/gone")
+        if p.is_dir()
     )
+    if any(path.resolve() != path for path in paths):
+        raise ValueError("Missing history or linked transcript")
+    db = home / OPENCODE_DB_RELATIVE
+    if db.is_file():
+        snapshot = work / OPENCODE_SNAPSHOT_NAME
+        with (
+            closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as source,
+            closing(sqlite3.connect(snapshot)) as target,
+        ):
+            source.backup(target)
+        paths.append(snapshot)
+    if len(paths) == 0:
+        raise ValueError("No history")
+    return paths
 
 
-def backup(repo: str, home: Path, tag: str, *options: str) -> None:
-    attempt = str(time.time_ns())
-    (STATE / f"{tag}-attempt").write_text(attempt)
-    with (
-        tempfile.TemporaryDirectory(dir=STATE) as work,
-        sources(home, Path(work)) as paths,
-    ):
-        if len(paths) == 0:
-            raise ValueError(f"No history at {home}")
-        result = run(
-            "restic",
-            "--no-cache",
-            "-r",
-            repo,
-            *options,
-            "backup",
-            "--json",
-            "--compression",
-            "auto",
-            "--read-concurrency",
-            "1",
-            "--group-by",
-            "host,tags",
-            "--tag",
-            tag,
-            *map(str, paths),
-        )
-
-        summary: dict[str, str] = json.loads(result.splitlines()[-1])
-        if summary["message_type"] != "summary":
-            raise ValueError("Missing restic snapshot summary")
-        write_receipt(
-            STATE / f"{tag}-completed.json",
-            {
-                "attempt": attempt,
-                "id": summary["snapshot_id"],
-                "completed": datetime.now(UTC).isoformat(),
-            },
-        )
+def backup(tag: str, host: str = "") -> None:
+    repo = f"sftp:{host}:{REPO}" if host != "" else str(REPO)
+    command = [*RESTIC, "-r", repo, "-o", f"sftp.args={SSH}", "backup"]
+    flags = ["--read-concurrency=1", "--group-by=host,tags", "--files-from-raw=-"]
+    with tempfile.TemporaryDirectory(dir=STATE) as work:
+        paths = sources(Path.home(), Path(work))
+        data = b"".join(os.fsencode(path) + b"\0" for path in paths)
+        subprocess.run([*command, *flags, "--tag", tag], input=data, check=True)
+    (STATE / tag).touch()
 
 
 def personal(host: str) -> None:
-    last = STATE / "last-success"
     for attempt in range(2):
-        if subprocess.run(["ssh", *SSH, host, "true"], check=False).returncode != 0:
-            if last.exists() and time.time() - last.stat().st_mtime < WEEK:
-                print(f"{host} unavailable, waiting for the next daily backup")
+        if subprocess.call(["ssh", *SSH.split(), host, "true"]) != 0:
+            last = STATE / "air"
+            if last.exists() and time.time() - last.stat().st_mtime < 7 * 86400:
                 return
-            raise SystemExit("Other Mac unreachable and history backup overdue")
+            raise SystemExit("Air backup overdue, Pro unreachable")
         try:
-            backup(
-                f"sftp:{host}:{REPOSITORY}",
-                Path.home(),
-                "air",
-                "-o",
-                f"sftp.args={shlex.join(SSH)}",
-            )
+            backup("air", host)
         except subprocess.CalledProcessError:
             if attempt == 1:
                 raise
         else:
-            last.touch()
-            break
+            return
 
 
-def newest_snapshots(posted: set[str]) -> dict[str, str]:
-    snapshots: list[Snapshot] = json.loads(
-        run("restic", "--no-cache", "-r", str(REPOSITORY), "snapshots", "--json")
-    )
-    times: dict[str, str] = {}
-    for snapshot in snapshots:
-        if snapshot["id"] in posted:
-            for host in ("pro", "air"):
-                if host in snapshot.get("tags", []):
-                    times[host] = max(times.get(host, ""), snapshot["time"])
-    return times
+def quota() -> int:
+    value = subprocess.check_output(["brctl", "quota"], text=True, timeout=30)
+    match = re.match(r"^(\d+) bytes of quota remaining\b", value)
+    if match is None:
+        raise ValueError("Cannot read iCloud quota")
+    return int(match[1])
 
 
-def cloud_paths() -> list[Path]:
-    staged: dict[str, list[str]] = json.loads(
-        (RECEIPTS / "published.json").read_bytes()
-    )
-    files = staged["objects"]
-    if "config" not in files or not any(
-        name.startswith("snapshots/") for name in files
-    ):
-        raise ValueError("Incomplete iCloud repository")
-    paths = [CLOUD / name for name in files]
-    if any(
-        not path.is_file() or not path.resolve().is_relative_to(CLOUD) for path in paths
-    ):
-        raise ValueError("Missing iCloud object")
-    return paths
-
-
-def confirm_delivery() -> None:
-    paths = cloud_paths()
-    posted = {path.name for path in paths if path.parent == CLOUD / "snapshots"}
-    times = newest_snapshots(posted)
-    write_receipt(
-        RECEIPTS / "uploaded.json",
-        {
-            "verified": datetime.now(UTC).isoformat(),
-            "snapshots": sorted(posted),
-            "newest": times,
-        },
-    )
-    if not (STATE / "pro-completed.json").is_file():
-        raise ValueError(
-            "Uploaded available snapshots but the Pro backup has not completed"
-        )
-    latest: dict[str, str] = json.loads((STATE / "pro-completed.json").read_bytes())
-    if (
-        latest["id"] not in posted
-        or latest["attempt"] != (STATE / "pro-attempt").read_text()
-    ):
-        raise ValueError("Uploaded available snapshots without the latest Pro backup")
-    for host in ("pro", "air"):
-        if (
-            host not in times
-            or datetime.fromisoformat(times[host]).timestamp() < time.time() - WEEK
-        ):
-            raise ValueError(f"iCloud has no recent {host} backup")
+def confirm(files: list[Path]) -> None:
+    for n in range(0, len(files), 100):
+        paths = [str(CLOUD / p) for p in files[n : n + 100]]
+        cmd = ["osascript", "-l", "JavaScript", "-e", UPLOADED, *paths]
+        for _ in range(60):
+            if subprocess.call(cmd, stderr=subprocess.DEVNULL, timeout=60) == 0:
+                break
+            time.sleep(10)
+        else:
+            raise TimeoutError("Unconfirmed iCloud history upload")
 
 
 def publish() -> None:
     if not CLOUD.parent.is_dir():
-        raise ValueError("iCloud Drive is unavailable")
-    RECEIPTS.mkdir(parents=True, exist_ok=True)
-    command = [sys.executable, "-I", str(PUBLISHER)]
-    paths = [str(REPOSITORY), str(CLOUD), str(RECEIPTS)]
-    run(*command, "publish", *paths)
-    confirm_delivery()
-    history = RECEIPTS / "monthly-size.json"
-    sizes: dict[str, object] = (
-        json.loads(history.read_bytes()) if history.is_file() else {}
-    )
-    if datetime.now(UTC).strftime("%Y-%m") not in sizes:
-        run(*command, "verify", *paths)
-
-
-def main() -> None:
-    os.umask(0o077)
-    STATE.mkdir(parents=True, exist_ok=True)
-    with (STATE / "operation.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        match sys.argv[1:]:
-            case ["agent"]:
-                backup(str(REPOSITORY), Path.home(), "pro")
-            case ["publish"]:
-                publish()
-            case ["personal", host]:
-                personal(host)
-            case _:
-                raise SystemExit("Expected agent, personal HOST or publish")
+        raise ValueError("iCloud Drive unavailable")
+    subprocess.check_call([*RESTIC, "-r", str(REPO), "check", "--quiet"])
+    groups = []
+    valid = re.compile("config|[a-f0-9]{64}").fullmatch
+    for pattern in ("snapshots/*", "index/*", "data/??/*", "keys/*", "config"):
+        paths = REPO.glob(pattern)
+        groups.append([p.relative_to(REPO) for p in paths if valid(p.name) is not None])
+    if not all(groups):
+        raise ValueError("Incomplete restic repository")
+    remaining = quota()
+    for files in reversed(groups):
+        size = sum((REPO / p).stat().st_size for p in files if not (CLOUD / p).exists())
+        remaining = min(remaining, quota()) - size
+        if remaining < RESERVE:
+            raise SystemExit("History upload would leave less than 200 GB for photos")
+        cmd = [*COPY, f"--temp-dir={STATE}", f"{REPO}/", f"{CLOUD}/"]
+        subprocess.run(
+            cmd, input="".join(f"{p}\n" for p in files), text=True, check=True
+        )
+        confirm(files)
+    (STATE / "published").touch()
+    month = time.strftime("%Y-%m")
+    log = STATE / "monthly.tsv"
+    rows = log.read_text().splitlines() if log.exists() else []
+    if len(rows) == 0 or rows[-1].split()[0] != month:
+        cmd = [*RESTIC, "--no-lock", "-r", str(CLOUD), "check", "--read-data-subset=5%"]
+        subprocess.check_call(cmd)
+        size = sum((CLOUD / p).stat().st_size for group in groups for p in group)
+        growth = size - int(rows[-1].split()[1]) if len(rows) > 0 else "-"
+        with log.open("a") as out:
+            print(month, size, growth, sep="\t", file=out)
 
 
 if __name__ == "__main__":
-    main()
+    os.umask(0o077)
+    os.environ["GOMAXPROCS"] = "2"
+    os.environ["RESTIC_PASSWORD_COMMAND"] = KEYCHAIN
+    STATE.mkdir(parents=True, exist_ok=True)
+    match sys.argv[1:]:
+        case ["agent"]:
+            backup("pro")
+        case ["personal", host]:
+            personal(host)
+        case ["publish"]:
+            publish()
+        case _:
+            raise SystemExit("Expected agent, personal HOST or publish")

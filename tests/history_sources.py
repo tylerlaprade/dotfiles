@@ -16,7 +16,7 @@ sys.path.insert(
 import recall
 from manifest import MIRRORED_PATTERNS, OPENCODE_DB_RELATIVE
 
-from scripts.sync.history_sources import sources
+from scripts.sync.history_backup import sources
 
 
 @final
@@ -53,16 +53,16 @@ class HistorySourcesTest(unittest.TestCase):
             db.execute("CREATE TABLE session (id TEXT)")
         gone = self.file(str(recall.GONE_DIR.relative_to(Path.home()) / "saved.md"))
 
-        with sources(self.home, self.work) as paths:
-            for root in {*live_roots, *mirror_roots, gone} - {database}:
-                with self.subTest(root=root):
-                    self.assertTrue(
-                        any(
-                            root.is_relative_to(path) or path.is_relative_to(root)
-                            for path in paths
-                        )
+        paths = sources(self.home, self.work)
+        for root in {*live_roots, *mirror_roots, gone} - {database}:
+            with self.subTest(root=root):
+                self.assertTrue(
+                    any(
+                        root.is_relative_to(path) or path.is_relative_to(root)
+                        for path in paths
                     )
-            self.assertIn(self.work / database.name, paths)
+                )
+        self.assertIn(self.work / database.name, paths)
 
     def test_extra_history_is_covered_and_indexes_and_backups_are_excluded(
         self,
@@ -71,8 +71,8 @@ class HistorySourcesTest(unittest.TestCase):
             self.file(name)
             for name in (
                 ".codex/archived_sessions/old.jsonl",
-                ".claude/projects/project/session/tool-results/result.txt",
-                ".grok/sessions/project/session/other.json",
+                ".claude/projects/project/session.jsonl",
+                ".grok/sessions/project/session/chat_history.jsonl",
                 ".gemini/antigravity-cli/brain/session/.system_generated/logs/transcript.jsonl",
                 ".local/share/muse/sessions/2026/12/30/id/session.jsonl",
                 ".local/share/recall/gone/old.md",
@@ -88,11 +88,11 @@ class HistorySourcesTest(unittest.TestCase):
                 "Backups/air/.codex/archived_sessions/old.jsonl",
             )
         ]
-        with sources(self.home, self.work) as paths:
-            for file in kept:
-                self.assertTrue(any(file.is_relative_to(path) for path in paths), file)
-            for file in excluded:
-                self.assertFalse(any(file.is_relative_to(path) for path in paths), file)
+        paths = sources(self.home, self.work)
+        for file in kept:
+            self.assertTrue(any(file.is_relative_to(path) for path in paths), file)
+        for file in excluded:
+            self.assertFalse(any(file.is_relative_to(path) for path in paths), file)
 
     def test_opencode_snapshot_includes_committed_wal_from_mirror(self) -> None:
         mirror = self.home / ".local/state/recall/hosts/air"
@@ -107,12 +107,11 @@ class HistorySourcesTest(unittest.TestCase):
             writer.commit()
             writer.execute("INSERT INTO session VALUES ('pending')")
 
-            with sources(mirror, self.work) as paths:
-                snapshot = self.work / database.name
-                self.assertEqual(paths, [snapshot])
-                with closing(sqlite3.connect(snapshot)) as reader:
-                    self.assertEqual(
-                        reader.execute("SELECT id FROM session").fetchall(),
-                        [("committed",)],
-                    )
-            self.assertEqual(list(self.work.iterdir()), [])
+            paths = sources(mirror, self.work)
+            snapshot = self.work / database.name
+            self.assertEqual(paths, [snapshot])
+            with closing(sqlite3.connect(snapshot)) as reader:
+                self.assertEqual(
+                    reader.execute("SELECT id FROM session").fetchall(),
+                    [("committed",)],
+                )
