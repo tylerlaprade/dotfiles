@@ -510,7 +510,7 @@ class BrokerTest(unittest.TestCase):
         cast("IO[str]", broker.stdin).close()
         return broker
 
-    def test_browse_reads_go_to_the_reviewer_without_a_broker_grant(self) -> None:
+    def test_browse_reads_get_a_direct_broker_grant(self) -> None:
         self.enrolled_parent()
         (self.fake / "no-lead").touch()
         self.turn_context("on-request", "auto_review", "workspace-write")
@@ -566,7 +566,7 @@ class BrokerTest(unittest.TestCase):
                     broker = self.browse_request(
                         f"mcp__browse__{tool}", args, helper=helper
                     )
-                    self.assertEqual(self.released(broker), "")
+                    self.assertEqual(parse_json(self.released(broker)), ALLOW)
                     self.assertFalse((self.fake / "holder-calls").exists())
 
     def assert_browse_held(self, tool: str, args: dict[str, object]) -> None:

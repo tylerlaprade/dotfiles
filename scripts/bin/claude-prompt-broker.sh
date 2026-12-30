@@ -21,6 +21,10 @@ case ${1:-} in
   *) exit 2 ;;
 esac
 
+allow_prompt() {
+  print -r -- '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+}
+
 input=$(cat)
 bin=$HOME/.local/share/agents/current/bossman/bin
 if [[ $harness == codex ]]; then
@@ -54,7 +58,11 @@ if [[ $harness == codex && ( $tool == Bash || $tool == apply_patch || $tool == m
       | [.approval_policy, .approvals_reviewer, .sandbox_policy.type] | map(. // "unknown") | join(", ")') || review=unknown
   fi
   if [[ $review == "$expected" ]]; then
-    if [[ $tool == Bash ]] || /opt/homebrew/bin/python3 -IS "${0:A:h:h}/codex_review.py" <<< "$input"; then
+    [[ $tool != Bash ]] || exit 0
+    if /opt/homebrew/bin/python3 -IS "${0:A:h:h}/codex_review.py" <<< "$input"; then
+      if [[ $tool == mcp__browse__* ]]; then
+        allow_prompt
+      fi
       exit 0
     fi
   elif [[ $session != $scope ]]; then
@@ -176,7 +184,7 @@ done
 end_dialog
 
 case $answer in
-  allow) jq -cn '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}' ;;
+  allow) allow_prompt ;;
   deny\ *) jq -cn --arg message "${answer#deny }" '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: $message}}}' ;;
   carded) jq -cn '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "deny", message: "Tyler moved on to other sessions without answering, so this question went to his phone queue as a card. Your lead writes it and will message you his answer. Do not ask it again; carry on with whatever does not depend on it."}}}' ;;
   ask|"") ;;
