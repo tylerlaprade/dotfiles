@@ -56,3 +56,7 @@ enabled = [
     "sentry",
     "stripe",
 ]
+
+[mcp_servers.browse]
+command = "/Users/tyler/.local/bin/browse"
+args = ["mcp"]
