@@ -41,6 +41,7 @@ def unwrapped:
   | if $name | IN("sudo", "doas", "command", "builtin", "exec", "nohup", "time", "caffeinate", "heavy", "noglob", "xargs") then .[1:] | after_options | unwrapped
     elif $name == "nice" then .[1:] | (if .[0] == "-n" then .[2:] else after_options end) | unwrapped
     elif $name == "env" then .[1:] | until(length == 0 or ((.[0] | startswith("-") or test("^[A-Za-z_][A-Za-z0-9_]*=")) | not); .[1:]) | unwrapped
+    elif $name == "codex-job" then .[2:] | unwrapped
     elif $name | IN("timeout", "gtimeout") then .[1:] | after_options | .[1:] | unwrapped
     else . end
   end;

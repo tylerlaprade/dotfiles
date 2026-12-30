@@ -20,6 +20,7 @@ for session in s-boss s-tyler s-worker; do
   check "Never commit with --no-verify" $session 'git commit --no-veri -m x'
   check "Never commit with --no-verify" $session 'git -c core.hooksPath=/dev/null commit -m x'
   check "Never commit with --no-verify" $session 'git push --no-verify origin main'
+  check "Never commit with --no-verify" $session 'codex-job push git push --no-verify origin main'
   check "Never commit with --no-verify" $session 'git -c core.hooksPath=/dev/null push'
   check "Never commit with --no-verify" $session 'cd repo && git add . && git commit -n -m "quick"'
   check "overrides the repository's git identity" $session 'git -c user.email=bot@example.com commit -m x'

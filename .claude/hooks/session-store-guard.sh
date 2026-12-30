@@ -366,6 +366,8 @@ check_session_stores() {
           assigned_names+=("$assigned")
           assigned_values+=("${BASH_REMATCH[2]}")
           ((i++))
+        elif [[ $name == codex-job ]]; then
+          ((i += 2))
         elif [[ $name =~ $wrapper ]]; then
           after_wrapper=1
           ((i++))

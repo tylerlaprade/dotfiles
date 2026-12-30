@@ -1699,6 +1699,99 @@ class SpawnSessionTest(unittest.TestCase):
             "esac\n",
         )
 
+    def job_sender(self) -> None:
+        self.install(
+            self.bin / "agent-send",
+            """printf '%s\\n' "$*" >> "$CALLS.sends"
+[ "$1" = --key ] && [ "$3" = "$CODEX_THREAD_ID" ] || exit 2
+[ ! -e "$CALLS.offline" ] || exit 75
+if [ -e "$CALLS.$2" ]; then
+  [ "$(cat "$CALLS.$2")" = "$4" ] || exit 5
+  echo "consumed $3 receipt"
+else
+  echo "$4" > "$CALLS.$2"
+  echo "$4" >> "$CALLS.job-events"
+  [ ! -e "$CALLS.lost" ] || exit 75
+  echo "accepted $3 receipt"
+fi
+""",
+        )
+        self.install(self.bin / "agent-ledger", 'echo "$*" >> "$CALLS.feedback"\n')
+
+    def run_job(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return self.run_command(
+            "codex-job",
+            *arguments,
+            CODEX_THREAD_ID="00000000-0000-0000-0000-000000000001",
+        )
+
+    def test_job_retries_the_same_notice_without_repeating_work(self) -> None:
+        self.job_sender()
+        Path(f"{self.calls}.lost").touch()
+        result = self.run_job(
+            "build",
+            "sh",
+            "-ec",
+            'echo ran >> "$CALLS.work"; echo "$1"; exit 7',
+            "sh",
+            "one argument",
+        )
+        self.assertEqual(result.returncode, 7, result.stderr)
+        first, second = self.recorded("sends").splitlines()
+        self.assertEqual(first, second)
+        key = first.split()[1]
+        attempt = key.removeprefix("job-")
+        self.assertRegex(attempt, r"^build\.[a-z0-9_]{8}$")
+        retry = self.run_job("--notify", attempt)
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.recorded("sends").splitlines(), [first] * 3)
+        self.assertEqual(self.recorded("work"), "ran\n")
+        self.assertEqual(len(self.recorded("job-events").splitlines()), 1)
+        again = self.run_job("build", "true")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn(attempt, again.stderr)
+        self.assertEqual(len(self.recorded("job-events").splitlines()), 2)
+        other = self.run_command(
+            "codex-job",
+            "--notify",
+            attempt,
+            CODEX_THREAD_ID="00000000-0000-0000-0000-000000000002",
+        )
+        self.assertNotEqual(other.returncode, 0)
+        self.assertNotEqual(self.run_job("--notify", f"../{attempt}").returncode, 0)
+        self.assertEqual(len(self.recorded("sends").splitlines()), 5)
+
+    def test_failed_delivery_keeps_the_job_status_and_reports_the_attempt(self) -> None:
+        self.job_sender()
+        Path(f"{self.calls}.offline").touch()
+        for code in (0, 7):
+            result = self.run_job(
+                "test", "sh", "-ec", f"echo evidence >&2; exit {code}"
+            )
+            self.assertEqual(result.returncode, code, result.stderr)
+            first = result.stderr.splitlines()[0]
+            attempt = first.split()[1]
+            log = Path(first.split(" log ", 1)[1])
+            self.assertEqual(log.read_text(), "evidence\n")
+            self.assertEqual(log.with_name("exit").read_text(), f"{code}\n")
+            self.assertIn(attempt.split(".")[1], self.recorded("feedback"))
+            self.assertNotIn(str(self.home), self.recorded("feedback"))
+        self.assertEqual(len(self.recorded("sends").splitlines()), 4)
+
+    def test_job_reports_launch_and_signal_failures_and_leaves_ci_wait_alone(
+        self,
+    ) -> None:
+        self.job_sender()
+        self.assertEqual(self.run_job("check", "missing-command").returncode, 127)
+        self.assertEqual(
+            self.run_job("check", "sh", "-c", "kill -TERM $$").returncode, 143
+        )
+        self.assertNotEqual(self.run_job("check", "ci-wait", "HEAD").returncode, 0)
+        self.assertNotEqual(self.run_job("../escape", "true").returncode, 0)
+        launch, signal = self.recorded("job-events").splitlines()
+        self.assertIn(" exited 127. Log ", launch)
+        self.assertIn(" exited 143. Log ", signal)
+
     def test_codex_peer_receives_a_tool_brief_without_a_typed_user_prompt(self) -> None:
         self.install_rex(self.bin / "rex")
         self.codex_runtime()
@@ -1723,7 +1816,31 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertEqual(runtime[5:7], ["--event-file", thread])
         brief = (self.briefs() / f"{thread}.md").read_text()
         self.assertTrue(brief.startswith("Do the thing.\n\n"), brief)
-        self.assertIn('; agent-send "$CODEX_THREAD_ID" "', brief)
+        self.job_sender()
+        self.install(self.bin / "heavy", 'exec "$@"\n')
+        self.install(self.root / "check", "echo work; exit 7\n")
+        example = next(
+            part for part in brief.split("\x60") if part.startswith("codex-job ")
+        )
+        ran = self.run_command(
+            "zsh",
+            "-ec",
+            'cd "$1"; ' + example,
+            "zsh",
+            str(self.root),
+            CODEX_THREAD_ID=thread,
+        )
+        self.assertEqual(ran.returncode, 7, ran.stderr)
+        attempt = ran.stderr.splitlines()[0].split()[1]
+        log = self.state / "jobs" / thread / attempt / "output.log"
+        self.assertEqual(log.read_text(), "work\n")
+        self.assertEqual(
+            self.recorded("job-events"), f"codex-job {attempt} exited 7. Log {log}\n"
+        )
+        self.assertEqual(
+            self.recorded("sends"),
+            f"--key job-{attempt} {thread} {self.recorded('job-events')}",
+        )
         self.assertEqual(self.recorded("delivered"), brief)
         self.assertIn(f"|send -b block:1 codex resume {thread}", self.recorded("rex"))
         self.assert_tagged(thread)
@@ -1988,7 +2105,7 @@ class SpawnSessionTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
         delivered = self.recorded("delivered")
-        self.assertEqual(delivered.count("agent-send"), len(briefs))
+        self.assertEqual(delivered.count("codex-job check heavy ./check"), len(briefs))
         self.assertEqual(
             [line for line in delivered.splitlines() if f"{line}\n" in briefs],
             [brief.strip() for brief in briefs],

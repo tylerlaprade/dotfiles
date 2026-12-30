@@ -125,6 +125,7 @@ if [[ $unknown_decision != *'install authority is unknown'* ]]; then
 fi
 
 check 'heavy cargo build' 'cargo build'
+check 'codex-job build heavy cargo test' 'codex-job build cargo test'
 check 'heavy cargo test --release -- --nocapture' 'cargo test --release -- --nocapture'
 check 'heavy cargo +nightly clippy --all-targets' 'cargo +nightly clippy --all-targets'
 check 'heavy cargo -q t' 'cargo -q t'
@@ -573,6 +574,7 @@ check_store() {
 
 code=$HOME/Code/dotfiles
 check_store deny "$code" 'rm -rf ~/.claude/projects'
+check_store deny "$code" 'codex-job clean rm -rf ~/.claude/projects'
 check_store deny "$code" 'rm -f ~/.claude/projects/-Users-tyler-Code/abc.jsonl'
 check_store deny "$code" 'rm -rf ~/.claude'
 check_store deny "$code" 'rm -rf ~'
