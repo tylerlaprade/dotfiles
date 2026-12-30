@@ -44,11 +44,15 @@ def rex_binary() -> str:
     raise HostError("Rex is not installed")
 
 
-def rex(host: str | None, *arguments: str, check: bool = True) -> str:
+def rex(
+    host: str | None, *arguments: str, check: bool = True, local: bool = False
+) -> str:
     command = [rex_binary(), *(() if host is None else ("-S", host)), *arguments]
     environment = {
         name: value for name, value in os.environ.items() if name not in REX_LOCATION
     }
+    if local:
+        environment.pop("REX_SERVER", None)
     done = subprocess.run(
         command, env=environment, capture_output=True, encoding="utf-8", check=False
     )
@@ -79,17 +83,23 @@ def strings(value: object) -> list[str]:
     return [item for item in items if isinstance(item, str)]
 
 
-def listed_hosts() -> list[tuple[str, set[str]]]:
+def listed_hosts(*, local: bool = False) -> list[tuple[str, set[str]]]:
     """Each Rex host once, with its endpoints: a host whose endpoints another listed host already reaches is the same Mac again."""
-    listing = parse_object(rex(None, "hosts", "list", "--json"), "rex hosts list")
+    if local:
+        listing = parse_object(
+            rex(None, "api", "call", "hosts.list", local=True), "rex hosts.list"
+        )
+        entries = objects(listing.get("hosts"))
+    else:
+        listing = parse_object(rex(None, "hosts", "list", "--json"), "rex hosts list")
+        entries = objects(
+            [entry.get("host") for entry in objects(listing.get("hosts"))]
+        )
     chosen: list[tuple[str, set[str]]] = []
     reached: set[str] = set()
-    for entry in objects(listing.get("hosts")):
-        host = entry.get("host")
-        if not isinstance(host, dict):
-            continue
-        label = cast("JSONObject", host).get("label")
-        endpoints = set(strings(cast("JSONObject", host).get("endpoints")))
+    for host in entries:
+        label = host.get("label")
+        endpoints = set(strings(host.get("endpoints")))
         if (
             not isinstance(label, str)
             or label == ""
@@ -109,12 +119,12 @@ def squashed(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower()).removeprefix("tylers")
 
 
-def hosts_called(machine: str) -> list[str]:
+def hosts_called(machine: str, *, local: bool = False) -> list[str]:
     """The Rex hosts whose label or endpoint names `machine`, a HostName such as Tylers-MacBook-Pro."""
     key = squashed(machine)
     return [
         label
-        for label, endpoints in listed_hosts()
+        for label, endpoints in listed_hosts(local=local)
         if key in squashed(label)
         or any(key in squashed(endpoint) for endpoint in endpoints)
     ]

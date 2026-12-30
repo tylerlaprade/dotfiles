@@ -17,9 +17,10 @@ from compression import zstd
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from enum import StrEnum
+from io import StringIO
 from itertools import groupby
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, TextIO
 from urllib.parse import unquote
 
 from hosts import (
@@ -2496,12 +2497,16 @@ def remote_arguments(args: Arguments) -> list[str]:
     return words
 
 
-def search_on(host: str, args: Arguments) -> Listing:
+def search_on(
+    host: str, args: Arguments, *, diagnostics: TextIO | None = None
+) -> Listing:
     ran = run_on(host, remote_arguments(args))
     lines = ran.shown.strip().splitlines()
     answered_in_json = ran.exit_code != EXIT_BROKEN_INDEX
     for line in lines[:-1] if answered_in_json else lines:
-        print(f"{host}: {line}", file=sys.stderr)
+        print(
+            f"{host}: {line}", file=sys.stderr if diagnostics is None else diagnostics
+        )
     if not answered_in_json:
         return Listing(host, "Found", 0, 0, [], "", EXIT_BROKEN_INDEX)
     return listing_from_json(lines[-1] if lines != [] else "", host)
@@ -2557,6 +2562,27 @@ def always_on_hosts(machines: list[str]) -> list[str]:
     return hosts
 
 
+def search_known_agent(
+    machines: list[str], here: Listing, args: Arguments
+) -> tuple[str, Listing] | None:
+    if len(machines) != 1 or args.reindex or here != without_copies_of(here, None):
+        return None
+    machine = machines[0]
+    try:
+        candidates = hosts_called(machine, local=True)
+        if len(candidates) != 1:
+            return None
+        host = candidates[0]
+        diagnostics = StringIO()
+        listing = search_on(host, args, diagnostics=diagnostics)
+    except HostError:
+        return None
+    if listing.host != machine or listing.exit_code not in (0, EXIT_NO_RESULTS):
+        return None
+    sys.stderr.write(diagnostics.getvalue())
+    return host, listing
+
+
 def main() -> None:
     args = parse_arguments()
     here = search_here(args)
@@ -2573,12 +2599,14 @@ def main() -> None:
 
     listings = [here]
     unsearched = 0
+    known_agent = search_known_agent(machines, here, args)
     try:
-        hosts = (
-            always_on_hosts(machines)
-            if implicit
-            else hosts_named([] if args.host is None else args.host)
-        )
+        if known_agent is not None:
+            hosts = [known_agent[0]]
+        elif implicit:
+            hosts = always_on_hosts(machines)
+        else:
+            hosts = hosts_named([] if args.host is None else args.host)
     except HostError as error:
         print(
             f"recall: could not find the always-on Mac to search, so its sessions are missing: {error}"
@@ -2590,7 +2618,7 @@ def main() -> None:
         unsearched += 1
     for host in hosts:
         try:
-            listing = search_on(host, args)
+            listing = search_on(host, args) if known_agent is None else known_agent[1]
         except HostError as error:
             said = (
                 f"{host}, the always-on Mac, could not be searched, so its sessions are missing from these results"

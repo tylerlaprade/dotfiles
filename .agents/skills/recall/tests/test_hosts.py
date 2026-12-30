@@ -32,7 +32,13 @@ if words[:1] == ["-S"]:
     host, words = words[1], words[2:]
 answer = config["answers"].get(host, {"lines": [], "exit": 0})
 if words[:2] == ["hosts", "list"]:
+    (state / "merged-hosts-read").touch()
     print(json.dumps({"hosts": [{"host": entry} for entry in config["hosts"]]}))
+elif words == ["api", "call", "hosts.list"]:
+    if "REX_SERVER" in os.environ:
+        sys.exit("hosts.list used the inherited server")
+    (state / "local-hosts-read").touch()
+    print(json.dumps({"hosts": config["local_hosts"]}))
 elif words[:2] == ["session", "ls"]:
     if host in config["unreachable"]:
         sys.exit(f"Error: cannot reach {host}")
@@ -59,7 +65,7 @@ else:
 """
 
 AIR = "Tylers-MacBook-Air"
-HOSTS = [
+HOSTS: list[dict[str, object]] = [
     {"label": "air", "endpoints": ["https://air.example", "ssh://tyler@air.local"]},
     {"label": "MacBook Air Rex", "endpoints": ["https://air.example"]},
     {"label": "studio", "endpoints": ["https://studio.example"]},
@@ -101,6 +107,7 @@ class Hosts(unittest.TestCase):
     db: str
     config: Path
     answers: dict[str, dict[str, object]]
+    local_hosts: list[dict[str, object]]
     unreachable: list[str]
 
     @override
@@ -117,6 +124,7 @@ class Hosts(unittest.TestCase):
         self.config = self.tmp / "rex" / "config.json"
         self.config.parent.mkdir()
         self.answers = {}
+        self.local_hosts = []
         self.unreachable = []
         environ = {
             "PATH": f"{rex_bin}:{os.environ['PATH']}",
@@ -140,6 +148,7 @@ class Hosts(unittest.TestCase):
             json.dumps(
                 {
                     "hosts": HOSTS,
+                    "local_hosts": self.local_hosts,
                     "answers": self.answers,
                     "unreachable": self.unreachable,
                 }
@@ -284,6 +293,7 @@ class Hosts(unittest.TestCase):
         self.assertIsNotNone(self.command_sent_to("air"))
         self.assertIsNotNone(self.command_sent_to("studio"))
         self.assertIsNone(self.command_sent_to("MacBook Air Rex"))
+        self.assertFalse((self.config.parent / "local-hosts-read").exists())
 
     def test_a_mac_that_cannot_be_reached_makes_the_answer_partial(self) -> None:
         self.unreachable.append("studio")
@@ -378,6 +388,61 @@ class AlwaysOn(Hosts):
         self.assertIn("ssss", out)
         self.assertIn("[claude on Tylers-Studio]", out)
         self.assertIsNotNone(self.command_sent_to("studio"))
+
+    def test_a_confirmed_local_route_skips_merged_discovery(self) -> None:
+        self.set_roles("This-Mac", "personal")
+        self.local_hosts = [
+            HOSTS[-1],
+            {"label": "Studio Rex", "endpoints": ["https://studio.example"]},
+        ]
+        self.answer(
+            "studio",
+            answer_from(
+                "Tylers-Studio", remote_row("ssss", "words only the studio knows")
+            ),
+        )
+        with mock.patch.dict(os.environ, {"REX_SERVER": "unrelated.example"}):
+            out, _, code = self.run_main("studio")
+        self.assertEqual(code, 0)
+        self.assertIn("ssss", out)
+        self.assertTrue((self.config.parent / "local-hosts-read").exists())
+        self.assertFalse((self.config.parent / "merged-hosts-read").exists())
+        self.assertEqual((self.config.parent / "closed").read_text(), "studio\n")
+
+    def test_an_explicit_host_takes_precedence_over_the_configured_agent(self) -> None:
+        self.set_roles("This-Mac", "personal")
+        self.local_hosts = [HOSTS[-1]]
+        self.answer("air", answer_from(AIR, remote_row("aaaa", "distinctive")))
+        out, _, code = self.run_main("distinctive", "--host", "air")
+        self.assertEqual(code, 0)
+        self.assertIn("aaaa", out)
+        self.assertIsNone(self.command_sent_to("studio"))
+        self.assertFalse((self.config.parent / "local-hosts-read").exists())
+
+    def test_an_unconfirmed_local_route_defers_to_merged_discovery(self) -> None:
+        self.set_roles("This-Mac", "personal")
+        self.local_hosts = [
+            {"label": "Old studio", "endpoints": ["https://old-studio.example"]}
+        ]
+        self.answer(
+            "studio", answer_from("Tylers-Studio", remote_row("ssss", "studio"))
+        )
+        cases = (
+            answer_from("Another-Mac", remote_row("wrong", "studio")),
+            answer_from("Tylers-Studio", remote_row("wrong", "studio"), exit_code=4),
+        )
+        for answer in cases:
+            with self.subTest(answer=answer):
+                self.answer("Old studio", "probe diagnostic", answer)
+                out, err, code = self.run_main("studio")
+                self.assertEqual(code, 0)
+                self.assertIn("ssss", out)
+                self.assertNotIn("wrong", out)
+                self.assertNotIn("probe diagnostic", err)
+        self.assertEqual(
+            (self.config.parent / "closed").read_text(),
+            "Old studio\nstudio\nOld studio\nstudio\n",
+        )
 
     def test_an_always_on_mac_unreachable_is_said_plainly_and_the_local_results_still_show(
         self,
