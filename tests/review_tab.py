@@ -67,21 +67,15 @@ class ReviewTabTest(unittest.TestCase):
         self.assertEqual(result.returncode, status, result.stderr)
         return (self.state / "calls").read_text().splitlines()
 
-    def test_a_tab_moves_into_the_existing_review_session_which_goes_right_after_needs_you(
+    def test_a_tab_moves_into_the_existing_review_session_where_tyler_put_it(
         self,
     ) -> None:
-        calls = self.review_tab([WORKERS, REVIEW, NEEDS_YOU], "window:tab")
-        self.assertEqual(
-            calls[1:],
-            [
-                "window move window:tab --to session:review",
-                "session move session:review --after session:needs",
-            ],
-        )
+        calls = self.review_tab([WORKERS, NEEDS_YOU, REVIEW], "window:tab")
+        self.assertEqual(calls[1:], ["window move window:tab --to session:review"])
 
-    def test_review_goes_first_when_there_is_no_needs_you_session(self) -> None:
-        calls = self.review_tab([WORKERS, REVIEW], "window:tab")
-        self.assertEqual(calls[-1], "session move session:review --index 1")
+    def test_a_made_review_goes_first_when_there_is_no_needs_you_session(self) -> None:
+        calls = self.review_tab([WORKERS], "window:tab")
+        self.assertEqual(calls[-1], "session move session:made --index 1")
 
     def test_a_missing_review_session_is_made_and_its_empty_first_window_closed(
         self,

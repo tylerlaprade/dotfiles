@@ -1,9 +1,10 @@
 #!/bin/bash
 # Usage: review-tab [-S host] [window]
-# Moves a tab (a Rex window) that waits on Tyler to look at or play something into the Rex session "Review", created
-# when missing, and puts that session right after "Needs you" in Rex's list, or first when there is none. Without a
-# window it moves the tab holding the terminal it runs in. With -S, it acts on that Rex host, a label from `rex hosts`
-# or an address. Move the tab back to Workers, or close it, once Tyler has looked (`rex window move <id> --to Workers`).
+# Moves a tab (a Rex window) that waits on Tyler to look at or play something into the Rex session "Review". It makes
+# that session when missing, right after "Needs you" in Rex's list or first when there is none, and otherwise leaves it
+# where Tyler put it. Without a window it moves the tab holding the terminal it runs in. With -S, it acts on that Rex
+# host, a label from `rex hosts` or an address. Move the tab back to Workers, or close it, once Tyler has looked
+# (`rex window move <id> --to Workers`).
 set -euo pipefail
 
 host=
@@ -34,10 +35,12 @@ if ! "${rex_on_host[@]}" window move ${window_arguments[@]+"${window_arguments[@
   fi
   exit 1
 fi
-[[ -z "$empty_window" ]] || "${rex_on_host[@]}" window close "$empty_window" >/dev/null
-needs_you=$(jq -r --arg label "Needs you" "$session_id" <<<"$sessions")
-if [[ -n "$needs_you" ]]; then
-  "${rex_on_host[@]}" session move "$review" --after "$needs_you" >/dev/null
-else
-  "${rex_on_host[@]}" session move "$review" --index 1 >/dev/null
+if [[ -n "$empty_window" ]]; then
+  "${rex_on_host[@]}" window close "$empty_window" >/dev/null
+  needs_you=$(jq -r --arg label "Needs you" "$session_id" <<<"$sessions")
+  if [[ -n "$needs_you" ]]; then
+    "${rex_on_host[@]}" session move "$review" --after "$needs_you" >/dev/null
+  else
+    "${rex_on_host[@]}" session move "$review" --index 1 >/dev/null
+  fi
 fi

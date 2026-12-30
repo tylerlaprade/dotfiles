@@ -260,17 +260,14 @@ class NeedsYouTest(unittest.TestCase):
         self.assertIn("window close window:step", self.calls())
         self.assertIn("kill session:made", self.calls())
 
-    def test_the_needs_you_session_goes_first_with_review_right_after_it(self) -> None:
+    def test_the_needs_you_session_goes_first_and_review_stays_where_tyler_put_it(self) -> None:
         self.list_sessions(WORKERS, REVIEW, NEEDS_YOU_SESSION)
         result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", "exit 0")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
         self.assertEqual(
             [call for call in calls if call.startswith("session move")],
-            [
-                "session move session:needs --index 1",
-                "session move session:review --after session:needs",
-            ],
+            ["session move session:needs --index 1"],
         )
         self.assertLess(
             calls.index("session move session:needs --index 1"),
