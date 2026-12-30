@@ -612,12 +612,22 @@ fi
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"
 
-# Each Mac's agent history, its transcripts and recall's copies of the gone ones, is on its own disk alone with no
-# backup, so each gets a second copy on the other Mac. Only the agent Mac takes SSH, so the personal Mac does both.
-if [[ -z "${RUN_BY_INSTALL:-}" && $ROLE == personal ]]; then
-  agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
-  reported_step "agent history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$HOME" "$agent_mac:Backups/air/"
-  reported_step "agent Mac's history backup" "$DOTFILES/scripts/sync/back-up-agent-history.sh" "$agent_mac:" "$HOME/Backups/pro/"
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  history_backup="$SNAPSHOT/scripts/sync/history_backup.py"
+  case "$ROLE" in
+    agent)
+      reported_step "agent history backup" heavy "$history_backup" agent
+      reported_step "agent history iCloud" "$history_backup" publish
+      ;;
+    personal)
+      agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
+      reported_step "agent history backup" heavy "$history_backup" personal "$agent_mac"
+      ;;
+    *)
+      echo "Unknown backup role $ROLE" >&2
+      exit 1
+      ;;
+  esac
 fi
 
 carry_repos

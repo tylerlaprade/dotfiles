@@ -22,11 +22,37 @@ class DailyTest(unittest.TestCase):
         }.items():
             self.enterContext(patch.object(history, key, value))
 
+    def test_personal_backup_reports_each_missed_night(self) -> None:
+        (history.STATE / "air").touch()
+        with (
+            patch.object(subprocess, "call", return_value=255),
+            self.assertRaises(SystemExit),
+        ):
+            history.personal("host")
+
+    def test_air_success_updates_pro_only_after_backup(self) -> None:
+        with (
+            patch.object(subprocess, "call", return_value=0),
+            patch.object(history, "backup") as backup,
+            patch.object(subprocess, "check_call") as remote,
+        ):
+            history.personal("host")
+            backup.assert_called_once_with("air", "host")
+            remote.assert_called_once_with(
+                [
+                    "ssh",
+                    *history.SSH.split(),
+                    "host",
+                    "touch",
+                    ".local/state/history-restic/air",
+                ]
+            )
+
     def test_overdue_offline_backup_fails(self) -> None:
-        with patch.object(subprocess, "call", return_value=255):
-            with self.assertRaisesRegex(SystemExit, "overdue"):
-                history.personal("host")
-            (history.STATE / "air").touch()
+        with (
+            patch.object(subprocess, "call", return_value=255),
+            self.assertRaisesRegex(SystemExit, "overdue"),
+        ):
             history.personal("host")
 
     def test_retry_then_fail(self) -> None:

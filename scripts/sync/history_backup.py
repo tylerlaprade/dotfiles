@@ -84,9 +84,6 @@ def backup(tag: str, host: str = "") -> None:
 def personal(host: str) -> None:
     for attempt in range(2):
         if subprocess.call(["ssh", *SSH.split(), host, "true"]) != 0:
-            last = STATE / "air"
-            if last.exists() and time.time() - last.stat().st_mtime < 7 * 86400:
-                return
             raise SystemExit("Air backup overdue, Pro unreachable")
         try:
             backup("air", host)
@@ -94,6 +91,9 @@ def personal(host: str) -> None:
             if attempt == 1:
                 raise
         else:
+            subprocess.check_call(
+                ["ssh", *SSH.split(), host, "touch", ".local/state/history-restic/air"]
+            )
             return
 
 
@@ -145,7 +145,8 @@ def publish() -> None:
             cmd, input="".join(f"{p}\n" for p in files), text=True, check=True
         )
         confirm(files)
-    (STATE / "published").touch()
+    with (STATE / "published").open("a") as receipt:
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), len(groups[0]), file=receipt)
     month = time.strftime("%Y-%m")
     log = STATE / "monthly.tsv"
     rows = log.read_text().splitlines() if log.exists() else []
