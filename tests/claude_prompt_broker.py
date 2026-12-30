@@ -492,6 +492,163 @@ class BrokerTest(unittest.TestCase):
         (self.fake / "codex" / f"worker-{SESSION}.config.toml").unlink()
         self.assert_patch_held(patch, helper=True)
 
+    def browse_request(
+        self, name: str, args: dict[str, object], *, helper: bool = False
+    ) -> subprocess.Popen[str]:
+        broker = self.start("--harness", "codex")
+        fields = {
+            "session_id": SESSION,
+            "turn_id": "native-turn",
+            "agent_id": "helper" if helper else None,
+            "transcript_path": str(self.transcript),
+            "cwd": str(self.fake),
+            "hook_event_name": "PermissionRequest",
+            "tool_name": name,
+            "tool_input": args,
+        }
+        _ = cast("IO[str]", broker.stdin).write(json.dumps(fields))
+        cast("IO[str]", broker.stdin).close()
+        return broker
+
+    def test_browse_reads_go_to_the_reviewer_without_a_broker_grant(self) -> None:
+        self.enrolled_parent()
+        (self.fake / "no-lead").touch()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        reads: list[tuple[str, dict[str, object]]] = [
+            ("status", {}),
+            ("tabs", {}),
+            ("tabs", {"action": "list"}),
+            ("tabs", {"action": "new", "url": "https://example.invalid/"}),
+            ("navigate", {"url": "https://example.invalid/"}),
+            ("snapshot", {"interactive": True}),
+            ("scroll", {"deltaY": 400}),
+            ("wait_for", {"ms": 50}),
+            ("screenshot", {"tab": 3}),
+            ("execute", {"code": "return await snapshot()", "tab": 42}),
+            (
+                "execute",
+                {
+                    "code": "await page.goto('https://example.invalid', {waitUntil:'load'}); return await page.content()"
+                },
+            ),
+            (
+                "execute",
+                {
+                    "code": "await page.waitForLoadState(); return await page.locator('main').innerText()"
+                },
+            ),
+            (
+                "execute",
+                {
+                    "code": "await page.goto('https://example.invalid'); return await snapshot({interactive:true});"
+                },
+            ),
+            (
+                "execute",
+                {
+                    "code": "await browse.navigate({url:'https://example.invalid'}); return await page.title()"
+                },
+            ),
+            ("execute", {"code": 'return await ref("e12").innerText()'}),
+            (
+                "execute",
+                {
+                    "code": "await page.mouse.wheel(0, 120); await page.waitForTimeout(100); return await page.screenshot({fullPage:true})"
+                },
+            ),
+            ("execute", {"code": "return await browse.tabs({action:'list'})"}),
+        ]
+        for helper in (True, False):
+            if not helper:
+                (self.fake / "own-session").unlink()
+            for tool, args in reads:
+                with self.subTest(tool=tool, args=args, helper=helper):
+                    broker = self.browse_request(
+                        f"mcp__browse__{tool}", args, helper=helper
+                    )
+                    self.assertEqual(self.released(broker), "")
+                    self.assertFalse((self.fake / "holder-calls").exists())
+
+    def assert_browse_held(self, tool: str, args: dict[str, object]) -> None:
+        broker = self.browse_request(tool, args, helper=True)
+        fifo = self.held_prompt()
+        _ = fifo.write_text("ask\n")
+        self.assertEqual(self.released(broker), "")
+
+    def test_browse_actions_unknown_calls_and_other_servers_stay_held(self) -> None:
+        self.enrolled_parent()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        for tool in (
+            "click",
+            "fill",
+            "type",
+            "press",
+            "select",
+            "hover",
+            "drag",
+            "eval",
+            "dialog",
+            "upload",
+            "download",
+            "submit",
+            "emulate",
+            "webmcp",
+            "screenshot_diff",
+            "network",
+            "console",
+            "recording",
+            "handoff",
+            "demonstrate",
+            "settings",
+            "unknown",
+            "execute",
+        ):
+            with self.subTest(tool=tool):
+                self.assert_browse_held(f"mcp__browse__{tool}", {})
+        self.assert_browse_held("mcp__other__status", {})
+        self.assert_browse_held("mcp__browse_extra__snapshot", {})
+        self.assert_browse_held("mcp__browse__tabs", {"action": "close", "tab": 1})
+        self.assert_browse_held("mcp__browse__tabs", {"action": "unknown"})
+        self.assert_browse_held(
+            "mcp__browse__tabs", {"action": "new", "url": "javascript:alert(1)"}
+        )
+        self.assert_browse_held("mcp__browse__screenshot", {"path": "local.png"})
+        self.assert_browse_held("mcp__browse__snapshot", {"unknown": True})
+        for code in (
+            'await ref("e12").click()',
+            "await snapshot(); await page.keyboard.press('Enter')",
+            "await page.evaluate(() => document.title)",
+            "await browse.tabs({action:'close', tab:1})",
+            "await page.goto(state.next)",
+            "await page.goto('https://example.invalid',{timeout:await page.close()})",
+            "await browse.tabs({action:'list',action:'close'})",
+            "await snapshot(); await browse.click({ref:'e12'})",
+            "await page.goto('javascript:alert(1)')",
+            "await page.screenshot({path:'capture.png'})",
+            "await snapshot({find:await page.close()})",
+            "return await page.waitForFunction('true')",
+            "return await page.title() || await page.close()",
+            "return await snapshot(); // comment",
+            "await browse.unknown({})",
+            "return await snapshot(",
+            "",
+        ):
+            with self.subTest(code=code):
+                self.assert_browse_held("mcp__browse__execute", {"code": code})
+
+    def test_browse_requires_enrollment_and_all_three_helper_settings(self) -> None:
+        self.enrolled_parent()
+        for policy, reviewer, sandbox in (
+            ("never", "auto_review", "workspace-write"),
+            ("on-request", "user", "workspace-write"),
+            ("on-request", "auto_review", "read-only"),
+        ):
+            self.turn_context(policy, reviewer, sandbox)
+            self.assert_browse_held("mcp__browse__status", {})
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        (self.fake / "codex" / f"worker-{SESSION}.config.toml").unlink()
+        self.assert_browse_held("mcp__browse__status", {})
+
     def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
         self,
     ) -> None:
