@@ -48,6 +48,21 @@ time.sleep = end_at_the_second_pause
 """
 
 
+RUN_THEN_PRINT_POLICY = """
+import contextlib, ctypes, io, runpy, sys
+libc = ctypes.CDLL(None)
+materialize_evicted, process, off = 3, 0, 1
+names = {1: "off", 2: "on"}
+libc.setiopolicy_np(materialize_evicted, process, off)
+before = libc.getiopolicy_np(materialize_evicted, process)
+script = sys.argv.pop()
+with contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+    runpy.run_path(script, run_name="__main__")
+after = libc.getiopolicy_np(materialize_evicted, process)
+print(f"{names[before]}, then {names[after]}")
+"""
+
+
 class ShareFileScript(Protocol):
     ICLOUD_DRIVE: Path
     STATE: Path
@@ -532,6 +547,17 @@ sys.exit(script.main())
         status, _, _ = self.share(str(self.source("report.pdf", "one")), "Tyler")
         self.assertEqual(status, 0)
         self.assertEqual(self.shared_names(), ["report.pdf"])
+
+
+class EvictedFileTest(unittest.TestCase):
+    def test_reading_a_file_icloud_evicted_downloads_it(self) -> None:
+        printed = subprocess.run(
+            [sys.executable, "-I", "-c", RUN_THEN_PRINT_POLICY, str(SCRIPT)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(printed, "off, then on\n")
 
 
 class UsageTest(ShareFileTestCase):

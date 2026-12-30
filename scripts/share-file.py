@@ -69,6 +69,9 @@ ORIGIN_DIGITS = 10
 FAILED = 1
 USAGE = 2
 LATER = 3
+IOPOL_SCOPE_PROCESS = 0
+IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3
+IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2
 MINIMUM_ARGUMENTS = 2
 
 PREPARE_INBOX = f"""
@@ -385,6 +388,19 @@ def this_host() -> str:
     return done.stdout.strip()
 
 
+def download_icloud_files_when_read() -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if (
+        libc.setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+            IOPOL_SCOPE_PROCESS,
+            IOPOL_MATERIALIZE_DATALESS_FILES_ON,
+        )
+        != 0
+    ):
+        raise OSError(ctypes.get_errno(), "setiopolicy_np")
+
+
 def digest(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
@@ -629,6 +645,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    download_icloud_files_when_read()
     if sys.argv[1:] == ["--serve"]:
         serve()
     else:
