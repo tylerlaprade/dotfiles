@@ -190,7 +190,7 @@ check_effort() {
   return 1
 }
 
-background_job_line='For a noninteractive job expected to outlast this turn, use `codex-job check heavy ./check`. Replace check with a short label and heavy ./check with the command, keeping heavy where required. Run ci-wait on its own. Continue independent work. Once only the notice remains, end the turn with the log path instead of polling. On wake, verify the attempt, the exit file beside output.log, the log and the actual result. After verification, discard only reproducible successful output you no longer need. Retry only a missing notice with `codex-job --notify ATTEMPT`. For jobs without a reliable notice, keep one waiter.'
+background_job_line="For a noninteractive job expected to outlast this turn, use \`codex-job check heavy ./check\`. Replace check with a short label and heavy ./check with the command, keeping heavy where required. Run ci-wait on its own. Continue independent work. Once only the notice remains, end the turn with the log path instead of polling. On wake, verify the attempt, the exit file beside output.log, the log and the actual result. After verification, discard only reproducible successful output you no longer need. Retry only a missing notice with \`codex-job --notify ATTEMPT\`. For jobs without a reliable notice, keep one waiter."
 
 spawn_codex() {
   local name="" new_name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
