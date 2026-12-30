@@ -4,13 +4,42 @@ of our scripts does. Each launch agent here starts from a program that comes wit
 
 from __future__ import annotations
 
+import os
 import plistlib
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import cast, final
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 MACOS_PROGRAMS = ("/bin/", "/usr/bin/")
+PRUNE_CACHE_STUBS = r"""
+brew() { return 0; }
+uv() { return 0; }
+xcrun() { return 1; }
+rustup() { return 0; }
+getconf() { printf '%s/\n' "$HOME/temp"; }
+rm() { printf '%s\n' "${@: -1}" >> "$HOME/removals"; }
+lsof() {
+  case "${@: -1}" in
+    */busy.code_sign_clone/*|*/2.1.3)
+      printf 'COMMAND PID\n'
+      return 0
+      ;;
+    */failed.code_sign_clone/*)
+      printf 'lsof: WARNING: cannot inspect directory\n' >&2
+      printf 'lsof: no file use located: %s\n' "${@: -1}" >&2
+      return 1
+      ;;
+    */idle.code_sign_clone/*|*/versions/*)
+      printf 'lsof: no file use located: %s\n' "${@: -1}" >&2
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+"""
 
 
 @final
@@ -21,6 +50,18 @@ class LaunchAgentTest(unittest.TestCase):
         schedule = cast("dict[str, int]", job["StartCalendarInterval"])
         self.assertEqual(set(schedule), {"Hour", "Minute"})
         self.assertNotIn("StartInterval", job)
+
+    def test_weekly_cleanup_catches_up_without_running_at_load(self) -> None:
+        for name, minute in (("prune-caches", 0), ("cargo-sweep", 15)):
+            with self.subTest(name=name):
+                path = REPOSITORY / f"LaunchAgents/com.tylerlaprade.{name}.plist"
+                job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
+                self.assertEqual(
+                    job.get("StartCalendarInterval"),
+                    {"Weekday": 0, "Hour": 5, "Minute": minute},
+                )
+                self.assertNotIn("StartInterval", job)
+                self.assertNotIn("RunAtLoad", job)
 
     def test_codex_reconnect_runs_unthrottled_on_an_overloaded_mac(self) -> None:
         path = REPOSITORY / "LaunchAgents/com.tylerlaprade.codex-reconnect.plist"
@@ -51,6 +92,51 @@ class LaunchAgentTest(unittest.TestCase):
         job = cast("dict[str, object]", plistlib.loads(path.read_bytes()))
         limits = cast("dict[str, int]", job.get("SoftResourceLimits", {}))
         self.assertGreaterEqual(limits.get("NumberOfFiles", 256), 10240)
+
+
+@final
+class PruneCachesTest(unittest.TestCase):
+    def test_only_stale_and_confirmed_unused_caches_are_selected(self) -> None:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        stubs = home / "stubs.sh"
+        stubs.write_text(PRUNE_CACHE_STUBS)
+        derived = home / "Library/Developer/Xcode/DerivedData"
+        for name in ("stale", "recent", "shared"):
+            project = derived / name
+            project.mkdir(parents=True)
+            if name != "shared":
+                (project / "info.plist").touch()
+        os.utime(derived / "stale/info.plist", (1, 1))
+
+        (home / "temp").mkdir()
+        for name in ("idle", "busy", "failed", "silent"):
+            (home / f"X/{name}.code_sign_clone/code_sign_clone.1").mkdir(parents=True)
+
+        versions = home / ".local/share/claude/versions"
+        versions.mkdir(parents=True)
+        (versions / "bundles").mkdir()
+        for name in ("2.1.2", "2.1.3", "2.1.4", "2.1.9", "2.1.10", "2.0.0.bak"):
+            (versions / name).touch()
+        (home / ".local/bin").mkdir()
+        (home / ".local/bin/claude").symlink_to(versions / "2.1.4")
+
+        result = subprocess.run(
+            ["/bin/bash", str(REPOSITORY / "scripts/sync/prune-caches.sh")],
+            env={**os.environ, "HOME": str(home), "BASH_ENV": str(stubs)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        removed = (home / "removals").read_text().splitlines()
+        self.assertEqual(
+            [Path(path).resolve() for path in removed],
+            [
+                (derived / "stale").resolve(),
+                (home / "X/idle.code_sign_clone/code_sign_clone.1").resolve(),
+                (versions / "2.1.2").resolve(),
+            ],
+        )
 
 
 if __name__ == "__main__":

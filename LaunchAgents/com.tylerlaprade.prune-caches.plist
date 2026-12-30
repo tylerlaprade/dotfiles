@@ -10,10 +10,15 @@
 		<string>-lc</string>
 		<string>exec "$HOME/.local/share/dotfiles/current/scripts/sync/prune-caches.sh"</string>
 	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>StartInterval</key>
-	<integer>604800</integer>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Weekday</key>
+		<integer>0</integer>
+		<key>Hour</key>
+		<integer>5</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
 	<key>StandardOutPath</key>
 	<string>/Users/tyler/Library/Logs/prune-caches.log</string>
 	<key>StandardErrorPath</key>
