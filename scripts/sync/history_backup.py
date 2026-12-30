@@ -12,11 +12,15 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / ".agents/skills/recall/scripts")
+FOLDERS = (
+    ".claude/projects",
+    ".codex/sessions",
+    ".codex/archived_sessions",
+    ".grok/sessions",
+    ".local/share/recall/gone",
+    ".local/share/muse/sessions",
+    ".gemini/antigravity-cli/brain/*/.system_generated/logs",
 )
-from manifest import OPENCODE_DB_RELATIVE, OPENCODE_SNAPSHOT_NAME, session_entries
-
 STATE = Path.home() / ".local/state/history-restic"
 REPO = STATE / "history"
 CLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Agent History"
@@ -41,17 +45,12 @@ function run(paths) {
 
 
 def sources(home: Path, work: Path) -> list[Path]:
-    paths = [home / entry.source for entry in session_entries(home)]
-    paths.extend(
-        p
-        for p in (home / ".codex/archived_sessions", home / ".local/share/recall/gone")
-        if p.is_dir()
-    )
+    paths = [p for pattern in FOLDERS for p in home.glob(pattern) if p.is_dir()]
     if any(path.resolve() != path for path in paths):
         raise ValueError("Missing history or linked transcript")
-    db = home / OPENCODE_DB_RELATIVE
+    db = home / ".local/share/opencode/opencode.db"
     if db.is_file():
-        snapshot = work / OPENCODE_SNAPSHOT_NAME
+        snapshot = work / db.name
         with (
             closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as source,
             closing(sqlite3.connect(snapshot)) as target,

@@ -45,15 +45,19 @@ class HistorySourcesTest(unittest.TestCase):
         for path in {*live_roots, *mirror_roots} - {database}:
             path.mkdir(parents=True, exist_ok=True)
         database.parent.mkdir(parents=True, exist_ok=True)
-        for directory, pattern in MIRRORED_PATTERNS:
+        transcripts = [
             self.file(
                 str(directory / pattern).replace("**", "nested").replace("*", "session")
             )
+            for directory, pattern in MIRRORED_PATTERNS
+        ]
         with closing(sqlite3.connect(database)) as db:
             db.execute("CREATE TABLE session (id TEXT)")
         gone = self.file(str(recall.GONE_DIR.relative_to(Path.home()) / "saved.md"))
 
         paths = sources(self.home, self.work)
+        for path in transcripts:
+            self.assertTrue(any(path.is_relative_to(folder) for folder in paths), path)
         for root in {*live_roots, *mirror_roots, gone} - {database}:
             with self.subTest(root=root):
                 self.assertTrue(
@@ -72,8 +76,17 @@ class HistorySourcesTest(unittest.TestCase):
             for name in (
                 ".codex/archived_sessions/old.jsonl",
                 ".claude/projects/project/session.jsonl",
+                ".claude/projects/project/session/tool-results/separate.txt",
+                ".claude/projects/project/session/attachments/input.jpg",
+                ".claude/projects/project/session/subagents/agent-1.jsonl",
                 ".grok/sessions/project/session/chat_history.jsonl",
+                ".grok/sessions/project/session/companion.sqlite",
+                ".codex/sessions/2026/12/30/tool-output.bin",
+                ".local/share/muse/sessions/2026/12/30/id/attachment.png",
                 ".gemini/antigravity-cli/brain/session/.system_generated/logs/transcript.jsonl",
+                ".gemini/antigravity-cli/brain/session/.system_generated/logs/transcript_full.jsonl",
+                ".gemini/antigravity-cli/brain/session/.system_generated/logs/chunks/00000000.jsonl",
+                ".gemini/antigravity-cli/brain/session/.system_generated/logs/media/input.wav",
                 ".local/share/muse/sessions/2026/12/30/id/session.jsonl",
                 ".local/share/recall/gone/old.md",
             )
@@ -82,7 +95,6 @@ class HistorySourcesTest(unittest.TestCase):
             self.file(name)
             for name in (
                 ".gemini/antigravity-cli/brain/session/image.png",
-                ".local/share/muse/sessions/2026/12/30/id/session.lock",
                 ".recall.db",
                 ".local/state/recall/hosts/pro/.claude/projects/copied.jsonl",
                 "Backups/air/.codex/archived_sessions/old.jsonl",
