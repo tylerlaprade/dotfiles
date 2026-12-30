@@ -44,17 +44,21 @@ id=${EPOCHREALTIME/./}-$$
 broker_protocol=''
 [[ ! -r $bin/../../lib/prompt_responses.py ]] || broker_protocol=bossman-fifo/2
 IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .harness != "codex" and .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
-if [[ $harness == codex && $tool == Bash && -L ${CODEX_HOME:-$HOME/.codex}/worker-$scope.config.toml ]]; then
+if [[ $harness == codex && ( $tool == Bash || $tool == apply_patch ) && -L ${CODEX_HOME:-$HOME/.codex}/worker-$scope.config.toml ]]; then
   expected="on-request, auto_review, workspace-write"
   review=unknown
   if [[ -r $transcript ]]; then
-    review=$(rg -F '"turn_context"' -- "$transcript" | jq -rs --arg turn "$turn" '
+    review=$(rg -F '"turn_context"' -- "$transcript" | jq -rs --arg turn "$turn" --arg tool "$tool" --arg folder "$folder" '
       map(select(.type == "turn_context" and .payload.turn_id == $turn)) | last.payload
+      | select($tool == "Bash" or .cwd == $folder)
       | [.approval_policy, .approvals_reviewer, .sandbox_policy.type] | map(. // "unknown") | join(", ")') || review=unknown
   fi
-  [[ $review != "$expected" ]] || exit 0
-  if [[ $session != $scope ]]; then
-    issue="Codex helper $session has missing or mismatched Auto-review settings. Parent $scope requires $expected. Found $review."
+  if [[ $review == "$expected" ]]; then
+    if [[ $tool == Bash ]] || /opt/homebrew/bin/python3 -IS "${0:A:h:h}/codex_review.py" <<< "$input"; then
+      exit 0
+    fi
+  elif [[ $session != $scope ]]; then
+    issue="Codex helper $session has missing or mismatched Auto-review settings. Parent $scope requires $expected. Found ${review:-unknown}."
     input=$(print -r -- "$input" | jq -c --arg issue "$issue" '. + {review_issue: $issue}')
   fi
 fi

@@ -120,7 +120,8 @@ class BrokerTest(unittest.TestCase):
         )
         tools.mkdir(parents=True)
         self.tools = tools
-        self.broker = root / "broker.sh"
+        self.broker = self.fake / "broker.sh"
+        (root / "codex_review.py").symlink_to(REPOSITORY / "scripts/codex_review.py")
         self.broker.write_text(quick_broker())
         self.broker.chmod(0o755)
         holder = f'[ -e "$FAKE/no-lead" ] || cat "$FAKE/holder" 2>/dev/null || echo \'{os.getpid()} Bossman\''
@@ -246,7 +247,10 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(list(self.fake.glob("*-fails")), [])
 
     def native_hold(
-        self, transcript: str | None = None, helper: str | None = None
+        self,
+        transcript: str | None = None,
+        helper: str | None = None,
+        patch: str | None = None,
     ) -> subprocess.Popen[str]:
         broker = self.start("--harness", "codex")
         fields = {
@@ -254,10 +258,12 @@ class BrokerTest(unittest.TestCase):
             "turn_id": "native-turn",
             "agent_id": helper,
             "transcript_path": transcript,
-            "cwd": "/native/workspace",
+            "cwd": "/native/workspace" if patch is None else str(self.fake),
             "hook_event_name": "PermissionRequest",
-            "tool_name": "Bash",
-            "tool_input": HELD_COMMAND,
+            "tool_name": "Bash" if patch is None else "apply_patch",
+            "tool_input": HELD_COMMAND
+            if patch is None
+            else {"command": patch, "file_path": "safe.txt"},
         }
         _ = cast("IO[str]", broker.stdin).write(json.dumps(fields))
         cast("IO[str]", broker.stdin).close()
@@ -295,7 +301,13 @@ class BrokerTest(unittest.TestCase):
         (self.fake / "own-session").write_text("helper")
 
     def turn_context(
-        self, policy: str, reviewer: str, sandbox: str, turn: str = "native-turn"
+        self,
+        policy: str,
+        reviewer: str,
+        sandbox: str,
+        turn: str = "native-turn",
+        *,
+        cwd: str | None = None,
     ) -> None:
         append(
             self.transcript,
@@ -303,6 +315,7 @@ class BrokerTest(unittest.TestCase):
                 "type": "turn_context",
                 "payload": {
                     "turn_id": turn,
+                    "cwd": cwd if cwd is not None else str(self.fake),
                     "approval_policy": policy,
                     "approvals_reviewer": reviewer,
                     "sandbox_policy": {"type": sandbox},
@@ -344,6 +357,140 @@ class BrokerTest(unittest.TestCase):
                 self.assertEqual(self.released(broker), "")
                 self.assertEqual(held["session_id"], "helper")
                 self.assertIn(missing, str(held["review_issue"]))
+
+    def patch_request(
+        self, text: str, *, helper: bool = False
+    ) -> subprocess.Popen[str]:
+        return self.native_hold(
+            str(self.transcript), "helper" if helper else None, text
+        )
+
+    def assert_patch_held(self, patch: str, *, helper: bool = False) -> None:
+        broker = self.patch_request(patch, helper=helper)
+        fifo = self.held_prompt()
+        _ = fifo.write_text("ask\n")
+        self.assertEqual(self.released(broker), "")
+
+    def test_enrolled_worker_and_helper_defer_whole_project_patches(self) -> None:
+        self.enrolled_parent()
+        (self.fake / "no-lead").touch()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        (self.fake / "src").mkdir()
+        (self.fake / "alias").symlink_to(self.fake / "src")
+        for helper in (True, False):
+            if not helper:
+                (self.fake / "own-session").unlink()
+            for body in (
+                "*** Update File: .agents/skills/recall/scripts/hosts.py\n@@\n-old\n+new",
+                "*** Add File: new file.txt\n+*** Delete File: ../not-a-header",
+                f"*** Delete File: {self.fake}/src/old.txt",
+                "*** Update File: src/a\n*** Move to: src/../b\n@@ f\n context\n-old\n+new\n*** End of File\n*** Add File: alias/c\n+ok",
+            ):
+                with self.subTest(body=body, helper=helper):
+                    broker = self.patch_request(
+                        f"*** Begin Patch\n{body}\n*** End Patch\n", helper=helper
+                    )
+                    self.assertEqual(self.released(broker), "")
+                    self.assertFalse((self.fake / "holder-calls").exists())
+                    self.assertFalse(
+                        (self.state / "claude-permission-prompts.jsonl").exists()
+                    )
+
+    def test_any_outside_or_protected_patch_path_holds_every_edit(self) -> None:
+        self.enrolled_parent()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        outside = self.fake.with_name("fake-other")
+        outside.mkdir()
+        (outside / "file").touch()
+        (self.fake / "shared").hardlink_to(outside / "file")
+        (self.fake / "link").symlink_to(outside)
+        (self.fake / "dangling").symlink_to(outside / "missing")
+        (self.fake / "loop").symlink_to(self.fake / "loop")
+        (self.fake / "alias-to-config").symlink_to(self.fake / ".claude/settings.json")
+        for target in (
+            "../outside",
+            str(outside / "file"),
+            "link/new",
+            "shared",
+            "link/../other",
+            "dangling",
+            "loop/file",
+            ".agents/hooks/global.json",
+            "elsewhere/.claude/settings.local.json",
+            "hooks/run",
+            "nested/.codex/rules/default.rules",
+            "misc/name.rules",
+            "scripts/setup/codex-worker.config.toml",
+            "scripts/setup/codex-worker-until",
+            ".codex/config.toml",
+            "alias-to-config",
+            "nested/.claude.json",
+            "config/worker-demo.config.toml",
+            "lib/outward_acts.py",
+            "nested/SKILL.md",
+            "scripts/setup/codex-settings.json",
+            "example/approvals.json",
+            "AGENTS.md",
+            "sub/CLAUDE.md",
+            "sub/.git/config",
+            "scripts/bin/claude-prompt-broker.sh",
+            "scripts/codex_review.py",
+        ):
+            with self.subTest(target=target):
+                self.assert_patch_held(
+                    f"*** Begin Patch\n*** Add File: plain\n+ok\n*** Delete File: {target}\n*** End Patch"
+                )
+        for source, target in (
+            ("plain", "../outside"),
+            ("link/file", "safe"),
+            ("safe", "a/SETTINGS.JSON"),
+            ("rules/own", "safe"),
+        ):
+            with self.subTest(source=source, target=target):
+                self.assert_patch_held(
+                    f"*** Begin Patch\n*** Update File: {source}\n*** Move to: {target}\n@@\n-a\n+b\n*** End Patch",
+                    helper=True,
+                )
+
+    def test_malformed_patches_stay_held(self) -> None:
+        self.enrolled_parent()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        for patch in (
+            "",
+            "notes",
+            "*** Begin Patch\n*** End Patch",
+            "*** Begin Patch\n*** Add File: a\n+text",
+            "*** Begin Patch\n*** Update File: a\n@@\n*** End Patch",
+            "*** Begin Patch\n*** Update File: a\n*** Move to: \n@@\n-a\n+b\n*** End Patch",
+            "*** Begin Patch\n*** Environment ID: remote\n*** Delete File: a\n*** End Patch",
+            "*** Begin Patch\n*** Add File: a\n+text\n*** Unexpected: b\n*** End Patch",
+            "*** Begin Patch\n*** Delete File: a\n*** Move to: b\n*** End Patch",
+            "*** Begin Patch\n*** Delete File: \n*** End Patch",
+            "*** Begin Patch\n*** Add File: a\n+ok\n*** End Patch\nignored",
+            "*** Begin Patch\n*** Update File: a\n@@\n-b\n+ok\n*** Move to: b\n*** End Patch",
+        ):
+            with self.subTest(patch=patch):
+                self.assert_patch_held(patch)
+
+    def test_patch_requires_enrollment_and_the_helpers_exact_settings(self) -> None:
+        self.enrolled_parent()
+        patch = "*** Begin Patch\n*** Add File: x\n+hello\n*** End Patch"
+        self.assert_patch_held(patch, helper=True)
+        for policy, reviewer, sandbox in (
+            ("never", "auto_review", "workspace-write"),
+            ("on-request", "user", "workspace-write"),
+            ("on-request", "auto_review", "danger-full-access"),
+        ):
+            self.turn_context(policy, reviewer, sandbox)
+            self.assert_patch_held(patch, helper=True)
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        self.turn_context(
+            "on-request", "auto_review", "workspace-write", cwd="/another/project"
+        )
+        self.assert_patch_held(patch, helper=True)
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        (self.fake / "codex" / f"worker-{SESSION}.config.toml").unlink()
+        self.assert_patch_held(patch, helper=True)
 
     def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
         self,
