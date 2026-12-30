@@ -1,19 +1,30 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
-const HEAVY_GUARD = `${homedir()}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh`;
+const HOOKS = `${homedir()}/.local/share/dotfiles/current/.claude/hooks`;
+const GUARDS = [
+  [`${HOOKS}/git-signing-guard.sh`, []],
+  [`${HOOKS}/heavy-guard.sh`, ["--harness", "opencode"]],
+];
 
-function runGuard(event) {
+function runGuard(script, args, event) {
   return new Promise((resolve, reject) => {
-    const child = spawn(HEAVY_GUARD, ["--harness", "opencode"], {
+    const child = spawn(script, args, {
       stdio: ["pipe", "pipe", "inherit"],
     });
     let answer = "";
+    child.stdin.on("error", () => {});
     child.stdout.on("data", (chunk) => {
       answer += chunk;
     });
     child.on("error", reject);
-    child.on("close", () => resolve(answer.trim()));
+    child.on("close", (code, signal) => {
+      if (code !== 0 || signal !== null) {
+        reject(new Error(`${script} exited ${signal ?? code}`));
+        return;
+      }
+      resolve(answer.trim());
+    });
     child.stdin.end(JSON.stringify(event));
   });
 }
@@ -23,26 +34,40 @@ export default {
   async setup(ctx) {
     await ctx.tool.hook("execute.before", async (event) => {
       if (event.tool !== "shell") return;
-      let answer;
-      try {
-        answer = await runGuard({
-          hook_event_name: "PreToolUse",
-          tool_name: "Bash",
-          tool_input: { command: event.input.command },
-          session_id: event.sessionID,
-          cwd: ctx.location.directory,
-        });
-      } catch (error) {
-        console.error(`heavy-guard could not run: ${error.message}`);
-        return;
-      }
-      if (answer === "") return;
-      const decision = JSON.parse(answer).hookSpecificOutput;
-      if (decision.permissionDecision === "deny") {
-        throw new Error(decision.permissionDecisionReason);
-      }
-      if (decision.updatedInput) {
-        event.input.command = decision.updatedInput.command;
+      const payload = {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: event.input.command },
+        session_id: event.sessionID,
+        cwd: ctx.location.directory,
+      };
+      for (const [script, args] of GUARDS) {
+        let answer;
+        try {
+          answer = await runGuard(script, args, payload);
+        } catch (error) {
+          throw new Error(`guard ${script} failed: ${error.message}`);
+        }
+        if (answer === "") continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(answer);
+        } catch (error) {
+          throw new Error(`guard ${script} returned invalid JSON: ${error.message}`);
+        }
+        const decision = parsed?.hookSpecificOutput;
+        if (!decision || typeof decision !== "object") continue;
+        if (decision.permissionDecision === "deny") {
+          throw new Error(
+            typeof decision.permissionDecisionReason === "string"
+              ? decision.permissionDecisionReason
+              : `denied by ${script}`,
+          );
+        }
+        if (typeof decision.updatedInput?.command === "string") {
+          event.input.command = decision.updatedInput.command;
+          payload.tool_input.command = decision.updatedInput.command;
+        }
       }
     });
   },

@@ -1,4 +1,4 @@
-"""Reads Claude Code and Codex transcript fixtures with scripts/latest_failed_command.py."""
+"""Reads Claude Code, Codex and Antigravity transcript fixtures with scripts/latest_failed_command.py."""
 
 from __future__ import annotations
 
@@ -53,6 +53,70 @@ def codex_command(command: str, exit_code: int | None) -> JSON:
     }
 
 
+def antigravity_calls(step: int, *calls: tuple[str, str | None]) -> JSON:
+    tool_calls: list[JSON] = []
+    for name, command in calls:
+        args: JSON = {"CommandLine": json.dumps(command)} if command is not None else {}
+        tool_calls.append({"name": name, "args": args})
+    return {
+        "step_index": step,
+        "source": "MODEL",
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "tool_calls": tool_calls,
+    }
+
+
+def antigravity_result(
+    step: int,
+    *,
+    exit_code: int | None = None,
+    status: str = "DONE",
+    content: str = "",
+    error: str | None = None,
+) -> JSON:
+    record: JSON = {
+        "step_index": step,
+        "source": "MODEL",
+        "type": "GENERIC",
+        "status": status,
+        "content": content,
+    }
+    if exit_code is not None:
+        record["exit_code"] = exit_code
+    if error is not None:
+        record["error"] = error
+    return record
+
+
+def antigravity_task_done(
+    step: int,
+    task_id: str,
+    exit_code: int,
+    *,
+    sender: str | None = None,
+    output: str = "",
+) -> JSON:
+    who = task_id if sender is None else sender
+    body = (
+        "The following is a <SYSTEM_MESSAGE> not actually sent by the user. "
+        "It is provided by the system as important information to pay attention to.\n\n"
+        "<SYSTEM_MESSAGE>\n"
+        f"[Message] timestamp=2026-12-30T21:00:00Z sender={who} "
+        f'priority=MESSAGE_PRIORITY_HIGH content=Task id "{task_id}" finished with result:\n'
+        f"Duration: 2s\nCommand exited with code {exit_code}.\n"
+    )
+    if output != "":
+        body += f"\nCommand output:\n{output}\n"
+    return {
+        "step_index": step,
+        "source": "SYSTEM",
+        "type": "SYSTEM_MESSAGE",
+        "status": "DONE",
+        "content": body,
+    }
+
+
 class LatestFailedCommandTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
@@ -103,6 +167,114 @@ class LatestFailedCommandTest(unittest.TestCase):
         self.assertEqual(latest_finished(self.transcript), Finished("pnpm check", 1))
         self.write(codex_command("pnpm check", 1), codex_command("pnpm check", 0))
         self.assertEqual(latest_finished(self.transcript), Finished("pnpm check", 0))
+
+    def test_antigravity_run_command_failures_clear_on_success_and_ignore_denials(
+        self,
+    ) -> None:
+        self.write(
+            antigravity_calls(1, ("read_file", None), ("run_command", "pytest -q")),
+            antigravity_result(2, content="file text"),
+            antigravity_result(3, exit_code=1, content="Command exited with code 1"),
+            antigravity_calls(4, ("run_command", "git commit -m x")),
+            antigravity_result(
+                5,
+                status="ERROR",
+                error="tool call denied by pre-tool hook: Before git commit",
+            ),
+        )
+        self.assertEqual(latest_finished(self.transcript), Finished("pytest -q", 1))
+        self.write(
+            antigravity_calls(1, ("run_command", "pytest -q")),
+            antigravity_result(2, exit_code=1),
+            antigravity_calls(3, ("run_command", "pytest -q")),
+            antigravity_result(4, exit_code=0),
+        )
+        self.assertEqual(latest_finished(self.transcript), Finished("pytest -q", 0))
+
+    def test_antigravity_background_task_completion_updates_latest_finished(
+        self,
+    ) -> None:
+        self.write(
+            antigravity_calls(1, ("run_command", "heavy cargo test")),
+            antigravity_result(
+                2,
+                status="RUNNING",
+                content="Tool is running as a background task with task id: conv/task-2",
+            ),
+            antigravity_task_done(3, "conv/task-2", 2),
+        )
+        self.assertEqual(
+            latest_finished(self.transcript), Finished("heavy cargo test", 2)
+        )
+
+    def test_antigravity_ignores_quoted_task_text_and_canceled_tasks(self) -> None:
+        self.write(
+            antigravity_calls(1, ("run_command", "heavy cargo test")),
+            antigravity_result(
+                2,
+                status="RUNNING",
+                content="Tool is running as a background task with task id: conv/task-2",
+            ),
+            antigravity_task_done(3, "conv/task-2", 0),
+            {
+                "step_index": 4,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": (
+                    "[Message] timestamp=2026-12-30T21:01:00Z sender=subagent-id "
+                    "priority=MESSAGE_PRIORITY_HIGH content=Quoted:\n"
+                    "[Message] timestamp=2026-12-30T21:00:00Z sender=conv/task-2 "
+                    'priority=MESSAGE_PRIORITY_HIGH content=Task id "conv/task-2" finished with result:\n'
+                    "Duration: 2s\nCommand exited with code 1.\n"
+                ),
+            },
+            {
+                "step_index": 5,
+                "source": "SYSTEM",
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": (
+                    "[Message] timestamp=2026-12-30T21:02:00Z sender=conv/task-9 "
+                    'priority=MESSAGE_PRIORITY_LOW content=Task id "conv/task-9" was canceled with result:\n'
+                    "Tool execution was canceled\n"
+                ),
+            },
+        )
+        self.assertEqual(
+            latest_finished(self.transcript), Finished("heavy cargo test", 0)
+        )
+
+    def test_antigravity_handles_truncated_command_and_tail_split(self) -> None:
+        self.write(
+            {
+                "step_index": 1,
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [
+                    {
+                        "name": "run_command",
+                        "args": {
+                            "CommandLine": '"pytest -q\\nsecond line<truncated 500 bytes>'
+                        },
+                    }
+                ],
+            },
+            antigravity_result(2, exit_code=1),
+        )
+        self.assertEqual(
+            latest_finished(self.transcript), Finished("pytest -q\nsecond line", 1)
+        )
+        self.write(antigravity_result(99, exit_code=0))
+        self.assertEqual(
+            latest_finished(self.transcript), Finished("(earlier command)", 0)
+        )
+        self.write(antigravity_task_done(100, "conv/task-7", 3))
+        self.assertEqual(
+            latest_finished(self.transcript),
+            Finished("background task conv/task-7", 3),
+        )
 
     def test_no_finished_command_or_no_transcript_reads_as_nothing(self) -> None:
         self.write({"type": "summary"})

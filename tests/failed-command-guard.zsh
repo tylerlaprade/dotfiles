@@ -7,6 +7,7 @@
 repo_root="${0:A:h:h}"
 heavy_guard="$repo_root/.claude/hooks/heavy-guard.sh"
 direct_guard="$repo_root/.claude/hooks/failed-command-guard.sh"
+antigravity_hook="$repo_root/scripts/antigravity-hook.sh"
 
 failures=0
 fixture=$(mktemp -d)
@@ -66,5 +67,35 @@ expect "Before $deploy," "$direct_guard" "$(tool_event $deploy failed)" 'a deplo
 expect 'Before mcp__claude-artifacts__publish_files,' "$direct_guard" "$(tool_event mcp__claude-artifacts__publish_files failed)" 'a publish tool after a failed command'
 expect allow "$direct_guard" "$(tool_event $deploy passed)" 'a deploy tool after a passing command'
 expect allow "$direct_guard" "$(tool_event mcp__codex_apps__sites_get_deployment_status failed)" 'a deployment status read'
+
+antigravity_transcript() {
+  jq -nc --arg c "$1" '{step_index:1,source:"MODEL",type:"PLANNER_RESPONSE",status:"DONE",tool_calls:[{name:"run_command",args:{CommandLine:($c|tojson)}}]}' >"$fixture/$2.jsonl"
+  jq -nc --argjson e "$3" '{step_index:2,source:"MODEL",type:"GENERIC",status:"DONE",exit_code:$e,content:("Command exited with code " + ($e|tostring))}' >>"$fixture/$2.jsonl"
+}
+antigravity_transcript 'npm test' agy-failed 1
+antigravity_transcript 'npm test' agy-passed 0
+
+antigravity_decision() {
+  local event out
+  event=$(jq -nc --arg c "$1" --arg t "$fixture/$2.jsonl" '{conversationId:"agy-fixture",cwd:"/tmp",transcriptPath:$t,toolCall:{name:"run_command",args:{CommandLine:$c}}}')
+  out="$(print -r -- "$event" | env -u CLAUDE_PID -u CODEX_THREAD_ID -u GROK_SESSION_ID -u OPENCODE_SESSION_ID -u MUSE_SESSION_ID HOME="$fixture" "$antigravity_hook" "$heavy_guard" --harness antigravity)"
+  [[ "$out" == '{}' ]] && { print allow; return; }
+  print -r -- "$out" | jq -r '.reason'
+}
+
+agy_got=$(antigravity_decision 'git commit -m "Ship it"' agy-failed)
+if [[ $agy_got == "$held"* ]]; then
+  print -- "ok - antigravity git commit after a failed command"
+else
+  print -u2 -- "not ok - expected [$held], got [$agy_got]: antigravity git commit after a failed command"
+  (( failures++ ))
+fi
+agy_got=$(antigravity_decision 'git commit -m "Ship it"' agy-passed)
+if [[ $agy_got == allow ]]; then
+  print -- "ok - antigravity git commit after a passing command"
+else
+  print -u2 -- "not ok - expected [allow], got [$agy_got]: antigravity git commit after a passing command"
+  (( failures++ ))
+fi
 
 (( failures == 0 )) || exit 1
