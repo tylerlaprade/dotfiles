@@ -180,15 +180,17 @@ make the new Mac the personal one instead, swap the two roles in
 
 `install.sh` uses `cargo install --git` for the first install of each tool
 when Cargo's installed list lacks it. The daily `com.tylerlaprade.sync-dotfiles`
-job runs `scripts/sync/upgrade-tools.sh`. It updates existing Cargo Git
-installs with `cargo install-update --all --git`, using their recorded sources.
+job runs `scripts/sync/upgrade-tools.sh`. For these two tools it runs
+`cargo install --git` with the system Git client when the installed source
+matches the setup URL. Cargo skips a build when the commit is unchanged.
+Local builds stay in place.
 Routine updates of Session Guard and cw through that job require no new
 approval from Tyler.
 
 Before reporting an update as blocked, check these on the affected Mac:
 
 1. Run `cargo install --list` and `command -v cargo-install-update`. Check that
-   each tool has a `git+https://github.com/tylerlaprade/...` source and that the
+   each tool has a `https://github.com/tylerlaprade/...` source and that the
    updater is available. A tool listed with a local filesystem source, such as
    a cw development build, is outside the Git updater's inventory. An absent
    tool belongs to first-time setup.

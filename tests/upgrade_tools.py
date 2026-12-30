@@ -67,13 +67,32 @@ exec "$@"
         self.executable(
             self.bin / "cargo",
             """printf 'cargo %s\\n' "$*" >> "$HOME/calls"
-[[ $# -eq 3 && $1 == install-update && $2 == --all && $3 == --git ]] || exit 91
+case "$*" in
+    "install-update --all") exit 0 ;;
+    "install-update --git other") echo "other  abc  git error: unavailable  No"; exit 0 ;;
+    "install --list") cat "$HOME/installed"; exit ;;
+    "install --git https://github.com/tylerlaprade/"*) ;;
+    *) exit 91 ;;
+esac
+cat >/dev/null
+[[ ${CARGO_NET_GIT_FETCH_WITH_CLI-} == true ]] || exit 89
 [[ -f "$HOME/rebuild" ]] || exit 0
-test -x "$HOME/.cargo/bin/session-guard" && test -x "$HOME/.cargo/bin/cw" || exit 92
-printf '\\nrebuilt=1\\n' >> "$HOME/.cargo/bin/session-guard"
-printf '\\nrebuilt=1\\n' >> "$HOME/.cargo/bin/cw"
+tool="$HOME/.cargo/bin/${3##*/}"
+test -x "$tool" || exit 92
+printf '\\nrebuilt=1\\n' >> "$tool"
 """,
         )
+        self.installed = self.home / "installed"
+        self.installed.write_text(
+            "session-guard v0.1.0 (https://github.com/tylerlaprade/session-guard#ff74eb33):\n"
+            "cw v0.1.0 (https://github.com/tylerlaprade/cw#92dabe47):\n"
+        )
+        self.cargo_calls = [
+            "cargo install-update --all",
+            "cargo install --list",
+            "cargo install --git https://github.com/tylerlaprade/session-guard",
+            "cargo install --git https://github.com/tylerlaprade/cw",
+        ]
         self.session_guard = self.bin / "session-guard"
         self.executable(
             self.session_guard,
@@ -105,6 +124,7 @@ echo "$6: replacing existing signature" >&2
         return subprocess.run(
             ["/bin/bash", str(self.fixture / UPGRADER)],
             env={"HOME": str(self.home), "BASH_ENV": str(self.shell_env)},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             check=False,
@@ -140,7 +160,7 @@ exit 0
         self.assertEqual(
             self.upgrade(),
             [
-                "cargo install-update --all --git",
+                *self.cargo_calls,
                 (
                     "codesign --force --sign Developer ID Application "
                     f"--identifier com.tylerlaprade.session-guard {self.session_guard}.signed"
@@ -154,12 +174,28 @@ exit 0
 
         rebuild.unlink()
         signed = self.session_guard.stat()
-        self.assertEqual(self.upgrade(), ["cargo install-update --all --git"])
+        self.assertEqual(self.upgrade(), self.cargo_calls)
         unchanged = self.session_guard.stat()
         self.assertEqual(
             (unchanged.st_ino, unchanged.st_mtime_ns, unchanged.st_size),
             (signed.st_ino, signed.st_mtime_ns, signed.st_size),
         )
+
+    def test_path_and_missing_tools_stay_out_of_git_updates(self) -> None:
+        self.installed.write_text("session-guard v0.1.0 (/workspace/session-guard):\n")
+        self.assertEqual(
+            self.upgrade(), ["cargo install-update --all", "cargo install --list"]
+        )
+
+    def test_other_git_installs_keep_their_sources_and_report_lookup_failures(
+        self,
+    ) -> None:
+        self.installed.write_text(
+            "other v1.0.0 (https://example.org/other?branch=dev#abcdef12):\n"
+        )
+        run = self.run_upgrade()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("other  abc  git error: unavailable", run.stderr)
 
     def test_homebrew_upgrade_runs_inside_the_settings_sync_app_through_heavy(
         self,
@@ -185,7 +221,7 @@ exit 0
                     "brew upgrade --yes --no-quit"
                 ),
                 "brew upgrade --yes --no-quit",
-                "cargo install-update --all --git",
+                *self.cargo_calls,
             ],
         )
 
@@ -196,7 +232,7 @@ exit 0
             [
                 "brew update --quiet",
                 "brew upgrade --yes --no-quit",
-                "cargo install-update --all --git",
+                *self.cargo_calls,
             ],
         )
 

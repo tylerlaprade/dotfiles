@@ -60,7 +60,23 @@
 	fi
 	upgrade "Rust" rustup update
 	if command -v cargo-install-update >/dev/null 2>&1; then
-		upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all --git
+		upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all
+		if installed=$(cargo install --list); then
+			while read -r crate version source <&3; do
+				[[ $version == v* && $source == "("*"#"*"):" ]] || continue
+				repo="https://github.com/tylerlaprade/$crate"
+				if [[ ($crate == session-guard || $crate == cw) && $source == "($repo#"* ]]; then
+					CARGO_NET_GIT_FETCH_WITH_CLI=true upgrade "$crate" "$DOTFILES/scripts/bin/heavy" cargo install --git "$repo"
+				else
+					upgrade "$crate" "$DOTFILES/scripts/bin/heavy" cargo install-update --git "$crate"
+					if git_errors=$(grep -F 'git error:' "$printed"); then
+						failed+=("$crate: $git_errors")
+					fi
+				fi
+			done 3<<<"$installed"
+		else
+			failed+=("Cargo crates: could not list installed tools")
+		fi
 	fi
 	session_guard_rebuilt=0
 	if [[ -n "$session_guard_path" ]]; then
