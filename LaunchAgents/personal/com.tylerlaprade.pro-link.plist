@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.pro-link</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>log="$HOME/Library/Logs/pro-link.log"; kept=$(tail -n 1000 "$log") &amp;&amp; printf '%s\n' "$kept" &gt; "$log"; PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" -v -S pro --autostart=false forward new -s Workers -R "$HOME/.local/state/air-rex.sock:$HOME/Library/Application Support/rex/server.sock"</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/tyler/Library/Logs/pro-link.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/tyler/Library/Logs/pro-link.log</string>
+</dict>
+</plist>
