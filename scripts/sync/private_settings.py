@@ -320,6 +320,26 @@ def report_changes(
     threeway.log_applied("private", store, dict.fromkeys(updates, "updated"), removals)
 
 
+def apply_defaults(
+    store: str,
+    read: Callable[[str], Mapping[str, object] | None],
+    write: Callable[[str, str, object], str | None],
+    local: threeway.JSONObject,
+    wanted: threeway.JSONObject,
+) -> bool:
+    updates, removals = threeway.changes(local, wanted)
+    for index, key in enumerate([*updates, *removals]):
+        refusal = write(store, key, updates.get(key))
+        if index == 0 and refusal == "could not read preferences" and len(local) == 0:
+            return False
+        if refusal is not None:
+            raise ValueError("Default refused")
+    after = read(store)
+    if after is None or selected(store, after) != wanted:
+        raise ValueError("Default readback failed")
+    return True
+
+
 def sync_store(
     store: str,
     folder: Path,
@@ -344,12 +364,9 @@ def sync_store(
                 wait_for_close(waiting)
                 return "waiting for app to close"
         else:
-            for key in [*updates, *removals]:
-                if write(store, key, updates.get(key)) is not None:
-                    raise ValueError("Default refused")
-            after = read(store)
-            if after is None or selected(store, after) != targets.live:
-                raise ValueError("Default readback failed")
+            landed = apply_defaults(store, read, write, local, targets.live)
+            if not landed:
+                return "empty or protected domain"
         report_changes(store, updates, removals)
     waiting.unlink(missing_ok=True)
     if targets.repo != repo:
@@ -363,6 +380,23 @@ def store_status(targets: threeway.Sides[threeway.JSONValue]) -> str:
     if targets.live != targets.repo:
         return "different choices retained"
     return "matched" if len(targets.live) > 0 else "no approved keys present"
+
+
+def local_stores(manifest: Path) -> set[str]:
+    result: set[str] = set()
+    if manifest.is_file():
+        for line in manifest.read_text().splitlines():
+            if not line.startswith("local "):
+                continue
+            _, scope, keys, _reason = line.split(maxsplit=3)
+            role, _, domain = scope.partition("/")
+            if (
+                domain != ""
+                and role == threeway.machine_role()
+                and names(domain) == set(keys.split(","))
+            ):
+                result.add(domain)
+    return result
 
 
 def sync(
@@ -382,8 +416,14 @@ def sync(
         return []
     failed = []
     reasons: dict[str, str] = {}
+    local = local_stores(
+        Path(__file__).resolve().parents[1] / "setup/app-settings.conf"
+    )
     for store in STORES:
         if store == "Hex" or (store in MONTHLY) != monthly:
+            continue
+        if store in local:
+            reasons[store] = "kept local by role"
             continue
         if (
             store not in FILES
@@ -394,6 +434,13 @@ def sync(
             continue
         try:
             reasons[store] = sync_store(store, repo / "settings", read, write)
+            if monthly and reasons[store] in {
+                "empty or protected domain",
+                "defaults export failed",
+            }:
+                shared = read_shared(repo / "settings" / f"{store}.json")
+                for key in sorted(names(store) & shared.keys()):
+                    print(f"{store}  {reasons[store]}  {key}")
         except STORE_ERRORS as error:
             reasons[store] = type(error).__name__
             failed.append(f"{store}: private settings pending ({type(error).__name__})")

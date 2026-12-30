@@ -19,6 +19,9 @@ import threeway
 class PrivateTest(SettingsHome):
     @override
     def setUp(self) -> None:
+        self.enterContext(
+            mock.patch.object(threeway, "machine_role", return_value="personal")
+        )
         self.enterContext(mock.patch.object(threeway, "takes_only", return_value=False))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.root)}))
@@ -206,6 +209,39 @@ class PrivateDefaultsTest(SettingsTest):
             1,
         )
         self.assertFalse((self.host.live / "restarted").exists())
+
+    def test_listed_empty_domain_waits_and_reports_the_missing_setting(self) -> None:
+        domain = "com.apple.AddressBook"
+        key = "ABTextSizeIncrement"
+        self.host.install("Contacts", domain)
+        private = self.host.home / "Code/dotfiles-private"
+        (private / ".git").mkdir(parents=True)
+        (private / "settings").mkdir()
+        path = private / "settings" / f"{domain}.json"
+        path.write_text(json.dumps({key: 2}))
+        self.host.set_live(domain)
+        output = self.host.sync("sync-macos-defaults.py", "--monthly")
+        self.assertIn(f"{domain}  empty or protected domain  {key}", output)
+        self.assertEqual(self.host.get_live(domain), {})
+        self.assertEqual(threeway.read_json_object(path), {key: 2})
+        self.assertFalse((self.host.home / ".local/state/dotfiles-sync/undo").exists())
+
+    def test_only_the_agent_mac_skips_the_unreadable_contacts_setting(self) -> None:
+        domain = "com.apple.AddressBook"
+        key = "ABTextSizeIncrement"
+        for mac in (self.host, self.laptop):
+            mac.install("Contacts", domain)
+            private = mac.home / "Code/dotfiles-private"
+            (private / ".git").mkdir(parents=True)
+            (mac.repo / "scripts/setup/app-settings.conf").write_text(
+                f"local agent/{domain} {key} unavailable\n"
+            )
+            mac.set_live(domain, **{key: 1})
+            mac.sync("sync-macos-defaults.py", "--monthly")
+            self.assertEqual(
+                (private / "settings" / f"{domain}.json").exists(), mac is self.laptop
+            )
+            self.assertEqual(mac.get_live(domain), {key: 1})
 
     def test_monthly_round_trip_filters_and_preserves_conflicting_first_choices(
         self,

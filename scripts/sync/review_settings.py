@@ -149,7 +149,8 @@ def inventory(home: Path, setup: Path, apps: Iterable[tuple[str, str]]) -> set[s
     for store, (file, _) in private_settings.FILES.items():
         results.update(candidates(home / file, store, set()))
     linked = {f.casefold() for f, _ in private_settings.FILES.values()}
-    for domain, name in filter(lambda app: safe(app[0]), apps):
+    local = private_settings.local_stores(setup / "app-settings.conf")
+    for domain, name in filter(lambda app: safe(app[0]) and app[0] not in local, apps):
         shared = threeway.read_json_object(setup / "macos-defaults" / f"{domain}.json")
         tracked = set() if shared is None else set(shared)
         for directory in (
