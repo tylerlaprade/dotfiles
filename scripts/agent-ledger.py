@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -311,17 +312,26 @@ def relabel(
     )
 
 
-def provenance(session: Session, *, owns: bool = False) -> str:
+def provenance(session: Session, *, owns: bool = False, note: str = "") -> str:
     source = f", {session.source}" if session.source != "" else ""
     return f"From {session.name}{source}, in {Path.cwd()}." + owner_marker(
-        session, owns=owns
+        session, owns=owns, note=note
     )
 
 
-def owner_marker(session: Session, *, owns: bool = True) -> str:
-    if session.id == "":
+def owner_marker(session: Session, *, owns: bool = True, note: str = "") -> str:
+    file = note.startswith((CHECK + "/", CHECK + "~/"))
+    if session.id == "" and not file:
         return ""
-    return f"\n\n{OWNER_MARKER}{json.dumps({'kind': 'owner' if owns else 'author', 'name': session.name, 'id': session.id, 'harness': normalized_harness(session.harness)})} -->"
+    marker: JSON = {
+        "kind": "owner" if owns and session.id != "" else "author",
+        "name": session.name,
+        "id": session.id,
+        "harness": normalized_harness(session.harness),
+    }
+    if file:
+        marker["host"] = socket.gethostname()
+    return f"\n\n{OWNER_MARKER}{json.dumps(marker)} -->"
 
 
 def owner_identity(issue: JSON, owner: str | None) -> JSON:
@@ -482,25 +492,24 @@ def latest_check(issue: JSON) -> str | None:
     return next(checks_newest_first(issue), None)
 
 
-def marker_name(text: str) -> str | None:
-    for line in reversed(text.splitlines()):
+def check_marker(text: str) -> JSON:
+    result: JSON = {}
+    for line in text.splitlines():
         if line.startswith(OWNER_MARKER) and line.endswith(" -->"):
             try:
                 marker = parse_json(line[len(OWNER_MARKER) : -4])
             except ValueError:
-                return None
-            name = (
-                cast("JSON", marker).get("name") if isinstance(marker, dict) else None
-            )
-            return name if isinstance(name, str) else None
-    return None
+                return {}
+            if isinstance(marker, dict):
+                result.update(cast("JSON", marker))
+    return result
 
 
-def latest_check_author(issue: JSON) -> str | None:
+def latest_check_marker(issue: JSON) -> JSON:
     text = next(
-        (text for text in texts_newest_first(issue) if any(check_lines_of(text))), None
+        (text for text in texts_newest_first(issue) if any(check_lines_of(text))), ""
     )
-    return None if text is None else marker_name(text)
+    return check_marker(text)
 
 
 def carried_checks(number: int) -> list[str]:
@@ -516,7 +525,9 @@ def carried_checks(number: int) -> list[str]:
 
 
 def signed(note: str, session: Session) -> str:
-    return f"{note.strip()}\n\n— {session.name}" + owner_marker(session, owns=False)
+    return f"{note.strip()}\n\n— {session.name}" + owner_marker(
+        session, owns=False, note=note
+    )
 
 
 def status_of(labels: Sequence[str]) -> str:
@@ -569,6 +580,7 @@ def latest_note(issue: JSON) -> str | None:
 def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
     ownership = owner_identity(issue, labeled(labels, OWNER))
+    marker = latest_check_marker(issue)
     return {
         "number": issue["number"],
         "title": issue["title"],
@@ -582,7 +594,8 @@ def entry(issue: JSON) -> JSON:
         "updated": issue["updatedAt"],
         "latest": latest_note(issue),
         "check": latest_check(issue),
-        "check_by": latest_check_author(issue),
+        "check_by": marker.get("name"),
+        "check_host": marker.get("host"),
     }
 
 
@@ -629,7 +642,7 @@ def claim(args: Args) -> None:
             "issues",
             {
                 "title": one_line(args.work, "work"),
-                "body": f"{checks}\n\n{provenance(session, owns=True)}",
+                "body": f"{checks}\n\n{provenance(session, owns=True, note=checks)}",
                 "labels": [
                     OWNER + session.name,
                     project_label(args.project),

@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,8 @@ class Ledger(Protocol):
         owner: str | None = None,
         waiting: bool | None = None,
     ) -> list[str]: ...
+
+    def signed(self, note: str, session: Session, /) -> str: ...
 
     def entry(self, issue: dict[str, object], /) -> dict[str, object]: ...
 
@@ -371,6 +374,18 @@ class NativeOwnershipTest(unittest.TestCase):
             "Callable[...,Session]", vars(cast("ModuleType", ledger))["Session"]
         )
         return constructor(name, "", identifier, harness)
+
+    def test_a_file_check_names_the_mac_that_recorded_it(self) -> None:
+        session = self.session("Rook", "worker")
+        for source, host in (
+            (__file__, socket.gethostname()),
+            ("~/log", socket.gethostname()),
+            ("owner/repo#1", None),
+        ):
+            note = ledger.signed(f"Check: {source}\n\nWorking", session)
+            item = entry(Listing().issue("owner:Rook", comments=[note]))
+            self.assertEqual(item["check_host"], host)
+            self.assertEqual(item["latest"], "Working")
 
     def test_missing_successor_edge_cannot_take_namespace_from_mutable_destination(
         self,
