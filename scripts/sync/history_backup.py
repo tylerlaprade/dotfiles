@@ -32,6 +32,14 @@ MATERIALIZE_DATALESS_FILES = 3
 PROCESS_SCOPE = 0
 ENABLE = 2
 KEYCHAIN = "/usr/bin/security find-generic-password -a tyler -s com.tylerlaprade.agent-history.restic -w"
+EVICT = """
+ObjC.import("Foundation");
+function run([path]) {
+    const url = $.NSURL.fileURLWithPath(path), error = Ref();
+    if (!$.NSFileManager.defaultManager.evictUbiquitousItemAtURLError(url, error))
+        throw Error(ObjC.unwrap(error[0].localizedDescription));
+}
+"""
 UPLOADED = """
 ObjC.import("Foundation");
 function run(paths) {
@@ -149,6 +157,14 @@ def publish() -> None:
         growth = size - int(rows[-1].split()[1]) if len(rows) > 0 else "-"
         with log.open("a") as out:
             print(month, size, growth, sep="\t", file=out)
+
+    evict(groups)
+
+
+def evict(groups: list[list[Path]]) -> None:
+    subprocess.check_call(["osascript", "-l", "JavaScript", "-e", EVICT, str(CLOUD)])
+    if any((CLOUD / p).stat().st_blocks for group in groups for p in group):
+        raise OSError("Some iCloud backup objects are still downloaded")
 
 
 if __name__ == "__main__":

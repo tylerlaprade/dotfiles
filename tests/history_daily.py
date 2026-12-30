@@ -73,6 +73,7 @@ class DailyTest(unittest.TestCase):
             patch.object(history, "quota", return_value=10**12),
             patch.object(subprocess, "check_call") as check,
             patch.object(history, "enable_downloads") as enable,
+            patch.object(history, "evict") as evict,
             patch.object(
                 history,
                 "confirm",
@@ -86,6 +87,7 @@ class DailyTest(unittest.TestCase):
             history.publish()
             self.assertEqual(check.call_count, 3)
             enable.assert_called_once()
+            self.assertEqual(evict.call_count, 2)
 
     def test_stale_quota_cannot_spend_reserve(self) -> None:
         self.fixture()
@@ -105,7 +107,9 @@ class DailyTest(unittest.TestCase):
             patch.object(history, "quota", return_value=10**12),
             patch.object(subprocess, "check_call"),
             patch.object(history, "confirm", side_effect=TimeoutError),
+            patch.object(history, "evict") as evict,
             self.assertRaises(TimeoutError),
         ):
             history.publish()
         self.assertFalse((history.STATE / "published").exists())
+        evict.assert_not_called()
