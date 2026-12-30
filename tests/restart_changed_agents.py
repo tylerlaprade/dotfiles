@@ -495,14 +495,15 @@ class RestartChangedAgentsTest(unittest.TestCase):
         self.agent(label, started=self.now - HOUR)
         self.commit("agent")
         opencharm = self.bin / "opencharm"
-        for answer, calls in (
+        cases: list[tuple[str, list[str]]] = [
             ("echo 'desk charm connected'", []),
             ("echo 'No charms paired yet.'; exit 1", []),
             (
                 "echo 'No charms paired yet. Start one and run: opencharm pair <code>'",
                 [f"kickstart -k {DOMAIN}/{label}"],
             ),
-        ):
+        ]
+        for answer, calls in cases:
             with self.subTest(answer=answer):
                 opencharm.write_text(f"#!/bin/bash\n{answer}\n")
                 opencharm.chmod(0o755)
