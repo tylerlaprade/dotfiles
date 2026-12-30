@@ -1,1 +1,14 @@
-{}
+{
+  "endo_vanilla_dictation_auto_send_enabled": {
+    "type": "bool",
+    "value": true
+  },
+  "endo_vanilla_dictation_streaming_enabled": {
+    "type": "bool",
+    "value": false
+  },
+  "endo_vanilla_dictation_toggle_key": {
+    "type": "string",
+    "value": "holdRightOption"
+  }
+}
