@@ -117,12 +117,21 @@ class ShortcutsTest(SettingsTest):
             sync_apps(self.host.home)
             self.assertFalse((self.host.repo / bindings).exists())
             self.assertEqual(self.host.get_repo(domain), {})
+        self.laptop.set_live(
+            domain,
+            endo_vanilla_dictation_toggle_key="holdRightOption",
+            endo_vanilla_dictation_auto_send_enabled=True,
+            endo_vanilla_dictation_streaming_enabled=False,
+        )
         self.laptop.sync()
         sync_apps(self.laptop.home)
         self.assertEqual(
             self.laptop.get_repo(domain),
             {
                 "endo_dictation_key": "doubleTapRightOption",
+                "endo_vanilla_dictation_toggle_key": "holdRightOption",
+                "endo_vanilla_dictation_auto_send_enabled": True,
+                "endo_vanilla_dictation_streaming_enabled": False,
                 "endo_vanilla_quick_invoke_binding": "optionSpace",
             },
         )
@@ -135,6 +144,10 @@ class ShortcutsTest(SettingsTest):
         sync_apps(self.host.home)
         self.assertEqual(
             self.host.get_live(domain)["endo_dictation_key"], "doubleTapRightOption"
+        )
+        self.assertEqual(
+            self.host.get_live(domain)["endo_vanilla_dictation_toggle_key"],
+            "holdRightOption",
         )
         self.assertEqual(self.host.get_live(domain)["unexpected"], "private")
         self.assertEqual(
