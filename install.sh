@@ -228,6 +228,8 @@ if ! command -v bun >/dev/null 2>&1; then
   install_script "Bun" https://bun.sh/install env SHELL=/bin/sh bash
 fi
 
+step "Headless Chromium" "$DOTFILES/scripts/bin/playwright-headless" --install
+
 # Linked after Rust, whose installs and updates put rustup's own proxy where the cargo-clippy link goes, and before
 # the installers below, so each sees the shell files it would otherwise add to.
 echo "Linking dotfiles..."
