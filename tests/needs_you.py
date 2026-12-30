@@ -260,7 +260,9 @@ class NeedsYouTest(unittest.TestCase):
         self.assertIn("window close window:step", self.calls())
         self.assertIn("kill session:made", self.calls())
 
-    def test_the_needs_you_session_goes_first_and_review_stays_where_tyler_put_it(self) -> None:
+    def test_the_needs_you_session_goes_first_and_review_stays_where_tyler_put_it(
+        self,
+    ) -> None:
         self.list_sessions(WORKERS, REVIEW, NEEDS_YOU_SESSION)
         result = self.needs_you("Approve sudo: Host name", "/bin/sh", "-c", "exit 0")
         self.assertEqual(result.returncode, 0, result.stderr)
