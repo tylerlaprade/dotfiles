@@ -18,6 +18,15 @@ FAKE_HEAVY = f"""#!/bin/sh
 echo "$*" >> "$HEAVY_LOG"
 [ "$1" = --pre-push ] || exit 2
 shift
+if [ -n "$PUSH_TEST_QUEUE" ]; then
+    exec 3<>"$PUSH_TEST_QUEUE"
+    echo "queued in heavy $PPID" >&2
+    read -r answer <&3 || exit 1
+    exec 3>&-
+    [ "$answer" = run ] || exit 1
+elif [ -n "$GATE" ]; then
+    echo "queued in heavy" >&2
+fi
 HEAVY_STARTED={HEAVY_STARTED} exec "$@"
 """
 PAUSED_CHECK = """#!/opt/homebrew/bin/python3

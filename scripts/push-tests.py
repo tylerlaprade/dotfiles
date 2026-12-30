@@ -668,7 +668,9 @@ def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
     return min(failed, 1)
 
 
-def run_in_heavy(repository: Repository, folder: Path, tests: list[str]) -> int:
+def run_in_heavy(
+    repository: Repository, folder: Path, tests: list[str]
+) -> tuple[int, list[PurePosixPath]]:
     result = subprocess.run(
         [HEAVY, "--pre-push", __file__, "--run", repository.name, folder, *tests],
         check=False,
@@ -678,25 +680,25 @@ def run_in_heavy(repository: Repository, folder: Path, tests: list[str]) -> int:
     failed = [PurePosixPath(test) for test in result.stdout.splitlines()]
     if len(failed) > 0:
         refuse(failed)
-    return result.returncode
+    return result.returncode, failed
 
 
 def pass_each(
     repository: Repository, snapshot: Path, results: dict[PurePosixPath, Result]
-) -> int:
+) -> tuple[int, list[PurePosixPath]]:
     while True:
         left = {test: result for test, result in results.items() if not result.passed()}
         if len(left) == 0:
-            return 0
+            return 0, []
         free = [
             f"{test}={result.path.name}"
             for test, result in left.items()
             if not result.is_under_way()
         ]
         if len(free) > 0:
-            status = run_in_heavy(repository, snapshot, free)
+            status, failed = run_in_heavy(repository, snapshot, free)
             if status != 0:
-                return status
+                return status, failed
             continue
         test, result = next(iter(left.items()))
         say(f"push-tests: waiting for another push's run of {test} on the same content")
@@ -704,7 +706,42 @@ def pass_each(
         if ended.startswith(FAILED):
             say(ended.removeprefix(FAILED))
             refuse([test])
-            return 1
+            return 1, [test]
+
+
+def pass_snapshot(
+    repository: Repository, snapshot: Path, results: dict[PurePosixPath, Result]
+) -> int:
+    repository.results.mkdir(parents=True, exist_ok=True)
+    submission = repository.results / f".{snapshot.name}"
+    while True:
+        with submission.open("a+") as held:
+            if not locks(held.fileno(), fcntl.LOCK_EX):
+                say(f"push-tests: waiting for another push of {snapshot.name[:8]}")
+                fcntl.flock(held, fcntl.LOCK_EX)
+            if os.fstat(held.fileno()).st_nlink > 0:
+                try:
+                    _ = held.truncate(0)
+                    status, failed = pass_each(repository, snapshot, results)
+                    for test in failed:
+                        print(results[test].path, file=held)
+                    return status
+                finally:
+                    submission.unlink()
+            _ = held.seek(0)
+            failures = set(held.read().splitlines())
+            shared = [
+                test for test, result in results.items() if str(result.path) in failures
+            ]
+            if len(shared) > 0:
+                for test in shared:
+                    failure = results[test].failure()
+                    if failure is not None:
+                        say(failure.output)
+                refuse(shared)
+                return 1
+            if all(result.passed() for result in results.values()):
+                return 0
 
 
 def outside_git() -> dict[str, str]:
@@ -766,7 +803,7 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
             say(
                 f"push-tests: running the {len(tests)} test(s) that cover {commit[:8]}, in the working tree, since it has no snapshot"
             )
-            status = run_in_heavy(repository, working_tree, list(map(str, tests)))
+            status, _ = run_in_heavy(repository, working_tree, list(map(str, tests)))
             if status != 0:
                 say_uncommitted(working_tree)
             return status
@@ -783,7 +820,8 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
             say(
                 f"push-tests: running the {len(results) - passed} test(s) that cover {commit[:8]}, in its snapshot"
             )
-        return pass_each(repository, repository.snapshots / commit, results)
+            return pass_snapshot(repository, repository.snapshots / commit, results)
+        return 0
     finally:
         if lock is not None:
             os.close(lock)

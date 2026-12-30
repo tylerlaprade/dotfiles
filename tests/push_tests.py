@@ -368,6 +368,7 @@ class RememberedPassTest(ScratchPush):
 @final
 class SharedRunTest(ScratchPush):
     gate: Path
+    owner: int
 
     @override
     def setUp(self) -> None:
@@ -402,13 +403,13 @@ class SharedRunTest(ScratchPush):
         self.addCleanup((self.gate / "open").touch)
         return push
 
-    def read_until(self, push: subprocess.Popen[str], text: str) -> str:
+    def read_until(self, push: subprocess.Popen[str], *texts: str) -> str:
         said = ""
         for line in () if push.stderr is None else push.stderr:
             said += line
-            if text in line:
+            if any(text in line for text in texts):
                 return said
-        raise AssertionError(f"the push ended without saying {text!r}:\n{said}")
+        raise AssertionError(f"the push ended without saying any of {texts!r}:\n{said}")
 
     def runs(self) -> list[int]:
         runs = self.gate / "runs"
@@ -420,11 +421,105 @@ class SharedRunTest(ScratchPush):
             self.assertLess(time.monotonic(), deadline, "the test never started")
             time.sleep(0.02)
 
+    def queue_first(self) -> subprocess.Popen[str]:
+        self.env["PUSH_TEST_QUEUE"] = str(self.gate / "submit")
+        os.mkfifo(self.env["PUSH_TEST_QUEUE"])
+        first = self.begin_push("first")
+        del self.env["PUSH_TEST_QUEUE"]
+        said = self.read_until(first, "queued in heavy")
+        self.owner = int(said.split()[-1])
+        self.addCleanup(self.release_queue)
+        return first
+
+    def release_queue(self, answer: str = "run") -> None:
+        submit = self.gate / "submit"
+        if submit.exists():
+            with os.fdopen(os.open(submit, os.O_RDWR), "w") as pipe:
+                print(answer, file=pipe)
+            submit.unlink()
+
+    def join_queue(self, answer: str = "run") -> subprocess.Popen[str]:
+        second = self.begin_push("second")
+        said = self.read_until(second, "waiting for another push", "queued in heavy")
+        self.assertNotIn("queued in heavy", said)
+        if answer == "die":
+            os.kill(self.owner, signal.SIGKILL)
+        self.release_queue(answer)
+        (self.gate / "open").touch()
+        return second
+
+    def test_queued_owner_dies_before_any_result(self) -> None:
+        _ = self.start_gated("echo ok")
+        first = self.queue_first()
+        second = self.join_queue("die")
+        _ = first.communicate()
+        self.assertNotEqual(first.returncode, 0)
+        _, said = second.communicate()
+        self.assertEqual(second.returncode, 0, said)
+        self.assertEqual(len(self.heavy_runs()), 2)
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_queued_pushes_share_one_submission(self) -> None:
+        _ = self.start_gated("echo ok")
+        first = self.queue_first()
+        second = self.join_queue()
+        for push in (first, second):
+            _, said = push.communicate()
+            self.assertEqual(push.returncode, 0, said)
+        self.assertEqual(len(self.heavy_runs()), 1)
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_queued_failure_refuses_both_pushes_but_allows_a_fresh_retry(self) -> None:
+        _ = self.start_gated("never there")
+        first = self.queue_first()
+        second = self.join_queue()
+        for push in (first, second):
+            _, said = push.communicate()
+            self.assertNotEqual(push.returncode, 0, said)
+            self.assertIn("'never there' not found", said)
+        self.assertEqual(len(self.heavy_runs()), 1)
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertEqual(len(self.heavy_runs()), 2)
+
+    def test_queued_push_runs_its_extra_test_when_the_remote_moves(self) -> None:
+        partial = self.start_gated("echo ok")
+        head = self.commit({"tests/extra.py": PASSING_TEST.format(names="")})
+        self.snapshot(head)
+        ref = "refs/remotes/origin/partial"
+        _ = self.git("update-ref", ref, partial)
+        first = self.queue_first()
+        _ = self.git("update-ref", "-d", ref)
+        second = self.join_queue()
+        for push in (first, second):
+            _, said = push.communicate()
+            self.assertEqual(push.returncode, 0, said)
+        initial, added = self.heavy_runs()
+        self.assertIn("tests/extra.py=", initial)
+        self.assertNotIn("tests/gated.py=", initial)
+        self.assertIn("tests/gated.py=", added)
+        self.assertNotIn("tests/extra.py=", added)
+
+    def test_queued_different_snapshots_submit_independently(self) -> None:
+        _ = self.start_gated("echo ok")
+        first = self.queue_first()
+        self.snapshot(self.commit({"scripts/widget.sh": WIDGET + "\n\n"}))
+        second = self.begin_push("second")
+        said = self.read_until(second, "waiting for another push", "queued in heavy")
+        self.assertIn("queued in heavy", said)
+        self.release_queue()
+        (self.gate / "open").touch()
+        for push in (first, second):
+            _, said = push.communicate()
+            self.assertEqual(push.returncode, 0, said)
+        self.assertEqual(len(self.heavy_runs()), 2)
+        self.assertEqual(len(self.runs()), 2)
+
     def two_pushes_at_once(
         self,
     ) -> tuple[subprocess.Popen[str], subprocess.Popen[str]]:
         first = self.begin_push("first")
         self.wait_for_runs(1)
+        self.snapshot(self.commit({"notes.md": "another snapshot"}))
         second = self.begin_push("second")
         _ = self.read_until(second, "waiting for another push's run of tests/gated.py")
         return first, second
