@@ -452,14 +452,30 @@ def import_codex_denials(log: Path) -> None:
         return
     state = home / "state_5.sqlite"
     with closing(sqlite3.connect(f"{state.as_uri()}?mode=ro", uri=True)) as db:
+        enrolled = cast(
+            "list[tuple[str]]",
+            db.execute(
+                """
+                WITH RECURSIVE enrolled(id) AS (
+                    SELECT value FROM json_each(?)
+                    UNION
+                    SELECT child_thread_id FROM thread_spawn_edges
+                    JOIN enrolled ON parent_thread_id = enrolled.id
+                )
+                SELECT id FROM enrolled
+                """,
+                (json.dumps(sorted(workers)),),
+            ).fetchall(),
+        )
         paths = cast(
             "list[tuple[str]]",
             db.execute(
                 "SELECT rollout_path FROM threads WHERE thread_source='guardian_review'"
             ).fetchall(),
         )
+    sessions = {session for (session,) in enrolled}
     blocks = [
-        block for (path,) in paths for block in codex_denials(Path(path), workers)
+        block for (path,) in paths for block in codex_denials(Path(path), sessions)
     ]
     if len(blocks) == 0:
         return
@@ -543,6 +559,8 @@ def print_auto_mode(report: JSON) -> None:
             print(
                 f"  {block['time']} {block.get('name')} {block.get('tool')}: {shown_input(block)}"
             )
+            if isinstance(note := block.get("review_note"), str):
+                print(f"    {note}")
     for prompt in prompts:
         print(
             f"prompt after {prompt['blocks_before']} blocks: {prompt['time']} {names.get(prompt['session'], prompt['session'])} "

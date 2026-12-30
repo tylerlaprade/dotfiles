@@ -151,6 +151,7 @@ class NativeSweepTest(unittest.TestCase):
                         "time": at,
                         "cwd": "/work",
                         "reason": "Deploy",
+                        "review_note": "Approved release. Policy updated.",
                     }
                 )
                 + "\n"
@@ -159,8 +160,14 @@ class NativeSweepTest(unittest.TestCase):
                 db.execute(
                     "CREATE TABLE threads(thread_source TEXT, rollout_path TEXT)"
                 )
+                db.executescript("""
+                    CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT);
+                    INSERT INTO thread_spawn_edges VALUES ('worker','child'), ('child','helper'), ('lead','other');
+                """)
                 for parent, cwd in (
                     ("worker", "/work"),
+                    ("helper", "/work"),
+                    ("other", "/work"),
                     ("lead", "/work"),
                     ("worker", "/private/tmp/probe"),
                 ):
@@ -188,7 +195,9 @@ class NativeSweepTest(unittest.TestCase):
             first = module.auto_mode(1)
             self.assertEqual(module.auto_mode(1), first)
             blocks = cast("list[dict[str, object]]", first["blocks"])
-            self.assertEqual([b["session"] for b in blocks], ["claude", "worker"])
+            self.assertEqual(
+                [b["session"] for b in blocks], ["claude", "worker", "helper"]
+            )
             self.assertEqual(
                 [blocks[1][key] for key in ("time", "tool", "reason")],
                 [at, "exec_command", "Outside scope"],
@@ -212,12 +221,13 @@ class NativeSweepTest(unittest.TestCase):
                 )
                 db.commit()
             report = module.auto_mode(1)
-            self.assertEqual(len(log.read_text().splitlines()), 3)
+            self.assertEqual(len(log.read_text().splitlines()), 4)
             printed = io.StringIO()
             with redirect_stdout(printed):
                 module.print_auto_mode(report)
-            self.assertIn("3 blocks", printed.getvalue())
-            self.assertIn("2 blocked: Outside scope", printed.getvalue())
+            self.assertIn("4 blocks", printed.getvalue())
+            self.assertIn("Approved release. Policy updated.", printed.getvalue())
+            self.assertIn("3 blocked: Outside scope", printed.getvalue())
             self.assertIn("Codex worker", printed.getvalue())
 
     def test_auto_mode_counts_its_calls_blocks_and_prompts_and_leaves_out_probes(
