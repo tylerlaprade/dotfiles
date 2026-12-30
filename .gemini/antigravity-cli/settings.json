@@ -6,6 +6,7 @@
     "enabled": true
   },
   "toolPermission": "always-proceed",
+  "verbosity": "low",
   "trustedWorkspaces": [
     "/Users/tyler/Code/QueenspawnGames",
     "/Users/tyler/Code/dotfiles",
