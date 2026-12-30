@@ -40,5 +40,14 @@
         ]
       }
     ]
+  },
+  "mcpServers": {
+    "browse": {
+      "type": "stdio",
+      "command": "/Users/tyler/.local/bin/browse",
+      "args": [
+        "mcp"
+      ]
+    }
   }
 }
