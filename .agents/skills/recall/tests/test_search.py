@@ -138,6 +138,26 @@ class SearchEndToEnd(unittest.TestCase):
     def test_an_ordinary_term_still_works(self) -> None:
         self.assertEqual(len(self.search("gardening")), 1)
 
+    def test_search_counts_all_messages_without_scanning_the_fts_table(self) -> None:
+        with pointed_at(self.corpus, self.db):
+            conn = connect(self.db)
+            try:
+                statements: list[str] = []
+                conn.set_trace_callback(statements.append)
+                args = recall.Arguments()
+                args.query = "gardening"
+                args.project = None
+                args.days = None
+                args.source = None
+                args.limit = 3
+                args.tools = recall.ToolRows.INCLUDE
+                listing = recall.search_index(args, conn, recall.IndexRun(0, []), 0)
+            finally:
+                conn.close()
+        self.assertEqual(len(listing.shown), 1)
+        self.assertEqual(listing.total_messages, 4)
+        self.assertNotIn("SELECT COUNT(*) FROM messages", statements)
+
     def test_a_term_that_is_not_there_finds_nothing(self) -> None:
         self.assertEqual(self.search("bicycle"), [])
 

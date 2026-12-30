@@ -2347,10 +2347,8 @@ def search_index(
     if len(results) == 0:
         exit_code = EXIT_DEGRADED_INDEX if degraded else EXIT_NO_RESULTS
         return Listing(this_mac(), header_verb, 0, 0, [], nothing_found, exit_code)
-    # Counting an FTS5 table walks the whole index, so pay for it outside the
-    # lock and only once we know there is a header to print.
     total_sessions = sql_count(conn, "SELECT COUNT(*) FROM sessions")
-    total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages")
+    total_messages = sql_count(conn, "SELECT COUNT(*) FROM messages_docsize")
     shown = [
         Shown(
             result, result.file_path != "" and not transcript_exists(result.file_path)
