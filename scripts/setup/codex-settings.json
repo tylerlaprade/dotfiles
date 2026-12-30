@@ -40,6 +40,10 @@
   "features.memories": true,
   "features.prevent_idle_sleep": true,
   "features.terminal_resize_reflow": true,
+  "mcp_servers.browse.args": [
+    "mcp"
+  ],
+  "mcp_servers.browse.command": "/Users/tyler/.local/bin/browse",
   "mcp_servers.messages.args": [
     "messages",
     "mcp"
