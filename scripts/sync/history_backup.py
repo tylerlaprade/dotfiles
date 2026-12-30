@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ctypes
+import fcntl
+import json
 import os
 import re
 import sqlite3
@@ -70,15 +72,27 @@ def sources(home: Path, work: Path) -> list[Path]:
     return paths
 
 
-def backup(tag: str, host: str = "") -> None:
+def stamp(tag: str, snapshot: str) -> None:
+    if re.fullmatch("[0-9a-f]{64}", snapshot) is None:
+        raise ValueError("Invalid snapshot ID")
+    with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as marker:
+        marker.write(snapshot.encode())
+    Path(marker.name).replace(STATE / tag)
+
+
+def backup(tag: str, host: str = "") -> str:
     repo = f"sftp:{host}:{REPO}" if host != "" else str(REPO)
     command = [*RESTIC, "-r", repo, "-o", f"sftp.args={SSH}", "backup"]
     flags = ["--read-concurrency=1", "--group-by=host,tags", "--files-from-raw=-"]
     with tempfile.TemporaryDirectory(dir=STATE) as work:
         paths = sources(Path.home(), Path(work))
         data = b"".join(os.fsencode(path) + b"\0" for path in paths)
-        subprocess.run([*command, *flags, "--tag", tag], input=data, check=True)
-    (STATE / tag).touch()
+        result = subprocess.check_output(
+            [*command, *flags, "--quiet", "--json", "--tag", tag], input=data
+        )
+    snapshot: str = json.loads(result)["snapshot_id"]
+    stamp(tag, snapshot)
+    return snapshot
 
 
 def personal(host: str) -> None:
@@ -86,13 +100,14 @@ def personal(host: str) -> None:
         if subprocess.call(["ssh", *SSH.split(), host, "true"]) != 0:
             raise SystemExit("Air backup overdue, Pro unreachable")
         try:
-            backup("air", host)
+            snapshot = backup("air", host)
         except subprocess.CalledProcessError:
             if attempt == 1:
                 raise
         else:
+            remote = ".local/share/dotfiles/current/scripts/sync/history_backup.py"
             subprocess.check_call(
-                ["ssh", *SSH.split(), host, "touch", ".local/state/history-restic/air"]
+                ["ssh", *SSH.split(), host, remote, "receive", snapshot]
             )
             return
 
@@ -123,7 +138,42 @@ def enable_downloads() -> None:
         raise OSError(ctypes.get_errno(), "Cannot fetch iCloud placeholders on demand")
 
 
-def publish() -> None:
+def receive(snapshot: str) -> None:
+    if not (REPO / "snapshots" / snapshot).is_file():
+        raise ValueError("Air snapshot missing")
+    stamp("air", snapshot)
+    rex = subprocess.check_output(
+        [Path.home() / ".local/bin/rex-path"], text=True
+    ).strip()
+    args = [
+        "run",
+        "-s",
+        "Workers",
+        "--focus=false",
+        "--wait",
+        "--label",
+        "History",
+        "--",
+    ]
+    subprocess.check_call(
+        [rex, *args, str(Path(__file__).resolve()), "publish", snapshot]
+    )
+
+
+def publish(trigger: str = "") -> None:
+    with (STATE / "publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        receipt = STATE / "published"
+        if (
+            trigger != ""
+            and receipt.exists()
+            and trigger in receipt.read_text().split()
+        ):
+            return
+        publish_locked()
+
+
+def publish_locked() -> None:
     if not CLOUD.parent.is_dir():
         raise ValueError("iCloud Drive unavailable")
     subprocess.check_call([*RESTIC, "-r", str(REPO), "check", "--quiet"])
@@ -145,8 +195,9 @@ def publish() -> None:
             cmd, input="".join(f"{p}\n" for p in files), text=True, check=True
         )
         confirm(files)
-    with (STATE / "published").open("a") as receipt:
-        print(time.strftime("%Y-%m-%d %H:%M:%S"), len(groups[0]), file=receipt)
+    with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as receipt:
+        receipt.write(" ".join(p.name for p in groups[0]).encode())
+    Path(receipt.name).replace(STATE / "published")
     month = time.strftime("%Y-%m")
     log = STATE / "monthly.tsv"
     rows = log.read_text().splitlines() if log.exists() else []
@@ -178,7 +229,9 @@ if __name__ == "__main__":
             backup("pro")
         case ["personal", host]:
             personal(host)
-        case ["publish"]:
-            publish()
+        case ["receive", snapshot]:
+            receive(snapshot)
+        case ["publish", *ids] if len(ids) <= 1:
+            publish(*ids)
         case _:
             raise SystemExit("Expected agent, personal HOST or publish")

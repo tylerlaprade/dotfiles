@@ -33,7 +33,7 @@ class DailyTest(unittest.TestCase):
     def test_air_success_updates_pro_only_after_backup(self) -> None:
         with (
             patch.object(subprocess, "call", return_value=0),
-            patch.object(history, "backup") as backup,
+            patch.object(history, "backup", return_value="b" * 64) as backup,
             patch.object(subprocess, "check_call") as remote,
         ):
             history.personal("host")
@@ -43,8 +43,9 @@ class DailyTest(unittest.TestCase):
                     "ssh",
                     *history.SSH.split(),
                     "host",
-                    "touch",
-                    ".local/state/history-restic/air",
+                    ".local/share/dotfiles/current/scripts/sync/history_backup.py",
+                    "receive",
+                    "b" * 64,
                 ]
             )
 
@@ -139,3 +140,31 @@ class DailyTest(unittest.TestCase):
             history.publish()
         self.assertFalse((history.STATE / "published").exists())
         evict.assert_not_called()
+
+    def test_air_after_inventory_gets_one_extra_publish(self) -> None:
+        self.fixture()
+        late = "b" * 64
+        first = "a" * 64
+        history.stamp("pro", first)
+
+        def arrival(files: list[Path]) -> None:
+            if files[0].parts[0] == "data":
+                (history.REPO / "snapshots" / late).write_bytes(b"new")
+                history.stamp("air", late)
+
+        with (
+            patch.object(history, "quota", return_value=10**12),
+            patch.object(subprocess, "check_call"),
+            patch.object(history, "confirm", side_effect=arrival),
+            patch.object(history, "enable_downloads"),
+            patch.object(history, "evict") as evict,
+        ):
+            history.publish()
+            receipt = history.STATE / "published"
+            self.assertEqual(receipt.read_text(), first)
+            self.assertFalse((history.CLOUD / "snapshots" / late).exists())
+            history.publish(late)
+            history.publish(late)
+            self.assertEqual(set(receipt.read_text().split()), {first, late})
+            self.assertEqual(evict.call_count, 2)
+            self.assertEqual((history.CLOUD / "snapshots" / late).read_bytes(), b"new")
