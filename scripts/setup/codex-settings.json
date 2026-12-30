@@ -62,6 +62,7 @@
   "personality": "friendly",
   "plan_mode_reasoning_effort": "xhigh",
   "plugins.\"build-ios-apps@openai-curated\".enabled": true,
+  "plugins.\"chrome@openai-bundled\".enabled": false,
   "plugins.\"coderabbit@openai-curated\".enabled": true,
   "plugins.\"documents@openai-primary-runtime\".enabled": false,
   "plugins.\"github@openai-curated\".enabled": true,
