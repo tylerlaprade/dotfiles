@@ -194,6 +194,31 @@ class AgentTrailersTest(unittest.TestCase):
             ],
         )
 
+    def test_every_repository_checked_for_leaks_asks_for_no_names(self) -> None:
+        shared = (REPOSITORY / ".gitconfig").read_text()
+        checked = []
+        for config in sorted((REPOSITORY / ".config/git").glob("*.gitconfig")):
+            configured = subprocess.run(
+                ["git", "config", "--file", config, "--list"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.splitlines()
+            if not any(line.startswith("hook.leak-check.") for line in configured):
+                continue
+            checked.append(config.stem)
+            with self.subTest(repository=config.stem):
+                self.assertIn(
+                    f'[includeIf "gitdir:~/Code/{config.stem}/"]\n'
+                    f"\tpath = ~/Code/dotfiles/.config/git/{config.name}\n",
+                    shared,
+                )
+                self.assertIn(
+                    "hook.agent-trailers.command=~/.local/share/dotfiles/current/scripts/agent-trailers.sh --without-names",
+                    configured,
+                )
+        self.assertEqual(checked, ["limbic", "session-guard"])
+
     def test_every_verified_harness_mark_reaches_the_trailers(self) -> None:
         self.write_leads("echo Bossman Pro")
         for harness in Harness:
