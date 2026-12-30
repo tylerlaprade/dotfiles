@@ -46,15 +46,15 @@
   "outward": {
     "event": "PreToolUse",
     "claude": {
-      "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+      "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
       "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
     },
     "codex": {
-      "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+      "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
       "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
     },
     "antigravity": {
-      "matcher": "browser_.*",
+      "matcher": ".*browse.*",
       "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook /opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
     },
     "reason": "Muse's tool names and transcript are not known, so it gets only the shell check through heavy-guard."
@@ -287,6 +287,17 @@
       "command": "$HOME/.local/share/dotfiles/current/.claude/hooks/brief.sh end"
     },
     "reason": "Claude starts an asynchronous brief. Codex returns context at startup."
+  },
+  "scan-carry": {
+    "event": "UserPromptSubmit",
+    "claude": {
+      "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/$PPID\" ] || exec \"$HOME/.local/share/agents/current/bossman/bin/scan-carry\"",
+      "group": "shared"
+    },
+    "codex": {
+      "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/${CODEX_THREAD_ID:-$PPID}\" ] || exec \"$HOME/.local/share/agents/current/bossman/bin/scan-carry\"",
+      "group": "shared"
+    }
   },
   "walkaway": {
     "event": "UserPromptSubmit",

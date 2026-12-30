@@ -325,6 +325,17 @@ if [[ ! -x "$HOME/.opencode/bin/opencode" ]]; then
   fi
 fi
 
+if [[ ! -x "$HOME/.local/bin/browse" ]]; then
+  if browse_installer=$(curl -fsSL https://opencode.ai/browse/install); then
+    step "Browse" sh -c "$browse_installer" browse-install --no-setup
+  else
+    failed_steps+=("Browse: curl -fsSL https://opencode.ai/browse/install")
+  fi
+fi
+if [[ -x "$HOME/.local/bin/browse" ]]; then
+  step "Browse agents" "$take_turns" "$HOME/.local/bin/browse" install --agent claude codex grok opencode antigravity --no-open --no-wait --no-modify-path
+fi
+
 if command -v session-guard >/dev/null 2>&1; then
   if [[ -f "$HOME/.config/session-guard/terminal" ]]; then
     step "Agent recovery hooks" session-guard install-hooks
@@ -423,7 +434,7 @@ if [[ $first_setup -eq 1 ]]; then
     "Sourcery auth:      sourcery login"
     "Apps:               Open AltTab, Homerow, Hex, Monologue and Avec once; each asks for its own permissions and starts at login after that"
     "Sign in:            Avec, Discord, Zoom, Monologue, Grok Bot, agy and coderabbit auth login; in Brave, join Brave Sync with the code from your other Mac"
-    "Chrome:             Sign in, then add the Claude, ChatGPT, Avec, Muse from Meta, Refined GitHub, Knockoff and uBlock Origin Lite extensions"
+    "Brave:              Add Browse (browse extension), run browse pair and enter the code in the extension"
     "OpenCode:           Sign in to Claude Agent, OpenAI and xAI (SuperGrok) with opencode auth login; Hex's rewrite runs through them"
     "Settings sync:      When macOS asks whether osascript may control System Events, allow it; the daily sync sets login items through it"
     "Lock screen:        Set Lock Screen → Require password after screen saver begins or display is turned off as on your other Mac; only your password can read or change it"

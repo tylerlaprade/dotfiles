@@ -142,6 +142,8 @@
 - If a product seems to require a step it never asks for, check whether you misunderstood how it works. Read its documentation, its community discussions and its staff's answers before trying workarounds.
 - Never suggest a mail filter that archives or hides mail I don't want; name the sender's own off switch.
 - Sign up for services with Sign in with GitHub when the service offers it (Dec 1). Otherwise sign up with my personal Gmail address. Use the alias <tyler@tylerlaprade.com> only where other people will see the address: store listings, policy pages, site contacts.
+- Use Browse in Brave only for work that needs my sign-ins. Use web search or signed-out headless Playwright for public pages, tests and motion checks. Background tabs can pause animation.
+- Read-only checks need no approval, even when Muse asks. Wait for my own yes in chat before buying, submitting or changing anything through my accounts.
 - Before checkout in a Porkbun cart, find the current $1-off coupon and apply it.
 - Ship anything bought for me under my name, not a family member's, so the delivery notices come to me.
 - Never drive my signed-in X account by automation, even just to read it, unless I ask for that at the moment: X could ban the account for being accessed by a bot. Read public posts through a signed-out source such as api.fxtwitter.com.

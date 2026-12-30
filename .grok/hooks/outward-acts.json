@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": ".*(chrome|browser|playwright|puppeteer|github).*",
+        "matcher": ".*(chrome|browse|playwright|puppeteer|github).*",
         "hooks": [
           {
             "type": "command",

@@ -71,7 +71,7 @@ make_fixtures() {
   local helix=https://github.com/gj1118/helix/releases helix_name=helix-0.0.0-aarch64-macos hex_sum xcode_version
   serve tree https://raw.githubusercontent.com/tylerlaprade/dotfiles/master/ "$repo/"
 
-  for tool in homebrew rustup claude bun grok codex muse agy opencode; do
+  for tool in homebrew rustup claude bun grok codex muse agy opencode browse; do
     ln -s "$state/standin.py" "$state/bin/install-$tool"
     printf '#!/bin/sh\nexec %s "$@"\n' "$state/bin/install-$tool" >"$fixtures/install-$tool.sh"
   done
@@ -83,6 +83,7 @@ make_fixtures() {
   serve file https://chatgpt.com/codex/install.sh "$fixtures/install-codex.sh"
   serve file https://dev.meta.ai/install.sh "$fixtures/install-muse.sh"
   serve file https://antigravity.google/cli/install.sh "$fixtures/install-agy.sh"
+  serve file https://opencode.ai/browse/install "$fixtures/install-browse.sh"
   serve file https://opencode.ai/install "$fixtures/install-opencode.sh"
 
   make_app "$fixtures/rex-image/Rex.app" com.superlogical.rex AG92C3PT77 "Helpers/Rex CLI.app/Contents/MacOS/rex"

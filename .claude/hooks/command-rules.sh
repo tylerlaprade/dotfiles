@@ -882,7 +882,7 @@ check_command_rules() {
       identity*) deny_command "git -c user.name or -c user.email overrides the repository's git identity, which agents never do. Commit with the identity the repository has configured." ;;
       diff-external*) deny_command "This changes diff.external, which stays as Tyler set it, with difft. For a raw unified diff, run git diff --no-ext-diff." ;;
       gpg-agent*) deny_command "Run gpgconf --reload gpg-agent to load changed settings: this kills gpg-agent, which signs every session's commits. If signing needs a passphrase the tool can't show, ask Tyler to unlock it (echo test | gpg --clearsign), then retry." ;;
-      chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats drive through Claude in Chrome, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
+      chrome*) deny_command "This quits Google Chrome, which Tyler's cloud chats still use, so agents never quit it. To stop a headless browser you started, end it by its own process id or by a pattern only it matches, such as chrome-headless-shell." ;;
       sfltool*) deny_command "sfltool dumpbtm puts an admin-password dialog in front of Tyler. log show --last 7d --process backgroundtaskmanagementd lists the same background item records with no prompt." ;;
       short-sha*) deny_command "gh run list --commit matches only a full 40-character SHA, so a short one lists nothing and exits 0, as if the commit had no runs. Pass the full SHA, such as --commit \$(git rev-parse <sha>)." ;;
       ci-run-watch*) deny_worker_run_watch "$input" ;;

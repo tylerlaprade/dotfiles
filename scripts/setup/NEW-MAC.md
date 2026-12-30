@@ -61,7 +61,7 @@ make the new Mac the personal one instead, swap the two roles in
    It copies keys and settings only: the signing identities, `~/Keys`,
    `~/.appstoreconnect`, the provisioning profiles, `~/Pictures/Fondly`, the
    SSH settings (each Mac keeps its own SSH key), GPG keys, fonts, shell
-   history, Codex's key bindings and command rules, Grok's pager settings, three
+   history, Codex's key bindings and command rules, Grok's pager settings, two
    Claude Code `/config` choices, Hex's settings and OpenCode's service settings.
    Step 3 gives Codex its other settings, from
    `scripts/setup/codex-settings.json`. Projects, `~/Documents` and `~/Desktop` stay
@@ -87,7 +87,9 @@ make the new Mac the personal one instead, swap the two roles in
    - Claude Code: run `claude`, then `/login`.
    - Codex: `codex login`.
    - Grok: run `grok` and sign in in the browser.
-   - Chrome: sign in, then add the Claude and ChatGPT extensions.
+   - Brave: add [Browse](https://chromewebstore.google.com/detail/mfnicocicmmlkpjnaffgihfjhdgjkdjg).
+     Run `browse pair` and enter its code in the extension. The daily sync
+     selects Brave once paired.
    - Rex: sign in. Setup installs it from its public update feed. Then finish
      its Tailscale sign-in, from the link `rex server status` shows: the
      synced Rex settings turn its tailnet node on, and the other Macs reach

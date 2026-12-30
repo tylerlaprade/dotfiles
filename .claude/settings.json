@@ -76,7 +76,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+        "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
         "hooks": [
           {
             "type": "command",
@@ -260,6 +260,10 @@
           {
             "type": "command",
             "command": "/opt/homebrew/bin/claude-title hook"
+          },
+          {
+            "type": "command",
+            "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/$PPID\" ] || exec \"$HOME/.local/share/agents/current/bossman/bin/scan-carry\""
           },
           {
             "type": "command",

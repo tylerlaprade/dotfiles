@@ -247,9 +247,23 @@ finish_worker_trial() {
   return 0
 }
 
+select_brave() {
+  local browse="$HOME/.local/bin/browse" brave state
+  [[ -x "$browse" ]] || return 0
+  state=$("$browse" status --json) || return 1
+  brave=$(jq -r '
+    .extension | [.browsers[]? | select(.name | startswith("Brave on "))] as $brave
+    | if any($brave[]; .preferred) then empty
+      elif ($brave | length) == 1 then $brave[0].id
+      elif ($brave | length) > 1 then error("Choose a Brave profile with browse set browser")
+      else empty end' <<<"$state") || return 1
+  [[ -z "$brave" ]] || "$browse" set browser "$brave"
+}
+
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  reported_step "Browse browser" select_brave
   reported_step "Codex worker profiles" finish_worker_trial
   reported_step "tool upgrades" "$DOTFILES/scripts/sync/upgrade-tools.sh"
   github_step "recovery update check" "$SNAPSHOT/scripts/sync/check-recovery-updates.py"

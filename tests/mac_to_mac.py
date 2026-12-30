@@ -83,10 +83,10 @@ IN_EVERY_OLD_HOME = (
 )
 CLAUDE_CONFIG_CHOICES: dict[str, object] = {
     "respectGitignore": False,
-    "claudeInChromeDefaultEnabled": True,
     "externalEditorContext": True,
 }
 OLD_CLAUDE_ACCOUNT: dict[str, object] = {
+    "claudeInChromeDefaultEnabled": True,
     "oauthAccount": {"emailAddress": "old-account@example.com"},
     "userID": "old-user-id",
     "machineID": "old-machine-id",

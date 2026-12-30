@@ -25,7 +25,7 @@
         ]
       },
       {
-        "matcher": "browser_.*",
+        "matcher": ".*browse.*",
         "hooks": [
           {
             "type": "command",

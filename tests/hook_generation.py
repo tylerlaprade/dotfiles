@@ -71,14 +71,14 @@ class GlobalHooksTest(unittest.TestCase):
         source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
         hooks = generate(source, ANTIGRAVITY[0])
         by_matcher = {str(block["matcher"]): block for block in hooks["PreToolUse"]}
-        self.assertEqual(set(by_matcher), {"run_command", "browser_.*"})
+        self.assertEqual(set(by_matcher), {"run_command", ".*browse.*"})
         commands = {
             matcher: str(cast("list[Record]", block["hooks"])[0]["command"])
             for matcher, block in by_matcher.items()
         }
         self.assertIn("antigravity-hook", commands["run_command"])
         self.assertIn("heavy-guard.sh --harness antigravity", commands["run_command"])
-        self.assertIn("outward_acts.py", commands["browser_.*"])
+        self.assertIn("outward_acts.py", commands[".*browse.*"])
         saved = cast("Record", json.loads((ROOT / ANTIGRAVITY[1]).read_text()))
         self.assertEqual(saved[ANTIGRAVITY[2]], hooks)
         self.assertIn("session-guard", saved)

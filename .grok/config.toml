@@ -51,8 +51,6 @@ default_reasoning_effort = "high"
 
 [plugins]
 enabled = [
-    "browser-use",
-    "chrome-devtools-mcp",
     "sentry",
     "stripe",
 ]

@@ -251,8 +251,8 @@
   the argument for an encrypted archive. On the receiving Mac, `restore.sh` accepts
   either and saves a differing settings file as `<name>.pre-restore-<time>`.
   - Projects, `~/Documents`, `~/Desktop` and Claude memories stay put. From
-    `~/.claude.json` only `respectGitignore`, `claudeInChromeDefaultEnabled` and
-    `externalEditorContext` travel. Restore merges those three `/config` choices and
+    `~/.claude.json` only `respectGitignore` and
+    `externalEditorContext` travel. Restore merges those two `/config` choices and
     keeps the receiving Mac's sign-in and IDs.
   - Of the SSH files only `~/.ssh/config` travels. Each Mac keeps its own key and
     `known_hosts`. Restore adds GitHub's published host keys for its

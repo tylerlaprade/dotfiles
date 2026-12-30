@@ -61,6 +61,9 @@ CRATE_PROGRAMS = {
 }
 FIXED_ANSWERS = {
     "agy": {"update": ""},
+    "browse": {
+        "install --agent claude codex grok opencode antigravity --no-open --no-wait --no-modify-path": "",
+    },
     "bun": {"upgrade": ""},
     "claude": {"update": ""},
     "codex": {"update": ""},
@@ -503,6 +506,10 @@ def install_muse() -> None:
     link(HOME / ".local/bin/muse", STANDIN)
 
 
+def install_browse() -> None:
+    link(HOME / ".local/bin/browse", STANDIN)
+
+
 def install_opencode() -> None:
     link(HOME / ".opencode/bin/opencode", STANDIN)
 
@@ -514,6 +521,7 @@ def install_agy(arguments: list[str]) -> None:
 
 
 INSTALLERS: dict[str, tuple[list[str], Callable[[], None]]] = {
+    "install-browse": (["--no-setup"], install_browse),
     "install-bun": ([], install_bun),
     "install-claude": ([], install_claude),
     "install-codex": ([], install_codex),

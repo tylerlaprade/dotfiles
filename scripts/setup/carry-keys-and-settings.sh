@@ -154,10 +154,10 @@ done
 
 # Claude Code keeps these /config choices only in ~/.claude.json, beside the
 # account and machine IDs that stay with this Mac.
-echo "  ~/.claude.json: respectGitignore, claudeInChromeDefaultEnabled, externalEditorContext"
+echo "  ~/.claude.json: respectGitignore, externalEditorContext"
 if [[ -f "$HOME/.claude.json" ]]; then
   mkdir -p "$BACKUP_DIR/agent-settings"
-  jq 'with_entries(select(.key | IN("respectGitignore", "claudeInChromeDefaultEnabled", "externalEditorContext")))' \
+  jq 'with_entries(select(.key | IN("respectGitignore", "externalEditorContext")))' \
     "$HOME/.claude.json" >"$BACKUP_DIR/agent-settings/claude-config-choices.json"
 else
   echo "    (not found, skipping)"

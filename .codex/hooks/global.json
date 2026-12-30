@@ -15,7 +15,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*(chrome|browser|playwright|puppeteer|github).*",
+        "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
         "hooks": [
           {
             "type": "command",
@@ -82,6 +82,10 @@
           {
             "type": "command",
             "command": "${HOME}/.cargo/bin/session-guard activity"
+          },
+          {
+            "type": "command",
+            "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/${CODEX_THREAD_ID:-$PPID}\" ] || exec \"$HOME/.local/share/agents/current/bossman/bin/scan-carry\""
           },
           {
             "type": "command",
