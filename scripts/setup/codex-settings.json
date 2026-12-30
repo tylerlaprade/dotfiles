@@ -89,7 +89,9 @@
     "task-progress",
     "pull-request-number",
     "branch-changes",
-    "context-window-size"
+    "context-window-size",
+    "thread-name",
+    "thread-title"
   ],
   "tui.status_line_use_colors": true,
   "tui.terminal_title": [
