@@ -418,10 +418,6 @@ if [[ -z "${RUN_BY_INSTALL:-}" ]] && command -v codex >/dev/null 2>&1; then
   reported_step "Codex hook trust" "$DOTFILES/scripts/sync/trust-codex-hooks.py"
 fi
 
-# Antigravity CLI (agy) global context. It took over the old
-# Gemini CLI home at ~/.gemini and still reads GEMINI.md there.
-mkdir -p "$HOME/.gemini"
-link "$DOTFILES/.agents/AGENTS.md" "$HOME/.gemini/GEMINI.md"
 mkdir -p "$HOME/.gemini/config"
 link "$DOTFILES/.gemini/config/hooks.json" "$HOME/.gemini/config/hooks.json"
 mkdir -p "$HOME/.config/opencode/plugins"

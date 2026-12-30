@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+import antigravity_rules
 import threeway
 from settings_text import MISSING, KeyPath, parse_jsonc, patch_json, patch_toml
 
@@ -421,6 +422,8 @@ def main() -> None:
         failed = False
         for copy in COPIES:
             try:
+                if copy.name == "antigravity-settings" and copy.repo.is_file():
+                    antigravity_rules.sync(copy.repo.parents[2], copy.live.parents[2])
                 carry(copy, live_only=live_only)
             except OSError, TypeError, ValueError, IndexError:
                 print(

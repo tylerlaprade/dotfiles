@@ -129,6 +129,52 @@ class AppSettingsTest(SettingsHome):
             script.main()
         return said.getvalue()
 
+    def test_antigravity_receives_every_shared_rule_with_no_truncated_lines(
+        self,
+    ) -> None:
+        repo = self.root / "repo"
+        home = self.root / "home"
+        settings = Path(".gemini/antigravity-cli/settings.json")
+        shared = repo / ".agents/AGENTS.md"
+        presentation = repo / ".gemini/antigravity-cli/presentation.md"
+        first = home / ".gemini/GEMINI.md"
+        second = home / ".gemini/config/AGENTS.md"
+        shared.parent.mkdir(parents=True)
+        presentation.parent.mkdir(parents=True)
+        first.parent.mkdir(parents=True)
+        first.symlink_to(shared)
+        _ = presentation.write_bytes(
+            (REPOSITORY / ".gemini/antigravity-cli/presentation.md").read_bytes()
+        )
+        _ = (repo / settings).write_text("{}")
+        copy = script.Copy(
+            "antigravity-settings",
+            repo / settings,
+            home / settings,
+            json.loads,
+            script.patch_json,
+        )
+        self.enterContext(mock.patch.object(script, "COPIES", (copy,)))
+        for source, args in (
+            ((REPOSITORY / ".agents/AGENTS.md").read_bytes(), ()),
+            (("- " + "界" * 4600 + "\n  continued\n").encode() * 2, ("--live-only",)),
+        ):
+            _ = shared.write_bytes(source)
+            _ = self.sync(*args)
+            self.assertLessEqual(first.stat().st_size, 24_000)
+            self.assertLessEqual(second.stat().st_size, 24_000)
+            self.assertTrue(second.read_bytes().startswith(b"- "))
+            self.assertEqual(
+                first.read_bytes() + second.read_bytes(),
+                source + b"\n" + presentation.read_bytes(),
+            )
+            self.assertEqual(shared.read_bytes(), source)
+        before = (first.read_bytes(), second.read_bytes())
+        _ = shared.write_bytes(b"- " + b"x" * 24_000 + b"\n- next\n")
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            _ = self.sync()
+        self.assertEqual((first.read_bytes(), second.read_bytes()), before)
+
     def agreed(self, text: str) -> None:
         self.repo.write_text(text)
         self.live.write_text(text)
