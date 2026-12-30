@@ -488,6 +488,28 @@ class RestartChangedAgentsTest(unittest.TestCase):
             result.stdout,
         )
 
+    def test_the_charm_service_restarts_by_itself_only_while_no_charm_is_paired(
+        self,
+    ) -> None:
+        label = "com.tylerlaprade.bossman-mini"
+        self.agent(label, started=self.now - HOUR)
+        self.commit("agent")
+        opencharm = self.bin / "opencharm"
+        for answer, calls in (
+            ("echo 'desk charm connected'", []),
+            ("echo 'No charms paired yet.'; exit 1", []),
+            (
+                "echo 'No charms paired yet. Start one and run: opencharm pair <code>'",
+                [f"kickstart -k {DOMAIN}/{label}"],
+            ),
+        ):
+            with self.subTest(answer=answer):
+                opencharm.write_text(f"#!/bin/bash\n{answer}\n")
+                opencharm.chmod(0o755)
+                result = self.restart()
+                self.assertEqual(self.calls(), calls, result.stderr)
+                self.assertEqual("once Tyler agrees" in result.stdout, calls == [])
+
     def test_the_job_running_this_and_unloaded_agents_are_left_alone(self) -> None:
         self.agent("test.sync", started=self.now - HOUR)
         self.agent("test.unloaded", loaded=False)

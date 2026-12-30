@@ -14,8 +14,8 @@ A job on a schedule starts its program fresh each time, so it is never cut off w
 and a changed one waits for a run that finds the job idle. When loading an agent again fails after it was unloaded, the
 next run loads it. --leave names the job running this, the daily sync, which a restart would end; the settings-only run
 passes --only with that job, so it is loaded again from outside itself. An agent in NEVER_RESTARTED is one Tyler would
-notice restarting, so it is only listed on stdout as waiting for its restart, which Bossman tells him about first; what
-was restarted goes to stderr. A link whose plist is gone is left for the sync's sweep of stale links.
+notice restarting, so it is only listed on stdout as waiting for its restart, which Bossman tells him about first,
+unless IDLE_ANSWERS shows that nothing is using it; what was restarted goes to stderr. A link whose plist is gone is left for the sync's sweep of stale links.
 
   restart-changed-agents.py [--leave LABEL | --only LABEL]
 """
@@ -28,6 +28,7 @@ import errno
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -61,6 +62,12 @@ NEVER_RESTARTED = {
     "com.tylerlaprade.lspmux": "lspmux, which serves his editor's language servers",
     "com.tylerlaprade.bossman-mini": "Bossman Mini's charm on the desktop",
 }
+IDLE_ANSWERS = {
+    "com.tylerlaprade.bossman-mini": (
+        ("opencharm", "status"),
+        "No charms paired yet",
+    ),
+}
 LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 PROC_PIDREGIONPATHINFO = 8
 PATH_BUFFER_SIZE = 4096
@@ -73,6 +80,16 @@ UNLOAD_POLL_SECONDS = 0.1
 class Options(argparse.Namespace):
     leave: str | None = None
     only: str | None = None
+
+
+def idle(label: str) -> bool:
+    if label not in IDLE_ANSWERS:
+        return False
+    (program, *arguments), answer = IDLE_ANSWERS[label]
+    if shutil.which(program) is None:
+        return False
+    shown = run(program, *arguments)
+    return shown.returncode == 0 and answer in shown.stdout
 
 
 def never_restarted(label: str) -> str | None:
@@ -293,7 +310,7 @@ def brought_up_to_date(
     if len(changed) + len(removed) == 0:
         return None
     noticed = never_restarted(label)
-    if noticed is not None:
+    if noticed is not None and not idle(label):
         print(waiting_line(label, noticed, plist, changed, removed))
         return None
     replanned = plist.resolve() in changed
