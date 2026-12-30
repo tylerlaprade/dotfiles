@@ -14,8 +14,7 @@
       "command": "/Users/tyler/.local/bin/browse",
       "args": [
         "mcp"
-      ],
-      "type": "stdio"
+      ]
     }
   },
   "hooks": {
