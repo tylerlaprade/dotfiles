@@ -219,6 +219,18 @@ class BackgroundHelpersTest(unittest.TestCase):
         self.assertEqual(usage_report(result.stdout)["error"], "keychain unavailable")
         self.assertFalse(self.calls.exists())
 
+    def test_a_keychain_check_cut_off_by_a_pause_is_asked_again(self) -> None:
+        asked = self.root / "asked"
+        (self.root / "scripts/keychain-unlocked.py").write_text(
+            "import pathlib, time\n"
+            f"asked = pathlib.Path({str(asked)!r})\n"
+            "if not asked.exists():\n"
+            "    asked.touch()\n"
+            "    time.sleep(300)\n"
+        )
+        result = self.run_helper("claude-usage", "--fresh")
+        self.assertEqual(usage_report(result.stdout)["error"], "no login")
+
     def test_locked_keychain_preserves_usage_without_reading_credentials(self) -> None:
         self.environment["FAKE_KEYCHAIN_STATUS"] = "1"
         self.cache.write_text(json.dumps({"ok": True, "fable": 23, "fetched_at": 0}))

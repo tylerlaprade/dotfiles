@@ -138,10 +138,18 @@ if [[ ! -x "$homebrew_python" ]]; then
   echo "claude-usage: $homebrew_python is missing; run: brew install python" >&2
   emit_stale "no python"
 fi
-timeout 2 "$homebrew_python" "$keychain_check" 2>/dev/null || emit_stale "keychain unavailable"
+for _ in first again_after_a_timeout; do
+  keychain_status=0
+  timeout 2 "$homebrew_python" "$keychain_check" 2>/dev/null || keychain_status=$?
+  [[ "$keychain_status" -eq 124 ]] || break
+done
+[[ "$keychain_status" -eq 0 ]] || emit_stale "keychain unavailable"
 
-credential_status=0
-blob=$(timeout 5 security find-generic-password -a "$USER" -s "Claude Code-credentials" -w 2>/dev/null) || credential_status=$?
+for _ in first again_after_a_timeout; do
+  credential_status=0
+  blob=$(timeout 5 security find-generic-password -a "$USER" -s "Claude Code-credentials" -w 2>/dev/null) || credential_status=$?
+  [[ "$credential_status" -eq 124 ]] || break
+done
 if [[ -z "$blob" ]]; then
   if [[ "$credential_status" -ne 44 ]] && [[ "$credential_status" -ne 0 ]]; then
     mkdir -p "${HOME}/.claude" 2>/dev/null
