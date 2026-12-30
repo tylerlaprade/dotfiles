@@ -58,9 +58,8 @@ class CarriedDataTest(ScratchPush):
 @final
 class WaitingConnectionTest(unittest.TestCase):
     def test_ssh_keeps_the_connection_alive_while_the_tests_run(self) -> None:
-        for name in ("dotfiles", "agents"):
-            with self.subTest(repository=name):
-                config = REPOSITORY / ".config" / "git" / f"{name}.gitconfig"
+        for config in REPOSITORY.glob(".config/git/*.gitconfig"):
+            with self.subTest(config=config.name):
                 command = subprocess.run(
                     ["git", "config", "--file", config, "--get", "core.sshCommand"],
                     check=False,
