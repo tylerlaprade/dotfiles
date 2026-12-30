@@ -28,7 +28,14 @@ allow_prompt() {
 input=$(cat)
 bin=$HOME/.local/share/agents/current/bossman/bin
 if [[ $harness == codex ]]; then
-  IFS=$'\x1f' read -r scope turn < <(print -r -- "$input" | jq -r '[.session_id, .turn_id] | map(. // "") | join("\u001f")')
+  IFS=$'\x1f' read -r scope turn literal_read < <(print -r -- "$input" | jq -r '
+    def literal_read:
+      .tool_name == "Bash" and (.tool_input.command | type == "string" and (
+        . == "rex version" or . == "rex hosts" or . == "rex hosts list" or
+        . == "git --no-optional-locks -c core.fsmonitor=false status --ignore-submodules=all" or
+        test("\\Agh issue view [0-9]+ (-R|--repo) tylerlaprade/[a-zA-Z0-9_-]+ --json (title|number|state|labels)\\z") or
+        test("\\Aruff check --no-fix [a-zA-Z0-9_][a-zA-Z0-9_./-]*[.]py\\z")));
+    [.session_id // "", .turn_id // "", (literal_read | tostring)] | join("\u001f")')
   subject=$($bin/leads hook-session "$scope" "$turn")
   if [[ -z $subject ]]; then
     print -u2 'claude-prompt-broker: native owning thread is unverified; the normal approval remains available'
@@ -48,7 +55,7 @@ id=${EPOCHREALTIME/./}-$$
 broker_protocol=''
 [[ ! -r $bin/../../lib/prompt_responses.py ]] || broker_protocol=bossman-fifo/2
 IFS=$'\x1f' read -r session transcript tool folder < <(print -r -- "$input" | jq -r '[.session_id, if .harness != "codex" and .agent_id and (.transcript_path // "") != "" then (.transcript_path | rtrimstr(".jsonl")) + "/subagents/agent-\(.agent_id).jsonl" else .transcript_path end, .tool_name, .cwd] | map(. // "") | join("\u001f")')
-if [[ $harness == codex && ( $tool == Bash || $tool == apply_patch || $tool == mcp__browse__* ) && -L ${CODEX_HOME:-$HOME/.codex}/worker-$scope.config.toml ]]; then
+if [[ $harness == codex && ( $tool == Bash || $tool == apply_patch || $tool == write_stdin || $tool == mcp__browse__* ) && -L ${CODEX_HOME:-$HOME/.codex}/worker-$scope.config.toml ]]; then
   expected="on-request, auto_review, workspace-write"
   review=unknown
   if [[ -r $transcript ]]; then
@@ -58,13 +65,37 @@ if [[ $harness == codex && ( $tool == Bash || $tool == apply_patch || $tool == m
       | [.approval_policy, .approvals_reviewer, .sandbox_policy.type] | map(. // "unknown") | join(", ")') || review=unknown
   fi
   if [[ $review == "$expected" ]]; then
-    [[ $tool != Bash ]] || exit 0
-    if /opt/homebrew/bin/python3 -IS "${0:A:h:h}/codex_review.py" <<< "$input"; then
-      if [[ $tool == mcp__browse__* ]]; then
-        allow_prompt
-      fi
-      exit 0
-    fi
+    case $tool in
+      Bash)
+        if [[ $literal_read == true ]]; then
+          allow_prompt
+        fi
+        exit 0
+        ;;
+      write_stdin)
+        IFS=$'\x1f' read -r item terminal decision < <(print -r -- "$input" | jq -r '
+          .tool_input
+          | select((.parent_call_id | type) == "string" and (.session_id | type) == "number" and (.chars | type) == "string")
+          | select(.parent_call_id | test("\\Aexec-[a-zA-Z0-9-]+\\z"))
+          | [.parent_call_id, .session_id, (if .chars == "" or .chars == "\u0003" or .chars == "\u0004" then "allow" else "review" end)]
+          | join("\u001f")')
+        if [[ -n $decision ]] && "$bin/codex-send" --owns-terminal "$session" "$item" "$terminal"; then
+          if [[ $decision == allow ]]; then
+            allow_prompt
+          fi
+          exit 0
+        fi
+        ;;
+      apply_patch|mcp__browse__*)
+        if /opt/homebrew/bin/python3 -IS "${0:A:h:h}/codex_review.py" <<< "$input"; then
+          if [[ $tool == mcp__browse__* ]]; then
+            allow_prompt
+          fi
+          exit 0
+        fi
+        ;;
+      *) print -u2 "claude-prompt-broker: unhandled tool $tool" ;;
+    esac
   elif [[ $session != $scope ]]; then
     issue="Codex helper $session has missing or mismatched Auto-review settings. Parent $scope requires $expected. Found ${review:-unknown}."
     input=$(print -r -- "$input" | jq -c --arg issue "$issue" '. + {review_issue: $issue}')

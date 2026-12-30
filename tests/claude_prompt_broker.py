@@ -492,7 +492,7 @@ class BrokerTest(unittest.TestCase):
         (self.fake / "codex" / f"worker-{SESSION}.config.toml").unlink()
         self.assert_patch_held(patch, helper=True)
 
-    def browse_request(
+    def tool_request(
         self, name: str, args: dict[str, object], *, helper: bool = False
     ) -> subprocess.Popen[str]:
         broker = self.start("--harness", "codex")
@@ -563,14 +563,14 @@ class BrokerTest(unittest.TestCase):
                 (self.fake / "own-session").unlink()
             for tool, args in reads:
                 with self.subTest(tool=tool, args=args, helper=helper):
-                    broker = self.browse_request(
+                    broker = self.tool_request(
                         f"mcp__browse__{tool}", args, helper=helper
                     )
                     self.assertEqual(parse_json(self.released(broker)), ALLOW)
                     self.assertFalse((self.fake / "holder-calls").exists())
 
-    def assert_browse_held(self, tool: str, args: dict[str, object]) -> None:
-        broker = self.browse_request(tool, args, helper=True)
+    def assert_tool_held(self, tool: str, args: dict[str, object]) -> None:
+        broker = self.tool_request(tool, args, helper=True)
         fifo = self.held_prompt()
         _ = fifo.write_text("ask\n")
         self.assertEqual(self.released(broker), "")
@@ -604,16 +604,16 @@ class BrokerTest(unittest.TestCase):
             "execute",
         ):
             with self.subTest(tool=tool):
-                self.assert_browse_held(f"mcp__browse__{tool}", {})
-        self.assert_browse_held("mcp__other__status", {})
-        self.assert_browse_held("mcp__browse_extra__snapshot", {})
-        self.assert_browse_held("mcp__browse__tabs", {"action": "close", "tab": 1})
-        self.assert_browse_held("mcp__browse__tabs", {"action": "unknown"})
-        self.assert_browse_held(
+                self.assert_tool_held(f"mcp__browse__{tool}", {})
+        self.assert_tool_held("mcp__other__status", {})
+        self.assert_tool_held("mcp__browse_extra__snapshot", {})
+        self.assert_tool_held("mcp__browse__tabs", {"action": "close", "tab": 1})
+        self.assert_tool_held("mcp__browse__tabs", {"action": "unknown"})
+        self.assert_tool_held(
             "mcp__browse__tabs", {"action": "new", "url": "javascript:alert(1)"}
         )
-        self.assert_browse_held("mcp__browse__screenshot", {"path": "local.png"})
-        self.assert_browse_held("mcp__browse__snapshot", {"unknown": True})
+        self.assert_tool_held("mcp__browse__screenshot", {"path": "local.png"})
+        self.assert_tool_held("mcp__browse__snapshot", {"unknown": True})
         for code in (
             'await ref("e12").click()',
             "await snapshot(); await page.keyboard.press('Enter')",
@@ -634,7 +634,7 @@ class BrokerTest(unittest.TestCase):
             "",
         ):
             with self.subTest(code=code):
-                self.assert_browse_held("mcp__browse__execute", {"code": code})
+                self.assert_tool_held("mcp__browse__execute", {"code": code})
 
     def test_browse_requires_enrollment_and_all_three_helper_settings(self) -> None:
         self.enrolled_parent()
@@ -644,10 +644,80 @@ class BrokerTest(unittest.TestCase):
             ("on-request", "auto_review", "read-only"),
         ):
             self.turn_context(policy, reviewer, sandbox)
-            self.assert_browse_held("mcp__browse__status", {})
+            self.assert_tool_held("mcp__browse__status", {})
         self.turn_context("on-request", "auto_review", "workspace-write")
         (self.fake / "codex" / f"worker-{SESSION}.config.toml").unlink()
-        self.assert_browse_held("mcp__browse__status", {})
+        self.assert_tool_held("mcp__browse__status", {})
+
+    def test_only_complete_literal_read_commands_get_a_direct_grant(self) -> None:
+        self.enrolled_parent()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        (self.fake / "no-lead").touch()
+        reads = (
+            "rex version",
+            "rex hosts",
+            "rex hosts list",
+            "gh issue view 123 -R tylerlaprade/agents --json title",
+            "ruff check --no-fix scripts/codex_review.py",
+            "git --no-optional-locks -c core.fsmonitor=false status --ignore-submodules=all",
+        )
+        for command in (
+            *reads,
+            "rex hosts remove old",
+            "rex hosts; rex version",
+            "rex version\ntrue",
+            "rex version\n",
+            "rex version > out",
+            "gh issue view 123 -R another/project --json title",
+            "gh issue view $(date) -R tylerlaprade/agents --json title",
+            "ruff check --fix file.py",
+            "ruff check --no-fix --fix",
+            "git status",
+            "git push",
+            "agent-ledger close 123 done",
+            "agent-send lead hello",
+        ):
+            with self.subTest(command=command):
+                result = self.released(
+                    self.tool_request("Bash", {"command": command}, helper=True)
+                )
+                if command in reads:
+                    self.assertEqual(parse_json(result), ALLOW)
+                else:
+                    self.assertEqual(result, "")
+
+    def test_input_control_only_for_the_verified_threads_own_live_command(self) -> None:
+        self.enrolled_parent()
+        self.turn_context("on-request", "auto_review", "workspace-write")
+        terminal = self.tools / "codex-send"
+        _ = terminal.write_text(
+            '#!/bin/sh\n[ "$*" = "--owns-terminal helper exec-test 1234" ]\n'
+        )
+        terminal.chmod(0o755)
+        base: dict[str, object] = {"parent_call_id": "exec-test", "session_id": 1234}
+        (self.fake / "no-lead").touch()
+        for chars in ("", "\x03", "\x04", "go\n", "\x03\n", "\x04more", "\n"):
+            broker = self.tool_request(
+                "write_stdin", base | {"chars": chars}, helper=True
+            )
+            output = self.released(broker)
+            if chars in ("", "\x03", "\x04"):
+                self.assertEqual(parse_json(output), ALLOW)
+            else:
+                self.assertEqual(output, "")
+            self.assertFalse((self.fake / "holder-calls").exists())
+        (self.fake / "no-lead").unlink()
+        invalid: list[dict[str, object]] = [
+            {"session_id": 1234, "chars": ""},
+            base,
+            base | {"session_id": 2, "chars": "\x03"},
+            base | {"parent_call_id": "exec-elsewhere", "chars": "\x04"},
+            base | {"parent_call_id": "exec-test\x1f1234\x1fallow\n", "chars": "text"},
+        ]
+        for args in invalid:
+            self.assert_tool_held("write_stdin", args)
+        self.turn_context("on-request", "user", "workspace-write")
+        self.assert_tool_held("write_stdin", base | {"chars": ""})
 
     def test_codex_native_approval_keeps_source_and_works_without_a_claude_transcript(
         self,
