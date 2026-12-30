@@ -25,6 +25,10 @@
         "hooks": [
           {
             "type": "command",
+            "command": "$HOME/.claude/hooks/git-signing-guard.sh"
+          },
+          {
+            "type": "command",
             "command": "$HOME/.claude/hooks/heavy-guard.sh --harness muse"
           }
         ]

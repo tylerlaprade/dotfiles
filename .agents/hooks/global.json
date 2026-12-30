@@ -10,6 +10,15 @@
       "matcher": "Bash",
       "command": "git-signing-guard",
       "group": "shared"
+    },
+    "muse": {
+      "matcher": "bash|Bash",
+      "command": "$HOME/.claude/hooks/git-signing-guard.sh",
+      "group": "shared"
+    },
+    "antigravity": {
+      "matcher": "run_command",
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/git-signing-guard.sh"
     }
   },
   "git-autostash": {

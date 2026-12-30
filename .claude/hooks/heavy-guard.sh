@@ -217,7 +217,7 @@ rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 rex_keep_open='^(.*)([[:space:]]--keep-open(=true)?)([[:space:]]|$)'
 rex_command_separator='^[[:space:]]--[[:space:]]+'
 logs_its_output='zsh -c '"'"'\"$@\" >LOG 2>&1'"'"' - '
-xcodebuild_query='^[^;&|]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:]]|$)'
+xcodebuild_query='^[^;&|()]*[[:space:]]-(version|showsdks|list|showBuildSettings|showBuildSettingsForIndex|showdestinations|showTestPlans|showComponent|checkFirstLaunchStatus|find|help|usage|license)([[:space:];&|)]|$)'
 
 cargo_listing='^[[:space:]]+--list([[:space:]]|$|[;&|)])'
 tool_help='^[[:space:]]+(--help|-h)([[:space:]]|$|[;&|)])'
