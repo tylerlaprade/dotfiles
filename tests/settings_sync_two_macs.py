@@ -132,7 +132,6 @@ class ShortcutsTest(SettingsTest):
                 "endo_vanilla_dictation_toggle_key": "holdRightOption",
                 "endo_vanilla_dictation_auto_send_enabled": True,
                 "endo_vanilla_dictation_streaming_enabled": False,
-                "endo_vanilla_quick_invoke_binding": "optionSpace",
             },
         )
         self.host.pull_from(self.laptop)

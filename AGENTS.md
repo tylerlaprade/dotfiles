@@ -24,6 +24,12 @@
   ledger feedback once for each installed app or `~/.config` folder whose
   settings no sync carries. Carry it, or record in
   `scripts/setup/app-settings.conf` how it travels or why it stays.
+- The private settings sync uses `scripts/sync/private_settings.py` to
+  select typed preferences from mixed files and defaults domains. It uses
+  the same merge and undo records as the other settings. Only validated
+  choices enter `dotfiles-private/settings/`. When both Macs start with
+  different choices, each keeps its own until the choices agree. The sync
+  waits to change JSON files while the app is open.
 - Most config files in `~/.config/` are symlinked from this repo, but some (like `helix/languages.toml`) are separate copies with a split/merge workflow (e.g. to keep secrets out of the repo). Before editing a config, check with `readlink` whether the live file is a symlink or a copy. If it's a copy, edit the live file at `~/.config/` directly, then sync the change back here.
 - The settings files apps write for themselves are copies too: Claude Code's `.claude/settings.json`, Zed's
   `.config/zed/settings.json`, Antigravity's `.gemini/antigravity-cli/settings.json` and Grok's

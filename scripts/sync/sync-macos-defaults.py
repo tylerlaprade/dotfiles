@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, Union, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.parsers.expat import ExpatError
 
+import private_settings
 import threeway
 
 if TYPE_CHECKING:
@@ -594,7 +595,10 @@ def export_domain(
 
     entries: Entries = {}
     whitelist = key_whitelists.get(domain)
+    private = private_settings.names(domain)
     for key in sorted(exported):
+        if key in private:
+            continue
         if whitelist is not None and key not in whitelist:
             continue
         val = exported[key]
@@ -872,10 +876,13 @@ def load_domain_base(domain: str) -> threeway.Sides[Entry] | None:
 def tracked(domain: str, entries: Entries) -> Entries:
     whitelist = key_whitelists.get(domain)
     blacklist = global_key_blacklist + domains_to_export[domain]
+    private = private_settings.names(domain)
     return {
         k: v
         for k, v in entries.items()
-        if (whitelist is None or k in whitelist) and not is_untracked(k, blacklist)
+        if k not in private
+        and (whitelist is None or k in whitelist)
+        and not is_untracked(k, blacklist)
     }
 
 
@@ -1895,6 +1902,20 @@ else:
     sync_default_apps()
     sync_dock()
     sync_night_shift()
+    if (
+        not (
+            options.seed
+            or options.dry_run
+            or options.adopt
+            or options.confirm_default_apps
+        )
+        and (Path.home() / "Code/dotfiles-private/.git").is_dir()
+    ):
+        not_landed.extend(
+            private_settings.sync(
+                read_system_domain, set_preference, installed_bundle_ids()
+            )
+        )
 
 services = {
     "com.apple.dock": "Dock",

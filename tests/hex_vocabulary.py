@@ -216,6 +216,29 @@ class SettingsCompatibilityTest(VocabularyTest):
         self.assertNotEqual(self.host.run_sync().returncode, 0)
         self.assertEqual(self.host.live_vocabulary(), {})
 
+    def test_replay_options_are_private_and_routing_never_travels(self) -> None:
+        (self.host.private / ".git").mkdir()
+        live = self.host.live / "settings.json"
+        test: dict[str, object] = {
+            "capture.replay_hotkey": None,
+            "labs.annotate_replay": True,
+        }
+        _ = live.write_text(json.dumps({**test, "capture.routing": {"apps": ["fake"]}}))
+        self.host.sync()
+        path = self.host.private / "settings/Hex.json"
+        self.assertEqual(cast("dict[str,object]", json.loads(path.read_text())), test)
+        self.assertFalse((self.host.repo / "scripts/setup/hex-settings.json").exists())
+        _ = path.write_text(json.dumps({**test, "labs.annotate_replay": False}))
+        self.host.sync()
+        self.assertEqual(
+            cast("dict[str,object]", json.loads(live.read_text())),
+            {
+                **test,
+                "labs.annotate_replay": False,
+                "capture.routing": {"apps": ["fake"]},
+            },
+        )
+
     def test_each_mac_applies_a_shared_setting_once_its_hex_supports_it(self) -> None:
         shared = {"indicator_position": "bottom", "labs.airpods_stereo": True}
         repo_settings = self.host.repo / "scripts/setup/hex-settings.json"

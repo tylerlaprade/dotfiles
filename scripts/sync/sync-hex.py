@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+import private_settings
 import threeway
 
 SETTINGS_PATH = Path(__file__).absolute().parents[1] / "setup" / "hex-settings.json"
@@ -73,6 +74,7 @@ def read_live(hex_command: str) -> threeway.JSONObject | None:
         if (
             isinstance(key, str)
             and key not in MACHINE_KEYS
+            and key != "capture.routing"
             and SECRET_RE.search(json.dumps({key: value})) is None
         ):
             live[key] = value
@@ -243,10 +245,34 @@ def matches(live: threeway.JSONObject, key: str, expected: object) -> bool:
     )
 
 
+def private_options(hex_command: str, local: threeway.JSONObject) -> None:
+    def write(_store: str, key: str, value: object) -> str | None:
+        return (
+            None
+            if apply(hex_command, local, {key: cast("threeway.JSONValue", value)})
+            else "Hex refused a setting"
+        )
+
+    private_settings.sync_store(
+        "Hex", PRIVATE_REPOSITORY / "settings", lambda _: read_live(hex_command), write
+    )
+
+
+def public_options(values: threeway.JSONObject) -> threeway.JSONObject:
+    return {k: v for k, v in values.items() if k not in private_settings.names("Hex")}
+
+
 def sync_settings(hex_command: str, *, seed: bool) -> None:
     local = read_live(hex_command)
     if local is None:
         return
+    if (
+        not seed
+        and (PRIVATE_REPOSITORY / ".git").is_dir()
+        and not threeway.takes_only()
+    ):
+        private_options(hex_command, local)
+    local = public_options(local)
     repo_raw = threeway.read_json_object(SETTINGS_PATH)
     if repo_raw is None and SETTINGS_PATH.exists():
         sys.exit("Hex: invalid settings file")
@@ -265,7 +291,7 @@ def sync_settings(hex_command: str, *, seed: bool) -> None:
         reread = read_live(hex_command)
         if reread is None:
             sys.exit("Hex: settings readback failed")
-        landed = reread
+        landed = public_options(reread)
         threeway.log_applied(
             "hex-settings",
             "Hex",

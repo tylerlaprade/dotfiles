@@ -37,6 +37,7 @@ OTHER_FILES = (
     ".codex/config.toml",
     ".codex/keybindings.json",
     ".config/zed/settings.json",
+    ".config/muse/settings.json",
     ".gemini/antigravity-cli/settings.json",
     ".grok/config.toml",
 )
