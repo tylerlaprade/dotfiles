@@ -116,13 +116,13 @@ class Heavy(Protocol):
 
     def wait_for_turn(
         self, command: list[str], /, *, for_tyler: bool = False
-    ) -> int: ...
+    ) -> tuple[int, bool]: ...
 
     def jobs_ahead(self, ticket: int, /, *, for_tyler: bool = False) -> int: ...
 
     def wait_for_quiet(
         self, command: list[str], /, *, pending: bool = False, for_tyler: bool = False
-    ) -> int | None: ...
+    ) -> tuple[int, bool] | None: ...
 
     def build_for_run(self, command: list[str], /) -> list[str] | None: ...
 
@@ -162,7 +162,12 @@ def load_gate() -> Heavy:
 
 
 gate = load_gate()
-wait_for_turn = gate.wait_for_turn
+
+
+def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
+    return gate.wait_for_turn(command, for_tyler=for_tyler)[0]
+
+
 run = gate.run
 build_for_run = gate.build_for_run
 
@@ -229,6 +234,25 @@ class Gate(unittest.TestCase):
         release.flush()
         return waiter
 
+    def test_promoting_a_waiter_keeps_its_ticket_until_earlier_marked_jobs_leave(
+        self,
+    ) -> None:
+        self.hold_lock(self.slots / "gate")
+        first = self.hold_place(1, for_tyler=True)
+        self.hold_place(2)
+        waiter = self.join_as_waiter("build", 0.02)
+        with mock.patch.object(gate, "tyler_is_waiting", return_value=True):
+            status, said = self.run_main("--promote", str(waiter.pid))
+            self.assertEqual(status, 0, said)
+            self.assertEqual(gate.jobs_ahead(4, for_tyler=True), 2)
+            self.assertTrue(lock_held_by_another_process(self.slots / "waiting-3"))
+            first.kill()
+            first.wait()
+            self.assertEqual(reply(waiter), "turn\n")
+            status, said = self.run_main("--promote", str(waiter.pid))
+            self.assertNotEqual(status, 0)
+            self.assertIn("not waiting", said)
+
     def test_waiters_start_in_the_order_they_arrived(self) -> None:
         holder = self.hold_lock(self.slots / "gate")
         waiters = [
@@ -286,9 +310,6 @@ class Gate(unittest.TestCase):
         self.assertEqual(started, [["true"]])
 
     def test_a_job_yields_the_cpu_unless_tyler_waits_on_it(self) -> None:
-        def stop_before_waiting(_command: list[str], **_options: bool) -> int:
-            raise SystemExit(0)
-
         cases: list[tuple[list[str], list[int]]] = [
             (["true"], [gate.BACKGROUND_NICENESS]),
             (["--for-tyler", "true"], []),
@@ -296,7 +317,7 @@ class Gate(unittest.TestCase):
         for arguments, niceness in cases:
             raised: list[int] = []
             with (
-                mock.patch.object(gate, "wait_for_turn", stop_before_waiting),
+                mock.patch.object(subprocess, "Popen", side_effect=SystemExit(0)),
                 mock.patch.object(gate, "tyler_is_waiting", return_value=True),
                 mock.patch.object(os, "nice", raised.append),
                 mock.patch.dict(os.environ),
@@ -326,7 +347,7 @@ class Gate(unittest.TestCase):
             _ = os.environ.pop("HEAVY_JOB", None)
             gate.main()
         self.assertEqual(waited, [False])
-        self.assertEqual(raised, [gate.BACKGROUND_NICENESS])
+        self.assertEqual(raised, [])
 
     def asked_whether_tyler_waits(
         self, answer: Callable[[list[str]], str | None] | None, caller: object
@@ -503,7 +524,7 @@ class Gate(unittest.TestCase):
         ):
             held = gate.wait_for_quiet(["brew", "upgrade"])
         self.assertIsNotNone(held)
-        self.addCleanup(os.close, cast("int", held))
+        self.addCleanup(os.close, cast("tuple[int, bool]", held)[0])
         self.assertIn(
             "waiting for a moment with no heavy job running. After 5 min new jobs wait",
             said.getvalue(),
@@ -536,7 +557,7 @@ class Gate(unittest.TestCase):
             held = gate.wait_for_quiet(["true"], for_tyler=for_tyler)
         self.assertEqual(list(left), [])
         self.assertEqual(self.places(), [])
-        os.close(cast("int", held))
+        os.close(cast("tuple[int, bool]", held)[0])
         self.quiet_request().unlink(missing_ok=True)
         return said.getvalue()
 
@@ -803,7 +824,7 @@ class Gate(unittest.TestCase):
         record.unlink()
         held = gate.wait_for_quiet(["true"], pending=True)
         self.assertIsNotNone(held)
-        os.close(cast("int", held))
+        os.close(cast("tuple[int, bool]", held)[0])
 
     def test_a_job_tyler_waits_on_starts_beside_one_that_runs_alone(self) -> None:
         self.hold_lock(self.slots / "gate")
@@ -1002,7 +1023,7 @@ class Gate(unittest.TestCase):
             os.close(wait_for_turn(["cargo", "build"], for_tyler=True))
         self.assertEqual(
             said.getvalue(),
-            "heavy: waiting while the kernel reports critical memory pressure\n",
+            f"heavy: waiting while the kernel reports critical memory pressure (heavy PID {os.getpid()})\n",
         )
 
     def test_only_so_many_jobs_tyler_waits_on_run_at_once(self) -> None:
@@ -1100,7 +1121,7 @@ class Gate(unittest.TestCase):
             os.close(wait_for_turn(["cargo", "build"]))
         self.assertEqual(
             said.getvalue(),
-            "heavy: waiting while the kernel reports critical memory pressure\n",
+            f"heavy: waiting while the kernel reports critical memory pressure (heavy PID {os.getpid()})\n",
         )
 
     def test_overload_delays_every_job_but_one_tyler_waits_on(self) -> None:

@@ -1,5 +1,6 @@
 #!/opt/homebrew/bin/python3
 """Usage: heavy [--alone [--pending]] [--for-tyler] [--pre-push] COMMAND [ARGUMENT...]
+       heavy --promote PID
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
 enough memory is free, and waits until then, saying once what it waits on. It
@@ -65,6 +66,10 @@ pauses it, and while it runs moves every other job, except a pre-push check, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
 
+Run heavy --promote PID with the heavy process ID from the wait message to
+mark a job already in line for Tyler. It keeps its original place among marked
+jobs. The session asking for promotion must also be one Tyler waits on.
+
 --for-tyler counts only while Tyler waits: his newest message in the session
 that runs the job, or in one that started it, is newer than that session's last
 final reply. A message another session passed on for him counts as his. Agents'
@@ -115,7 +120,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
@@ -123,7 +128,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypedDict, Unpack, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Generator, Iterable, Iterator
     from types import FrameType
 
 type JSON = dict[str, object]
@@ -150,6 +155,7 @@ JOB_STARTED = "HEAVY_STARTED"
 ALONE_PATIENCE_SECONDS = 300
 ALONE_DRAIN_SECONDS = 60
 ALONE_HOLD_SECONDS = 120
+MARKED = b'{"forTyler": true'
 WAITING_PREFIX = "waiting-"
 JOINING_PREFIX = "joining-"
 LINE = "line"
@@ -411,13 +417,44 @@ def tickets_in_line() -> list[int]:
     ]
 
 
-def join_line(
-    command: list[str], *, for_tyler: bool, alone: bool = False
-) -> tuple[int, int]:
+@contextmanager
+def locked_line() -> Generator[None]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     line = os.open(SLOTS / LINE, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.lockf(line, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(line)
+
+
+def promote(arguments: list[str]) -> None:
+    if len(arguments) != 1 or not arguments[0].isdecimal():
+        sys.exit("heavy: use heavy --promote PID with the waiting heavy process ID")
+    pid = arguments[0]
+    eligible = tyler_is_waiting()
+    with locked_line():
+        for ticket, waiter in others_in_line(None):
+            if str(waiter.get("gate")) != pid:
+                continue
+            place = place_in_line(ticket)
+            if not still_held(place):
+                break
+            if not eligible:
+                sys.exit(USAGE_ERROR)
+            if waiter.get("forTyler") is False:
+                with place.open("r+b") as mark:
+                    _ = mark.write(MARKED + b" ")
+            print(f"heavy: marked {named(waiter)} for Tyler", file=sys.stderr)
+            return
+    print(f"heavy: process {pid} is not waiting in line", file=sys.stderr)
+    sys.exit(USAGE_ERROR)
+
+
+def join_line(
+    command: list[str], *, for_tyler: bool, alone: bool = False
+) -> tuple[int, int]:
+    with locked_line():
         ticket = 1 + max(tickets_in_line(), default=0)
         joining = SLOTS / f"{JOINING_PREFIX}{os.getpid()}"
         mark = os.open(joining, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -425,14 +462,12 @@ def join_line(
         os.write(
             mark,
             json.dumps(
-                job_record(command)
-                | ({"forTyler": True} if for_tyler else {})
+                {"forTyler": for_tyler, "gate": os.getpid()}
+                | job_record(command)
                 | ({"alone": True} if alone else {})
             ).encode(),
         )
         joining.rename(place_in_line(ticket))
-    finally:
-        os.close(line)
     return mark, ticket
 
 
@@ -505,15 +540,14 @@ def alone_in_line(ticket: int | None, *, for_tyler: bool = False) -> list[int]:
     ]
 
 
-def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> int:
-    """Waits for the job's turn, and returns the descriptor of the gate, whose shared lock the job holds while it
-    runs."""
-    mark, ticket = join_line(command, for_tyler=for_tyler)
+def wait_for_turn(command: list[str], *, for_tyler: bool = False) -> tuple[int, bool]:
+    turn = Turn(command, for_tyler=for_tyler)
+    turn.take(alone=False)
     try:
-        return wait_in_line(command, ticket, for_tyler=for_tyler)
+        gate = wait_in_line(turn)
     finally:
-        place_in_line(ticket).unlink(missing_ok=True)
-        os.close(mark)
+        turn.leave_line()
+    return gate, turn.for_tyler
 
 
 def quiet_request() -> Path:
@@ -528,9 +562,6 @@ def quiet_asked_by_another() -> bool:
 
 
 class Turn:
-    """The place in line of a job that runs alone, which holds new jobs back, and its request for quiet, which has
-    memory-watch pause the ones running."""
-
     def __init__(self, command: list[str], *, for_tyler: bool) -> None:
         self.command: list[str] = command
         self.for_tyler: bool = for_tyler
@@ -542,9 +573,9 @@ class Turn:
         self.mark: int | None = None
         self.request: int | None = None
 
-    def take(self) -> None:
+    def take(self, *, alone: bool) -> None:
         self.mark, self.ticket = join_line(
-            self.command, for_tyler=self.for_tyler, alone=True
+            self.command, for_tyler=self.for_tyler, alone=alone
         )
         self.since = time.monotonic()
 
@@ -554,9 +585,20 @@ class Turn:
         fcntl.lockf(self.request, fcntl.LOCK_EX)
         written.rename(quiet_request())
 
+    def refresh(self) -> None:
+        if (
+            self.mark is not None
+            and not self.for_tyler
+            and os.pread(self.mark, len(MARKED), 0) == MARKED
+        ):
+            self.for_tyler = True
+            self.patience = self.drain = 0
+
     def leave_line(self) -> None:
         if self.mark is not None and self.ticket is not None:
-            place_in_line(self.ticket).unlink(missing_ok=True)
+            with locked_line():
+                self.refresh()
+                place_in_line(self.ticket).unlink(missing_ok=True)
             os.close(self.mark)
         self.mark = self.ticket = None
 
@@ -598,7 +640,7 @@ class Turn:
                 and len(alone_in_line(None, for_tyler=self.for_tyler)) > 0
             )
             if now >= self.due or joins:
-                self.take()
+                self.take(alone=True)
             return
         if running:
             self.since = now
@@ -623,7 +665,7 @@ def pre_push_runs() -> bool:
 
 def wait_for_quiet(
     command: list[str], *, pending: bool = False, for_tyler: bool = False
-) -> int | None:
+) -> tuple[int, bool] | None:
     """Waits until no other heavy job runs, and returns the descriptor of the gate, whose exclusive lock the job holds
     while it runs. One that is pending waits for nothing, and gets None when it can't start."""
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -644,7 +686,7 @@ def wait_for_quiet(
         if not said:
             said = True
             print(
-                f"heavy: waiting for a moment with no heavy job running. After {turn.patience / 60:.0f} min new jobs "
+                f"heavy PID {os.getpid()}: waiting for a moment with no heavy job running. After {turn.patience / 60:.0f} min new jobs "
                 f"wait for this one, and {turn.drain / 60:.0f} min later those still running are paused until it ends. "
                 f"To wait once for several, run them from one script. Running now: {running_jobs()}",
                 file=sys.stderr,
@@ -654,9 +696,10 @@ def wait_for_quiet(
         cause = turn.waits_on()
         time.sleep(POLL_SECONDS)
         waited.on(cause)
+        turn.refresh()
     turn.leave_line()
     waited.log(command)
-    return gate
+    return gate, turn.for_tyler
 
 
 def holds_every_job(*, for_tyler: bool) -> Hold | None:
@@ -734,18 +777,24 @@ def hold_up(ticket: int, gate: int, *, for_tyler: bool) -> Hold | None:
     )
 
 
-def wait_in_line(command: list[str], ticket: int, *, for_tyler: bool) -> int:
+def wait_in_line(turn: Turn) -> int:
+    ticket = cast("int", turn.ticket)
     said: set[str] = set()
     waited = Waited()
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
-    while (hold := hold_up(ticket, gate, for_tyler=for_tyler)) is not None:
+    while (hold := hold_up(ticket, gate, for_tyler=turn.for_tyler)) is not None:
         if hold.kind not in said:
             said.add(hold.kind)
-            print(f"heavy: {hold.said}", file=sys.stderr, flush=True)
+            print(
+                f"heavy: {hold.said} (heavy PID {os.getpid()})",
+                file=sys.stderr,
+                flush=True,
+            )
         time.sleep(POLL_SECONDS)
         waited.on(hold.cause)
-    waited.log(command)
+        turn.refresh()
+    waited.log(turn.command)
     return gate
 
 
@@ -1065,6 +1114,8 @@ class Marks(TypedDict, total=False):
 def run(
     command: list[str], *, shared_gate: int | None = None, **marks: Unpack[Marks]
 ) -> int:
+    if not marks.get("for_tyler", False):
+        _ = os.nice(BACKGROUND_NICENESS)
     recorded = job_record(command)
     try:
         job = subprocess.Popen(
@@ -1216,6 +1267,9 @@ def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     _ = held_snapshot(Path(__file__))
     arguments = sys.argv[1:]
+    if arguments[:1] == ["--promote"]:
+        promote(arguments[1:])
+        sys.exit(0)
     alone = arguments[:1] == ["--alone"]
     arguments = arguments[1:] if alone else arguments
     pending = alone and arguments[:1] == ["--pending"]
@@ -1236,11 +1290,9 @@ def main() -> None:
     if INSIDE_JOB in os.environ:
         replace_with(command)
     for_tyler = for_tyler and tyler_is_waiting()
-    if not for_tyler:
-        _ = os.nice(BACKGROUND_NICENESS)
     if alone:
-        gate = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
-        if gate is None:
+        quiet = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
+        if quiet is None:
             since = leave_pending(command)
             print(
                 f"heavy: {shown(shlex.join(command))} waits for a moment with no heavy job running, pending since "
@@ -1249,6 +1301,7 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(PENDING)
+        gate, for_tyler = quiet
         status = run(
             command,
             alone=True,
@@ -1261,7 +1314,9 @@ def main() -> None:
         record_alone(command, status)
         exit_as(status)
     build = build_for_run(command)
-    gate = wait_for_turn(command if build is None else build, for_tyler=for_tyler)
+    gate, for_tyler = wait_for_turn(
+        command if build is None else build, for_tyler=for_tyler
+    )
     status = run(
         command if build is None else build,
         for_tyler=for_tyler,
