@@ -263,10 +263,6 @@
           },
           {
             "type": "command",
-            "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/$PPID\" ] || exec \"$HOME/.local/share/agents/current/bossman/bin/scan-carry\""
-          },
-          {
-            "type": "command",
             "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh claude"
           }
         ]
