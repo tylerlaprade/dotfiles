@@ -51,6 +51,7 @@
             "noDuplicateFields": "warn"
           },
           "nursery": {
+            "noMixedReturns": "warn",
             // Function declarations versus arrow functions is pure style.
             "useConsistentFunctionStyle": "off",
             // A leading or trailing underscore on a name is pure style.
