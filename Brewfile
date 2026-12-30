@@ -78,4 +78,9 @@ cask "homerow"
 cask "keycastr"
 cask "ladybird"
 cask "monologue"
+cask "whatsapp"
 cask "zoom"
+unless ENV["GITHUB_ACTIONS"]
+  mas "TestFlight", id: 899247664
+  mas "Transporter", id: 1450874784
+end
