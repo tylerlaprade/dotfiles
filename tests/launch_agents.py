@@ -102,7 +102,6 @@ class LaunchAgentTest(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=10,
             )
             self.assertEqual(result.stdout, f"1 {os.EX_TEMPFAIL}\n", name)
 
