@@ -1,5 +1,6 @@
 #!/opt/homebrew/bin/python3
 """Usage: heavy [--alone [--pending]] [--for-tyler] [--pre-push] COMMAND [ARGUMENT...]
+       heavy --timed COMMAND [ARGUMENT...]
        heavy --promote PID
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
@@ -11,8 +12,8 @@ Any number of heavy jobs run at once, and each tool uses its own default for
 how many cores it takes. Jobs start one at a time: the next waits until the
 newest has run for SETTLE_SECONDS, about when a build reaches most of its peak
 memory. New jobs wait while the short Mach load is at least three times the
-core count. If that lasts ten seconds, memory-watch pauses the newest eligible
-job until load falls or thirty seconds pass. Critical memory pressure and jobs
+core count. If that lasts ten seconds, memory-watch pauses the busiest eligible
+job using at least half a core until load falls or thirty seconds pass. Critical memory pressure and jobs
 stopped for memory, or by something other than memory-watch, also delay starts. Warn pressure does not hold jobs back, since a Mac with many agent
 sessions open sits at warn with memory to spare.
 
@@ -32,7 +33,7 @@ Tyler waits on is in line. For ALONE_PATIENCE_SECONDS new jobs start as usual.
 Then it takes a place in line ahead of every job but the ones Tyler waits on,
 so no new job starts, and the ones running get ALONE_DRAIN_SECONDS to end.
 After that it keeps a file named quiet-<pid> locked until it ends, and
-memory-watch pauses every job still running, except a pre-push check, while
+memory-watch pauses every job still running, except a pre-push check or light timed job, while
 such a file is held. Other jobs waiting to run alone join it in line until
 then, and run one after another in the same quiet stretch. A series of
 benchmarks waits once when one script runs them all under one --alone. A job
@@ -67,7 +68,7 @@ With --for-tyler, for a job Tyler waits on, the job waits only for critical
 memory pressure and for earlier jobs Tyler waits on, of which
 FOR_TYLER_AT_ONCE run at a time. A job paused because memory is strained makes
 room for it, so it doesn't wait for that one. Its record says Tyler waits on it, so memory-watch never
-pauses it, and while it runs moves every other job, except a pre-push check, to
+pauses it, and while it runs moves every other job, except a pre-push check or light timed job, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
 
@@ -81,6 +82,11 @@ final reply. A message another session passed on for him counts as his. Agents'
 lib/awaited.py works that out. Otherwise the job runs as an ordinary one, and
 heavy says so. When it can't be worked out, the mark counts,
 since slowing Tyler down is the worse mistake.
+
+With --timed, a test takes its ordinary place in line. While it uses less than
+half a core and a sixteenth of RAM including children, memory-watch spares it from processor pauses, quiet requests and slowdowns.
+Strained memory can still pause it. A paused timed run exits 75 and reports
+how long it stood still. Use this on the outer command.
 
 With --pre-push, which push-tests.py gives the checks it runs before a push,
 the job's record says so, and memory-watch never pauses it for processor
@@ -892,7 +898,8 @@ def was_slowed(record: JSON) -> bool:
     slowed, until = watch.get("slowed"), watch.get("slowedUntil")
     now = cast("list[JSON]", slowed) if isinstance(slowed, list) else []
     spared = any(
-        record.get(mark) is True for mark in ("alone", "waitedOnByTyler", "prePush")
+        record.get(mark) is True
+        for mark in ("alone", "waitedOnByTyler", "prePush", "timed")
     )
     return any(job.get("group") == record["group"] for job in now) or (
         not spared and isinstance(until, str) and until > str(record["started"])
@@ -1192,6 +1199,7 @@ class Marks(TypedDict, total=False):
     pending: bool
     for_tyler: bool
     pre_push: bool
+    timed: bool
 
 
 def run(
@@ -1222,6 +1230,7 @@ def run(
         "gate": os.getpid(),
         "group": job.pid,
         "alone": marks.get("alone", False),
+        **({"timed": True} if marks.get("timed", False) else {}),
         **recorded,
     }
     if marks.get("pending", False):
@@ -1230,6 +1239,7 @@ def run(
         record["waitedOnByTyler"] = True
     if marks.get("pre_push", False):
         record["prePush"] = True
+
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
     written = SLOTS / f"{WRITING_PREFIX}{os.getpid()}"
     kept = os.open(written, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1247,6 +1257,13 @@ def run(
     os.close(kept)
     status = job.wait()
     still.end()
+    if marks.get("timed", False) and still.total > 0:
+        print(
+            f"heavy: timed job paused for {still.total:.3f}s, result invalid (command status {status})",
+            file=sys.stderr,
+            flush=True,
+        )
+        return PENDING
     say_what_held_it(record, status, still.total)
     return status
 
@@ -1346,6 +1363,13 @@ def tyler_is_waiting() -> bool:
     return reason is None
 
 
+def check_nested(command: list[str], *, timed: bool) -> None:
+    if INSIDE_JOB in os.environ:
+        if timed:
+            sys.exit("heavy: use --timed on the outer job")
+        replace_with(command)
+
+
 def main() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     _ = held_snapshot(Path(__file__))
@@ -1360,7 +1384,8 @@ def main() -> None:
     for_tyler = arguments[:1] == ["--for-tyler"]
     arguments = arguments[1:] if for_tyler else arguments
     pre_push = arguments[:1] == ["--pre-push"]
-    command = arguments[1:] if pre_push else arguments
+    timed = sys.argv[1:2] == ["--timed"]
+    command = arguments[1:] if pre_push or timed else arguments
     if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
@@ -1372,8 +1397,7 @@ def main() -> None:
     if shutil.which(command[0]) is None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)
-    if INSIDE_JOB in os.environ:
-        replace_with(command)
+    check_nested(command, timed=timed)
     for_tyler = for_tyler and tyler_is_waiting()
     if alone:
         quiet = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
@@ -1398,7 +1422,7 @@ def main() -> None:
         quiet_request().unlink(missing_ok=True)
         record_alone(command, status)
         exit_as(status)
-    build = build_for_run(command)
+    build = None if timed else build_for_run(command)
     gate, for_tyler = wait_for_turn(
         command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
     )
@@ -1406,6 +1430,7 @@ def main() -> None:
         command if build is None else build,
         for_tyler=for_tyler,
         pre_push=pre_push,
+        timed=timed,
         shared_gate=gate,
     )
     os.close(gate)

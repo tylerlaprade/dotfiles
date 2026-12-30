@@ -107,6 +107,7 @@ class Marks(TypedDict, total=False):
     pending: bool
     for_tyler: bool
     pre_push: bool
+    timed: bool
 
 
 class Heavy(Protocol):
@@ -1154,6 +1155,22 @@ class Gate(unittest.TestCase):
             self.assertEqual(run(["true"], alone=True, pending=True), 0)
         self.assertEqual(names, [f"slot-{os.getpid()}"])
 
+    def test_timed_is_an_ordinary_waiter_with_a_distinct_record(self) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        seen = self.slots / "seen.json"
+        with (
+            mock.patch("os.nice"),
+            mock.patch.object(gate, "wait_for_turn", wraps=gate.wait_for_turn) as wait,
+        ):
+            status, _ = self.run_main(
+                "--timed", "sh", "-c", 'cat "$0" > "$1"', str(record), str(seen)
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(wait.call_args.kwargs, {"for_tyler": False, "pre_push": False})
+        kept = cast("dict[str,object]", json.loads(seen.read_text()))
+        self.assertEqual(kept["timed"], second=True)
+        self.assertNotIn("prePush", kept)
+
     def test_a_pre_push_check_says_so_in_its_record_and_knows_when_it_started(
         self,
     ) -> None:
@@ -1348,6 +1365,7 @@ class Gate(unittest.TestCase):
         self,
         *,
         listed: bool,
+        timed: bool = False,
         exits: int = 0,
         alone: bool = False,
         cause: dict[str, bool] | None = None,
@@ -1394,10 +1412,15 @@ class Gate(unittest.TestCase):
                     str(done),
                 ],
                 alone=alone,
+                timed=timed,
             )
         done.unlink()
-        self.assertEqual(status, exits)
+        self.assertEqual(status, 75 if timed else exits)
         return said.getvalue().splitlines()
+
+    def test_a_paused_timed_success_is_invalid(self) -> None:
+        *_, last = self.paused_and_resumed(listed=True, timed=True)
+        self.assertRegex(last, r"paused for [0-9.]+s.*invalid")
 
     def test_a_job_memory_watch_pauses_says_so_and_says_when_it_resumes(self) -> None:
         paused, resumed = self.paused_and_resumed(listed=True)
