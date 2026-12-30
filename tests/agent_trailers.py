@@ -184,6 +184,7 @@ class AgentTrailersTest(unittest.TestCase):
         self.assertEqual(
             configured,
             [
+                "core.sshcommand=ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
                 "hook.agent-trailers.command=~/.local/share/dotfiles/current/scripts/agent-trailers.sh --without-names",
                 "hook.leak-check.event=pre-commit",
                 "hook.leak-check.event=commit-msg",
