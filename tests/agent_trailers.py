@@ -219,6 +219,31 @@ class AgentTrailersTest(unittest.TestCase):
                 )
         self.assertEqual(checked, ["limbic", "session-guard"])
 
+    def test_the_playroom_check_runs_in_both_public_repositories(self) -> None:
+        shared = (REPOSITORY / ".gitconfig").read_text()
+        for name in ("abc-app", "dotfiles"):
+            with self.subTest(repository=name):
+                config = REPOSITORY / f".config/git/{name}.gitconfig"
+                self.assertIn(
+                    f'[includeIf "gitdir:~/Code/{name}/"]\n'
+                    f"\tpath = ~/Code/dotfiles/.config/git/{config.name}\n",
+                    shared,
+                )
+                configured = subprocess.run(
+                    ["git", "config", "--file", config, "--list"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.splitlines()
+                self.assertLessEqual(
+                    {
+                        "hook.playroom-check.event=pre-commit",
+                        "hook.playroom-check.event=commit-msg",
+                        "hook.playroom-check.command=~/.local/share/agents/current/bossman/bin/leak-check --playroom",
+                    },
+                    set(configured),
+                )
+
     def test_every_verified_harness_mark_reaches_the_trailers(self) -> None:
         self.write_leads("echo Bossman Pro")
         for harness in Harness:
