@@ -100,10 +100,10 @@ make the new Mac the personal one instead, swap the two roles in
    - Muse Code: run `muse` and sign in. Setup installs it and carries its
      settings; its browser sign-in connects the CLI's credential automatically.
      If Meta returns a billing error, check billing in that account.
-   - App Store: sign in, so setup can install Xcode with `mas`. Setup installs
-     the newest Xcode this macOS runs, and names the macOS update a newer one
-     needs. Signing needs no Apple ID in Xcode until a build goes onto the
-     phone.
+   - Sign in to the App Store so Homebrew can install TestFlight and
+     Transporter. On the agent Mac, setup also installs the newest Xcode
+     this macOS runs and names the macOS update a newer one needs.
+     Signing needs no Apple ID in Xcode until a build goes onto the phone.
 8. **Automatic.** Over SSH, finish and check:
    - After Rex sign-in, the agent sets the Mac to follow Rex Home and
      adds it there once by a unique label and its Rex HTTPS address.
@@ -124,7 +124,7 @@ make the new Mac the personal one instead, swap the two roles in
      lists them. Install a missing one with `claude plugin install <name>`.
    - Start Codex once. If it asks to review hooks, approve the ones from
      `~/.codex/hooks.json`, heavy-guard among them.
-   - `xcodebuild -downloadPlatform iOS`, then Fondly's
+   - On the agent Mac, run `xcodebuild -downloadPlatform iOS`, then Fondly's
      `Distribution/check-testflight-signing.sh`. Fondly's `DISTRIBUTION.md`
      names the Xcode version.
    - `heavy` needs no setup.

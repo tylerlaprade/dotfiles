@@ -194,6 +194,14 @@ class RoleTableTest(unittest.TestCase):
             with self.subTest(script):
                 self.assertEqual(set(self.role_arms(script)), {*ROLES, "*"})
 
+    def test_only_the_agent_mac_sets_up_xcode(self) -> None:
+        agent = self.role_arms("install.sh")["agent"]
+        installer = (REPOSITORY / "install.sh").read_text()
+        for operation in ("mas get 497799835", "mas upgrade 497799835", "xcodebuild"):
+            with self.subTest(operation):
+                self.assertIn(operation, agent)
+                self.assertEqual(installer.count(operation), agent.count(operation))
+
     def test_only_the_agent_mac_is_muted(self) -> None:
         mute = "set volume output muted true"
         self.assertIn(mute, self.role_arms("install.sh")["agent"])

@@ -346,65 +346,6 @@ if command -v session-guard >/dev/null 2>&1; then
   fi
 fi
 
-# The App Store offers only its current Xcode, and to a Mac too old for it, only on a fresh install, the newest that
-# Mac can run. So the gate reads the current Xcode's minimum macOS before it installs or upgrades anything.
-xcode=/Applications/Xcode.app
-# The App Store upgrades only the copy it installed, which carries its receipt.
-from_app_store=0
-[[ -f "$xcode/Contents/_MASReceipt/receipt" ]] && from_app_store=1
-macos=$(sw_vers -productVersion)
-installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
-if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=us"); then
-  current_xcode=$(jq -r '.results[0].version' <<<"$app_store")
-  xcode_needs=$(jq -r '.results[0].minimumOsVersion' <<<"$app_store")
-  macos_runs_current=0
-  printf '%s\n%s\n' "$xcode_needs" "$macos" | sort -V -C && macos_runs_current=1
-  if [[ -z $installed_xcode ]]; then
-    echo "Installing Xcode from the App Store..."
-    "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas get 497799835 || true
-  elif [[ $installed_xcode != "$current_xcode" && $macos_runs_current -eq 1 && $from_app_store -eq 1 ]]; then
-    echo "Upgrading Xcode $installed_xcode to $current_xcode..."
-    "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas upgrade 497799835 || true
-  fi
-  installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
-  if [[ -z $installed_xcode ]]; then
-    next_steps+=("Xcode:              The App Store did not install it (mas says why above). Sign in to the App Store, then run install.sh again")
-  elif [[ $installed_xcode == "$current_xcode" ]]; then
-    echo "Xcode $installed_xcode is the current release."
-  elif [[ $macos_runs_current -eq 1 && $from_app_store -eq 0 ]]; then
-    next_steps+=("Xcode:              Xcode $installed_xcode here did not come from the App Store, which upgrades only its own copy. For Xcode $current_xcode, move this one to the Trash and run install.sh again")
-  elif [[ $macos_runs_current -eq 1 ]]; then
-    next_steps+=("Xcode:              The App Store did not upgrade Xcode $installed_xcode to $current_xcode (mas says why above). Sign in to the App Store, then run install.sh again")
-  else
-    newest=$(curl -fsSL https://xcodereleases.com/data.json | jq -r --arg macos "$macos" '
-      def v: split(".") | map(tonumber);
-      [.[] | select(.version.release.release == true and .requires != null and (.requires | v) <= ($macos | v))]
-      | max_by(.version.number | v) | "\(.version.number) \(.links.download.url)"') || newest=""
-    newest_xcode=${newest%% *}
-    newer_runs_here=0
-    if [[ -n $newest_xcode && $newest_xcode != "$installed_xcode" ]]; then
-      printf '%s\n%s\n' "$installed_xcode" "$newest_xcode" | sort -V -C && newer_runs_here=1
-    fi
-    if [[ $newer_runs_here -eq 1 ]]; then
-      next_steps+=("Xcode:              This Mac has Xcode $installed_xcode, and macOS $macos runs up to Xcode $newest_xcode, which the App Store does not offer as an update. Download it from ${newest#* } with your Apple ID, or update macOS to $xcode_needs or later for Xcode $current_xcode")
-    else
-      echo "Xcode $installed_xcode is the newest that runs on macOS $macos."
-      next_steps+=("Xcode:              Xcode $current_xcode needs macOS $xcode_needs or later; this Mac runs $macos, so it keeps Xcode $installed_xcode, the newest that runs here")
-    fi
-  fi
-else
-  failed_steps+=("Xcode: curl https://itunes.apple.com/lookup?id=497799835")
-fi
-if [[ -n $installed_xcode ]]; then
-  developer="$xcode/Contents/Developer"
-  if ! DEVELOPER_DIR="$developer" xcodebuild -license check >/dev/null 2>&1; then
-    as_root "Xcode license" env DEVELOPER_DIR="$developer" xcodebuild -license accept
-  fi
-  if ! DEVELOPER_DIR="$developer" xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-    as_root "Xcode first launch" env DEVELOPER_DIR="$developer" xcodebuild -runFirstLaunch
-  fi
-fi
-
 step "Rex" "$DOTFILES/scripts/setup/install-rex.sh"
 step "Hex" "$DOTFILES/scripts/setup/install-hex.sh"
 
@@ -476,6 +417,64 @@ fi
 
 case "$role" in
   agent)
+    # The App Store offers only its current Xcode, and to a Mac too old for it, only on a fresh install, the newest that
+    # Mac can run. So the gate reads the current Xcode's minimum macOS before it installs or upgrades anything.
+    xcode=/Applications/Xcode.app
+    # The App Store upgrades only the copy it installed, which carries its receipt.
+    from_app_store=0
+    [[ -f "$xcode/Contents/_MASReceipt/receipt" ]] && from_app_store=1
+    macos=$(sw_vers -productVersion)
+    installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
+    if app_store=$(curl -fsSL "https://itunes.apple.com/lookup?id=497799835&country=us"); then
+      current_xcode=$(jq -r '.results[0].version' <<<"$app_store")
+      xcode_needs=$(jq -r '.results[0].minimumOsVersion' <<<"$app_store")
+      macos_runs_current=0
+      printf '%s\n%s\n' "$xcode_needs" "$macos" | sort -V -C && macos_runs_current=1
+      if [[ -z $installed_xcode ]]; then
+        echo "Installing Xcode from the App Store..."
+        "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas get 497799835 || true
+      elif [[ $installed_xcode != "$current_xcode" && $macos_runs_current -eq 1 && $from_app_store -eq 1 ]]; then
+        echo "Upgrading Xcode $installed_xcode to $current_xcode..."
+        "$DOTFILES/scripts/setup/keep-shell-files.sh" Xcode mas upgrade 497799835 || true
+      fi
+      installed_xcode=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$xcode/Contents/Info.plist" 2>/dev/null) || installed_xcode=""
+      if [[ -z $installed_xcode ]]; then
+        next_steps+=("Xcode:              The App Store did not install it (mas says why above). Sign in to the App Store, then run install.sh again")
+      elif [[ $installed_xcode == "$current_xcode" ]]; then
+        echo "Xcode $installed_xcode is the current release."
+      elif [[ $macos_runs_current -eq 1 && $from_app_store -eq 0 ]]; then
+        next_steps+=("Xcode:              Xcode $installed_xcode here did not come from the App Store, which upgrades only its own copy. For Xcode $current_xcode, move this one to the Trash and run install.sh again")
+      elif [[ $macos_runs_current -eq 1 ]]; then
+        next_steps+=("Xcode:              The App Store did not upgrade Xcode $installed_xcode to $current_xcode (mas says why above). Sign in to the App Store, then run install.sh again")
+      else
+        newest=$(curl -fsSL https://xcodereleases.com/data.json | jq -r --arg macos "$macos" '
+          def v: split(".") | map(tonumber);
+          [.[] | select(.version.release.release == true and .requires != null and (.requires | v) <= ($macos | v))]
+          | max_by(.version.number | v) | "\(.version.number) \(.links.download.url)"') || newest=""
+        newest_xcode=${newest%% *}
+        newer_runs_here=0
+        if [[ -n $newest_xcode && $newest_xcode != "$installed_xcode" ]]; then
+          printf '%s\n%s\n' "$installed_xcode" "$newest_xcode" | sort -V -C && newer_runs_here=1
+        fi
+        if [[ $newer_runs_here -eq 1 ]]; then
+          next_steps+=("Xcode:              This Mac has Xcode $installed_xcode, and macOS $macos runs up to Xcode $newest_xcode, which the App Store does not offer as an update. Download it from ${newest#* } with your Apple ID, or update macOS to $xcode_needs or later for Xcode $current_xcode")
+        else
+          echo "Xcode $installed_xcode is the newest that runs on macOS $macos."
+          next_steps+=("Xcode:              Xcode $current_xcode needs macOS $xcode_needs or later; this Mac runs $macos, so it keeps Xcode $installed_xcode, the newest that runs here")
+        fi
+      fi
+    else
+      failed_steps+=("Xcode: curl https://itunes.apple.com/lookup?id=497799835")
+    fi
+    if [[ -n $installed_xcode ]]; then
+      developer="$xcode/Contents/Developer"
+      if ! DEVELOPER_DIR="$developer" xcodebuild -license check >/dev/null 2>&1; then
+        as_root "Xcode license" env DEVELOPER_DIR="$developer" xcodebuild -license accept
+      fi
+      if ! DEVELOPER_DIR="$developer" xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+        as_root "Xcode first launch" env DEVELOPER_DIR="$developer" xcodebuild -runFirstLaunch
+      fi
+    fi
     step "Sound muted" osascript -e 'set volume output muted true'
     ;;
   personal)
