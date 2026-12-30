@@ -10,8 +10,9 @@
 # decision once the dialog is gone: the asking thread's transcript records the result of a tool call with this
 # prompt's tool and input, or Claude Code itself has ended.
 # A question dialog (AskUserQuestion) stays recorded with ~/Code/agents/bossman/bin/dialogs for as long as it shows,
-# held or not, and a lead's ask ends only the hold. Once Tyler has walked away from the dialog, as dialogs decides, it
-# ends with the deny that dialogs convert prints, which tells the session its question became a card.
+# held or not, and a lead's ask ends only the hold. Once Tyler has walked away from the dialog, as dialogs decides,
+# dialogs convert runs once to record pending capture (leaving the dialog open while native capture is unavailable) or
+# prints the deny message that ends the dialog.
 set -uo pipefail
 zmodload zsh/datetime zsh/stat zsh/zselect
 harness=claude
@@ -140,7 +141,14 @@ answered_by_hand() {
 
 fifo=$dir/$id.fifo
 staged=$dir/$id.staged
+dialog_record=$state/claude-dialogs/$id.json
 walked=$state/claude-dialogs/$id.walked
+dialog_pending() {
+  [[ -r $dialog_record ]] || return 1
+  local text
+  text=$(<$dialog_record) 2>/dev/null || return 1
+  [[ $text == *'"queueCapture"'* && $text =~ '"queueCapture"[[:space:]]*:[[:space:]]*\{[^{}]*"state"[[:space:]]*:[[:space:]]*"pending"' ]]
+}
 held=false
 hold() {
   zmodload -F zsh/files b:zf_mv
@@ -180,7 +188,7 @@ framed_answer() {
   $bin/answer-prompt --ready "$id" "$pending_response"
 }
 while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
-  if $question && [[ -e $walked ]]; then
+  if $question && [[ -e $walked ]] && ! dialog_pending; then
     answer=$($bin/dialogs convert $id)
     [[ -z $answer ]] || { answer="deny $answer"; break; }
   fi

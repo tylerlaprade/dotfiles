@@ -1,11 +1,12 @@
 import os
 import pty
 import select
+import signal
 import subprocess
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -21,6 +22,7 @@ LINE = f"claude --session-id {SESSION} --name Sample\\ worker"
 PROMPT = b"ready> "
 STEP_LIMIT_SECONDS = 30
 CHECKER = """#!/bin/sh
+echo $$ >> "$HOME/checker-pids"
 echo "$@" >> "$HOME/asked"
 read -r answer < "$HOME/answer"
 echo "$answer"
@@ -89,7 +91,8 @@ class Shell:
 
     def kill(self) -> None:
         if not self.ended():
-            os.kill(self.pid, 9)
+            with suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
             self.until(self.ended, "the shell ended")
 
     def close(self) -> None:
@@ -106,6 +109,7 @@ class SpawnedTabTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve()
+        self.addCleanup(self.stop_checkers)
         self.record = self.home / ".local/state/agents/spawned-tabs" / BLOCK
         snapshot = self.home / ".local/share/dotfiles/current"
         snapshot.parent.mkdir(parents=True)
@@ -131,6 +135,15 @@ class SpawnedTabTest(unittest.TestCase):
         _ = (self.home / ".zshrc").write_text(
             f"PROMPT='{PROMPT.decode()}'\nunsetopt prompt_sp\n{wiring[0]}\n"
         )
+
+    def stop_checkers(self) -> None:
+        pids = self.home / "checker-pids"
+        if not pids.exists():
+            return
+        for line in pids.read_text().splitlines():
+            if line.isdigit():
+                with suppress(ProcessLookupError):
+                    os.kill(int(line), signal.SIGKILL)
 
     def claude_exits(self, status: int) -> None:
         _ = (self.home / "status").write_text(str(status))

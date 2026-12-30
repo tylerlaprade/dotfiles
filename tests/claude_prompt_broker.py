@@ -1093,6 +1093,41 @@ sys.stdout.buffer.write(data)
         self.walk_away()
         self.stays_held(broker)
 
+    def test_pending_walk_away_calls_convert_once_while_marker_stays(self) -> None:
+        (self.fake / "no-lead").touch()
+        broker = self.ask()
+        prompt = self.prompt_id()
+        record = self.state / "claude-dialogs" / f"{prompt}.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        convert_script = (
+            "#!/bin/sh\n"
+            'echo "$*" >> "$FAKE/calls"\n'
+            'if [ "$1" = "open" ]; then\n'
+            '  cat > "$FAKE/opening.json" && mv "$FAKE/opening.json" "$FAKE/opened.json"\n'
+            'elif [ "$1" = "convert" ]; then\n'
+            f'  printf \'{{"queueCapture": {{"state": "pending", "writer": "Bossman"}}}}\' > "{record}"\n'
+            "fi\n"
+        )
+        _ = (self.tools / "dialogs").write_text(convert_script)
+        (self.tools / "dialogs").chmod(0o755)
+        self.walk_away()
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while not any(call == f"convert {prompt}" for call in self.calls()):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        before = len((self.fake / "polls").read_bytes())
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        while len((self.fake / "polls").read_bytes()) < before + 5:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        converts = [call for call in self.calls() if call == f"convert {prompt}"]
+        self.assertEqual(converts, [f"convert {prompt}"])
+        self.assertTrue((self.state / "claude-dialogs" / f"{prompt}.walked").exists())
+        append(self.transcript, tool_use("toolu_done", QUESTION, "AskUserQuestion"))
+        self.assertIsNone(broker.poll())
+        broker.terminate()
+        _ = broker.wait(timeout=DEADLINE_SECONDS)
+
     def test_a_leads_ask_on_a_question_ends_only_the_hold(self) -> None:
         _ = (self.fake / "convert").write_text(CARD_MESSAGE)
         broker = self.ask()
