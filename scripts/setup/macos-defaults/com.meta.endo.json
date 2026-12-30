@@ -1,4 +1,8 @@
 {
+  "endo_dictation_key": {
+    "type": "string",
+    "value": "none"
+  },
   "endo_vanilla_dictation_auto_send_enabled": {
     "type": "bool",
     "value": true
