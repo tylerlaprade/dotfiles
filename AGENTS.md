@@ -448,6 +448,21 @@
     `~/.local/state/agents/install-approvals.jsonl`. Any other verified lead may
     grant only a named project dependency, which its `scope` field records.
     Queenspawn's pre-push hook reads the same file.
+  - For a new project dependency the worker runs
+    `compare-packages SESSION PACKAGE --compare MANIFEST OTHER JOB WITHOUT`.
+    Pick OTHER by the job both packages do. Explain in WITHOUT how the standard
+    library or doing without the package would work. For example, compare
+    `rand` and `fastrand` for one bounded draw. Use an HTTPS URL followed by
+    `@minimum-version` for Swift. Create the empty project manifest first.
+  - Send the lead the results and the printed approval command. The lead judges
+    the fit and the cost. No line count decides it. The command measures both
+    choices again and records the comparison only if the results still match.
+    Only that manifest gets the grant. Tool grants never cover dependencies.
+  - Each choice starts with the project's lock in a temporary directory.
+    Counts include source files in tests and examples, skip blank lines and
+    whole-line `//` or `#` comments, and count lines mentioning unsafe operations.
+    Native code and build files are identified by filename. Python uses source
+    archives when available. SwiftPM evaluates manifests during resolution.
   - No approval is needed to upgrade an installed tool or a dependency the project
     already lists, even across major versions, if it comes from the same registry or
     Homebrew tap. This exemption excludes git addresses, local paths and forks.
@@ -455,7 +470,8 @@
     or run with `npx` needs no approval either.
   - heavy-guard sources `.claude/hooks/command-rules.sh` for any command that names
     a package manager or download tool, and `manifest-guard.sh` checks edits of a
-    Cargo.toml, package.json, Package.swift, Brewfile or the approval file. Claude
+    Cargo.toml, package.json, Package.swift, pyproject.toml, requirements*.txt,
+    Brewfile or the approval file. Claude
     Code runs it only for those paths, through each hook entry's `if`.
 - command-rules.sh denies every session `git commit --no-verify` or `-n`,
   `git push --no-verify`, a `core.hooksPath`, `user.name` or `user.email` override,

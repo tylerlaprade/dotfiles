@@ -69,6 +69,14 @@ mkdir -p "$approve_snapshot/scripts"
 cp "$approve_source" "$approve_snapshot/scripts/approve-install.sh"
 ln -s "$repo_root/.claude" "$approve_snapshot/.claude"
 approve=$approve_snapshot/scripts/approve-install.sh
+cat >"$approve_snapshot/scripts/package_check.py" <<'PYTHON'
+import json,sys
+if sys.argv[-2:] != ["--accept","fixture"] or not all(x.strip() for x in sys.argv[4:8]):
+    sys.exit("Missing comparison")
+print(json.dumps({"manifest":sys.argv[4],"choices":[sys.argv[2],sys.argv[5]]}))
+PYTHON
+npm_review=(--compare "$project/package.json" other job stdlib --accept fixture)
+cargo_review=(--compare "$project/Cargo.toml" other job stdlib --accept fixture)
 hook_env+=(FIXTURE_IDENTITY_SOURCE=$repo_root/scripts/agent_session.py)
 cat >"$approve_snapshot/scripts/agent_session.py" <<'PYTHON'
 import importlib.util,os,sys
@@ -156,6 +164,7 @@ report() {
   local expected=$1 got=$2 label=$3 shown_by_grok
   # Grok cuts a hook's reason at 256 characters, so everything before the lead's exact command must fit in it.
   shown_by_grok=${${got#deny: }%%The lead runs: *}
+  [[ $shown_by_grok != compare-packages* ]] || shown_by_grok=${shown_by_grok%%. Ask *}
   if [[ $got == deny:* ]] && (( ${#shown_by_grok} >= 256 )); then
     print -u2 -- "not ok - $label: ${#shown_by_grok} characters before the lead's command, past the 256 Grok shows: $got"
     ((failures++))

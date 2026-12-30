@@ -238,19 +238,19 @@ report "Never commit with --no-verify" $grok_got "Grok: git commit -n"
 
 # Manifest edits: a worker adds a third-party dependency only with approval; a bump, a local path and a workspace
 # dependency stay allowed.
-check_edit "approve-install 'Worker one' tokio" s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+check_edit "compare-packages 'Worker one' tokio" s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
 check_edit allow s-boss Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
 check_edit allow s-tyler Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
 check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' 'serde = { version = "1.0.300", features = ["derive"] }'
 check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\nother = { path = "../other" }'
 check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\nanyhow.workspace = true'
 check_edit allow s-worker Edit $project/Cargo.toml 'version = "0.1.0"' 'version = "0.2.0"'
-check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
-check_edit "approve-install 'Worker one' rand" s-worker Write $fake/fresh/Cargo.toml '' $'[package]\nname = "x"\n\n[dev-dependencies]\nrand = "0.9"'
-check_edit "approve-install 'Worker one' left-pad" s-worker Write $project/package.json '' '{"name": "demo", "dependencies": {"react": "^19.0.0", "left-pad": "^1.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}'
+check_edit "compare-packages 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
+check_edit "compare-packages 'Worker one' rand" s-worker Write $fake/fresh/Cargo.toml '' $'[package]\nname = "x"\n\n[dev-dependencies]\nrand = "0.9"'
+check_edit "compare-packages 'Worker one' left-pad" s-worker Write $project/package.json '' '{"name": "demo", "dependencies": {"react": "^19.0.0", "left-pad": "^1.0.0"}, "devDependencies": {"vitest": "^3.0.0"}}'
 check_edit allow s-worker Write $project/package.json '' '{"name": "demo", "dependencies": {"react": "^19.0.0", "@demo/core": "workspace:*"}, "devDependencies": {"vitest": "^3.2.0"}}'
 check_edit allow s-worker Edit $project/package.json '"name": "demo"' '"name": "demo", "scripts": {"test": "vitest"}'
-check_edit "approve-install 'Worker one' https://github.com/apple/swift-log" s-worker Edit $project/Package.swift \
+check_edit "compare-packages 'Worker one' https://github.com/apple/swift-log" s-worker Edit $project/Package.swift \
   '    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),' \
   $'    .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),\n    .package(url: "https://github.com/apple/swift-log", from: "1.6.0"),'
 check_edit allow s-worker Edit $project/Package.swift 'from: "1.5.0"' 'from: "1.6.0"'
@@ -262,20 +262,26 @@ unknown_session_edit() {
 }
 report allow "$(unknown_session_edit $project/README.md)" "a session nobody can identify names a manifest in a README"
 report 'no exact session ID' "$(unknown_session_edit $project/package.json)" "a session nobody can identify edits a manifest"
-check_edit "approve-install 'Worker one' tokio" c-codex Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"' s-worker
+check_edit "compare-packages 'Worker one' tokio" c-codex Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"' s-worker
 
 patch=$'*** Begin Patch\n*** Update File: Cargo.toml\n@@\n [dependencies]\n serde = "1"\n+tokio = "1"\n mine = { path = "../mine" }\n*** End Patch'
-report "approve-install 'Worker one' tokio" "$(decide $manifest_guard "$(patch_event c-codex $patch)" s-worker)" "Codex: a patch adds tokio"
+report "compare-packages 'Worker one' tokio" "$(decide $manifest_guard "$(patch_event c-codex $patch)" s-worker)" "Codex: a patch adds tokio"
 bump=$'*** Begin Patch\n*** Update File: Cargo.toml\n@@\n [dependencies]\n-serde = "1"\n+serde = "1.1"\n mine = { path = "../mine" }\n*** End Patch'
 report allow "$(decide $manifest_guard "$(patch_event c-codex $bump)" s-worker)" "Codex: a patch bumps serde"
 report allow "$(decide $manifest_guard "$(patch_event c-tylers-codex $patch)" s-tyler)" "Codex under Tyler's own session: a patch adds tokio"
 grok_edit=$(jq -nc --arg path $project/Brewfile --arg cwd $project '{hook_event_name: "PreToolUse", toolName: "search_replace", sessionId: "g-2", cwd: $cwd, toolInput: {file_path: $path, old_string: "brew \"jq\"", new_string: "brew \"jq\"\nbrew \"fd\""}}')
 report "approve-install 'Worker one' fd" "$(decide $manifest_guard $grok_edit s-worker)" "Grok: an edit adds fd to a Brewfile"
 
+check_edit "compare-packages 'Worker one' new-lib" s-worker Edit $project/pyproject.toml 'dependencies = [' 'dependencies = ["new_lib",'
+check_edit allow s-worker Edit $project/requirements-dev.txt 'Zope.Interface>=5' 'zope-interface>=6'
+check_edit "compare-packages 'Worker one' other" s-worker Edit $project/requirements-dev.txt 'Zope.Interface>=5' 'other>=1'
 approve_as 3 'Worker one' tokio fzf >/dev/null
+check_edit "compare-packages 'Worker one' tokio" s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
+approve_as 3 'Worker one' tokio $cargo_review >/dev/null
+check "compare-packages 'Worker one' tokio" s-worker 'npm install tokio'
 check_edit allow s-worker Edit $project/Cargo.toml 'serde = "1"' $'serde = "1"\ntokio = "1"'
 check_edit allow s-worker Edit $project/Brewfile 'brew "jq"' $'brew "jq"\nbrew "fzf"'
-check_edit "approve-install 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
+check_edit "compare-packages 'Worker one' clap" s-worker Edit $project/Cargo.toml 'anyhow = "1"' $'anyhow = "1"\nclap = "4"'
 
 emitter_fixture=$fake/hook-emitter
 emitter_linked_hooks=$fake/linked-user/.claude/hooks

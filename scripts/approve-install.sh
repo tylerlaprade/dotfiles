@@ -1,17 +1,9 @@
 #!/bin/bash
-# approve-install <session> <what>... — lets a worker session install, remove or download each named tool, or add each
-# named project dependency, for an hour, which heavy-guard and manifest-guard check before letting a worker do it.
-# <session> is the worker's name or session id. <what> is the name the worker's command or edit uses: a formula, cask
-# or tap, a crate or package, an App Store id, or a download's URL, where one ending in / covers every URL under it.
-# The worker's verified native lead, or a lead above it in leads.json, may approve any of these. Any other verified
-# lead may approve only named project dependencies, and a Claude one only while its lead's watchers run, since its name
-# alone proves nothing; that grant never covers a tool on the Mac, a one-off run, a download or a Brewfile. Approve what
-# the project truly needs, never a library it could do without. Each grant
-# is a line in ~/.local/state/agents/install-approvals.jsonl, which only grows.
 set -euo pipefail
 
 usage() {
   echo "usage: approve-install [--harness HARNESS] <session name or id> <what>..." >&2
+  echo "For project dependencies use the command printed by compare-packages." >&2
   exit 2
 }
 
@@ -25,6 +17,12 @@ fi
 (($# >= 2)) || usage
 target=$1
 shift
+comparison=()
+if [[ ${2:-} == --compare ]]; then
+  if (($# != 6)) && ! { (($# == 8)) && [[ $7 == --accept && -n $8 ]]; }; then usage; fi
+  comparison=("$@")
+  set -- "$1"
+fi
 
 script=$(readlink -f "${BASH_SOURCE[0]}")
 # shellcheck source-path=SCRIPTDIR source=../.claude/hooks/command-rules.sh
@@ -157,14 +155,27 @@ if [[ -z $allowed ]]; then
   exit 1
 fi
 
+review='null'
+if ((${#comparison[@]})); then
+  if ((${#comparison[@]} == 6)); then
+    /opt/homebrew/bin/python3 "${script%/*}/package_check.py" "$session" "${comparison[@]}"
+    echo "No grant recorded. Review these options before approving." >&2
+    exit 1
+  fi
+  review=$(/opt/homebrew/bin/python3 "${script%/*}/package_check.py" "$session" "${comparison[@]}")
+  scope=dependency
+elif [[ $scope == dependency ]]; then
+  echo "No dependency grant without a comparison. Have the worker run compare-packages." >&2
+  exit 1
+fi
 until=$(($(date +%s) + 3600))
 for what in "$@"; do
-  jq -cn --arg session "$session" --arg harness "$target_harness" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" --arg scope "$scope" \
-    '{session: $session, harness: $harness, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end) + (if $scope == "" then {} else {scope: $scope} end)' >>"$command_rules_state/install-approvals.jsonl"
+  jq -cn --arg session "$session" --arg harness "$target_harness" --arg name "$name" --arg lead "$worker_lead" --arg what "$what" --argjson until "$until" --arg by "$approver" --arg by_session "$approver_id" --arg by_harness "$approver_harness" --arg scope "$scope" --argjson review "$review" \
+    '{session: $session, harness: $harness, name: $name, lead: $lead, what: $what, until: $until, by: $by} + (if $by_session == "" then {} else {bySession: $by_session, byHarness: $by_harness} end) + (if $scope == "" then {} else {scope: $scope, comparison: $review} end)' >>"$command_rules_state/install-approvals.jsonl"
 done
 ends=$(date -r "$until" +%H:%M)
 if [[ $scope == dependency ]]; then
   echo "Approved ${name:-$session}, which works for $worker_lead, to add $* as project dependencies until $ends. Tell it to try again."
 else
-  echo "Approved ${name:-$session}, which works for $worker_lead, to install, remove or add $* until $ends. Tell it to try again."
+  echo "Approved ${name:-$session}, which works for $worker_lead, to use $* until $ends (tools only). Project dependencies require compare-packages."
 fi

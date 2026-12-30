@@ -82,6 +82,10 @@
       "matcher": "Edit|Write",
       "command": "~/.claude/hooks/manifest-guard.sh",
       "if": [
+        "Edit(//**/pyproject.toml)",
+        "Write(//**/pyproject.toml)",
+        "Edit(//**/requirements*.txt)",
+        "Write(//**/requirements*.txt)",
         "Edit(//**/Cargo.toml)",
         "Write(//**/Cargo.toml)",
         "Edit(//**/package.json)",

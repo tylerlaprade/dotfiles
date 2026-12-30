@@ -413,6 +413,7 @@ normalized() {
 # Sets approvals to what the worker's sessions may still install, from approve-install's grants.
 read_approvals() {
   local line now session harness index until_field='"until":([0-9]+)' session_field='"session":"([^"]*)"' harness_field='"harness":"([^"]*)"' what_field='"what":"(([^"\\]|\\.)*)"' scope_field='"scope":"([^"]*)"' scope
+  local location_field='"manifest":"([^"]+)"' package
   approvals=() dependency_approvals=()
   [[ -f $command_rules_state/install-approvals.jsonl ]] || return 0
   now=$(date +%s)
@@ -429,7 +430,12 @@ read_approvals() {
       [[ -n $harness && $session == "${worker_sessions[index]}" && $harness == "${worker_harnesses[index]}" && $line =~ $what_field ]] || continue
       case $scope in
         '') approvals+=("${BASH_REMATCH[1]}") ;;
-        dependency) dependency_approvals+=("${BASH_REMATCH[1]}") ;;
+        dependency)
+          package=${BASH_REMATCH[1]}
+          if [[ $line == *'"comparison":{'* && $line =~ $location_field ]]; then
+            dependency_approvals+=("${BASH_REMATCH[1]}"$'\t'"$package")
+          fi
+          ;;
         *) printf 'command-rules.sh: an approval has an unknown scope: %s\n' "$scope" >&2 ;;
       esac
     done
@@ -440,12 +446,19 @@ read_approvals() {
 # formula in it; for a URL, an approved URL that ends in / and starts it.
 is_covered() {
   local item approved candidates tap='^[^/:]+/[^/]+$' covered=1
-  candidates=("${approvals[@]}")
-  [[ ${2:-} != dependency ]] || candidates+=("${dependency_approvals[@]}")
+  if [[ ${2:-tool} == tool ]]; then
+    candidates=("${approvals[@]}")
+  else
+    candidates=()
+    for approved in "${dependency_approvals[@]}"; do
+      [[ ${approved%$'\t'*} != "$2" ]] || candidates+=("${approved##*$'\t'}")
+    done
+  fi
   normalized "$1"
   item=$normal
   shopt -s nocasematch
   for approved in "${candidates[@]}"; do
+    if [[ ${2:-tool} == */Package.swift ]]; then approved=${approved%@*}; fi
     normalized "$approved"
     if [[ $item == "$normal" || ($item =~ $tap && $normal == "$item"/*) || ($normal == *://*/ && $item == "$normal"*) ]]; then
       covered=0
@@ -486,6 +499,7 @@ runs_installed() {
 already_listed() {
   local how=$1 folder pattern file in_project=''
   local -a manifests
+  project_file=MANIFEST
   run_folder "$3" || return 1
   folder=$resolved_folder
   case $how in
@@ -508,6 +522,7 @@ already_listed() {
     for pattern in "${manifests[@]}"; do
       for file in "$folder"/$pattern; do
         [[ -f $file ]] || continue
+        [[ -n $in_project ]] || project_file=$file
         in_project=1
         manifest_lists "$file" "$normal" && return 0
       done
@@ -689,11 +704,18 @@ deny_command() {
 
 deny_unapproved() {
   local item index uncovered=() quoted_items='' asker any_lead=". If $worker_lead is busy, any other lead may run it, since it only adds a project dependency."
+  local comparison='' location
   read_approvals
   for ((index = 0; index < ${#wanted[@]}; index++)); do
     is_covered "${wanted[index]}" "${wanted_scopes[index]}" && continue
     uncovered+=("${wanted[index]}")
-    [[ ${wanted_scopes[index]} == dependency ]] || any_lead=''
+    location=${wanted_scopes[index]}
+    if [[ $location == tool ]]; then
+      any_lead=''
+    elif [[ -z $comparison ]]; then
+      normalized "${wanted[index]}"
+      comparison="compare-packages '${worker_target_name:-$worker_target}' $normal --compare '$location' OTHER 'job both do' 'stdlib or no package'"
+    fi
   done
   ((${#uncovered[@]})) || return 0
   for item in "${uncovered[@]}"; do
@@ -702,6 +724,9 @@ deny_unapproved() {
   done
   asker="Ask $worker_lead"
   [[ $worker_target == "$event_session" ]] || asker="Ask ${worker_target_name:-$worker_target}, which started you, to ask $worker_lead"
+  if [[ -n $comparison ]]; then
+    deny_command "$comparison. $asker to approve it with the printed comparison of packages, lines, scripts, native code, unsafe, licenses and releases$any_lead"
+  fi
   deny_command "$asker to approve it, saying what you need, from where and why, then retry. A lead OKs every install, removal, download or new dependency; don't route around it. The lead runs: approve-install '${worker_target_name:-$worker_target}'$quoted_items$any_lead"
 }
 
@@ -930,7 +955,11 @@ check_command_rules() {
     IFS=$'\t' read -r kind how item folder <<<"$line"
     case $kind in
       install) already_installed "$how" "$item" || unsettled+=("$line") ;;
-      dependency) already_listed "$how" "$item" "$folder" || unsettled+=("$line") ;;
+      dependency)
+        if ! already_listed "$how" "$item" "$folder"; then
+          unsettled+=("$kind"$'\t'"$how"$'\t'"$item"$'\t'"$project_file")
+        fi
+        ;;
       run) runs_installed "$how" "$item" || unsettled+=("$line") ;;
       manifest | approval | sound) unsettled+=("$line") ;;
       rule | checkout | commit) ;;
@@ -952,7 +981,11 @@ check_command_rules() {
       install | manifest | run) wanted+=("$item") wanted_scopes+=(tool) ;;
       dependency)
         wanted+=("$item")
-        if [[ $how == *' --with' ]]; then wanted_scopes+=(tool); else wanted_scopes+=(dependency); fi
+        if [[ $how == *' --with' ]]; then
+          wanted_scopes+=(tool)
+        else
+          wanted_scopes+=("$folder")
+        fi
         ;;
       approval) deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
       sound)
@@ -983,10 +1016,10 @@ check_manifest_edit() {
   while IFS=$'\t' read -r path kind; do
     [[ -n $path ]] || continue
     [[ $kind == approvals ]] && deny_command "Approvals are a lead's to grant, so a worker doesn't edit the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
-    scope=dependency
+    run_folder "$path" || deny_command "Cannot resolve dependency manifest $path."
+    absolute=$resolved_folder
+    scope=$absolute
     [[ $kind != brewfile ]] || scope=tool
-    absolute=$path
-    [[ $absolute == /* ]] || absolute=$event_cwd/$absolute
     before=''
     [[ -f $absolute ]] && IFS= read -r -d '' before <"$absolute"
     names=$(jq -r -L "$command_rules_folder" --arg path "$path" --arg before "$before" --arg kind "$kind" 'include "dependencies"; added_by_edit($path; $before; $kind)' <<<"$input")

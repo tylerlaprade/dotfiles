@@ -98,6 +98,26 @@
         "hooks": [
           {
             "type": "command",
+            "if": "Edit(//**/pyproject.toml)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
+          },
+          {
+            "type": "command",
+            "if": "Write(//**/pyproject.toml)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
+          },
+          {
+            "type": "command",
+            "if": "Edit(//**/requirements*.txt)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
+          },
+          {
+            "type": "command",
+            "if": "Write(//**/requirements*.txt)",
+            "command": "~/.claude/hooks/manifest-guard.sh"
+          },
+          {
+            "type": "command",
             "if": "Edit(//**/Cargo.toml)",
             "command": "~/.claude/hooks/manifest-guard.sh"
           },

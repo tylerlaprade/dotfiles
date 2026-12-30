@@ -6,6 +6,8 @@ def manifest_kind:
   sub(".*/"; "") as $name
   | if $name == "Cargo.toml" then "cargo"
     elif $name == "package.json" then "npm"
+    elif $name == "pyproject.toml" then "pyproject"
+    elif $name | test("^requirements[^/]*[.]txt$") then "requirements"
     elif $name == "Package.swift" then "swift"
     elif $name | test("^Brewfile(\\.[A-Za-z0-9_-]+)?$") then "brewfile"
     elif $name == "install-approvals.jsonl" then "approvals"
