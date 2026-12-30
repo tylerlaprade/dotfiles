@@ -126,6 +126,21 @@ keep_uncommitted_written() {
   done <<<"$listed"
   printf '%s' "$kept" >"$DOTFILES_SYNC_WRITTEN"
 }
+if [[ ${1:-} == --monthly-private ]]; then
+  settings_read_at=$(date +%s)
+  DOTFILES_SYNC_WRITTEN="$HOME/.local/state/dotfiles-sync/written-monthly"
+  on_default_branch "$PRIVATE" || exit 1
+  waiting=$("$DOTFILES/scripts/sync/pull-repo.sh" "$PRIVATE") || exit 1
+  [[ -z $waiting ]] || { echo "Private settings pull waits for local edits" >&2; exit 1; }
+  edits=$("$DOTFILES/scripts/sync/settings-code-edits.sh" "$DOTFILES") || exit 1
+  [[ -z $edits ]] || { echo "Private settings wait for committed sync code" >&2; exit 1; }
+  result=0
+  "$DOTFILES/scripts/sync/sync-macos-defaults.py" --monthly || result=$?
+  carry_repo "$PRIVATE" >&2 || exit 1
+  keep_uncommitted_written || exit 1
+  git -C "$PRIVATE" merge-base --is-ancestor HEAD '@{upstream}' || exit 1
+  exit "$result"
+fi
 if [[ -z "${RUN_BY_INSTALL:-}" && -z "${DOTFILES_PULLED:-}" ]]; then
   for ((seconds_waited = 0; seconds_waited < 60; seconds_waited += 5)); do
     github_answers && break

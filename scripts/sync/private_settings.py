@@ -68,6 +68,21 @@ NUMBERS = {
     "com.apple.QuickTimePlayerX": {"MGPreferredExportFormatOption": (0, 20)},
 }
 SHORTCUTS = {"com.zeitalabs.jottleai": "KeyboardShortcuts_recordNote"}
+MONTHLY = frozenset(
+    {
+        "Discord",
+        "com.apple.AddressBook",
+        "com.apple.FontBook",
+        "com.apple.MobileSMS",
+        "com.apple.Notes",
+        "com.apple.Photos",
+        "com.apple.Preview",
+        "com.apple.QuickTimePlayerX",
+        "com.apple.Safari",
+        "com.apple.TextEdit",
+        "com.apple.mail",
+    }
+)
 STORES = sorted(BOOLEANS.keys() | CHOICES.keys() | NUMBERS.keys() | SHORTCUTS.keys())
 
 
@@ -294,20 +309,31 @@ def wait_for_close(path: Path) -> None:
         path.write_text(str(int(time.time())))
 
 
+def report_changes(
+    store: str, updates: threeway.JSONObject, removals: list[str]
+) -> None:
+    if store in MONTHLY:
+        for key in updates:
+            print(f"{store}  applied  {key}")
+        for key in removals:
+            print(f"{store}  removed  {key}")
+    threeway.log_applied("private", store, dict.fromkeys(updates, "updated"), removals)
+
+
 def sync_store(
     store: str,
     folder: Path,
     read: Callable[[str], Mapping[str, object] | None],
     write: Callable[[str, str, object], str | None],
-) -> None:
+) -> str:
     path = folder / f"{store}.json"
     repo = read_shared(path)
     raw = snapshot(store, read)
     if raw is None:
-        return
+        return "file missing or linked" if store in FILES else "defaults export failed"
     name = f"private/{store}"
     if len(raw) == 0 and (threeway.base_path(name).exists() or len(repo) == 0):
-        return
+        return "empty or protected domain"
     local = selected(store, raw)
     targets = plan(store, raw, repo, threeway.load_base(name))
     updates, removals = threeway.changes(local, targets.live)
@@ -316,7 +342,7 @@ def sync_store(
         if store in FILES:
             if not patch(store, raw, updates, removals):
                 wait_for_close(waiting)
-                return
+                return "waiting for app to close"
         else:
             for key in [*updates, *removals]:
                 if write(store, key, updates.get(key)) is not None:
@@ -324,20 +350,27 @@ def sync_store(
             after = read(store)
             if after is None or selected(store, after) != targets.live:
                 raise ValueError("Default readback failed")
-        threeway.log_applied(
-            "private", store, dict.fromkeys(updates, "updated"), removals
-        )
+        report_changes(store, updates, removals)
     waiting.unlink(missing_ok=True)
     if targets.repo != repo:
         folder.mkdir(parents=True, exist_ok=True)
         threeway.write_json(path, targets.repo, sort_keys=True)
     threeway.save_base(name, targets)
+    return store_status(targets)
+
+
+def store_status(targets: threeway.Sides[threeway.JSONValue]) -> str:
+    if targets.live != targets.repo:
+        return "different choices retained"
+    return "matched" if len(targets.live) > 0 else "no approved keys present"
 
 
 def sync(
     read: Callable[[str], Mapping[str, object] | None],
     write: Callable[[str, str, object], str | None],
     installed: frozenset[str],
+    *,
+    monthly: bool = False,
 ) -> list[str]:
     repo = Path.home() / "Code/dotfiles-private"
     if (
@@ -348,15 +381,23 @@ def sync(
     ):
         return []
     failed = []
+    reasons: dict[str, str] = {}
     for store in STORES:
+        if store == "Hex" or (store in MONTHLY) != monthly:
+            continue
         if (
             store not in FILES
             and store not in installed
             and store != "com.apple.finder"
         ):
+            reasons[store] = "app not found"
             continue
         try:
-            sync_store(store, repo / "settings", read, write)
+            reasons[store] = sync_store(store, repo / "settings", read, write)
         except STORE_ERRORS as error:
+            reasons[store] = type(error).__name__
             failed.append(f"{store}: private settings pending ({type(error).__name__})")
+    status = threeway.base_path("monthly-status" if monthly else "private-status")
+    status.parent.mkdir(parents=True, exist_ok=True)
+    threeway.write_json(status, reasons, sort_keys=True)
     return failed

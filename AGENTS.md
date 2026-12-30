@@ -25,7 +25,11 @@
   settings no sync carries. Carry it, or record in
   `scripts/setup/app-settings.conf` how it travels or why it stays.
 - New app defaults domains stay local until reviewed. The monthly lead
-  runs `review-settings` to check both Macs for untracked preferences,
+  runs `review-settings` in Rex on either Mac. It syncs the private
+  adapter's monthly apps through the existing Rex permissions and prints
+  which keys changed. The background sync skips these apps. Each Mac logs
+  per-app outcomes in `monthly-status.json` and `private-status.json` under
+  `~/.local/state/dotfiles-sync/`. The review then lists untracked preferences,
   disagreements and writes waiting a week for an app to close. Run
   `review-settings --reviewed` after the review. It records names and
   statuses locally. Differences and overdue writes stay on the list

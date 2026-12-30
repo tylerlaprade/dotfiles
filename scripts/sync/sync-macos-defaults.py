@@ -149,6 +149,7 @@ NumberKind = Literal["int", "float"]
 
 
 class Options(argparse.Namespace):
+    monthly: bool = False
     undo: Path | None = None
     adopt: bool = False
     seed: bool = False
@@ -161,6 +162,7 @@ SCRIPT_DIR = Path(__file__).absolute().parent
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--undo", type=Path)
+parser.add_argument("--monthly", action="store_true")
 parser.add_argument("--adopt", action="store_true")
 parser.add_argument("--seed", action="store_true")
 parser.add_argument("--dry-run", action="store_true")
@@ -172,6 +174,9 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 SETUP_DIR = REPO_ROOT / "scripts" / "setup"
 CONF_PATH = SETUP_DIR / "macos-defaults.conf"
 DOMAIN_DIR = SETUP_DIR / "macos-defaults"
+
+if options.monthly and sys.argv[1:] != ["--monthly"]:
+    parser.error("--monthly cannot be combined with another mode")
 
 if options.undo is not None and (
     options.adopt
@@ -938,7 +943,9 @@ def preview_repo(
         print(f"would remove {what} {key} from the repo")
 
 
-for domain in sorted(domains_to_export) if options.undo is None else ():
+for domain in (
+    sorted(domains_to_export) if options.undo is None and not options.monthly else ()
+):
     blacklist = global_key_blacklist + domains_to_export[domain]
     repo_entries = read_domain_file(domain)
 
@@ -1006,6 +1013,7 @@ for domain in sorted(domains_to_export) if options.undo is None else ():
 
 if (
     options.undo is None
+    and not options.monthly
     and not options.dry_run
     and not options.seed
     and not options.adopt
@@ -1894,7 +1902,13 @@ def undo(path: Path) -> None:
         )
 
 
-if options.undo is not None:
+if options.monthly:
+    not_landed.extend(
+        private_settings.sync(
+            read_system_domain, set_preference, installed_bundle_ids(), monthly=True
+        )
+    )
+elif options.undo is not None:
     try:
         undo(options.undo)
     except (KeyError, OSError, ValueError, TypeError):

@@ -11,6 +11,16 @@ case "$(machine-role)" in
   personal) here=Air; peer="MacBook Pro" ;;
   *) exit 1 ;;
 esac
-check="$HOME/Code/dotfiles/scripts/sync/check-app-settings.py"
+sync="$HOME/Code/dotfiles/scripts/sync"
+check="$sync/check-app-settings.py"
+if [[ $mode == --monthly ]]; then
+  inputs=("$sync"/{sync-dotfiles.sh,sync-macos-defaults.py,private_settings.py,threeway.py})
+  local_code=$(shasum -a 256 "${inputs[@]}")
+  peer_code=$(run-on-host "$peer" /usr/bin/shasum -a 256 "${inputs[@]}")
+  [[ $local_code == "$peer_code" ]] || { echo "Wait for both Macs to receive the same sync code" >&2; exit 1; }
+  "$sync/sync-dotfiles.sh" --monthly-private | sed "s/^/$here  /"
+  run-on-host "$peer" "$sync/sync-dotfiles.sh" --monthly-private | sed "/^$/d;s/^/$peer  /"
+  "$sync/sync-dotfiles.sh" --monthly-private | sed "s/^/$here  /"
+fi
 "$check" "$mode" | sed "s/^/$here  /"
 run-on-host "$peer" "$check" "$mode" | sed "/^$/d;s/^/$peer  /"
