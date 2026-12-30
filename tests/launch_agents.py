@@ -9,6 +9,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import cast, final
@@ -22,6 +23,10 @@ xcrun() { return 1; }
 rustup() { return 0; }
 getconf() { printf '%s/\n' "$HOME/temp"; }
 rm() { printf '%s\n' "${@: -1}" >> "$HOME/removals"; }
+stat() {
+  [[ "$#" == 3 && "$1" == -f && "$2" == %m ]] || return 1
+  cat "$3"
+}
 lsof() {
   case "${@: -1}" in
     */busy.code_sign_clone/*|*/2.1.3)
@@ -143,8 +148,8 @@ class PruneCachesTest(unittest.TestCase):
             project = derived / name
             project.mkdir(parents=True)
             if name != "shared":
-                (project / "info.plist").touch()
-        os.utime(derived / "stale/info.plist", (1, 1))
+                modified_at = 1 if name == "stale" else int(time.time())
+                (project / "info.plist").write_text(str(modified_at))
 
         (home / "temp").mkdir()
         for name in ("idle", "busy", "failed", "silent"):
