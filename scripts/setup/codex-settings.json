@@ -77,7 +77,7 @@
   "tui.fullscreen_transcript": false,
   "tui.notification_condition": "always",
   "tui.notification_method": "bel",
-  "tui.notifications": false,
+  "tui.notifications": true,
   "tui.resume_cwd": "session",
   "tui.status_line": [
     "model-with-reasoning",
