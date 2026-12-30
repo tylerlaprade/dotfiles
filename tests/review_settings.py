@@ -93,6 +93,11 @@ class ReviewTest(SettingsHome):
             / f"{domain}.plist"
         )
         prefs.parent.mkdir(parents=True)
+        regular = self.home / "Library/Preferences" / f"{domain}.plist"
+        regular.parent.mkdir(parents=True)
+        regular.write_bytes(plistlib.dumps({key: True}))
+        prefs.write_bytes(plistlib.dumps({}))
+        self.assertEqual(review_settings.differences(threeway.BASE_DIR), set())
         prefs.write_bytes(plistlib.dumps({key: True}))
         self.assertEqual(review_settings.differences(threeway.BASE_DIR), set())
         prefs.write_bytes(plistlib.dumps({key: False}))

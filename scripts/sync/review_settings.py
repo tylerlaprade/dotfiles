@@ -33,7 +33,16 @@ def safe(name: str) -> bool:
     return VISIBLE.fullmatch(name) is not None and PRIVATE.search(name) is None
 
 
-def container_matches(path: Path, key: str, entry: threeway.JSONValue) -> bool:
+def stored_value(path: Path, key: str) -> object:
+    if not path.exists():
+        return threeway.ABSENT
+    contents: object = plistlib.loads(path.read_bytes())
+    if not isinstance(contents, dict):
+        raise TypeError("Expected a preferences dictionary")
+    return cast("dict[str,object]", contents).get(key, threeway.ABSENT)
+
+
+def preference_matches(path: Path, key: str, entry: threeway.JSONValue) -> bool:
     if not isinstance(entry, dict) or "value" not in entry:
         return False
     if path.parent.name != "macos-defaults" or not path.stem.startswith("com.apple."):
@@ -47,12 +56,11 @@ def container_matches(path: Path, key: str, entry: threeway.JSONValue) -> bool:
         / f"{path.stem}.plist"
     )
     try:
-        contents: object = plistlib.loads(prefs.read_bytes())
+        live = stored_value(prefs, key)
+        if live is threeway.ABSENT:
+            live = stored_value(home / "Library/Preferences" / prefs.name, key)
     except READ_ERRORS:
         return False
-    if not isinstance(contents, dict):
-        return False
-    live = cast("dict[str,object]", contents).get(key, threeway.ABSENT)
     return type(live) is type(entry["value"]) and live == entry["value"]
 
 
@@ -87,7 +95,7 @@ def differences(state: Path) -> set[str]:
                 result.add(f"{path.stem}  differs from shared copy")
             continue
         for key in live.keys() | repo.keys():
-            if key not in live and container_matches(path, key, repo.get(key)):
+            if key not in live and preference_matches(path, key, repo.get(key)):
                 continue
             if not threeway.same(live, repo, key) and NOISE.search(key) is None:
                 name = report_key(path.stem, key)
@@ -125,7 +133,7 @@ def candidates(path: Path, store: str, tracked: set[str]) -> set[str]:
 
 
 MAX_BYTES = 10_000_000
-READ_ERRORS = (OSError, ValueError, plistlib.InvalidFileException)
+READ_ERRORS = (OSError, ValueError, TypeError, plistlib.InvalidFileException)
 SUPPORT_FILES = (
     "settings.json",
     "config.json",
