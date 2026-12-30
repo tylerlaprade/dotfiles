@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,6 +63,43 @@ class LaunchAgentTest(unittest.TestCase):
                 )
                 self.assertNotIn("StartInterval", job)
                 self.assertNotIn("RunAtLoad", job)
+
+                arguments = cast("list[str]", job["ProgramArguments"])
+                self.assertEqual(
+                    arguments[-1],
+                    'exec /usr/sbin/taskpolicy -b /usr/bin/lockf -k "$HOME/.local/state/weekly-cleanup.lock" '
+                    f'"$HOME/.local/share/dotfiles/current/scripts/sync/{name}.sh"',
+                )
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS taskpolicy")
+    def test_both_weekly_jobs_run_in_background_and_take_turns(self) -> None:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (home / ".local/state").mkdir(parents=True)
+        scripts = home / ".local/share/dotfiles/current/scripts/sync"
+        scripts.mkdir(parents=True)
+        for name in ("prune-caches", "cargo-sweep"):
+            path = REPOSITORY / f"LaunchAgents/com.tylerlaprade.{name}.plist"
+            job = cast("dict[str,object]", plistlib.loads(path.read_bytes()))
+            arguments = cast("list[str]", job["ProgramArguments"])
+            stub = scripts / f"{name}.sh"
+            stub.write_text(
+                "#!/opt/homebrew/bin/python3\n"
+                "import os, subprocess\n"
+                "from pathlib import Path\n"
+                "lock = Path.home() / '.local/state/weekly-cleanup.lock'\n"
+                "probe = subprocess.run(['/usr/bin/lockf', '-k', '-t', '0', lock, '/usr/bin/true'], check=False)\n"
+                "print(os.getpriority(4, 0), probe.returncode)\n"
+            )
+            stub.chmod(0o755)
+            result = subprocess.run(
+                arguments,
+                env={"HOME": str(home)},
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            self.assertEqual(result.stdout, f"1 {os.EX_TEMPFAIL}\n", name)
 
     def test_codex_reconnect_runs_unthrottled_on_an_overloaded_mac(self) -> None:
         path = REPOSITORY / "LaunchAgents/com.tylerlaprade.codex-reconnect.plist"

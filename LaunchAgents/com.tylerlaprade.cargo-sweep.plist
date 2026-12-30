@@ -8,7 +8,7 @@
 	<array>
 		<string>/bin/bash</string>
 		<string>-lc</string>
-		<string>exec "$HOME/.local/share/dotfiles/current/scripts/sync/cargo-sweep.sh"</string>
+		<string>exec /usr/sbin/taskpolicy -b /usr/bin/lockf -k "$HOME/.local/state/weekly-cleanup.lock" "$HOME/.local/share/dotfiles/current/scripts/sync/cargo-sweep.sh"</string>
 	</array>
 	<key>StartCalendarInterval</key>
 	<dict>
