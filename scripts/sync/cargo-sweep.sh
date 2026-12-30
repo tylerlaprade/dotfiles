@@ -22,3 +22,5 @@ done
 # needs the env var to be swept at all. Time-based only — no size cap, so
 # artifacts every full build still needs are never evicted.
 CARGO_TARGET_DIR="$QG/.cargo-target" cargo sweep --time 14 "$QG"
+
+/opt/homebrew/bin/python3 "$(dirname "$0")/sweep_incremental.py"

@@ -49,6 +49,7 @@ UNUSED = re.compile(
       )
     | scripts/setup/audit-before-wipe\.sh
     | scripts/sync/ (?: back-up-agent-history | cargo-sweep | prune-caches | prune-messages-attachments ) \.sh
+    | scripts/sync/sweep_incremental \.py
     """,
     re.VERBOSE,
 )
