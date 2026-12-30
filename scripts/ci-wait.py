@@ -23,6 +23,9 @@ the tests that cover the change before the push. So the wait ends without such a
 the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
 includes those runs, for a change to the setup itself.
 
+The newest 100 runs of a busy repo can leave out some of COMMIT's own, so the wait also reads the runs GitHub started for
+COMMIT, and for the newer commit that covers it.
+
 A push run's step whose name begins with Start and a workflow's name ending in "of a commit", such as Start Checks of a
 commit, starts that workflow's run, which GitHub can list a moment later. So once such a step has run, the wait does not
 end until that run is listed.
@@ -169,19 +172,30 @@ def read(path: str, tag: str | None = None) -> Answer:
 
 @dataclass
 class GitHub:
-    tag: str | None = None
-    runs: list[JSON] = field(default_factory=list)
+    tags: dict[str, str | None] = field(default_factory=dict)
+    runs: dict[str, list[JSON]] = field(default_factory=dict)
     workflows: dict[object, object] = field(default_factory=dict)
     started: dict[object, list[str]] = field(default_factory=dict)
     without_machine: dict[tuple[object, object], bool] = field(default_factory=dict)
 
-    def listed_runs(self) -> list[JSON]:
-        answer = read(LISTED, self.tag)
+    def runs_at(self, path: str) -> list[JSON]:
+        answer = read(path, self.tags.get(path))
         if answer.status != NOT_MODIFIED:
             runs = cast("list[JSON]", json.loads(answer.body)["workflow_runs"])
-            self.runs = [run | {"name": self.workflow_of(run)} for run in runs]
-            self.tag = answer.headers.get("etag")
-        return self.runs
+            self.runs[path] = [run | {"name": self.workflow_of(run)} for run in runs]
+            self.tags[path] = answer.headers.get("etag")
+        return self.runs[path]
+
+    def listed_runs(self, *commits: str) -> list[JSON]:
+        listed = list(self.runs_at(LISTED))
+        for commit in commits:
+            known = {run.get("id") for run in listed}
+            listed += [
+                run
+                for run in self.runs_at(f"{LISTED}&head_sha={commit}")
+                if run.get("id") not in known
+            ]
+        return listed
 
     def workflow_of(self, run: JSON) -> object:
         number = run.get("workflow_id")
@@ -300,6 +314,11 @@ def covering(github: GitHub, commit: str, runs: list[JSON]) -> tuple[str, list[J
 
 def needs_a_mac(workflow: object) -> bool:
     return NEEDS_A_MAC.search(str(workflow)) is not None
+
+
+def split_by_mac(listed: list[JSON], *, mac: bool) -> tuple[list[JSON], list[JSON]]:
+    on_macs = [run for run in listed if not mac and needs_a_mac(run.get("name"))]
+    return on_macs, [run for run in listed if run not in on_macs]
 
 
 def started_but_unlisted(
@@ -423,11 +442,13 @@ class Look:
 
 
 def look(github: GitHub, commit: str, *, mac: bool) -> Look:
-    listed = github.listed_runs()
-    on_macs = [run for run in listed if not mac and needs_a_mac(run.get("name"))]
-    covered, runs = covering(
-        github, commit, [run for run in listed if run not in on_macs]
-    )
+    listed = github.listed_runs(commit)
+    on_macs, awaited = split_by_mac(listed, mac=mac)
+    covered, runs = covering(github, commit, awaited)
+    if covered != commit:
+        listed = github.listed_runs(commit, covered)
+        on_macs, awaited = split_by_mac(listed, mac=mac)
+        covered, runs = covering(github, commit, awaited)
     unfinished = [
         describe(run)
         for run in runs

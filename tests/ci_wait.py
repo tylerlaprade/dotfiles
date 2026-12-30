@@ -43,6 +43,10 @@ if "/jobs?" in path:
     answer(200, [], {"jobs": [{"id": 5, "steps": steps, "conclusion": "failure"}]})
 if path.endswith("/check-runs/5/annotations"):
     answer(200, [], json.loads((state / "annotations.json").read_text()))
+if "&head_sha=" in path:
+    sha = path.partition("&head_sha=")[2]
+    crowded_out = json.loads((state / "crowded-out.json").read_text())
+    answer(200, [], {"workflow_runs": [run for run in crowded_out if run["head_sha"] == sha]})
 queue = json.loads((state / "listings.json").read_text())
 listing = queue.pop(0) if len(queue) > 1 else queue[0]
 (state / "listings.json").write_text(json.dumps(queue))
@@ -113,6 +117,7 @@ class CiWaitTest(unittest.TestCase):
     state: Path
     environment: dict[str, str]
     annotation: str = "Process completed with exit code 1."
+    crowded_out: tuple[dict[str, str], ...] = ()
 
     @override
     def setUp(self) -> None:
@@ -144,6 +149,7 @@ class CiWaitTest(unittest.TestCase):
             json.dumps([{"message": self.annotation}])
         )
         _ = (self.state / "listings.json").write_text(json.dumps(listings))
+        _ = (self.state / "crowded-out.json").write_text(json.dumps(self.crowded_out))
         _ = (self.state / "steps.json").write_text(json.dumps(steps))
         return subprocess.run(
             [
@@ -475,6 +481,32 @@ class CiWaitTest(unittest.TestCase):
         done = self.wait_given([[elsewhere, push_run()]])
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("failure", done.stdout)
+
+    def test_a_skipped_retry_is_no_pass_while_newer_runs_crowd_out_the_real_ones(
+        self,
+    ) -> None:
+        retry = run("Retry", COMMIT, "completed", "skipped")
+        for status, conclusion, exit_status in (
+            ("in_progress", "", 2),
+            ("completed", "failure", 1),
+            ("completed", "success", 0),
+        ):
+            with self.subTest(status=status, conclusion=conclusion):
+                self.crowded_out = (retry, run("Checks", COMMIT, status, conclusion))
+                done = self.wait_given(
+                    [[run("Lint", OTHER, "completed", "success"), retry]], timeout="0"
+                )
+                self.assertEqual(done.returncode, exit_status, done.stdout)
+
+    def test_a_newer_push_that_covers_the_commit_is_judged_by_its_crowded_out_runs(
+        self,
+    ) -> None:
+        older, newer = self.pushed_in_turn(2)
+        self.crowded_out = (run("Checks", newer, "completed", "failure"),)
+        done = self.wait_given(
+            [[run("Retry", newer, "completed", "skipped")]], commit=older
+        )
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_no_run_for_the_commit_ends_unfinished_at_the_timeout(self) -> None:
         done = self.wait_given([[]], timeout="0")
