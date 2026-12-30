@@ -14,6 +14,7 @@ from typing import cast
 import antigravity_rules as agy
 
 ROOT = Path(__file__).resolve().parents[2]
+CARRIED = ROOT / "scripts/setup/codex-settings.json"
 GUIDE = "AGENTS.md"
 OVERRIDE = "AGENTS.override.md"
 RULES = (GUIDE, "GEMINI.md")
@@ -315,7 +316,11 @@ def global_issues(repo: Path, home: Path) -> list[str]:
         path = home / relative
         if not path.is_file() or path.read_bytes() != data or len(data) > agy.LIMIT:
             problems.append(f"Missing, stale or oversized Antigravity rule: {path}")
-    problems.extend(claude_changes(home / ".claude/settings.json", user=True))
+    return problems
+
+
+def settings_issues(home: Path) -> list[str]:
+    problems = claude_changes(home / ".claude/settings.json", user=True)
     grok: Settings = tomllib.loads((home / ".grok/config.toml").read_text())
     if (
         table(table(grok.get("compat", {})).get("claude", {})).get("agents")
@@ -426,7 +431,7 @@ def codex_issues(home: Path, limit: int) -> list[str]:
 def audit() -> list[str]:
     home = Path.home()
     problems: list[str] = []
-    limit = codex_limit(json_settings(ROOT / "scripts/setup/codex-settings.json"))
+    limit = codex_limit(json_settings(CARRIED))
     try:
         problems.extend(codex_issues(home, limit))
     except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
@@ -436,6 +441,7 @@ def audit() -> list[str]:
     except (OSError, subprocess.SubprocessError) as error:
         problems.append(f"Cannot verify installed versions: {error}")
     problems.extend(global_issues(ROOT, home))
+    problems.extend(settings_issues(home))
     for repo in sorted(roots(home / "Code") | {ROOT}):
         try:
             problems.extend(project_issues(repo, limit, live=True))
@@ -444,7 +450,18 @@ def audit() -> list[str]:
     return problems
 
 
+def snapshot_issues() -> list[str]:
+    settings = json_settings(CARRIED)
+    problems = config_changes(CARRIED, settings, base=True)
+    problems.extend(settings_issues(ROOT))
+    problems.extend(
+        project_issues(ROOT, codex_limit(settings), live=False, require_root=True)
+    )
+    return problems
+
+
 class Options(argparse.Namespace):
+    snapshot: bool = False
     project: Path | None = None
     workspace: Path | None = None
     add_dir: list[Path] | None = None
@@ -453,6 +470,11 @@ class Options(argparse.Namespace):
 def main() -> int:
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    _ = mode.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="Check the carried settings and dotfiles guides before a push",
+    )
     _ = mode.add_argument(
         "--workspace", type=Path, help="Check Antigravity for this starting directory"
     )
@@ -472,10 +494,12 @@ def main() -> int:
         )
     elif options.add_dir is not None:
         parser.error("--add-dir needs --workspace")
+    elif options.snapshot:
+        problems = snapshot_issues()
     elif options.project is None:
         problems = audit()
     else:
-        carried = json_settings(ROOT / "scripts/setup/codex-settings.json")
+        carried = json_settings(CARRIED)
         problems = project_issues(
             options.project.resolve(strict=True),
             codex_limit(carried),

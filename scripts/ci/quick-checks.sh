@@ -10,6 +10,7 @@ scripts/ci/shell-lint.sh &
 shell_lint=$!
 scripts/ci/lint.sh || failed=1
 scripts/sync/global_hooks.py || failed=1
+scripts/sync/instruction_coverage.py --snapshot || failed=1
 /opt/homebrew/bin/python3 -m unittest --quiet tests/launch_agents.py || failed=1
 wait "$shell_lint" || failed=1
 exit "$failed"

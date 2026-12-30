@@ -30,8 +30,9 @@ Antigravity chain. To check a particular Antigravity launch, use
 `--workspace "$PWD"` in place of `--project "$PWD"` and repeat
 `--add-dir DIR` for each added directory. This counts a shared path once.
 
-The dotfiles push tests exercise the committed snapshot and local tracked
-Codex chains, global settings and delivery wiring. Existing Antigravity
+Every push runs `--snapshot` in the quick checks to validate carried settings
+and the committed dotfiles guides. The tests cover local tracked Codex chains,
+delivery wiring and failure cases. Existing Antigravity
 workspace overflows belong to the affected projects. The daily audit and
 project command report them without exempting any known path.
 

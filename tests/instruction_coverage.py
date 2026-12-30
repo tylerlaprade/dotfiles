@@ -21,7 +21,6 @@ if sys.platform == "darwin":
 REPOSITORY = Path(__file__).resolve().parents[1]
 SHARED = REPOSITORY / ".agents/AGENTS.md"
 SYNC = REPOSITORY / "scripts/sync/sync-dotfiles.sh"
-CARRIED = REPOSITORY / "scripts/setup/codex-settings.json"
 PROFILE = REPOSITORY / "scripts/setup/codex-worker.config.toml"
 
 
@@ -40,9 +39,12 @@ class InstructionCoverage(unittest.TestCase):
         self.child.mkdir(parents=True)
 
     def test_snapshot_and_local_project_chains_fit_codex(self) -> None:
-        settings = coverage.json_settings(CARRIED)
+        settings = coverage.json_settings(coverage.CARRIED)
         limit = coverage.codex_limit(settings)
-        self.assertEqual(coverage.config_changes(CARRIED, settings, base=True), [])
+        self.assertIn(
+            "scripts/sync/instruction_coverage.py --snapshot || failed=1",
+            (REPOSITORY / "scripts/ci/quick-checks.sh").read_text(),
+        )
         self.assertEqual(
             coverage.config_changes(PROFILE, tomllib.loads(PROFILE.read_text())), []
         )
@@ -50,6 +52,15 @@ class InstructionCoverage(unittest.TestCase):
         for repo in sorted(coverage.roots(Path.home() / "Code") | {REPOSITORY}):
             with self.subTest(repo=repo):
                 self.assertEqual(coverage.project_issues(repo, limit, live=False), [])
+
+    def test_client_settings_can_hide_the_shared_or_project_guide(self) -> None:
+        for folder in (".claude", ".grok"):
+            (self.home / folder).mkdir()
+        _ = (self.home / ".claude/settings.json").write_text("{}")
+        _ = (self.home / ".grok/config.toml").write_text(
+            "[compat.claude]\nagents = true\n"
+        )
+        self.assertEqual(len(coverage.settings_issues(self.home)), 2)
 
     def test_snapshot_delivery(self) -> None:
         sync = SYNC.read_text()
@@ -71,10 +82,6 @@ class InstructionCoverage(unittest.TestCase):
             dest = self.home / path
             dest.parent.mkdir(parents=True)
             dest.symlink_to(SHARED)
-        (self.home / ".claude/settings.json").symlink_to(
-            REPOSITORY / ".claude/settings.json"
-        )
-        (self.home / ".grok/config.toml").symlink_to(REPOSITORY / ".grok/config.toml")
         for rule in REPOSITORY.glob(".claude/rules/**/*.md"):
             target = self.home / rule.relative_to(REPOSITORY)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +127,7 @@ class InstructionCoverage(unittest.TestCase):
         self.assertEqual(
             coverage.project_issues(
                 self.repo,
-                coverage.codex_limit(coverage.json_settings(CARRIED)),
+                coverage.codex_limit(coverage.json_settings(coverage.CARRIED)),
                 live=False,
             ),
             [],
