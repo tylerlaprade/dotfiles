@@ -6,7 +6,16 @@
     "muse-ember-1.1": "max"
   },
   "tui": {
-    "foreign_context_notice_shown": true
+    "foreign_context_notice_shown": true,
+    "welcome_shown": true
+  },
+  "mcpServers": {
+    "browse": {
+      "command": "/Users/tyler/.local/bin/browse",
+      "args": [
+        "mcp"
+      ]
+    }
   },
   "hooks": {
     "PreToolUse": [
@@ -40,14 +49,5 @@
         ]
       }
     ]
-  },
-  "mcpServers": {
-    "browse": {
-      "type": "stdio",
-      "command": "/Users/tyler/.local/bin/browse",
-      "args": [
-        "mcp"
-      ]
-    }
   }
 }
