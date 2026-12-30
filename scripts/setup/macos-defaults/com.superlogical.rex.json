@@ -147,7 +147,7 @@
   },
   "Workspace.terminalFontPointSize": {
     "type": "float",
-    "value": 16.0
+    "value": 17.0
   },
   "Workspace.terminalImproveTextContrast": {
     "type": "bool",
