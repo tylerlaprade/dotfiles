@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -300,7 +301,12 @@ def install_formula(full_name: str) -> None:
 
 
 def brew_bundle(state: State) -> None:
-    for line in sys.stdin.read().splitlines():
+    bundle = re.sub(
+        r'(?m)^unless ENV\["GITHUB_ACTIONS"\]\n(?:[ \t]+mas "[^"\n]+", id: [0-9]+\n)+end$',
+        "",
+        sys.stdin.read(),
+    )
+    for line in bundle.splitlines():
         words = line.split()
         if len(words) == 0 or words[0].startswith("#"):
             continue
