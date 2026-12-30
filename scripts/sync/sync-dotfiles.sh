@@ -605,6 +605,9 @@ while IFS= read -r stale; do
 done <<<"$links_into_repo"
 
 sync_settings
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  reported_step "instruction coverage" "$DOTFILES/scripts/sync/instruction_coverage.py"
+fi
 
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"

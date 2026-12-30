@@ -1,8 +1,8 @@
 # Agent instructions
 
-`.agents/AGENTS.md` holds the rules that reach every agent. It is symlinked to
+`.agents/AGENTS.md` holds the shared rules. It is symlinked to
 `~/.agents/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
-and `~/.grok/rules/agents.md`.
+`~/.grok/rules/agents.md` and, through the config tree, `~/.config/muse/AGENTS.md`.
 
 Antigravity reads `~/.gemini/GEMINI.md` and `~/.gemini/config/AGENTS.md`.
 The app settings sync splits the shared source between them at a rule boundary
@@ -13,13 +13,12 @@ The sync watches both sources and rebuilds the two files on each Mac.
 Claude Code has no user-level `AGENTS.md`, which is why its copy is
 still named `CLAUDE.md`. Keep that link target out of this repo's `.claude/`:
 Claude Code treats a `.claude/CLAUDE.md` in the working tree as project
-instructions, which would stop it from reading this repo's `AGENTS.md`.
+instructions, which can shadow this repo's `AGENTS.md` under the default settings.
 
 `AGENTS.md` at the root holds notes for working in this repo: which live files
 are symlinks and which are copies, deliberate macOS settings that look like
-bugs, and the like. Every harness reads it when the working directory is this
-repo. Every harness, Claude Code included, reads `AGENTS.md` on its own; no
-`CLAUDE.md` import is needed.
+bugs, and the like. See [instruction coverage](instruction-coverage.md) for
+how each client discovers it, which limits apply and what the checks prove.
 
 Comments do not hide anything. Claude Code strips `<!-- ... -->` out of these
 files, but Codex, Grok, Antigravity, and opencode all pass it straight to the

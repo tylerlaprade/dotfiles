@@ -17,7 +17,6 @@ from tests.lib.settings_mac import SettingsHome
 REPOSITORY = Path(__file__).resolve().parents[1]
 SYNC = "scripts/sync/sync-codex-settings.py"
 CARRIED = "scripts/setup/codex-settings.json"
-PROJECT_FILES = ("AGENTS.override.md", "AGENTS.md")
 
 type Setting = bool | int | str | list[str] | dict[str, Setting]
 type Settings = dict[str, Setting]
@@ -288,33 +287,6 @@ class CodexSettingsTest(SettingsHome):
         target.sync()
 
 
-def instruction_folders(repo: Path) -> set[Path]:
-    if not (repo / ".git").exists():
-        return {file.parent for name in PROJECT_FILES for file in repo.rglob(name)}
-    nested = [f"*/{name}" for name in PROJECT_FILES]
-    files = subprocess.run(
-        ["git", "ls-files", "-z", "--", *PROJECT_FILES, *nested],
-        cwd=repo,
-        capture_output=True,
-        check=True,
-        text=True,
-    ).stdout
-    return {(repo / file).parent for file in files.split("\0") if file != ""}
-
-
-def project_bytes(repo: Path, folder: Path) -> int:
-    total = 0
-    for directory in (folder, *folder.parents):
-        for name in PROJECT_FILES:
-            file = directory / name
-            if file.is_file() and (size := file.stat().st_size) > 0:
-                total += size
-                break
-        if directory == repo:
-            return total
-    raise ValueError(f"{folder} is outside {repo}")
-
-
 @final
 class CarriedTest(CodexSettingsTest):
     def test_worker_profile_limits_access_and_excludes_personal_preferences(
@@ -363,30 +335,6 @@ class CarriedTest(CodexSettingsTest):
         _ = deadline.write_text("4102444800")
         self.host.sync()
         self.assertEqual(self.host.live()["auto_review"], {"policy": "Personal"})
-
-    def test_project_instructions_fit_in_every_checkout(self) -> None:
-        carried = cast("Settings", json.loads((REPOSITORY / CARRIED).read_text()))
-        limit = carried.get("project_doc_max_bytes", 32 * 1024)
-        if type(limit) is not int:
-            self.fail("project_doc_max_bytes must be an integer")
-        repos = {git.parent for git in REPOSITORY.parent.glob("*/.git") if git.is_dir()}
-        for repo in sorted(repos | {REPOSITORY}):
-            for folder in sorted(instruction_folders(repo)):
-                with self.subTest(folder=folder):
-                    self.assertLessEqual(
-                        project_bytes(repo, folder),
-                        limit,
-                        "Codex cuts off project instructions",
-                    )
-
-    def test_a_nested_override_replaces_only_its_own_folder_in_bytes(self) -> None:
-        repo = self.host.repo
-        child = repo / "scripts"
-        _ = (repo / "AGENTS.md").write_bytes(b"root")
-        _ = (child / "AGENTS.md").write_bytes(b"overridden")
-        _ = (child / "AGENTS.override.md").write_bytes("é".encode())
-        self.assertEqual(instruction_folders(repo), {repo, child})
-        self.assertEqual(project_bytes(repo, child), 6)
 
     def test_no_model_is_named_so_codex_uses_its_newest(self) -> None:
         carried = cast("Settings", json.loads((REPOSITORY / CARRIED).read_text()))
