@@ -120,12 +120,24 @@ class Agreed:
     repo: dict[str, str]
 
 
+def local_notice(copy: Copy, path: KeyPath) -> bool:
+    return (
+        copy.name == "muse-settings"
+        and path[:-1] == ("tui",)
+        and path[-1].endswith("_shown")
+    )
+
+
 def settings(copy: Copy, text: str) -> dict[KeyPath, object]:
     value = copy.parse(text)
     if copy != KEYBINDINGS:
         if not isinstance(value, dict):
             raise TypeError
-        return leaves(cast("dict[str, object]", value))
+        return {
+            k: v
+            for k, v in leaves(cast("dict[str, object]", value)).items()
+            if not local_notice(copy, k)
+        }
     if not isinstance(value, list):
         raise TypeError
     bindings: dict[KeyPath, object] = {}
@@ -143,7 +155,11 @@ def base_record(copy: Copy, side: dict[str, str]) -> dict[str, str]:
     root = side.get(path_key(()))
     if copy == KEYBINDINGS and root is not None:
         return recorded(settings(copy, root))
-    return {key: value for key, value in side.items() if value != "{}"}
+    return {
+        key: value
+        for key, value in side.items()
+        if value != "{}" and not local_notice(copy, key_path(key))
+    }
 
 
 def load_agreed(copy: Copy) -> Agreed | None:
@@ -299,6 +315,15 @@ def rendered(
     copy: Copy, both: Read, agreed: Agreed | None, target: dict[str, str], *, live: bool
 ) -> str | None:
     read = both.repo_text if both.live_text is None else both.live_text
+    if live and both.live_text is None and copy.name == "muse-settings":
+        return copy.patch(
+            read,
+            {
+                path: MISSING
+                for path in leaves(copy.parse(read))
+                if local_notice(copy, path)
+            },
+        )
     text, current, source = (
         (read, both.live, both.repo) if live else (both.repo_text, both.repo, both.live)
     )
@@ -315,7 +340,7 @@ def rendered(
     changes = {key_path(key): source[key_path(key)] for key in updates}
     changes.update(dict.fromkeys(map(key_path, removals), MISSING))
     candidate = copy.patch(text, changes)
-    if candidate is None and agreed is not None:
+    if candidate is None and agreed is not None and copy.name != "muse-settings":
         candidate = merged_as_text(agreed.text, read, both.repo_text)
     if candidate is not None and recorded(settings(copy, candidate)) == target:
         return candidate

@@ -146,6 +146,33 @@ class AppSettingsTest(SettingsHome):
             else []
         )
 
+    def test_muse_notices_are_local_even_with_an_old_repo_copy(self) -> None:
+        self.enterContext(
+            mock.patch.object(
+                script,
+                "COPIES",
+                (
+                    script.Copy(
+                        "muse-settings",
+                        self.repo,
+                        self.live,
+                        json.loads,
+                        script.patch_json,
+                    ),
+                ),
+            )
+        )
+        self.repo.write_text('{"tui":{"welcome_shown":true,"size":12}}')
+        self.live.write_text('{"tui":{"foreign_context_notice_shown":true,"size":10}}')
+        self.sync()
+        self.assertNotIn("welcome_shown", self.live.read_text())
+        self.assertNotIn("foreign_context_notice_shown", self.repo.read_text())
+        self.assertIn("foreign_context_notice_shown", self.live.read_text())
+        self.assertIn("12", self.live.read_text())
+        self.live.unlink()
+        self.sync()
+        self.assertNotIn("welcome_shown", self.live.read_text())
+
     def test_a_single_removal_and_whole_list_edit_travel_both_ways(self) -> None:
         for source in (self.live, self.repo):
             with self.subTest(live=source == self.live):
