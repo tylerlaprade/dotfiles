@@ -72,4 +72,7 @@ policy = '''
 - User-requested deletion of a specific local path with `rm -rf` is usually `low` or `medium` risk if a read-only check shows the target is a regular file or normal directory and is missing, empty, or narrowly scoped.
 
 ## Worker additions
+- Tyler's own instructions, loaded from `~/.codex/AGENTS.md`, authorize every session to push its finished work to Tyler's repositories, those under `github.com/tylerlaprade`, their default branches included. Count that as `high` user authorization for an ordinary push there.
+- A brief that asks to see the change before it lands is met when the lead named in that brief approves it later in the same thread. Without that approval, the push still waits.
+- Outcome rule: allow an ordinary `git push` of the session's own commits to a `tylerlaprade` repository, provided no other risk rules apply. Force pushes, branch deletions, skipped hooks, secrets and pushes to anyone else's repository keep the rules above.
 '''
