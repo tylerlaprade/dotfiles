@@ -91,6 +91,12 @@ if [[ ${1:-} == --for ]]; then
   reveal=$2
   purpose=$3
   name=$(basename "$reveal")
+  client=$reveal
+  client_type=1
+  if [[ $reveal == *.app ]]; then
+    client=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$reveal/Contents/Info.plist")
+    client_type=0
+  fi
   shift 3
   refresh() {
     full_disk_access=0
@@ -98,9 +104,9 @@ if [[ ${1:-} == --for ]]; then
     input_monitoring=0
     head -c 1 "$system_permissions" >/dev/null 2>&1 && full_disk_access=1
     [[ $full_disk_access -eq 1 ]] || return 0
-    grant_count "$system_permissions" kTCCServiceAccessibility "$reveal" 1
+    grant_count "$system_permissions" kTCCServiceAccessibility "$client" "$client_type"
     accessibility=$count
-    grant_count "$system_permissions" kTCCServiceListenEvent "$reveal" 1
+    grant_count "$system_permissions" kTCCServiceListenEvent "$client" "$client_type"
     input_monitoring=$count
   }
   refresh

@@ -20,6 +20,7 @@ needs_mac=(
   tests/background_helpers.py
   tests/command-rules.zsh
   tests/commit-own.zsh
+  tests/full_screen.py
   tests/git-signing-guard.zsh
   tests/heavy-guard.zsh
   tests/heavy.py

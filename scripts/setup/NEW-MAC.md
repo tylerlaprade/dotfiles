@@ -162,6 +162,11 @@ make the new Mac the personal one instead, swap the two roles in
   `settings.json` (settings, vocabulary and labs) and OpenCode's
   `opencode.jsonc` and `service.json`, which holds
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- **His.** In Privacy & Security > Accessibility, allow Full Screen
+  (`~/Applications/Full Screen.app`) to put new windows in their own
+  full-screen Space when they first come to the front. Setup starts the
+  helper after permission is granted. Leaving full screen keeps that
+  window out of full screen.
 - **His.** Open AltTab, Homerow, Hex, Monologue and Avec once. Each asks for
   its own permissions, Hex for the microphone and Accessibility. Leave Hex's
   Launch at Login off. Its launch agent starts it with a rolling backup of

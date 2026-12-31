@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -87,6 +88,28 @@ class ClosedTabTest(unittest.TestCase):
         self.assertTrue(all(line.startswith("Permissions:") for line in listed), listed)
         self.assertIn("Accessibility: turn on true", listed[0])
         self.assertIn("Input Monitoring: turn on true", listed[1])
+
+    def test_a_signed_app_is_checked_by_bundle_identifier(self) -> None:
+        root = self.calls.parent
+        app = root / "Example.app"
+        (app / "Contents").mkdir(parents=True)
+        _ = (app / "Contents/Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": "org.example.app"})
+        )
+        sqlite = root / "sqlite3"
+        _ = sqlite.write_text(
+            """#!/bin/bash
+[[ $3 == *"client = 'org.example.app' and client_type = 0"* ]] || exit 1
+echo 1
+"""
+        )
+        sqlite.chmod(0o755)
+        subprocess.run(
+            [self.script, "--for", app, "test", "accessibility"],
+            env={"PATH": f"{root}:/usr/bin:/bin", "HOME": os.environ["HOME"]},
+            check=True,
+        )
+        self.assertFalse(self.calls.exists())
 
     def test_a_tab_that_finished_lists_nothing(self) -> None:
         result = self.check(0)

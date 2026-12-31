@@ -32,6 +32,9 @@
 		"$DOTFILES/scripts/setup/keep-shell-files.sh" "$name" "$@" 2>&1 | tee "$printed" || record_failure "$name: $*"
 	}
 
+	if [[ -x "$HOME/Applications/Full Screen.app/Contents/MacOS/FullScreen" ]]; then
+		upgrade "Full Screen" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/setup/full_screen.py" upgrade
+	fi
 	upgrade "Homebrew" brew update --quiet
 	# The upgrade replaces libraries under the programs using them, as it did libllhttp under a node test run,
 	# so it runs alone, holding back each heavy job

@@ -393,6 +393,18 @@ if [[ $can_sign -eq 1 ]]; then
     "$DOTFILES/scripts/setup/check-permissions.sh" --for "$HOME/.local/bin/kanata" "Kanata, the keyboard remapper" input-monitoring accessibility
   fi
   step "Resume Scheduler" /opt/homebrew/bin/python3 "$DOTFILES/scripts/resume_schedule.py" install
+  full_screen="$DOTFILES/scripts/setup/full_screen.py"
+  before_full_screen=${#failed_steps[@]}
+  step "Full Screen" "$DOTFILES/scripts/bin/heavy" "$full_screen" stage
+  if [[ ${#failed_steps[@]} -eq $before_full_screen ]]; then
+    "$DOTFILES/scripts/setup/check-permissions.sh" --for "$HOME/Applications/Full Screen.app" "opening new foreground windows in full screen" accessibility
+    full_screen_access=0
+    "$full_screen" activate || full_screen_access=$?
+    case $full_screen_access in
+      0 | 77) ;;
+      *) failed_steps+=("Full Screen failed to start with status $full_screen_access") ;;
+    esac
+  fi
   step "Dotfiles Settings Sync" "$DOTFILES/scripts/setup/install-settings-sync.sh"
   browser_access=0
   "$DOTFILES/scripts/sync/browser-settings.sh" --check >/dev/null 2>&1 || browser_access=$?
@@ -405,7 +417,7 @@ if [[ $can_sign -eq 1 ]]; then
     fi
   fi
 else
-  next_steps+=("Signing:            The Developer ID identity is not in the keychain, so Kanata and the Resume Scheduler were not set up. Run scripts/setup/restore.sh, then install.sh again")
+  next_steps+=("Signing:            The Developer ID identity is not in the keychain, so Kanata, Resume Scheduler, Full Screen and Dotfiles Settings Sync were not set up. Run scripts/setup/restore.sh, then install.sh again")
 fi
 
 macos_updates=$(sed -n 's/.*Title: \(macOS[^,]*\),.*/\1/p' <<<"$software_updates" | paste -sd ',' -)
