@@ -109,7 +109,10 @@ locked while the job runs and naming its command, folder, start time and
 process group, so the stuck scan can name what runs and memory-watch can pause
 a job and resume it. When the job stops or continues, heavy says so on stderr,
 naming memory-watch when its record of paused jobs lists the job, so the session
-running it knows a paused job resumes by itself and needn't kill it. When a job
+running it knows a paused job resumes by itself and needn't kill it. A job
+stopped by anything else keeps its slot, since its memory comes back into use
+when it resumes, and heavy names it to every waiting job with the time it
+stopped, which is the modification time of its record, 0 until then. When a job
 that was stopped fails, heavy ends by saying how long it stood still, since a
 live server or browser it talks to keeps its own clock and times out meanwhile.
 
@@ -176,6 +179,7 @@ GATE = "gate"
 # The stuck scan finds each running job's record by this name.
 RECORD_PREFIX = "slot-"
 WRITING_PREFIX = "writing-"
+NEVER_STOPPED = 0
 QUIET_PREFIX = "quiet-"
 RUN_SUBCOMMANDS = {"cargo": {"run", "r"}, "swift": {"run"}}
 SWIFT_OPTIONS_WITH_VALUE = {
@@ -310,11 +314,15 @@ def shown(command: str) -> str:
     )
 
 
+def clock_and_age(moment: datetime) -> str:
+    minutes = (datetime.now(UTC) - moment).total_seconds() / 60
+    return f"{moment.astimezone():%H:%M}, {minutes:.0f} min ago"
+
+
 def described(record: JSON) -> str:
     started = record.get("started")
     since = (
-        f"{datetime.fromisoformat(started).astimezone():%H:%M}, "
-        f"{(datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds() / 60:.0f} min ago"
+        clock_and_age(datetime.fromisoformat(started))
         if isinstance(started, str)
         else "?"
     )
@@ -359,6 +367,35 @@ def stop_holds(record: JSON) -> bool:
     if not isinstance(group, int) or not is_stopped(group):
         return False
     return pause_reason(group) in {STRAINED, None}
+
+
+def tell_stops(told: set[str]) -> None:
+    for record in running_records():
+        group = record.get("group")
+        if (
+            not isinstance(group, int)
+            or not is_stopped(group)
+            or pause_reason(group) is not None
+        ):
+            continue
+        try:
+            stopped = (SLOTS / f"{RECORD_PREFIX}{record.get('gate')}").stat().st_mtime
+        except FileNotFoundError:
+            continue
+        stop = f"{record.get('gate')} {stopped}"
+        if stop in told:
+            continue
+        told.add(stop)
+        when = (
+            ""
+            if stopped == NEVER_STOPPED
+            else f" at {clock_and_age(datetime.fromtimestamp(stopped, UTC))},"
+        )
+        print(
+            f"heavy: {named(record)} was stopped{when} by something other than memory-watch; it keeps its slot until that resumes it",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def settling_job() -> str:
@@ -733,6 +770,7 @@ def wait_for_quiet(
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
     turn = Turn(command, for_tyler=for_tyler)
     said = False
+    told: set[str] = set()
     waited = Waited()
     while (
         (due := None if pending or turn.for_tyler else overdue_pending()) is not None
@@ -745,6 +783,7 @@ def wait_for_quiet(
         if pending:
             os.close(gate)
             return None
+        tell_stops(told)
         if due is not None:
             turn.give_up()
             start_pending_alone(overdue=True)
@@ -854,6 +893,7 @@ def hold_up(ticket: int, gate: int, *, for_tyler: bool, pre_push: bool) -> Hold 
 def wait_in_line(turn: Turn, *, pre_push: bool) -> int:
     ticket = cast("int", turn.ticket)
     said: set[str] = set()
+    told: set[str] = set()
     waited = Waited()
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
@@ -867,6 +907,7 @@ def wait_in_line(turn: Turn, *, pre_push: bool) -> int:
                 file=sys.stderr,
                 flush=True,
             )
+        tell_stops(told)
         time.sleep(POLL_SECONDS)
         waited.on(hold.cause)
         turn.refresh()
@@ -1002,6 +1043,8 @@ def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
         at = datetime.now().astimezone().strftime("%H:%M")
         match seen.si_code:
             case os.CLD_STOPPED if still.since is None:
+                with suppress(FileNotFoundError):
+                    os.utime(SLOTS / f"{RECORD_PREFIX}{os.getpid()}")
                 if (reason := pause_reason(pid)) is not None:
                     said = f"paused by memory-watch at {at} because {reason}; it resumes on its own"
                 else:
@@ -1265,6 +1308,7 @@ def run(
     kept = os.open(written, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     fcntl.lockf(kept, fcntl.LOCK_EX)
     os.write(kept, json.dumps(record).encode())
+    os.utime(kept, (NEVER_STOPPED, NEVER_STOPPED))
     written.rename(path)
     presence = Presence(shared_gate)
     presence.begin()
