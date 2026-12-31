@@ -5,8 +5,6 @@
 # Then point the real index at what was committed for every path the commit changed, including files
 # a pre-commit fixer added. A file the patch changes that also holds someone's staged work gets the patch's hunks added
 # to what they staged. Message comes from -m, -F, or stdin.
-# It waits for the checkout's commit turn (commit-turn.sh) before it reads HEAD and holds it until it exits, so it
-# builds on any commit that lands first.
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
 # make the run read the wrong lines.
 {
@@ -14,6 +12,7 @@ set -euo pipefail
 
 usage() {
   echo "usage: commit-own [-m message]... [-F file|-] [--patch file] <path>..." >&2
+  echo "For a file another session is also editing, use --patch with only your hunks: a path takes every change in it." >&2
   exit 2
 }
 
@@ -24,7 +23,7 @@ patch=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -m) [[ $# -ge 2 ]] || usage; message_args+=(-m "$2"); shift 2 ;;
-    -F) [[ $# -ge 2 ]] || usage; message_args+=(-F "$2"); [[ "$2" == - ]] || message_files+=("$2"); shift 2 ;;
+    -F) [[ $# -ge 2 ]] || usage; message_args+=(-F "$2"); [[ "$2" == - ]] || message_files+=("$((${#message_args[@]} - 1))"); shift 2 ;;
     --patch) [[ $# -ge 2 && -z $patch && -f $2 ]] || usage; patch=$(realpath "$2"); shift 2 ;;
     --) shift; paths+=("$@"); break ;;
     -*) usage ;;
@@ -34,17 +33,30 @@ done
 [[ ${#paths[@]} -gt 0 || -n $patch ]] || usage
 [[ ${#message_args[@]} -gt 0 ]] || message_args=(-F -)
 
+scratch=$(mktemp -d)
+finished=no
+# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
+clean_up() {
+  local status=$?
+  rm -rf "$scratch"
+  [[ $status != 0 || $finished == yes ]] || exit 1
+}
+trap clean_up EXIT
+
 state_dir=${HOME}/.local/state/commit-own
 message_logs=()
 message_hashes=()
-for message_file in ${message_files[@]+"${message_files[@]}"}; do
+for position in ${message_files[@]+"${message_files[@]}"}; do
+  message_file=${message_args[$position]}
   [[ -f "$message_file" ]] || continue
+  message_args[position]=$scratch/message-$position
+  cp "$message_file" "$scratch/message-$position"
   message_folder=$(dirname "$message_file")
   message_folder=$(cd "$message_folder" && pwd -P)
   message_path="$message_folder/${message_file##*/}"
   message_path_hash=$(printf '%s' "$message_path" | shasum -a 256)
   message_log="$state_dir/${message_path_hash%% *}"
-  message_hash=$(shasum -a 256 <"$message_file")
+  message_hash=$(shasum -a 256 <"$scratch/message-$position")
   message_hash=${message_hash%% *}
   if [[ -f "$message_log" ]]; then
     while IFS=$'\t' read -r used_hash used_repo used_commit; do
@@ -58,30 +70,33 @@ for message_file in ${message_files[@]+"${message_files[@]}"}; do
   message_hashes+=("$message_hash")
 done
 
-commit_own=$(realpath "$0")
-"${commit_own%/*}/commit-turn.sh" "$$" commit-own
-export COMMIT_TURN_HOLDER=$$
-
-scratch=$(mktemp -d)
-finished=no
-# macOS's Bash 3.2 exits 0 when an unset variable stops a script with an EXIT trap, so the trap fails an unfinished run.
-clean_up() {
-  local status=$?
-  rm -rf "$scratch"
-  [[ $status != 0 || $finished == yes ]] || exit 1
-}
-trap clean_up EXIT
+locations=$(git rev-parse --path-format=absolute --show-toplevel --git-path index)
+{ read -r checkout && read -r real_index; } <<<"$locations"
+index_when_called=$scratch/index-when-called
+[[ ! -f $real_index ]] || cp "$real_index" "$index_when_called"
 export GIT_INDEX_FILE="$scratch/index"
 
-head_before=''
-if head_before=$(git rev-parse --verify --quiet HEAD); then
-  base_tree=$head_before
-  git read-tree "$head_before"
-else
-  git symbolic-ref --quiet HEAD >/dev/null
-  base_tree=$(git mktree </dev/null)
-  git read-tree --empty
-fi
+read_head() {
+  head_now=''
+  if ! head_now=$(git rev-parse --verify --quiet HEAD); then
+    git symbolic-ref --quiet HEAD >/dev/null
+  fi
+}
+
+read_base() {
+  if [[ -n $1 ]]; then
+    base_tree=$1
+    git read-tree "$1"
+  else
+    base_tree=$(git mktree </dev/null)
+    git read-tree --empty
+  fi
+}
+
+read_head
+head_when_called=$head_now
+read_base "$head_when_called"
+tree_when_called=$base_tree
 [[ ${#paths[@]} -eq 0 ]] || git add -A -- "${paths[@]}"
 
 for path in ${paths[@]+"${paths[@]}"}; do
@@ -91,15 +106,56 @@ for path in ${paths[@]+"${paths[@]}"}; do
   fi
 done
 
-checkout=$(git rev-parse --show-toplevel)
 whole_files=$(git write-tree)
-[[ -z $patch ]] || git -C "$checkout" apply --cached "$patch"
-with_patch=$(git write-tree)
-
-head_now=''
-if ! head_now=$(git rev-parse --verify --quiet HEAD); then
-  git symbolic-ref --quiet HEAD >/dev/null
+with_patch=$whole_files
+if [[ -n $patch ]]; then
+  cp "$patch" "$scratch/patch"
+  patch=$scratch/patch
+  git -C "$checkout" apply --cached "$patch"
+  with_patch=$(git write-tree)
 fi
+
+stop_for_landed() {
+  echo "commit-own: nothing committed, because a commit that landed while this one waited changed:" >&2
+  sed -E -e 's/~[0-9a-f]{40,64}("?)$/\1/' -e 's/^/  /' <<<"$1" >&2
+  echo "Read it with git diff --no-ext-diff $tree_when_called HEAD -- <path>, then commit again." >&2
+  exit 1
+}
+
+commit_own=$(realpath "$0")
+"${commit_own%/*}/commit-turn.sh" "$$" commit-own
+export COMMIT_TURN_HOLDER=$$
+
+read_head
+head_before=$head_now
+if [[ "$head_before" != "$head_when_called" ]]; then
+  whole_files_when_called=$whole_files
+  read_base "$head_before"
+  git diff-tree -r "$tree_when_called" "$whole_files" >"$scratch/own-changes"
+  awk -F '\t' '{ split($1, field, " "); print field[2] " " field[4] "\t" $2 }' "$scratch/own-changes" |
+    git update-index --index-info
+  whole_files=$(git write-tree)
+  git diff-tree -r "$base_tree" "$whole_files" >"$scratch/changes-after-landing"
+  if ! cmp -s "$scratch/own-changes" "$scratch/changes-after-landing"; then
+    landed=$(LC_ALL=C sort "$scratch/own-changes" "$scratch/changes-after-landing" | LC_ALL=C uniq -u |
+      awk -F '\t' '{ print $2 }' | LC_ALL=C sort -u)
+    stop_for_landed "$landed"
+  fi
+  if [[ -z $patch ]]; then
+    with_patch=$whole_files
+  else
+    merged=''
+    if ! merged=$(git -c merge.renames=false merge-tree --write-tree --name-only --no-messages \
+      --merge-base="$whole_files_when_called" "$whole_files" "$with_patch"); then
+      [[ $merged == *$'\n'* ]] || exit 1
+      stop_for_landed "${merged#*$'\n'}"
+    fi
+    with_patch=$merged
+    git read-tree "$with_patch"
+  fi
+fi
+
+read_head
 if [[ "$head_now" != "$head_before" ]]; then
   echo "commit-own: HEAD moved before the commit; nothing committed" >&2
   exit 1
@@ -127,13 +183,65 @@ committed=$scratch/committed
 staged_by_others=$scratch/staged-by-others
 : >"$committed"
 : >"$staged_by_others"
+index_moved=unchecked
+
+merge_staged() {
+  local staged_object=''
+  merged_object=''
+  staged_object=$(git rev-parse --verify --quiet ":0:$path") || return 0
+  [[ $old_mode == 100* && $mode == 100* && $staged_now == 100* ]] || return 0
+  merged_object=$(git merge-file --object-id "$staged_object" "$old_object" "$object" 2>/dev/null) || merged_object=''
+}
+
+find_replaced_folder() {
+  local folder=$path entry_now entry_when_called
+  [[ $path == */* ]] || return 0
+  if [[ $index_moved == unchecked ]]; then
+    index_moved=yes
+    ! cmp -s "$index_when_called" "$real_index" || index_moved=no
+  fi
+  [[ $index_moved == yes ]] || return 0
+  while [[ $folder == */* ]]; do
+    folder=${folder%/*}
+    entry_now=$(git rev-parse --verify --quiet ":0:$folder") || continue
+    entry_when_called=$(GIT_INDEX_FILE=$index_when_called git rev-parse --verify --quiet ":0:$folder") || entry_when_called=''
+    [[ "$entry_now" == "$entry_when_called" ]] || replaced_folder=$folder
+  done
+}
+
+keep_staged() {
+  echo "commit-own: the commit landed, but another session staged $1 while this one waited, and it clashes with the commit." >&2
+  echo "The shared index keeps theirs, so a plain commit would undo $path from this commit." >&2
+}
+
 git diff-tree -r -z "$base_tree" HEAD >"$scratch/changes"
 while IFS= read -r -d '' change && IFS= read -r -d '' path; do
-  read -r _ mode _ object _ <<<"${change#:}"
+  read -r old_mode mode old_object object _ <<<"${change#:}"
   entries=$committed
-  if ! git diff-tree -r --quiet "$whole_files" "$with_patch" -- ":(top,literal)$path" &&
-    ! git diff-index --cached --quiet "$base_tree" -- ":(top,literal)$path"; then
-    entries=$staged_by_others
+  replaced_folder=''
+  if git diff-index --cached --quiet "$base_tree" -- ":(top,literal)$path"; then
+    [[ $old_mode != 000000 ]] || find_replaced_folder
+  else
+    staged_when_called=$(GIT_INDEX_FILE=$index_when_called git ls-files --stage -- ":(top,literal)$path")
+    staged_now=$(git ls-files --stage -- ":(top,literal)$path")
+    if [[ "$staged_now" != "$staged_when_called" ]]; then
+      ! git diff-index --cached --quiet HEAD -- ":(top,literal)$path" || continue
+      merge_staged
+      if [[ -z $merged_object ]]; then
+        keep_staged "$path"
+        continue
+      fi
+      object=$merged_object
+      [[ ${staged_now%% *} == "$old_mode" ]] || mode=${staged_now%% *}
+    elif [[ -z $staged_now && $mode != 000000 ]]; then
+      find_replaced_folder
+    elif ! git diff-tree -r --quiet "$whole_files" "$with_patch" -- ":(top,literal)$path"; then
+      entries=$staged_by_others
+    fi
+  fi
+  if [[ -n $replaced_folder ]]; then
+    keep_staged "$replaced_folder"
+    continue
   fi
   printf '%s %s\t%s\0' "$mode" "$object" "$path" >>"$entries"
 done <"$scratch/changes"
