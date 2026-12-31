@@ -613,7 +613,12 @@ class SpawnSessionTest(unittest.TestCase):
     def caller(self, pid: str, name: str) -> None:
         sessions = self.home / ".claude/sessions"
         sessions.mkdir(parents=True, exist_ok=True)
-        record = {"pid": pid, "name": name, "cwd": f"/Code/{name}"}
+        record = {
+            "pid": pid,
+            "sessionId": f"session-of-{pid}",
+            "name": name,
+            "cwd": f"/Code/{name}",
+        }
         _ = (sessions / f"{pid}.json").write_text(json.dumps(record))
 
     def actor(self, record: dict[str, object]) -> None:
@@ -697,12 +702,17 @@ class SpawnSessionTest(unittest.TestCase):
                     continue
                 self.assertEqual(typed[5], "--session-id")
                 cwd = "/Code/Queen" if pid == "4242" else "/Code/Bossman 2"
+                caller = (
+                    {}
+                    if spawner == "Rook"
+                    else {"sessionId": f"session-of-{pid}", "harness": "claude"}
+                )
                 self.assertEqual(
                     self.spawns()[-1],
                     {
                         "session": typed[6],
                         "worker": True,
-                        "spawner": {"name": spawner, "cwd": cwd},
+                        "spawner": caller | {"name": spawner, "cwd": cwd},
                     },
                 )
 
@@ -1023,7 +1033,7 @@ class SpawnSessionTest(unittest.TestCase):
                 with self.subTest(host=host, harness=harness):
                     result = self.run_command(
                         "spawn-session",
-                        "/remote/work" if host else str(self.folder),
+                        "/remote/work" if len(host) > 0 else str(self.folder),
                         *host,
                         "--harness",
                         harness,
@@ -1036,7 +1046,7 @@ class SpawnSessionTest(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(FULL, result.stderr)
                     self.assertIn(
-                        "Workers on " + ("studio" if host else "this Mac"),
+                        "Workers on " + ("studio" if len(host) > 0 else "this Mac"),
                         result.stderr,
                     )
                     self.assertIn("Projects", result.stderr)
@@ -1573,7 +1583,12 @@ class SpawnSessionTest(unittest.TestCase):
                 self.assertEqual(
                     spawned.read_text().splitlines()[-1].startswith(marked), worker
                 )
-                spawner = {"name": "Queen", "cwd": "/Code/Queen"}
+                spawner = {
+                    "sessionId": f"session-of-{CLAUDE_PID}",
+                    "harness": "claude",
+                    "name": "Queen",
+                    "cwd": "/Code/Queen",
+                }
                 expected: dict[str, object] = {"session": session, "spawner": spawner}
                 if worker:
                     expected["worker"] = True
