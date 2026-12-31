@@ -197,6 +197,28 @@ report allow "$(jq -se --arg id $away 'all(.session != $id)' $approvals >/dev/nu
 check "a worker can't run it" s-worker "approve-install 'Worker one' jq"
 check "a worker can't run it" c-codex "approve-install 'Worker one' jq" '' s-worker
 check "doesn't read or write the approval file" s-worker "echo '{}' >> ~/.local/state/agents/install-approvals.jsonl"
+check "A lookup tripped this" s-worker "command -v approve-install"
+check "Use which approve-install" s-worker "command -v approve-install && echo found"
+check allow s-worker "which approve-install"
+check "a worker can't run it" s-worker "command -v approve-install; approve-install 'Worker one' jq"
+check "a worker can't run it" s-worker "command approve-install 'Worker one' jq"
+check "a worker can't run it" s-worker "command -v approve-install; bash -c 'approve-install w jq'"
+for search in "rg -n install-approvals ~/Code/dotfiles" "rg -A 3 'install-approvals.jsonl' src | head" "git grep install-approvals" \
+  "grep -rn -e install-approvals src && echo found" "fd install-approvals ~/Code" "grep -E 'install-approvals|x' src" \
+  "rg -M 200 install-approvals src" "grep -r --include '*.sh' install-approvals ." \
+  "git grep install-approvals.jsonl" "rg -n install-approvals.jsonl"; do
+  check "use the Grep tool" s-worker "$search"
+  check allow s-boss "$search"
+done
+for other in "cat ~/.local/state/agents/install-approvals.jsonl" "rg jq ~/.local/state/agents/install-approvals.jsonl" \
+  "rg install-approvals src; echo '{}' >> ~/.local/state/agents/install-approvals.jsonl" \
+  "rg install-approvals ~/.local/state/agents/install-approvals.jsonl" "rg x > install-approvals.jsonl" "rg install-approvals src | tee install-approvals.jsonl" \
+  "rg --regexp=jq ~/.local/state/agents/install-approvals.jsonl" "rg -f install-approvals.jsonl src" "rg jq install-approvals.jsonl" \
+  "rg jq install-approvals.jsonl -n" "rg jq install-approvals.jsonl other.jsonl" "rg -ejq install-approvals.jsonl" "rg jq -g install-approvals.jsonl" \
+  'rg install-approvals $(cat ~/.local/state/agents/install-approvals.jsonl)' \
+  "bash -c 'rg install-approvals src'; cat ~/.local/state/agents/install-approvals.jsonl"; do
+  check "doesn't read or write the approval file" s-worker "$other"
+done
 check allow s-boss "approve-install 'Worker one' jq"
 check allow unresolved-native 'rsync -a ~/.claude/projects/ /Volumes/x/'
 check allow unresolved-native 'echo "npm install example"'

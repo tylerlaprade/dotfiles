@@ -3,7 +3,7 @@
 #   dependency <how> <item>   a project dependency added by a package manager
 #   run <runner> <item>       a package a runner fetches unless it is already installed
 #   manifest <path>           a shell write to a Brewfile
-#   approval <word>           a call of approve-install
+#   approval <how>            a call of approve-install, or how a command only names it or its grants: lookup, search
 #   rule <name>               a command every session is denied: one of Tyler's command rules, or one that misleads
 #                             or interrupts him
 #   checkout <folder> <name>  a git checkout of one name, which discards edits when it names files, not a branch
@@ -367,6 +367,38 @@ def reverses_a_diff:
     | $stages[$at] | first_words | select((.[0] // "" | base) == "git") | .[1:] | git_parts
     | select(.subcommand == "apply" and (.rest | before_separator | any(. == "--check") | not) and (.rest | before_separator | any(. == "--reverse" or test("^-[A-Za-z]*R[A-Za-z]*$")))));
 
+def approval_calls:
+  .. | objects | select(.Type? == "CallExpr") | words
+  | select(unwrapped | (.[0] // "" | base) == "approve-install")
+  | finding("approval"; if .[0] == "command" and (.[1] | test("^-p?[vV]$")) then "lookup" else "" end; "");
+
+def names_grants: contains("install-approvals");
+
+def grant_mentions: [.. | strings | select(names_grants)] | length;
+
+def is_the_pattern($name):
+  .[:index($name)]
+  | all(.[]; test("^-|^[0-9]+$") and (test("^-[A-Za-z]*e.|^--regexp=") | not))
+    and (.[-1] // "" | IN("-g", "--glob", "--iglob", "--include") | not);
+
+def searches_for_grants:
+  grant_mentions as $mentions
+  | words | unwrapped | (.[0] // "" | base) as $name
+  | if $name == "git" then .[1:] | git_parts | select(.subcommand == "grep") | .rest
+    elif $name | IN("rg", "grep", "egrep", "fgrep", "ag", "ack", "fd") then .[1:]
+    else empty end
+  | [.[] | select(names_grants)] as $named
+  | ($named | length) == 1 and $mentions == 1
+    and ($named[0] | contains("/") | not)
+    and ($named[0] | startswith("-") | not)
+    and (($named[0] | test("[.*?{\\[]") | not) or is_the_pattern($named[0]))
+    and (any(.[]; . == "-f" or . == "--file" or startswith("--file=")) | not);
+
+def grant_searches:
+  grant_mentions as $all
+  | select($all > 0 and $all == ([.. | objects | select(.Type? == "CallExpr") | select(any(searches_for_grants; .)) | grant_mentions] | add))
+  | finding("approval"; "search"; "");
+
 def git_rules:
   calls | select((.[0] | base) == "git") | .[1:] | git_parts as $git
   | ([range($git.global | length) as $at | select($git.global[$at] | IN("-c", "--config-env")) | $git.global[$at + 1] // empty]
@@ -547,7 +579,8 @@ def applescript_rules:
     located_package_findings($activated),
     fetched_code,
     (manifest_writes as $path | [$raw | scan("(?:^|[^A-Za-z0-9_])(?:brew|cask|tap|mas|vscode|whalebrew)\\s+\\\\?[\"']([^\"'\\\\]+)")[0]] as $entries | if ($entries | length) > 0 then $entries[] | finding("manifest"; $path; .) else finding("manifest"; $path; "Brewfile") end),
-    (calls | select((.[0] | base) == "approve-install") | finding("approval"; ""; "")),
+    approval_calls,
+    grant_searches,
     interpreter_approvals,
     git_rules,
     fed_checkouts,

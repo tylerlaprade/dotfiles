@@ -764,6 +764,7 @@ parse_command() {
     fi
     while IFS= read -r line; do
       [[ -n $line ]] || continue
+      ((rounds)) && [[ $line == approval$'\t'search* ]] && continue
       if [[ $line == shell$'\t'* ]]; then
         queue+=("$(base64 --decode <<<"${line##*$'\t'}")")
       else
@@ -970,6 +971,7 @@ check_command_rules() {
   find_worker "$event_session" "$starter" "$event_turn" "$event_harness" hook
   [[ -n $worker_lead ]] || return 0
   if [[ $command == *install-approvals* ]]; then
+    [[ " ${findings[*]} " != *$'approval\tsearch'* ]] || deny_command "A search tripped this: its text holds the approval file's name, which a worker's shell command can't, whatever it does. To find that name in source, use the Grep tool, or your harness's own file search. If you have neither, ask $worker_lead to look."
     deny_command "Approvals are a lead's to grant, so a worker doesn't read or write the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
   fi
   if ((parse_failed)) && [[ $command =~ $installer_words ]]; then
@@ -987,7 +989,9 @@ check_command_rules() {
           wanted_scopes+=("$folder")
         fi
         ;;
-      approval) deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
+      approval)
+        [[ $how != lookup || " ${findings[*]} " == *$'approval\t\t'* ]] || deny_command "A lookup tripped this: command -v approve-install reads here as running it. Use which approve-install to find it. Only a lead runs it, so to get an approval, message $worker_lead."
+        deny_command "Ask $worker_lead to run approve-install, saying what you need, where it comes from and why: it grants a lead's approval, so a worker can't run it, not even for itself (session $event_session)." ;;
       sound)
         read_role
         [[ -n $agent_mac ]] && deny_command "The MacBook Pro stays muted: it makes no sound unless Tyler asks, and then $worker_lead turns the sound on, not a worker. Muting it stays allowed. To check audio, write it to a file and tell $worker_lead."
