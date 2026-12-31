@@ -46,6 +46,17 @@ class DailyTest(unittest.TestCase):
         ours = {path.name for path in (scripts / "bin").iterdir()}
         self.assertEqual(ours.intersection(started), set())
 
+    def test_no_backup_waits_in_line_with_builds(self) -> None:
+        sync = (REPOSITORY / "scripts/sync/sync-dotfiles.sh").read_text()
+        started: list[str] = re.findall(
+            r'reported_step "agent history[^"]*" (.+)', sync
+        )
+        self.assertEqual(len(started), 3)
+        self.assertEqual([step for step in started if "heavy" in step], [])
+        self.assertLess(
+            sync.index('case "$ROLE" in'), sync.index('reported_step "tool upgrades"')
+        )
+
     def test_personal_backup_reports_each_missed_night(self) -> None:
         (history.STATE / "air").touch()
         with (

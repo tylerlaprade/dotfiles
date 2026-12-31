@@ -229,7 +229,7 @@ carry_repos() {
 back_up_to_agent_mac() {
   local agent_mac
   agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
-  reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$SNAPSHOT/scripts/sync/history_backup.py" "$1" "$agent_mac"
+  reported_step "agent history backup" "$SNAPSHOT/scripts/sync/history_backup.py" "$1" "$agent_mac"
 }
 missed_backup_is_due() {
   local missed="$HOME/.local/state/history-restic/missed" hours_old
@@ -288,6 +288,23 @@ select_brave() {
       else empty end' <<<"$state") || return 1
   [[ -z "$brave" ]] || "$browse" set browser "$brave"
 }
+
+if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
+  history_backup="$SNAPSHOT/scripts/sync/history_backup.py"
+  case "$ROLE" in
+    agent)
+      reported_step "agent history backup" "$history_backup" agent
+      reported_step "agent history iCloud" "$history_backup" publish
+      ;;
+    personal)
+      back_up_to_agent_mac personal
+      ;;
+    *)
+      echo "Unknown backup role $ROLE" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # Upgrades come before the links below, which put back the cargo-clippy link that rustup's update replaces with its
 # own proxy.
@@ -638,23 +655,6 @@ fi
 
 # Apps and ~/.config folders whose settings nothing above carries, reported to the agent ledger once each.
 "$DOTFILES/scripts/sync/check-app-settings.py"
-
-if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
-  history_backup="$SNAPSHOT/scripts/sync/history_backup.py"
-  case "$ROLE" in
-    agent)
-      reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$history_backup" agent
-      reported_step "agent history iCloud" "$history_backup" publish
-      ;;
-    personal)
-      back_up_to_agent_mac personal
-      ;;
-    *)
-      echo "Unknown backup role $ROLE" >&2
-      exit 1
-      ;;
-  esac
-fi
 
 carry_repos
 keep_uncommitted_written
