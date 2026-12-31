@@ -34,7 +34,8 @@ def loaded(paths: list[str], *, running: bool) -> str:
         f'\t\t\t\t\t{index} = "{path}"\n' for index, path in enumerate(paths)
     )
     pid = "\tpid = 4242\n" if running else ""
-    return f"gui/502/{settings_watch.LABEL} = {{\n\tstate = running\n{pid}\tevent triggers = {{\n{listed}\t}}\n}}\n"
+    held = "\targuments = {\n\t\t/bin/bash\n\t\t-lc\n\t\ttrue\n\t}\n\tminimum runtime = 60\n\tspawn type = daemon (3)\n"
+    return f"gui/502/{settings_watch.LABEL} = {{\n\tstate = running\n{pid}{held}\tevent triggers = {{\n{listed}\t}}\n}}\n"
 
 
 @final
@@ -165,6 +166,17 @@ class SettingsWatchTest(unittest.TestCase):
         ):
             with self.subTest(written=written):
                 self.assertEqual(self.run_reload(printed, written=written), reloaded)
+
+    def test_a_schedule_an_earlier_run_wrote_is_loaded(self) -> None:
+        evening = {"StartCalendarInterval": {"Hour": 20, "Minute": 0}}
+        _ = self.template.write_bytes(plistlib.dumps({**TEMPLATE, **evening}))
+        _ = self.install()
+        current = cast("list[str]", self.installed_job()["WatchPaths"])
+        calls = self.run_reload(loaded(current, running=False), written=False)
+        self.assertIn(
+            f"bootstrap gui/{os.getuid()} {self.installed}",
+            calls,
+        )
 
     def test_a_job_waiting_for_the_daily_sync_is_loaded_again_and_started_again(
         self,

@@ -16,9 +16,14 @@ import os
 import plistlib
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import launch_agents
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 LABEL = "com.tylerlaprade.settings-watch"
@@ -41,7 +46,6 @@ OTHER_FILES = (
     ".gemini/antigravity-cli/settings.json",
     ".grok/config.toml",
 )
-LOADED = re.compile(r'^\s+\d+ = "(.*)"$', re.MULTILINE)
 RUNNING = re.compile(r"^\tpid = \d+$", re.MULTILINE)
 UNLOAD_TRIES = 50
 UNLOAD_POLL_SECONDS = 0.1
@@ -95,7 +99,7 @@ def run(*command: str) -> subprocess.CompletedProcess[str]:
 def reload_if_stale(
     installed: Path, *, written: bool, holding_turn: bool
 ) -> str | None:
-    """Loads the agent again from its copy, when this run wrote the copy or launchd holds other WatchPaths than it, and
+    """Loads the agent again from its copy, when this run wrote the copy or launchd holds other settings than it, and
     the agent's job is idle. A caller that holds the syncs' turn may load it again while its job runs, since that job can
     only be waiting for the turn; it is started again after, so the change that started it is still carried. Returns why
     loading it again failed, or None. An agent not loaded on this Mac is left to the setup that loads it."""
@@ -105,9 +109,7 @@ def reload_if_stale(
     if printed.returncode != 0 or (running and not holding_turn):
         return None
     copy = cast("dict[str, object]", plistlib.loads(installed.read_bytes()))
-    if not written and cast("list[str]", LOADED.findall(printed.stdout)) == copy.get(
-        "WatchPaths"
-    ):
+    if not written and len(launch_agents.outdated(copy, printed.stdout)) == 0:
         return None
     unloaded = run("launchctl", "bootout", f"{domain}/{LABEL}")
     if unloaded.returncode != 0:
