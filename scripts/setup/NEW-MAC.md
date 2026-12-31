@@ -172,6 +172,9 @@ make the new Mac the personal one instead, swap the two roles in
   Extensions when `kanata-setup` stops for it, then run `install.sh` again.
 - **His.** Enter the Brave sync code, and sign in to Monologue. Its notes
   export stays in the old Mac's `~/Documents/monologue-notes-export`.
+- **Automatic.** On a new Mac, the setup agent checks whether Brave carried
+  over the old Mac's tab layout. If it didn't, the agent matches it in
+  Settings > Appearance and verifies that the tabs appear on the same edge.
 - **His.** Confirm the default apps when it suits him: Brave for the web,
   Avec for mail, TextEdit for text and script files. `install.sh` lists the
   changes that wait, and `scripts/sync/sync-macos-defaults.py
