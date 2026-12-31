@@ -85,7 +85,22 @@ HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
 PYTHON = "/opt/homebrew/bin/python3"
 COMMANDS = PurePosixPath("scripts/bin")
 ROOT = PurePosixPath(".")
-CODE_SUFFIXES = {".py", ".sh", ".zsh", ".swift", ".lua", ".ts", ".tsx", ".jq"}
+CODE_SUFFIXES = {
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".cts",
+    ".py",
+    ".sh",
+    ".zsh",
+    ".swift",
+    ".lua",
+    ".ts",
+    ".tsx",
+    ".jq",
+}
 SHELL_STARTUP = {".zshrc", ".zshenv", ".zprofile"}
 FROM_THE_REPOSITORY = (
     r"""(?:REPOSITORY\s*/\s*["']|parents\[1\]\s*/\s*["']|repo_root\}?/|\{0:A:h:h\}/)"""
@@ -750,12 +765,11 @@ def outside_git() -> dict[str, str]:
     }
 
 
-def quick_checks_pass(repository: Repository, commit: str) -> bool:
-    script = repository.quick_checks
-    if git("ls-tree", "--name-only", "--full-tree", commit, script) == "":
-        return True
+def check_snapshot(
+    name: str, commit: str, command: list[str], modules: Path | None = None
+) -> bool:
     with tempfile.TemporaryDirectory() as home:
-        checkout = Path(home) / "Code" / repository.name
+        checkout = Path(home) / "Code" / name
         checkout.mkdir(parents=True)
         archive = subprocess.run(
             ["git", "archive", commit], check=True, capture_output=True
@@ -764,16 +778,19 @@ def quick_checks_pass(repository: Repository, commit: str) -> bool:
             ["tar", "-x", "-C", checkout], input=archive.stdout, check=True
         )
         dotfiles = checkout.with_name(DOTFILES.name)
-        if repository != DOTFILES:
+        if name != DOTFILES.name:
             dotfiles.symlink_to(Path.home() / "Code" / DOTFILES.name)
         (Path(home) / ".config").symlink_to(dotfiles / ".config")
         for listing in (["init", "--quiet"], ["add", "--all"]):
             _ = subprocess.run(
                 ["git", "-C", checkout, *listing], env=outside_git(), check=True
             )
+        if modules is not None:
+            (checkout / "node_modules").symlink_to(modules)
         checked = subprocess.run(
-            [checkout / script],
-            env=outside_git(),
+            command,
+            cwd=checkout,
+            env={**outside_git(), "RAYON_NUM_THREADS": "2", "GOMAXPROCS": "2"},
             check=False,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -782,6 +799,7 @@ def quick_checks_pass(repository: Repository, commit: str) -> bool:
         )
     if checked.returncode == 0:
         return True
+    script = " ".join(command).removeprefix("./")
     say(
         checked.stdout.replace(f"{checkout}/", "").rstrip("\n"),
         f"push-tests: the push is refused because {script} failed on {commit[:8]}. Fix the failure and push again.",
@@ -789,8 +807,33 @@ def quick_checks_pass(repository: Repository, commit: str) -> bool:
     return False
 
 
+def check_web_push(mode: str, commit: str, working_tree: Path) -> int:
+    if git("ls-tree", "--name-only", "--full-tree", commit, "biome.jsonc") == "":
+        say(f"push-tests: {commit[:8]} has no biome.jsonc for the shared lint policy")
+        return 1
+    match mode:
+        case "--biome":
+            command = ["biome", "check", "--error-on-warnings", "."]
+            modules = None
+        case "--bun-check":
+            modules = working_tree / "node_modules"
+            if not modules.is_dir():
+                say("push-tests: run bun install before checking the project")
+                return 1
+            command = [str(HEAVY), "--pre-push", "bun", "run", "check"]
+        case _:
+            raise ValueError(f"Unknown web check: {mode}")
+    if not check_snapshot(working_tree.name, commit, command, modules):
+        return 1
+    say(f"push-tests: {working_tree.name} checks passed on {commit[:8]}")
+    return 0
+
+
 def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
-    if not quick_checks_pass(repository, commit):
+    script = repository.quick_checks
+    if git(
+        "ls-tree", "--name-only", "--full-tree", commit, script
+    ) != "" and not check_snapshot(repository.name, commit, [f"./{script}"]):
         return 1
     lock = snapshot_lock(repository, commit)
     try:
@@ -859,6 +902,22 @@ def run_check(folder: Path) -> int:
     return check_status(folder)
 
 
+def cargo_check_inputs(working_tree: Path, tree: str) -> str:
+    home = Path.home()
+    policies = [home / ".cargo/bin/cargo-clippy"]
+    if working_tree.name == "session-guard":
+        policies.append(home / ".config/biome/biome.jsonc")
+    digest = hashlib.sha256(tree.encode())
+    for policy in policies:
+        try:
+            content = policy.read_bytes()
+        except FileNotFoundError:
+            digest.update(b"missing")
+        else:
+            digest.update(hashlib.sha256(content).digest())
+    return digest.hexdigest()
+
+
 def check_cargo_push(commit: str, working_tree: Path) -> int:
     if not links_lead_somewhere(commit):
         return 1
@@ -868,7 +927,8 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
         say(f"push-tests: {commit[:8]} changes only prose")
         return 0
     tree = git("rev-parse", f"{commit}^{{tree}}").strip()
-    result = Result(RESULTS / working_tree.name / CARGO_CHECK / tree)
+    inputs = cargo_check_inputs(working_tree, tree)
+    result = Result(RESULTS / working_tree.name / CARGO_CHECK / inputs)
     if result.passed():
         say(f"push-tests: ./{CARGO_CHECK} already passed on the same content")
         return 0
@@ -893,7 +953,11 @@ def check_cargo_push(commit: str, working_tree: Path) -> int:
     once_more = runs_once_more(f"./{CARGO_CHECK}") + "\n"
     if once_more in output:
         failure = Failure("".join(output[: output.index(once_more)]), time.time())
-    if before and is_as_committed(working_tree, tree):
+    if (
+        before
+        and is_as_committed(working_tree, tree)
+        and inputs == cargo_check_inputs(working_tree, tree)
+    ):
         result.path.parent.mkdir(parents=True, exist_ok=True)
         _ = result.path.write_text(PASSED if passed else FAILED + "".join(output))
         if passed and failure is not None:
@@ -974,6 +1038,10 @@ def main() -> int:
         covering = covering_tests(repository, commit_tree(repository, commit), changed)
         print(*covering, sep="\n")
         return 0
+    return check_refs(sys.argv[1] if len(sys.argv) > 1 else "")
+
+
+def check_refs(mode: str) -> int:
     working_tree = Path(git("rev-parse", "--show-toplevel").strip())
     repository = REPOSITORIES.get(working_tree.name, DOTFILES)
     refs = [line.split() for line in sys.stdin]
@@ -986,6 +1054,11 @@ def main() -> int:
             return 1
     if not all(workflows_parse(commit) for commit in pushed):
         return 1
+    if mode in {"--biome", "--bun-check"}:
+        return max(
+            (check_web_push(mode, commit, working_tree) for commit in pushed),
+            default=0,
+        )
     return max(
         (
             check_cargo_push(commit, working_tree)

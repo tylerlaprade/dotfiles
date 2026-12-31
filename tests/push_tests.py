@@ -671,6 +671,14 @@ class AgentsPushTestsTest(ScratchPush):
             }
         )
 
+    def test_javascript_changes_select_the_agent_tests(self) -> None:
+        self.start_library()
+        _ = self.commit({"lib/queue-runtime/router.mjs": "export const version = 1;"})
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("tests/test_shared.py passed", pushed.stderr)
+        self.assertIn("tests/test_other.py passed", pushed.stderr)
+
     def test_a_push_that_fails_lint_under_dotfiles_policy_is_refused(self) -> None:
         policy = self.home / "Code/dotfiles/.config/ruff/ruff.toml"
         policy.parent.mkdir(parents=True)
@@ -752,6 +760,73 @@ FLAKY_CHECK = """#!/bin/sh
 cat "$HOME/weather"
 ! grep -q FAILED "$HOME/weather"
 """
+
+
+@final
+class WebPushTestsTest(ScratchPush):
+    def start_web(self, mode: str) -> None:
+        self.start({"biome.jsonc": "{}", "src/card.js": "pass"})
+        self.env["PATH"] = f"{self.hook.parent}:{self.env['PATH']}"
+        _ = self.git(
+            "config",
+            "--file",
+            str(self.config),
+            "hook.push-tests.command",
+            f"{self.hook} {mode}",
+        )
+
+    def install_tool(self, name: str, body: str) -> None:
+        tool = self.hook.parent / name
+        _ = tool.write_text("#!/bin/sh\nset -e\n" + body)
+        tool.chmod(0o755)
+
+    def test_checks_the_commit_not_an_unrelated_working_change(self) -> None:
+        self.start_web("--biome")
+        self.install_tool(
+            "biome",
+            """
+[ "$*" = 'check --error-on-warnings .' ]
+grep -q good ../../.config/biome/biome.jsonc
+grep -q pass src/card.js
+""",
+        )
+        policy = self.home / "Code/dotfiles/.config/biome/biome.jsonc"
+        policy.parent.mkdir(parents=True)
+        _ = policy.write_text("good")
+        broken = self.commit({"src/card.js": "fail"})
+        self.write({"src/card.js": "pass"})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(broken))
+        fixed = self.commit({"src/card.js": "pass"})
+        self.write({"src/card.js": "fail"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertTrue(self.remote_has(fixed))
+
+    def test_no_project_policy_does_not_silently_select_defaults(self) -> None:
+        self.start_web("--biome")
+        self.install_tool("biome", "exit 0\n")
+        _ = self.git("rm", "biome.jsonc")
+        commit = self.commit({})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(commit))
+
+    def test_bun_checks_use_the_installed_modules_and_fail_closed(self) -> None:
+        self.start_web("--bun-check")
+        self.install_tool(
+            "bun",
+            """
+[ "$*" = 'run check' ]
+test -f node_modules/installed
+grep -q pass src/card.js
+""",
+        )
+        commit = self.commit({"package.json": "{}", "tsconfig.json": "{}"})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(commit))
+        self.write({"node_modules/installed": "present"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertTrue(self.remote_has(commit))
+        self.assertEqual(len(self.heavy_runs()), 1)
 
 
 @final
@@ -838,6 +913,22 @@ class CargoPushTestsTest(ScratchPush):
         _ = self.commit({"docs/setup.md": "# On a Mac\n"})
         self.assertEqual(self.push().returncode, 0)
         self.assertEqual(self.checks(), 0)
+
+    def test_a_changed_shared_policy_invalidates_a_pass_on_the_same_tree(self) -> None:
+        self.start_project()
+        rules = self.home / ".config/biome/biome.jsonc"
+        clippy = self.home / ".cargo/bin/cargo-clippy"
+        for policy in (rules, clippy):
+            policy.parent.mkdir(parents=True, exist_ok=True)
+            _ = policy.write_text("first")
+        _ = self.commit({"src/main.rs": "good change"})
+        for expected, policy in enumerate((rules, clippy), start=1):
+            self.lose_the_next_push()
+            self.assertNotEqual(self.push().returncode, 0)
+            self.assertEqual(self.checks(), expected)
+            _ = policy.write_text("second")
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(self.checks(), 3)
 
     def test_a_lost_push_keeps_its_pass_unless_the_tree_held_uncommitted_work(
         self,
