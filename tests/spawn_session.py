@@ -1478,7 +1478,11 @@ class SpawnSessionTest(unittest.TestCase):
                 )
                 if settings is not None:
                     self.assertEqual(
-                        json.loads(typed[typed.index("--settings") + 1]), settings
+                        cast(
+                            "dict[str, object]",
+                            json.loads(typed[typed.index("--settings") + 1]),
+                        ),
+                        settings,
                     )
 
     def test_a_session_no_lead_started_leaves_no_record(self) -> None:
