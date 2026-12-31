@@ -96,6 +96,17 @@ project command report them without exempting any known path.
 The session inventory in `scripts/agent_session.py` selects the coverage test.
 For a new client, document discovery, inspect the delivered text where
 possible, and add a test that fails when a required input disappears.
+
+Try the new client on both Macs. Check what Enter does while work is in
+progress and how to steer, queue a message or interrupt. Read a long reply,
+scroll back and check the tab title, context and usage indicators, and
+notifications. Check what data the client shares and whether it can spend
+paid credits when the included quota runs out.
+
+Compare what each client does with Tyler's confirmed choices. Similar
+settings can have different effects. Leave undecided preferences alone
+and record any unsupported behavior without holding up setup.
+
 For clients without the offline render check, `REVIEWED` records which
 installed releases the evidence covers. It never controls installation.
 Recheck the loader and any available local request records on a version
