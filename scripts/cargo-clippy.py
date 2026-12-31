@@ -30,6 +30,7 @@ EXTRA_DENY = {
     "precedence-bits",
     "renamed-function-params",
     "todo",
+    "unimplemented",
 }
 
 REJECTED_LINT = re.compile(r"unknown lint: `([a-z0-9_]+)`")

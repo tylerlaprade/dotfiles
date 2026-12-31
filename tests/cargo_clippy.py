@@ -131,6 +131,7 @@ class ClippyArgsTest(unittest.TestCase):
         self.assertNotIn("-Aclippy::too-many-lines", lints)
         self.assertIn("-Dclippy::all", lints)
         self.assertIn("-Dclippy::todo", lints)
+        self.assertIn("-Dclippy::unimplemented", lints)
         self.assertEqual(
             [lint for lint in local if lint.startswith("-D")],
             [lint for lint in lints if lint.startswith("-D")],
