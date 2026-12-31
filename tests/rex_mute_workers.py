@@ -82,6 +82,80 @@ class RexMuteWorkersTest(unittest.TestCase):
         )
         return cast("dict[str, str]", json.loads(done.stdout))
 
+    def test_project_label_follows_the_foreground_agent(self) -> None:
+        results = self.run_scenario("""
+local ctx = { session_id = "leads", block_id = "pane" }
+local record = { app = "antigravity", owner = { pid = 12, name = "agy" }, title = "Ignore this" }
+local process = { pid = 12, name = "agy", cwd = "/Users/sample/Code/studio/queen" }
+local original = "Window 12345678"
+local layer = { blocks = { { block_id = "pane", creator_name = "com.superlogical.terminal" } } }
+local window = { window_id = "window:12345678", label = original, layers = { layer } }
+local function status()
+	handlers["terminal.program_status_changed"](ctx, { id = "", record = record })
+end
+rex.call = function(method, args)
+	assert(args.session_id == ctx.session_id)
+	if method == "session.view" then return { label = "Leads", windows = { window } } end
+	if method == "session.set_window_label" then
+		assert(args.window_id == window.window_id)
+		window.label = args.label == "" and original or args.label
+		table.insert(calls, window.label)
+		return {}
+	end
+	assert(method == "com.superlogical.terminal.process" and args.block_id == ctx.block_id)
+	return { foreground = process, home = "/Users/sample" }
+end
+step("skip", function()
+	window.label = "Custom"
+	status()
+	window.label = original
+	layer.blocks[2] = { block_id = "other" }
+	status()
+	layer.blocks[2] = nil
+	process.pid = 13
+	status()
+	process.pid = 12
+	process.name = "other"
+	status()
+	process.name = "agy"
+	process.cwd = "/Users/sample/Documents/private"
+	status()
+	process.cwd = "/Users/sample/Code/trim "
+	status()
+	process.cwd = "/Users/sample/Code/studio/queen"
+end)
+step("launch", function() status() status() end)
+local function exit()
+	process = { name = "zsh", pid = 10 }
+	if handlers["terminal.process_changed"] then handlers["terminal.process_changed"](ctx, { foreground = process }) end
+end
+step("running", function()
+	local changed = handlers["terminal.process_changed"]
+	if changed then
+		changed(ctx, {})
+		changed(ctx, { foreground = { pid = 42 }, ancestors = { process } })
+	end
+end)
+step("exit", exit)
+process = { pid = 12, name = "agy.123.old", cwd = "/Users/sample/Code/another" }
+step("again", status)
+step("keep", function()
+	window.label = "Chosen"
+	if handlers.window_label_changed then
+		handlers.window_label_changed({}, { window_id = window.window_id, label = window.label })
+	end
+	status()
+	window.label = "Another"
+	exit()
+end)
+""")
+        self.assertEqual(results["skip"], "")
+        self.assertEqual(results["launch"], "Queen")
+        self.assertEqual(results["running"], "")
+        self.assertEqual(results["exit"], "Window 12345678")
+        self.assertEqual(results["again"], "Another")
+        self.assertEqual(results["keep"], "")
+
     def test_a_tab_is_muted_once_when_its_program_first_reports(self) -> None:
         results = self.run_scenario("""
 step("new_tab", function()

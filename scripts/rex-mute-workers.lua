@@ -111,7 +111,90 @@ local function mute_session(client_id, session_id)
 	end
 end
 
-rex.on("terminal.program_status_changed", function(ctx)
+local automatic = {}
+
+local function single_window(ctx)
+	local view = rex.call("session.view", { session_id = ctx.session_id })
+	for _, window in ipairs(view and view.windows or {}) do
+		local blocks = blocks_of(window)
+		if #blocks == 1 and blocks[1].block_id == ctx.block_id then
+			return window
+		end
+	end
+end
+
+local function label_window(ctx, window, label)
+	local result, err = rex.call("session.set_window_label", {
+		session_id = ctx.session_id,
+		window_id = window.window_id,
+		label = label,
+	})
+	if err then
+		rex.log("error", "labeling " .. window.window_id .. " failed: " .. tostring(err))
+	end
+	return result
+end
+
+local function name_project(ctx, owner)
+	local process = rex.call("com.superlogical.terminal.process", {
+		session_id = ctx.session_id,
+		block_id = ctx.block_id,
+	})
+	local fg = process and process.foreground
+	if not fg or not owner.pid or fg.pid ~= owner.pid or not fg.cwd or not process.home then
+		return
+	end
+	if fg.name ~= "agy" and not (fg.name and fg.name:match("^agy%.%d+%.old$") and owner.name == "agy") then
+		return
+	end
+	local root = process.home .. "/Code/"
+	if fg.cwd:sub(1, #root) ~= root then
+		return
+	end
+	local label = fg.cwd:match("([^/]+)$")
+	if not label or #label > 128 or not label:match("^[%w_][%w_. -]*$") or label:sub(-1) == " " then
+		return
+	end
+	label = label:gsub("^%l", string.upper)
+	local window = single_window(ctx)
+	if window and window.label == "Window " .. window.window_id:sub(-8) and label_window(ctx, window, label) then
+		automatic[ctx.block_id] = { pid = fg.pid, window_id = window.window_id, label = label }
+	end
+end
+
+rex.on("terminal.process_changed", function(ctx, ev)
+	local current = automatic[ctx.block_id]
+	if not current or not ev.foreground or not ev.foreground.pid or ev.foreground.pid == current.pid then
+		return
+	end
+	for _, ancestor in ipairs(ev.ancestors or {}) do
+		if ancestor.pid == current.pid then
+			return
+		end
+	end
+	automatic[ctx.block_id] = nil
+	local window = single_window(ctx)
+	if window and window.window_id == current.window_id and window.label == current.label then
+		label_window(ctx, window, "")
+	end
+end)
+
+rex.on("window_label_changed", function(_, ev)
+	for block, current in pairs(automatic) do
+		if current.window_id == ev.window_id and current.label ~= ev.label then
+			automatic[block] = nil
+		end
+	end
+end)
+
+rex.on("block_closed", function(_, ev)
+	automatic[ev.block_id] = nil
+end)
+
+rex.on("terminal.program_status_changed", function(ctx, ev)
+	if ev.id == "" and ev.record.app == "antigravity" and ev.record.owner and not automatic[ctx.block_id] then
+		name_project(ctx, ev.record.owner)
+	end
 	for _, window in ipairs(worker_windows(ctx.session_id)) do
 		for _, block in ipairs(blocks_of(window)) do
 			if block.block_id == ctx.block_id then
