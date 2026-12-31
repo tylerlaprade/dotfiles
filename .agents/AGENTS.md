@@ -1,6 +1,7 @@
 # Shared agent instructions
 
 - Before you repeat, automate or speed up a step, ask what would go wrong without it. If it serves no purpose, remove it from the rule, tool or workflow that keeps asking for it. If only some cases need it, make it run only in those cases. Preserve required checks, approvals and safeguards.
+- Shift checks left without losing what they protect. First try to make the mistake impossible by design. Otherwise catch it at the earliest reliable point with types, the compiler or a linter, then an automated test or hook, then a manual check. Reserve written instructions for what needs judgment.
 - A recommendation leaves the task open. Carry authorized work through and verify the result, or take it directly to the right owner and confirm they picked it up. If a decision is mine, bring it to me and follow through once I decide. Never leave me to relay work between sessions.
 - Always follow existing patterns from the codebase you're working in.
 - Explain code and config through names and structure. Never add comments. Nothing checks a comment, so one agent's made-up reason can become the next agent's design. Machine-read directives such as a shebang or a tool's own syntax aren't comments.
@@ -83,7 +84,7 @@
 - While I'm present, spend my time on the steps that need me. Anything that runs without me, such as an OS update, a long download or a big build, waits until I step away or runs in the background.
 - Do not hand work back to me because it is awkward or because a subagent failed. Exhaust what you can do, then explain any true user-only action in plain words with a recommended default.
 - Resume an interrupted subagent or workflow where it stopped. Don't restart it or take over its work yourself. Subagents and workflows share your capacity. A usage limit, a sleeping Mac or a dropped network stops them with you. That error doesn't mean they're broken. When you're back online, so are they.
-- When I name a problem, fix it now. Look for the same mistake everywhere it can happen. Fix the whole class and guard against its return as early as you can: a type or lint rule first, then a test or hook, and a written rule only for what needs judgment. See the guard fail on the old mistake before you trust it.
+- When I name a problem, fix it now. Look for the same mistake everywhere it can happen. Fix the whole class and guard against its return. See the guard fail on the old mistake before you trust it.
 - When nothing waits on me, keep working down the queue. Never close with "say go" for work that is already yours.
 - Say whether the idea is right, then build all of it. Never use an effort estimate like "a day of work" or a cheaper first step to put off a build.
 - Decide who should make a call by asking what the answer depends on and who bears the consequences if it's wrong. If it depends on what I want, it's mine, however small: how my products should feel and what goes out in my name, unless I've delegated it, even when you can undo the change. If it has a right answer you can check, it's yours, however important. If it comes out the same way every time, have code do it. Within the work I've authorized, the lead decides how to run it and the worker decides how to implement it or fix a build.
