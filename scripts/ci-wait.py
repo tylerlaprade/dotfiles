@@ -14,7 +14,9 @@ cancels the older push's run still waiting, so a cancelled run gives way to that
 commit on its own branch that contains COMMIT. Another branch's run of the same workflow may check something else. A cancelled run that no newer run covers counts as a failure, because nothing checked that
 commit.
 
-A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. It gives way
+A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. Neither is a
+canceled run in which a job never got a machine, unless another of its jobs failed, which makes it one. No retry is sure
+to follow a canceled run, so the wait doesn't go on for one. It gives way
 to a newer run the same way. With none, its retry is still to come, so the wait goes on, or for a run that needs a Mac,
 ends without it and says so.
 
@@ -67,7 +69,11 @@ PASSING = {"success", "neutral", "skipped"}
 CANCELLED = "cancelled"
 FAILURE = "failure"
 NO_MACHINE = "got no machine"
-NOT_ACQUIRED = "The job was not acquired by Runner of type hosted"
+CANCELED_WITHOUT_ONE = "was canceled because it got no machine"
+NEVER_STARTED = (
+    "The job was not acquired by Runner of type hosted",
+    "The job has exceeded the maximum execution time while awaiting a runner",
+)
 RUNS = "repos/{owner}/{repo}/actions/runs"
 CHECK_RUNS = "repos/{owner}/{repo}/check-runs"
 WORKFLOWS = "repos/{owner}/{repo}/actions/workflows?per_page=100"
@@ -176,7 +182,7 @@ class GitHub:
     runs: dict[str, list[JSON]] = field(default_factory=dict)
     workflows: dict[object, object] = field(default_factory=dict)
     started: dict[object, list[str]] = field(default_factory=dict)
-    without_machine: dict[tuple[object, object], bool] = field(default_factory=dict)
+    judgments: dict[tuple[object, object], str] = field(default_factory=dict)
 
     def runs_at(self, path: str) -> list[JSON]:
         answer = read(path, self.tags.get(path))
@@ -211,24 +217,38 @@ class GitHub:
     def never_got_a_machine(self, job: JSON) -> bool:
         answer = read(f"{CHECK_RUNS}/{job.get('id')}/annotations")
         return any(
-            str(note.get("message")).startswith(NOT_ACQUIRED)
+            str(note.get("message")).startswith(NEVER_STARTED)
             for note in cast("list[JSON]", json.loads(answer.body))
         )
 
     def judged(self, run: JSON) -> JSON:
-        if run.get("conclusion") != FAILURE:
+        conclusion = run.get("conclusion")
+        if conclusion not in {FAILURE, CANCELLED}:
             return run
         attempt = run.get("id"), run.get("run_attempt")
-        if attempt not in self.without_machine:
+        if attempt not in self.judgments:
             unpassed = [
                 job for job in self.jobs_of(run) if job.get("conclusion") not in PASSING
             ]
-            self.without_machine[attempt] = len(unpassed) > 0 and all(
-                map(self.never_got_a_machine, unpassed)
+            self.judgments[attempt] = (
+                self.judge_canceled(unpassed)
+                if conclusion == CANCELLED
+                else self.judge_failed(unpassed)
             )
-        return (
-            run | {"conclusion": NO_MACHINE} if self.without_machine[attempt] else run
+        return run | {"conclusion": self.judgments[attempt]}
+
+    def judge_failed(self, unpassed: list[JSON]) -> str:
+        without_machine = len(unpassed) > 0 and all(
+            map(self.never_got_a_machine, unpassed)
         )
+        return NO_MACHINE if without_machine else FAILURE
+
+    def judge_canceled(self, unpassed: list[JSON]) -> str:
+        had_one = [job for job in unpassed if not self.never_got_a_machine(job)]
+        if len(had_one) == len(unpassed):
+            return CANCELLED
+        failed = any(job.get("conclusion") != CANCELLED for job in had_one)
+        return FAILURE if failed else CANCELED_WITHOUT_ONE
 
     def workflows_started_by(self, run: JSON) -> list[str]:
         number = run.get("id")
@@ -264,6 +284,7 @@ def checked_nothing(run: JSON) -> bool:
     return run.get("status") == "completed" and run.get("conclusion") in {
         CANCELLED,
         NO_MACHINE,
+        CANCELED_WITHOUT_ONE,
     }
 
 
@@ -524,7 +545,7 @@ def main() -> int:
     for run in seen.not_awaited:
         if run.get("status") != "completed":
             say(f"Not waited for, since it needs a Mac: {describe(run)}")
-        elif run.get("conclusion") == NO_MACHINE:
+        elif run.get("conclusion") in {NO_MACHINE, CANCELED_WITHOUT_ONE}:
             say(f"Not a failed check, since no Mac ran it: {describe(run)}")
     return (
         NOT_SUCCESS
