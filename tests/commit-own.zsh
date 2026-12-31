@@ -536,6 +536,152 @@ expect "a staged version that clashes with a patch stays staged" test "$(git rev
 expect "the patch's clash is reported" \
   grep -q "another session staged shared.txt while this one waited" "$scratch/a patch that clashes with a staged version.err"
 
+real_home=$HOME
+export HOME="$scratch/locked home"
+mkdir "$HOME"
+git init -q "$scratch/locked" && cd "$scratch/locked" || exit 1
+git config user.name Test && git config user.email test@example.com
+seq 1 40 > shared.txt; print base > mine.txt; print base > doomed.txt; print base > theirs.txt
+git add . && git commit -qm base
+print theirs > theirs.txt && git add theirs.txt
+theirs_entry=$(git ls-files --stage -- theirs.txt)
+mkdir "$scratch/quick" && print '#!/bin/sh' > "$scratch/quick/sleep" && chmod +x "$scratch/quick/sleep"
+
+print '#!/bin/sh\ntouch .git/index.lock' > .git/hooks/post-commit && chmod +x .git/hooks/post-commit
+print mine > mine.txt
+( "$commit_own" -m "index briefly locked" mine.txt > /dev/null 2> "$scratch/brief.err"; print $? > "$scratch/brief.status" ) &
+waiting=$!
+expect "the commit lands while the index is locked" wait_until test "$(git log -1 --format=%s)" = "index briefly locked" -o -e .git/index.lock
+sleep 0.5
+expect "it waits for the lock" test ! -e "$scratch/brief.status"
+rm .git/index.lock
+wait $waiting
+expect "it finishes once the lock is free" test "$(<"$scratch/brief.status")" -eq 0
+expect "the shared index holds the commit" test -z "$(git diff --cached --name-only -- mine.txt)"
+
+print mine-again > mine.txt && rm doomed.txt
+PATH="$scratch/quick:$PATH" "$commit_own" -m "index locked for good" mine.txt doomed.txt > /dev/null 2> "$scratch/stuck.err"
+expect "a lock that never frees fails the command" test $? -eq 1
+expect "the commit still landed" test "$(git log -1 --format=%s)" = "index locked for good"
+expect "the failure says the commit landed" grep -q "commit $(git rev-parse --short=12 HEAD) landed, so don't run it again" "$scratch/stuck.err"
+rm .git/index.lock
+sh -c "$(tail -1 "$scratch/stuck.err")"
+expect "the repair it names puts the commit in the index" test "$(git diff --cached --name-only)" = theirs.txt
+
+sed 's/^3$/mine/' shared.txt > only-mine.txt
+cp shared.txt before.txt
+git diff --no-ext-diff --no-index before.txt only-mine.txt | sed -e 's#a/before.txt#a/shared.txt#' -e 's#b/only-mine.txt#b/shared.txt#' > "$scratch/locked.patch"
+sed -i '' 's/^30$/theirs/' shared.txt && git add shared.txt
+sed -i '' 's/^3$/mine/' shared.txt
+PATH="$scratch/quick:$PATH" "$commit_own" -m "patch with the index locked" --patch "$scratch/locked.patch" > /dev/null 2> "$scratch/patch.err"
+expect "a patch fails too when the lock never frees" test $? -eq 1
+rm .git/index.lock .git/hooks/post-commit
+sh -c "$(tail -1 "$scratch/patch.err")"
+expect "its repair keeps the other session's staged hunk on top" test "$(git show :shared.txt)" = "$(<shared.txt)"
+expect "only the other session's hunk is staged" test "$(git diff --no-ext-diff --cached -- shared.txt | grep '^[+-][^+-]' | tr '\n' ' ')" = "-30 +theirs "
+expect "the other staged file is unchanged" test "$(git ls-files --stage -- theirs.txt)" = "$theirs_entry"
+
+print '#!/bin/sh\ntouch .git/index.lock' > .git/hooks/post-commit && chmod +x .git/hooks/post-commit
+change_under_lock() {
+  local index="$scratch/lock-holder-index"
+  cp .git/index "$index"
+  GIT_INDEX_FILE=$index git update-index --add --cacheinfo "100644,$(print -r -- "$2" | git hash-object -w --stdin),$1"
+  [[ $3 != landing ]] ||
+    git update-ref HEAD "$(git commit-tree "$(GIT_INDEX_FILE=$index git write-tree)" -p HEAD -m "landed under the lock")"
+  mv "$index" .git/index
+  rm .git/index.lock
+}
+print base > held.txt && git add held.txt && git commit -qm held && rm .git/index.lock
+
+print mine > held.txt
+( "$commit_own" -m "holder stages" held.txt > /dev/null 2> "$scratch/holder.err"; print $? > "$scratch/holder.status" ) &
+waiting=$!
+wait_until test -e .git/index.lock
+sleep 0.5
+change_under_lock held.txt theirs staging
+wait $waiting
+expect "a commit finishes after the lock holder staged its path" test "$(<"$scratch/holder.status")" -eq 0
+expect "what the lock holder staged stays staged" test "$(git show :held.txt)" = theirs
+expect "a commit that leaves the index alone leaves no lock behind" test ! -e .git/index.lock
+expect "the clash with the lock holder is reported" grep -q "another session staged held.txt" "$scratch/holder.err"
+git update-index --cacheinfo "100644,$(git rev-parse HEAD:held.txt),held.txt"
+
+print mine-again > held.txt
+( "$commit_own" -m "holder lands" held.txt > /dev/null 2>&1 ) &
+waiting=$!
+wait_until test -e .git/index.lock
+sleep 0.5
+change_under_lock held.txt landed landing
+wait $waiting
+expect "a commit the lock holder landed isn't undone in the index" test "$(git show :held.txt)" = landed
+
+print mine > held.txt
+PATH="$scratch/quick:$PATH" "$commit_own" -m "repair after staging" held.txt > /dev/null 2> "$scratch/late.err"
+change_under_lock held.txt theirs staging
+sh -c "$(tail -1 "$scratch/late.err")" 2> "$scratch/repair.err"
+expect "the repair keeps what was staged since" test "$(git show :held.txt)" = theirs
+expect "the repair reports the clash" grep -q "another session staged held.txt" "$scratch/repair.err"
+git update-index --cacheinfo "100644,$(git rev-parse HEAD:held.txt),held.txt"
+
+git update-index --cacheinfo "100644,$(git rev-parse HEAD:shared.txt),shared.txt" && git show HEAD:shared.txt > shared.txt
+sed 's/^20$/mine/' shared.txt > only-mine.txt && cp shared.txt before.txt
+git diff --no-ext-diff --no-index before.txt only-mine.txt | sed -e 's#a/before.txt#a/shared.txt#' -e 's#b/only-mine.txt#b/shared.txt#' > "$scratch/locked.patch"
+sed -i '' 's/^20$/theirs/' shared.txt && git add shared.txt
+print mine-too > held.txt
+PATH="$scratch/quick:$PATH" "$commit_own" -m "clashing patch with the index locked" \
+  --patch "$scratch/locked.patch" held.txt > /dev/null 2> "$scratch/clash.err"
+rm .git/index.lock .git/hooks/post-commit
+sh -c "$(tail -1 "$scratch/clash.err")"
+expect "a repair whose patch clashes still finishes" test $? -eq 0
+expect "that repair leaves no reversal of the commit" test -z "$(git diff --cached --name-only -- shared.txt held.txt)"
+expect "a finished repair leaves nothing behind" test -z "$(ls "$scratch/locked home/.local/state/commit-own")"
+
+print '#!/bin/sh\ntouch .git/index.lock' > .git/hooks/post-commit && chmod +x .git/hooks/post-commit
+print mine-first > held.txt && print mine > :odd.txt
+( "$commit_own" -m "another landing bypasses the index" ./held.txt ./:odd.txt > /dev/null 2>&1 ) &
+waiting=$!
+wait_until test -e .git/index.lock
+sleep 0.5
+GIT_INDEX_FILE="$scratch/bypass-index" git read-tree HEAD
+later=$(print later | git hash-object -w --stdin)
+GIT_INDEX_FILE="$scratch/bypass-index" git update-index --cacheinfo "100644,$later,held.txt"
+git update-ref HEAD "$(git commit-tree "$(GIT_INDEX_FILE="$scratch/bypass-index" git write-tree)" -p HEAD -m later)"
+rm .git/index.lock .git/hooks/post-commit
+wait $waiting
+expect "a commit that landed past the index isn't undone in it" test -z "$(git diff --cached --name-only)"
+
+mkdir "$scratch/no-links" && print '#!/bin/sh\nexit 1' > "$scratch/no-links/ln" && chmod +x "$scratch/no-links/ln"
+print no-links > held.txt
+PATH="$scratch/no-links:$scratch/quick:$PATH" "$commit_own" -m "no hard links" held.txt > /dev/null 2>&1
+expect "a volume without hard links still commits" test $? -eq 0
+expect "and its index holds the commit" test -z "$(git diff --cached --name-only)" -a ! -e .git/index.lock
+
+print '#!/bin/sh\nkill -TERM $PPID; sleep 1; kill -TERM $(cat .git/caller)' > .git/hooks/post-commit && chmod +x .git/hooks/post-commit
+print stopped > held.txt
+( sh -c 'echo $$ > .git/caller; exec "$0" "$@"' "$commit_own" -m "stopped after landing" held.txt > /dev/null 2> "$scratch/stopped.err" )
+rm .git/hooks/post-commit .git/caller
+expect "a run stopped just after its commit landed names the repair" grep -q -- "--finish" "$scratch/stopped.err"
+sh -c "$(tail -1 "$scratch/stopped.err")"
+expect "that repair works" test -z "$(git diff --cached --name-only)"
+
+for outcome in 0 1; do
+  git branch -f ahead "$(git commit-tree 'HEAD^{tree}' -p HEAD -m "another session's, hook exits $outcome")"
+  print "#!/bin/sh\ngit merge -q --ff-only ahead\nexit $outcome" > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+  print "never committed $outcome" > held.txt
+  "$commit_own" -m "refused" held.txt > /dev/null 2> "$scratch/refused.err"
+  expect "a commit refused after a merge landed fails" test $? -ne 0
+  expect "and isn't reported as landed" test -z "$(grep "landed, so don't run it again" "$scratch/refused.err")"
+done
+rm .git/hooks/pre-commit
+
+print "message once" > "$scratch/once.txt" && print first > held.txt
+print '#!/bin/sh\ntouch .git/index.lock' > .git/hooks/post-commit && chmod +x .git/hooks/post-commit
+PATH="$scratch/quick:$PATH" "$commit_own" -F "$scratch/once.txt" held.txt > /dev/null 2> "$scratch/once.err"
+rm .git/index.lock .git/hooks/post-commit
+expect "a message is recorded as used even when the index stays locked" test -n "$(ls "$HOME/.local/state/commit-own" | grep -v unfinished)"
+sh -c "$(tail -1 "$scratch/once.err")"
+export HOME=$real_home
+
 git init -q "$scratch/reuse" && cd "$scratch/reuse" || exit 1
 git config user.name Test && git config user.email test@example.com
 print base > a.txt && git add . && git commit -qm base
