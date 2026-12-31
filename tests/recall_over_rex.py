@@ -165,7 +165,7 @@ class RecallOverRex(unittest.TestCase):
         for host, said in (("air", "cannot reach air"), ("attic", "called attic")):
             with self.subTest(host=host):
                 ran = self.run_wrapper(host, COMMAND)
-                self.assertNotEqual(ran.returncode, 0)
+                self.assertEqual(ran.returncode, 255)
                 self.assertIn(said, ran.stderr)
 
 

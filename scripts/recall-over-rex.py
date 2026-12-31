@@ -15,6 +15,8 @@ WINDOWS_RECALL = [
     ".agents/skills/recall/scripts/recall.py",
 ]
 
+UNREACHED = 255
+
 
 def rex_host(name: str) -> str:
     for local in (True, False):
@@ -47,10 +49,12 @@ def main() -> None:
     try:
         ran = run(name, command)
     except hosts.HostError as error:
-        sys.exit(str(error))
+        print(error, file=sys.stderr)
+        sys.exit(UNREACHED)
     print(ran.shown)
     if ran.exit_code is None:
-        sys.exit(f"{name} did not say how recall ended")
+        print(f"{name} did not say how recall ended", file=sys.stderr)
+        sys.exit(UNREACHED)
     sys.exit(ran.exit_code)
 
 
