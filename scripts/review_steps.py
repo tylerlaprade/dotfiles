@@ -91,15 +91,13 @@ def save_copy() -> bool:
 
 
 def audio_types() -> dict[str, str]:
-    apps: dict[str, str] = json.loads(
-        (SYNC.parent / "setup/default-apps.json").read_text()
-    )
+    apps: dict[str, str] = json.loads((HERE / "setup/default-apps.json").read_text())
     return {k: v for k, v in apps.items() if v == "com.apple.quicktimeplayerx"}
 
 
 def handlers() -> dict[str, str]:
     data = subprocess.check_output(
-        ["swift", SYNC.parent / "setup/default-apps.swift", *audio_types()]
+        ["swift", HERE / "setup/default-apps.swift", *audio_types()]
     )
     result: dict[str, str] = json.loads(data.lower())
     return result
