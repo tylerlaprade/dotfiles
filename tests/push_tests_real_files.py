@@ -116,6 +116,7 @@ class StaticHookTest(unittest.TestCase):
             ("blood-lab", "--blood"),
             ("nulspace-blood", "--blood"),
             ("decision-queue", "--bun-check"),
+            ("scrollfondly.com", "--biome"),
             ("tylerlaprade.com", "--biome"),
             ("word-roots", "--biome"),
         ):

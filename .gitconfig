@@ -57,6 +57,8 @@
 	path = ~/Code/dotfiles/.config/git/python.gitconfig
 [includeIf "gitdir:~/Code/decision-queue/"]
 	path = ~/Code/dotfiles/.config/git/decision-queue.gitconfig
+[includeIf "gitdir:~/Code/scrollfondly.com/"]
+	path = ~/Code/dotfiles/.config/git/biome.gitconfig
 [includeIf "gitdir:~/Code/tylerlaprade.com/"]
 	path = ~/Code/dotfiles/.config/git/biome.gitconfig
 [includeIf "gitdir:~/Code/word-roots/"]
