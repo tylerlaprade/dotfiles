@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-RUN_BEFORE_PUSHING = REPOSITORY / "scripts/**/*.sh"
+RUN_BEFORE_PUSHING = (REPOSITORY / "scripts/**/*.sh", REPOSITORY / "scripts/bin/*")
 ENTRY_POINTS = (
     "bootstrap.sh",
     "install.sh",
@@ -95,6 +95,18 @@ class WholeScriptTest(unittest.TestCase):
         indented = "{\n" + "\n".join("\t" + line for line in PLAIN.splitlines())
         indented += "\n\texit\n}\n"
         self.assertEqual(self.run_edited_mid_run(indented), "second\n")
+
+    def test_a_change_to_any_script_checked_here_runs_this_test_before_a_push(
+        self,
+    ) -> None:
+        for name in set(RUN_SCRIPTS) - set(ENTRY_POINTS):
+            with self.subTest(name):
+                self.assertTrue(
+                    any(
+                        (REPOSITORY / name).full_match(glob)
+                        for glob in RUN_BEFORE_PUSHING
+                    )
+                )
 
     def test_each_entry_point_and_each_bash_script_it_starts_as_its_own_process_is_read_whole(
         self,
