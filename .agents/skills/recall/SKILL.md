@@ -9,7 +9,7 @@ metadata:
   author: tylerlaprade
   upstream: arjunkmrm/recall
   fork: diverged from upstream 0.2.2
-  version: "0.15.0"
+  version: "0.16.0"
   license: MIT
 ---
 
@@ -21,7 +21,7 @@ using full-text search with BM25 ranking.
 ## Usage
 
 ```bash
-~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|muse|opencode] [--limit N] [--no-tools | --tools-only] [--reindex] [--host HOST|all]... [--json]
+~/.claude/skills/recall/scripts/recall.py [QUERY] [--project PATH] [--days N] [--source claude|codex|grok|antigravity|muse|opencode] [--limit N] [--no-tools | --tools-only] [--reindex] [--host HOST|all]... [--json] [--forget SESSION_OR_FOLDER]
 ```
 
 ## Examples
@@ -215,5 +215,8 @@ If results are missing `File:` paths, run `--reindex` to backfill.
 - An OpenCode session's `File:` is `<opencode.db>#<session id>`; pass it to `read_session.py` as-is
 - A session marked `(transcript gone)` keeps its indexed messages, and indexing
   also saves them to `~/.local/share/recall/gone/<date>_<source>_<project>_<id>.md`,
-  once, so they outlive the index; read that file instead of the transcript
+  once, so they outlive the index; read that file instead of the transcript.
+  `recall.py --forget SESSION_OR_FOLDER` removes both, for a throwaway session
+  that was deleted on purpose or every one that ran in a folder. It leaves any
+  session still on disk
 - Antigravity records no working directory, so its sessions show no project and `--project` cannot narrow to them

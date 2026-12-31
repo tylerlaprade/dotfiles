@@ -7,6 +7,8 @@ it saved before.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sqlite3
 import stat
 import tempfile
@@ -140,6 +142,60 @@ class GoneSessions(unittest.TestCase):
         self.assertEqual(self.index().saved_gone, 1)
         [saved] = self.saved()
         self.assertEqual(saved.name, "undated_claude_Code_60606060.md")
+
+    def forget(self, target: str, project: str | None = None) -> int:
+        with (
+            pointed_at(self.corpus, self.db),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return recall.forget_here(target, None, project)
+
+    def held(self) -> list[str]:
+        conn = sqlite3.connect(self.db)
+        try:
+            rows = recall.fetch_all(conn, "SELECT text FROM messages ORDER BY text")
+            return [recall.sql_text(text) for (text,) in rows]
+        finally:
+            conn.close()
+
+    def test_a_forgotten_folder_loses_its_gone_sessions_and_stays_forgotten(
+        self,
+    ) -> None:
+        for digit, cwd in (
+            ("1", "/scratch/probe"),
+            ("2", "/scratch/probe"),
+            ("3", "/work"),
+        ):
+            path = self.corpus.claude_session(
+                "-".join(digit * size for size in (8, 4, 4, 4, 12)),
+                [claude_entry(f"line {digit}", cwd=cwd)],
+            )
+            self.index()
+            path.unlink()
+        self.index()
+        self.assertEqual(self.forget("/scratch/probe"), 0)
+        self.index(force=True)
+        self.assertEqual(self.held(), ["line 3"])
+        [saved] = self.saved()
+        self.assertIn("line 3", saved.read_text())
+
+    def test_a_session_still_on_disk_is_not_forgotten(self) -> None:
+        session = "70707070-7070-7070-7070-707070707070"
+        self.corpus.claude_session(session, [claude_entry("working history")])
+        self.index()
+        self.assertEqual(self.forget(session), recall.EXIT_NO_RESULTS)
+        self.assertEqual(self.held(), ["working history"])
+
+    def test_a_session_outside_the_named_project_is_not_forgotten(self) -> None:
+        session = "80808080-8080-8080-8080-808080808080"
+        path = self.corpus.claude_session(
+            session, [claude_entry("working history", cwd="/work")]
+        )
+        self.index()
+        path.unlink()
+        self.assertEqual(self.forget(session, "/scratch"), 0)
+        self.assertEqual(self.held(), ["working history"])
 
 
 if __name__ == "__main__":

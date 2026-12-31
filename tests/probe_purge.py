@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from typing import IO, cast, final, override
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PROBE_PURGE = REPOSITORY / "scripts" / "probe-purge.py"
+RECALL = REPOSITORY / ".agents/skills/recall/scripts/recall.py"
 REFUSED = 1
 USAGE_ERROR = 2
 
@@ -46,6 +48,7 @@ class ProbePurgeTest(unittest.TestCase):
             'echo "rex $*" >>"$CALLS"; block=${5#block:}; '
             '[ -f "$TABS/$block" ] && kill "$(cat "$TABS/$block")"; exit 0',
         )
+        self.fake("session-guard", 'echo "session-guard $*" >>"$CALLS"')
         self.fake("rex-path", 'echo "$REX"')
         self.rex = self.fake_bin / "rex"
         (self.root / "tabs").mkdir()
@@ -128,7 +131,7 @@ class ProbePurgeTest(unittest.TestCase):
     def add_codex(self, session: str, folder: str) -> None:
         directory = self.home / ".codex" / "sessions" / "2026" / "12" / "18"
         directory.mkdir(parents=True, exist_ok=True)
-        meta = {"type": "session_meta", "payload": {"cwd": folder}}
+        meta = {"type": "session_meta", "payload": {"id": session, "cwd": folder}}
         (directory / f"rollout-2026-12-18T00-00-00-{session}.jsonl").write_text(
             json.dumps(meta) + "\n"
         )
@@ -180,7 +183,12 @@ class ProbePurgeTest(unittest.TestCase):
     def guard(self, harness: str, session: str) -> None:
         records = self.home / ".config/session-guard/active-sessions.json"
         records.parent.mkdir(parents=True)
-        row = {"tool": harness, "session_id": session, "pid": self.tabs[-1].pid}
+        row = {
+            "tool": harness,
+            "session_id": session,
+            "pid": self.tabs[-1].pid,
+            "directory": str(self.root / "probe"),
+        }
         records.write_text(json.dumps([row]))
 
     def git_init(self, folder: Path) -> None:
@@ -199,6 +207,66 @@ class ProbePurgeTest(unittest.TestCase):
         self.assertTrue(self.transcripts(sibling).exists())
         self.assertEqual(self.project_keys(), [str(sibling)])
         self.assertEqual(self.history_projects(), [str(sibling)])
+
+    def recall(self, *arguments: str) -> str:
+        return subprocess.run(
+            [str(RECALL), *arguments],
+            capture_output=True,
+            text=True,
+            env=self.environment(),
+            check=False,
+        ).stdout
+
+    def gone_files(self) -> list[Path]:
+        return list((self.home / ".local/share/recall/gone").glob("*.md"))
+
+    def test_recall_forgets_a_purged_claude_probe(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.assertIn(str(probe), self.recall())
+        shutil.rmtree(self.transcripts(probe))
+        self.assertIn(str(probe), self.recall())
+        self.assertEqual(len(self.gone_files()), 1)
+        result = self.probe_purge(probe)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(probe), self.recall())
+        self.assertEqual(self.gone_files(), [])
+
+    def test_recall_forgets_a_purged_codex_probe(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        rollouts = self.home / ".codex/sessions/2026/12/18"
+        with next(rollouts.iterdir()).open("a") as rollout:
+            content = [{"type": "input_text", "text": "ok"}]
+            payload = {"role": "user", "content": content}
+            rollout.write(json.dumps({"type": "response_item", "payload": payload}))
+            rollout.write("\n")
+        self.fake("codex", 'rm "$HOME"/.codex/sessions/2026/12/18/*"$3"*')
+        self.assertIn(session, self.recall())
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(session, self.recall())
+        self.assertEqual(self.gone_files(), [])
+
+    def test_session_guard_forgets_a_claude_probe_before_the_purge(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.open_tab("claude", [], None)
+        self.guard("claude", str(uuid.uuid4()))
+        self.fake("session-guard", f'ls "{self.transcripts(probe)}" >>"$CALLS"')
+        result = self.probe_purge(probe)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.call_log()), 1)
+        self.assertIn(".jsonl", self.call_log()[0])
+
+    def test_keeps_a_probe_that_session_guard_would_bring_back(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.open_tab("claude", [], None)
+        self.guard("claude", str(uuid.uuid4()))
+        self.fake("session-guard", "exit 1")
+        self.assertEqual(self.probe_purge(probe).returncode, REFUSED)
+        self.assertTrue(self.transcripts(probe).exists())
 
     def test_purges_a_probe_that_is_its_own_repo(self) -> None:
         probe = self.root / "probe-repo"
@@ -394,7 +462,14 @@ class ProbePurgeTest(unittest.TestCase):
         self.guard("codex", session)
         result = self.probe_purge("--codex", session)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rex block close -s block:tab-new block:tab-new", self.call_log())
+        self.assertEqual(
+            self.call_log(),
+            [
+                f"session-guard forget {self.tabs[0].pid}",
+                f"codex delete --force {session}",
+                "rex block close -s block:tab-new block:tab-new",
+            ],
+        )
 
     def test_closes_the_tab_of_a_probe_that_only_its_folder_identifies(self) -> None:
         session = str(uuid.uuid4())

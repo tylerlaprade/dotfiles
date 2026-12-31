@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import time
 from compression import zstd
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
 from enum import StrEnum
 from io import StringIO
@@ -1818,6 +1818,43 @@ def save_gone_sessions(conn: sqlite3.Connection, on_disk: set[str]) -> int:
     return count
 
 
+class Forgotten(NamedTuple):
+    removed: list[str]
+    on_disk: list[str]
+
+
+def forget_sessions(
+    conn: sqlite3.Connection, target: str, source: str | None, project: str | None
+) -> Forgotten:
+    """Remove the index rows and saved files of sessions whose transcripts are gone.
+
+    A session still on disk is left whole: the next run would index it again.
+    """
+    rows = fetch_all(
+        conn,
+        "SELECT session_id, file_path FROM sessions WHERE (session_id = :target OR project = :target) "
+        "AND (:source IS NULL OR source = :source) "
+        "AND (:project IS NULL OR project LIKE :project || '%')",
+        {"target": target, "source": source, "project": project},
+    )
+    found = {sql_text(session_id): sql_text(path) for session_id, path in rows}
+    on_disk = [
+        session_id
+        for session_id, path in found.items()
+        if path != "" and transcript_exists(path)
+    ]
+    removed = [session_id for session_id in found if session_id not in on_disk]
+    for session_id in removed:
+        delete_messages(conn, session_id)
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+    conn.commit()
+    saved = list(GONE_DIR.iterdir()) if GONE_DIR.is_dir() else []
+    for entry in saved:
+        if entry.stem.rpartition("_")[2] in removed:
+            entry.unlink()
+    return Forgotten(removed, on_disk)
+
+
 def index_sessions(conn: sqlite3.Connection, *, force: bool = False) -> IndexRun:
     """Scan and index new/changed session files from all sources."""
     existing = load_indexed_state(conn)
@@ -2176,6 +2213,7 @@ class Arguments(argparse.Namespace):
     reindex: bool
     host: list[str] | None
     json: bool
+    forget: str | None
 
 
 def parse_arguments() -> Arguments:
@@ -2228,10 +2266,53 @@ def parse_arguments() -> Arguments:
         action="store_true",
         help="Print local results as one line of JSON, the form --host reads back",
     )
+    parser.add_argument(
+        "--forget",
+        metavar="SESSION_OR_FOLDER",
+        help="Remove what recall still holds of a session whose transcript is gone, by its id, or of every such session that ran in a folder; --source and --project narrow it",
+    )
     args = parser.parse_args(namespace=Arguments())
     if args.json and args.host is not None:
         parser.error("--json reports this Mac only, so it takes no --host")
     return args
+
+
+def connect_index() -> sqlite3.Connection:
+    migrate_db_location()
+    old_umask = os.umask(0o077)
+    try:
+        conn = sqlite3.connect(str(DB_PATH))
+    finally:
+        os.umask(old_umask)
+    DB_PATH.chmod(0o600)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+
+def prepare_index(conn: sqlite3.Connection) -> None:
+    create_schema(conn)
+    migrate_schema(conn)
+    migrate_message_columns(conn)
+
+
+def forget_here(target: str, source: str | None, project: str | None) -> int:
+    try:
+        with index_lock() as have_lock:
+            if not have_lock:
+                print("Nothing was forgotten. Try again.", file=sys.stderr)
+                return EXIT_BROKEN_INDEX
+            with closing(connect_index()) as conn:
+                prepare_index(conn)
+                forgotten = forget_sessions(conn, target, source, project)
+    except (sqlite3.Error, OSError) as error:
+        print(f"Cannot use the index at {DB_PATH}: {error}", file=sys.stderr)
+        return EXIT_BROKEN_INDEX
+    for session_id in forgotten.removed:
+        print(f"Forgot {session_id}")
+    for session_id in forgotten.on_disk:
+        print(f"Kept {session_id}: its transcript is still on disk", file=sys.stderr)
+    return EXIT_NO_RESULTS if len(forgotten.on_disk) > 0 else 0
 
 
 @contextmanager
@@ -2243,20 +2324,10 @@ def open_index(*, reindex: bool) -> Generator[tuple[sqlite3.Connection, IndexRun
     """
     with ExitStack() as resources:
         with index_lock() as have_lock:
-            migrate_db_location()
-            old_umask = os.umask(0o077)
-            try:
-                conn = sqlite3.connect(str(DB_PATH))
-                resources.callback(conn.close)
-            finally:
-                os.umask(old_umask)
-            DB_PATH.chmod(0o600)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
+            conn = connect_index()
+            resources.callback(conn.close)
             if have_lock:
-                create_schema(conn)
-                migrate_schema(conn)
-                migrate_message_columns(conn)
+                prepare_index(conn)
                 run = index_sessions(conn, force=reindex)
             else:
                 run = IndexRun(0, [])
@@ -2583,8 +2654,7 @@ def search_known_agent(
     return host, listing
 
 
-def main() -> None:
-    args = parse_arguments()
+def search_everywhere(args: Arguments) -> None:
     here = search_here(args)
     if args.json:
         print(listing_json(here))
@@ -2634,6 +2704,14 @@ def main() -> None:
     for listing in listings:
         print_listing(listing, labeled=True)
     exit_with(combined_exit(listings, unsearched))
+
+
+def main() -> None:
+    args = parse_arguments()
+    if args.forget is None:
+        search_everywhere(args)
+    else:
+        exit_with(forget_here(args.forget, args.source, args.project))
 
 
 if __name__ == "__main__":

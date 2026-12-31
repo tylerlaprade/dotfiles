@@ -5,6 +5,14 @@ Forked from [arjunkmrm/recall](https://github.com/arjunkmrm/recall) at 0.2.2 on
 third source is `pi` where ours is Grok, so the two cannot simply be merged.
 Versions below 0.2.3 are upstream's; from 0.2.3 on they are local.
 
+## 0.16.0 — 2026-12-31
+
+- `--forget SESSION_OR_FOLDER` removes a deleted session from the index and from
+  `~/.local/share/recall/gone/`, by its id or by the folder it ran in, with
+  `--source` and `--project` to narrow it. Before, a throwaway session deleted
+  on purpose stayed searchable, made-up lines included. A session whose
+  transcript is still on disk is kept.
+
 ## 0.15.0 — 2026-12-18
 
 - Each Mac keeps a copy of every other Rex host's session transcripts in
