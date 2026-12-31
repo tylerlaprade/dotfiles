@@ -45,8 +45,10 @@
 # read and finds the repository's root there, and <folder> must be a full path.
 # The refusal says on stderr what to do instead. spawn-session never writes
 # trust or answers the prompt: whether to trust a folder is Tyler's decision.
+# A new session needs a --name for its role or task, and is refused without one.
+# A resumed session keeps the name it has, so it needs none.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
-# session's --name or else its folder's name, and the id is its block. The tab
+# session's --name, or a resumed one's folder when it is given none, and the id is its block. The tab
 # opens in the Rex session that --rex-session names, Workers by default, created
 # when missing. A tab in Workers carries its lead's name in front, as in
 # "Queen › Conway trailer": the name --lead gives, or else the name of the
@@ -126,6 +128,12 @@ while (( $# > 0 )); do
     *) echo "spawn-session: $option has no handling" >&2; exit 1 ;;
   esac
 done
+
+require_name() {
+  [[ -z "$1" ]] || return 0
+  echo 'spawn-session: a new session needs --name, named for its role or task, such as --name "Conway trailer"' >&2
+  return 1
+}
 
 classify_worker() {
   local lead_check=0
@@ -264,6 +272,7 @@ spawn_codex() {
   if [[ -n "$effort" ]]; then
     check_effort "$effort" low medium high xhigh ultra max
   fi
+  [[ -n "$resumed" ]] || require_name "$name"
   new_name=$name
   name=${name:-${folder##*/}}
   if [[ -z "$resumed" ]]; then
@@ -484,7 +493,7 @@ for option in "$@"; do
     *)
       case $previous in
         --session-id) session_id=$option ;;
-        --name | -n) session_name=$option ;;
+        --name | -n) [[ "$option" == -* ]] || session_name=$option ;;
         --effort) check_effort "$option" low medium high xhigh max ;;
         --model) [[ "$option" == -* ]] || model=$option ;;
         --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
@@ -498,6 +507,7 @@ if [[ -n "$brief" && ( -n "$unnamed_resume" || ( -z "$fresh" && -z "$resumed" ) 
   echo "spawn-session: a brief is kept under its session's id, so it needs a new session or --resume <session id>, not ${unnamed_resume:---resume alone}" >&2
   exit 1
 fi
+[[ -z "$fresh" ]] || require_name "$session_name"
 worker=true
 if [[ -n "$session_name" ]]; then
   classify_worker "$session_name"
