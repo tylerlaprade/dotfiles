@@ -51,7 +51,6 @@
 - Work out what I'm trying to accomplish from the whole request. If something I say doesn't fit that goal, resolve the mismatch by reasoning it through or asking me. Don't assume I meant something incoherent.
 - An example shows you what I mean unless I say to follow it exactly. Check whether the example's structure and the values I gave you actually serve the goal.
 - Give even a tentative idea an explicit verdict. Words like “maybe” or “not a strict requirement” don’t mean you can drop it or put it off.
-- My voice notes are Markdown files in `~/Library/Mobile Documents/com~apple~CloudDocs/Voice Notes/`; read each Transcript, not just the Summary.
 - To find something I told an agent, search past sessions with the `recall` skill.
 - Treat work from another agent or prior session as part of the same project. Verify it and fix it; do not deflect responsibility to the session that wrote it.
 - Judge a worker's or subagent's proposal as you would your own. Ask for the reasoning, check whether it makes sense and push back where it doesn't until it holds up. Once you approve it, it's your call.
