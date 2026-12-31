@@ -9,6 +9,39 @@ from scripts import review_steps as review
 
 
 class ReviewTest(unittest.TestCase):
+    def test_pro_review_ends_after_browser_setup(self) -> None:
+        (job,) = review.PRO
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(review, "STATE", Path(folder)),
+            patch.object(review.Tabs, "call", return_value='{"instance_id":"first"}'),
+            patch.object(review.Tabs, "open_step", side_effect=SystemExit) as opened,
+            patch.object(review.time, "sleep", side_effect=SystemExit),
+        ):
+            saved = review.STATE / "pro"
+            saved.write_text("0")
+            with self.assertRaises(SystemExit):
+                review.watch("rex", review.PRO)
+            opened.assert_called_once_with(job)
+            for index in (1, 2, 3):
+                with self.subTest(index=index):
+                    saved.write_text(str(index))
+                    self.assertTrue(review.finished(job))
+                    review.watch("rex", review.PRO)
+                    self.assertEqual(saved.read_text(), str(index))
+            self.assertEqual([step.action for step in job.steps], [review.browsers])
+
+    def test_air_review_progress(self) -> None:
+        backup, audio = review.AIR
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(review, "STATE", Path(folder)),
+        ):
+            for job, count in ((backup, 2), (audio, 1)):
+                for index in range(count + 1):
+                    (review.STATE / job.name).write_text(str(index))
+                    self.assertEqual(review.finished(job), index == count)
+
     def test_resume_after_failed_check(self) -> None:
         calls: list[str] = []
 

@@ -6,7 +6,6 @@ import fcntl
 import json
 import os
 import select
-import sqlite3
 import subprocess
 import sys
 import termios
@@ -125,33 +124,6 @@ def browsers() -> bool:
     return ok(BROWSER, "--check") and ok(BROWSER)
 
 
-def clear_alerts() -> bool:
-    db = Path.home() / "Library/Group Containers/group.com.apple.usernoted/db2/db"
-    apps = {
-        "com.apple.btmnotificationagent": "App Background Activity",
-        "com.apple.scripteditor2": "Script Editor",
-        "com.meta.endo": "Muse",
-    }
-    try:
-        with sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True) as connection:
-            rows: list[tuple[str, int]] = connection.execute(
-                "SELECT identifier,count(*) FROM record JOIN app USING(app_id) WHERE identifier IN (?,?,?) GROUP BY identifier",
-                tuple(apps),
-            ).fetchall()
-            left = [f"{apps[name]} ({count})" for name, count in rows]
-        if len(left) > 0:
-            prompt("Still showing: " + ", ".join(left) + ". Press Return to continue.")
-    except sqlite3.Error:
-        prompt("Could not count the remaining alerts. Press Return to continue.")
-    return True
-
-
-def mute() -> bool:
-    return ok("sudo", "/usr/sbin/nvram", "StartupMute=%01") and subprocess.check_output(
-        ["nvram", "StartupMute"]
-    ).split() == [b"StartupMute", b"%01"]
-
-
 AIR = (
     Job(
         "backup",
@@ -186,23 +158,13 @@ AIR = (
 PRO = (
     Job(
         "pro",
-        "3 minutes: finish MacBook Pro setup",
-        "Sync browser settings, clear old alerts and silence the startup chime.",
+        "1 minute: allow browser settings sync",
+        "Dotfiles Settings Sync needs access to Brave and Chrome on the Pro.",
         (
             Step(
                 "Press Return to open Files & Folders on the Pro.",
                 browsers,
                 "Check both switches under Dotfiles Settings Sync and try again.",
-            ),
-            Step(
-                "Clear the notices on the right, keep any from ChatGPT you still want, then press Return.",
-                clear_alerts,
-                "Check Notification Center and try again.",
-            ),
-            Step(
-                "Press Return to silence the startup chime, then enter the Pro password if asked.",
-                mute,
-                "Check the Pro password and try again.",
             ),
         ),
     ),
@@ -215,7 +177,7 @@ def progress(job: Job) -> int:
 
 
 def finished(job: Job) -> bool:
-    return progress(job) == len(job.steps)
+    return progress(job) >= len(job.steps)
 
 
 def run(job: Job) -> None:
