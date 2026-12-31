@@ -525,7 +525,9 @@
   Tyler had it removed (2026-11-05).
 - Keep worker completions quiet. The `com.tylerlaprade.rex-tabs` LaunchAgent
   runs `scripts/review_steps.py` to reopen unfinished Review steps and
-  `scripts/rex-mute-workers.lua` to mute worker tabs. In each connected app it mutes a tab outside
+  `scripts/rex-mute-workers.lua` to mute worker tabs and close emptied Rex groups other
+  than the standing ones it lists. A group such as "Projects (remote)" shows no tabs but
+  holds the programs of tabs on the other Mac, so never close one by hand. In each connected app it mutes a tab outside
   Bosses, Leads and “Needs you” once, when a program first reports a status. Leave
   command-only tabs alone. They often close before the mute arrives, and each failed
   mute shows Tyler a pop-up. Rex retains mutes across reconnects and relaunches. The

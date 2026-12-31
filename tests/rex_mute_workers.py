@@ -156,6 +156,46 @@ end)
         self.assertEqual(results["again"], "Another")
         self.assertEqual(results["keep"], "")
 
+    def test_a_group_closes_once_it_holds_no_panes_unless_it_is_standing(self) -> None:
+        results = self.run_scenario("""
+local held = {}
+rex.call = function(method, args)
+	if method == "session.list_blocks" then return { blocks = held[args.session_id] } end
+	if method == "session.view" then return { label = args.session_id } end
+	assert(method == "session.destroy")
+	table.insert(calls, args.session_id)
+	return {}
+end
+local function closed(group)
+	handlers.block_closed({ session_id = group }, { block_id = "gone" })
+end
+step("emptied", function() closed("go2rust") end)
+step("still_holds_a_pane", function()
+	held["Projects (remote)"] = { { block_id = "detached", placement = "detached" } }
+	closed("Projects (remote)")
+end)
+step("standing", function()
+	for _, group in ipairs({ "Needs you", "Bosses", "Leads", "Projects", "Review", "Workers" }) do closed(group) end
+end)
+step("unreadable", function()
+	rex.call = function(method)
+		assert(method == "session.list_blocks")
+		return nil, "session_not_found"
+	end
+	closed("go2rust")
+end)
+""")
+        self.assertEqual(
+            results,
+            {
+                "start": "client:air agent",
+                "emptied": "go2rust",
+                "still_holds_a_pane": "",
+                "standing": "",
+                "unreadable": "",
+            },
+        )
+
     def test_a_tab_is_muted_once_when_its_program_first_reports(self) -> None:
         results = self.run_scenario("""
 step("new_tab", function()

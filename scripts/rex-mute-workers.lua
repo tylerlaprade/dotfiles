@@ -3,6 +3,14 @@
 -- blocked worker reaches Tyler through its lead. A tab that only runs a command is never muted. A hidden Rex app can
 -- take 14 seconds to answer, more than Rex's usual limit of 10.
 local chimes = { ["Bosses"] = true, ["Leads"] = true, ["Needs you"] = true }
+local standing = {
+	["Needs you"] = true,
+	["Bosses"] = true,
+	["Leads"] = true,
+	["Projects"] = true,
+	["Review"] = true,
+	["Workers"] = true,
+}
 
 local apps = {}
 local settled = {}
@@ -187,8 +195,26 @@ rex.on("window_label_changed", function(_, ev)
 	end
 end)
 
-rex.on("block_closed", function(_, ev)
+local function close_emptied_group(session_id)
+	local held = rex.call("session.list_blocks", { session_id = session_id })
+	if not held or #(held.blocks or {}) > 0 then
+		return
+	end
+	local view = rex.call("session.view", { session_id = session_id })
+	if not view or standing[view.label] then
+		return
+	end
+	local _, err = rex.call("session.destroy", { session_id = session_id })
+	if err then
+		rex.log("error", "closing the emptied group " .. view.label .. " failed: " .. tostring(err))
+	else
+		rex.log("closed the emptied group " .. view.label)
+	end
+end
+
+rex.on("block_closed", function(ctx, ev)
 	automatic[ev.block_id] = nil
+	close_emptied_group(ctx.session_id)
 end)
 
 rex.on("terminal.program_status_changed", function(ctx, ev)

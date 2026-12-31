@@ -556,7 +556,7 @@ class SpawnSessionTest(unittest.TestCase):
         self.assertFalse(any(call.startswith("|new ") for call in self.rex_calls()))
         self.assert_no_ghostty()
 
-    def test_a_named_rex_session_is_created_and_claude_never_sees_its_option(
+    def test_a_rex_group_nobody_made_is_refused_and_starts_nothing(
         self,
     ) -> None:
         self.install_rex(self.bin / "rex")
@@ -570,18 +570,12 @@ class SpawnSessionTest(unittest.TestCase):
             "--model",
             "opus",
             "--rex-session",
-            "Bosses",
+            "go2rust",
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "block:1\n")
-        listed, new, *typed = self.recorded("rex").split("\n", 2)
-        self.assertEqual(listed, "|ls --json")
-        self.assertEqual(
-            self.untagged(new), f"|new Bosses --window Kid tabs -c {self.folder} --json"
-        )
-        command, *arguments = shlex.split(typed[0].removeprefix("|send -b block:1 "))
-        self.assertEqual(command, "claude")
-        self.assert_brief_hook(arguments)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn('no Rex group is named "go2rust"', result.stderr)
+        self.assertEqual(self.rex_calls(), ["|ls --json"])
         self.assert_no_ghostty()
 
     def test_later_sessions_open_as_background_tabs_in_a_named_rex_session(
@@ -1282,11 +1276,10 @@ class SpawnSessionTest(unittest.TestCase):
         result = self.run_command(
             "rex-tab", str(self.folder), "make test", "", "Bosses"
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('no Rex group is named "Bosses"', result.stderr)
         started = [call for call in self.rex_calls() if call.startswith("|new ")]
-        self.assertEqual(
-            started[-1], f"|new Bosses --window work -c {self.folder} --json"
-        )
+        self.assertEqual(len(started), 1)
 
     def test_missing_folder_fails_before_anything_starts(self) -> None:
         self.install_rex(self.bin / "rex")

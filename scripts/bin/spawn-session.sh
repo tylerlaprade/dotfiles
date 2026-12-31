@@ -49,8 +49,8 @@
 # A resumed session keeps the name it has, so it needs none.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
 # session's --name, or a resumed one's folder when it is given none, and the id is its block. The tab
-# opens in the Rex session that --rex-session names, Workers by default, created
-# when missing. A tab in Workers carries its lead's name in front, as in
+# opens in the Rex session that --rex-session names, Workers by default.
+# Only Workers is created when missing. A tab in Workers carries its lead's name in front, as in
 # "Queen › Conway trailer": the name --lead gives, or else the name of the
 # Claude session running this, unless that is Bossman, whose workers need no
 # prefix. Only the tab's label changes; the session's --name stays plain,
