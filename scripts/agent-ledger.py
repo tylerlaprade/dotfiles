@@ -886,7 +886,7 @@ def update(args: Args) -> None:
     api("POST", f"issues/{args.number}/comments", {"body": body})
     print(issue["html_url"])
     hint_at_a_recheck(args.note, args.number)
-    if args.waiting:
+    if args.waiting is True:
         hint_at_delivery(args.check)
 
 
