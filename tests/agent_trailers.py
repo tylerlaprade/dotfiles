@@ -217,7 +217,19 @@ class AgentTrailersTest(unittest.TestCase):
                     "hook.agent-trailers.command=~/.local/share/dotfiles/current/scripts/agent-trailers.sh --without-names",
                     configured,
                 )
-        self.assertEqual(checked, ["limbic", "session-guard"])
+        self.assertEqual(
+            checked,
+            [
+                "claude-title",
+                "claude-tool-colors",
+                "commit-fix",
+                "cw",
+                "fableplan",
+                "limbic",
+                "recall",
+                "session-guard",
+            ],
+        )
 
     def test_the_playroom_check_runs_in_both_public_repositories(self) -> None:
         shared = (REPOSITORY / ".gitconfig").read_text()

@@ -42,7 +42,7 @@
 [includeIf "gitdir:~/Code/cw/"]
 	path = ~/Code/dotfiles/.config/git/cw.gitconfig
 [includeIf "gitdir:~/Code/commit-fix/"]
-	path = ~/Code/dotfiles/.config/git/clippy.gitconfig
+	path = ~/Code/dotfiles/.config/git/commit-fix.gitconfig
 [includeIf "gitdir:~/Code/train-game/"]
 	path = ~/Code/dotfiles/.config/git/clippy.gitconfig
 [includeIf "gitdir:~/Code/nulspace-io/"]
@@ -65,3 +65,9 @@
 	path = ~/Code/dotfiles/.config/git/biome.gitconfig
 [includeIf "gitdir:~/Code/limbic/"]
 	path = ~/Code/dotfiles/.config/git/limbic.gitconfig
+[includeIf "gitdir:~/Code/fableplan/"]
+	path = ~/Code/dotfiles/.config/git/fableplan.gitconfig
+[includeIf "gitdir:~/Code/claude-tool-colors/"]
+	path = ~/Code/dotfiles/.config/git/claude-tool-colors.gitconfig
+[includeIf "gitdir:~/Code/recall/"]
+	path = ~/Code/dotfiles/.config/git/recall.gitconfig
