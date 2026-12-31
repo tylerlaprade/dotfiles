@@ -13,7 +13,14 @@ function runGuard(script, args, event) {
       stdio: ["pipe", "pipe", "inherit"],
     });
     let answer = "";
-    child.stdin.on("error", reject);
+    let closedInput;
+    child.stdin.on("error", (error) => {
+      if (error.code === "EPIPE") {
+        closedInput = error;
+      } else {
+        reject(error);
+      }
+    });
     child.stdout.on("data", (chunk) => {
       answer += chunk;
     });
@@ -23,7 +30,12 @@ function runGuard(script, args, event) {
         reject(new Error(`${script} exited ${signal ?? code}`));
         return;
       }
-      resolve(answer.trim());
+      const reply = answer.trim();
+      if (closedInput && !reply) {
+        reject(closedInput);
+        return;
+      }
+      resolve(reply);
     });
     child.stdin.end(JSON.stringify(event));
   });

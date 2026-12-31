@@ -27,7 +27,7 @@ await plugin.setup({
 });
 const event = {
   tool: "shell",
-  sessionID: "ses-opencode-fixture",
+  sessionID: "ses-opencode-fixture".repeat(Number(process.env.SESSION_REPEATS)),
   input: { command: process.env.COMMAND },
 };
 try {
@@ -48,7 +48,7 @@ class OpenCodePluginTest(unittest.TestCase):
         snapshot.parent.mkdir(parents=True)
         snapshot.symlink_to(REPOSITORY)
 
-    def decide(self, command: str) -> dict[str, str]:
+    def decide(self, command: str, *, session_repeats: int = 1) -> dict[str, str]:
         env = {
             key: value
             for key, value in os.environ.items()
@@ -66,6 +66,7 @@ class OpenCodePluginTest(unittest.TestCase):
             "PLUGIN": str(PLUGIN),
             "CWD": str(self.home),
             "COMMAND": command,
+            "SESSION_REPEATS": str(session_repeats),
         }
         ran = subprocess.run(
             ["node", "--input-type=module", "-e", RUNNER],
@@ -121,6 +122,42 @@ class OpenCodePluginTest(unittest.TestCase):
         result = self.decide("git commit --no-gpg-sign -m x")
         self.assertEqual(result["decision"], "deny")
         self.assertIn("failed", result["reason"])
+
+    def test_a_guard_can_reply_before_the_input_fits_in_the_pipe(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        hooks = self.home / ".local/share/dotfiles/current/.claude/hooks"
+        hooks.mkdir(parents=True)
+        for name in ("git-signing-guard.sh", "heavy-guard.sh"):
+            script = hooks / name
+            _ = script.write_text('#!/bin/sh\nexec 0<&-\necho "{}"\n')
+            script.chmod(0o755)
+        self.assertEqual(
+            self.decide("git status", session_repeats=100_000),
+            {"decision": "allow", "command": "git status"},
+        )
+        refusal = json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "guard refused",
+                }
+            }
+        )
+        _ = (hooks / "heavy-guard.sh").write_text(
+            f"#!/bin/sh\nexec 0<&-\necho '{refusal}'\n"
+        )
+        self.assertEqual(
+            self.decide("git status", session_repeats=100_000),
+            {"decision": "deny", "reason": "guard refused"},
+        )
+        _ = (hooks / "heavy-guard.sh").write_text("#!/bin/sh\nexec 0<&-\nexit 0\n")
+        missing = self.decide("git status", session_repeats=100_000)
+        self.assertEqual(missing["decision"], "deny")
+        self.assertIn("EPIPE", missing["reason"])
+        _ = (hooks / "heavy-guard.sh").write_text("#!/bin/sh\nexec 0<&-\nexit 7\n")
+        failed = self.decide("git status", session_repeats=100_000)
+        self.assertEqual(failed["decision"], "deny")
+        self.assertIn("exited 7", failed["reason"])
 
     def test_malformed_or_partial_guard_json_is_handled_safely(self) -> None:
         stub_home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
