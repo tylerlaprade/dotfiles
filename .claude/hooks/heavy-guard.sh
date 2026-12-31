@@ -180,7 +180,7 @@ fi
 
 mentions='open|rex|cargo|xcodebuild|swift|hex|playwright|--test|vitest|jest|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test|demucs|whisper|mlx_|ollama|llama-|decision-queue|queue_calls|native-operator|queue-runtime/|queue-client.mjs|--native-context'
 [[ "$command" =~ $mentions ]] || exit 0
-rex_waits_on_tyler='[[:space:]](-s|--session)([[:space:]]+|=)([\\"]|'"'"')*(Review|Needs you)'
+rex_waits_on_tyler='[[:space:]](-s|--session)([[:space:]]+|=)([\\"]|'"'"')*Needs you'
 if [[ "$command" == *on_completion* ]]; then
   raw_keep_open='on_completion([\\"]|'"'"')*[[:space:]]*:[[:space:]]*false'
   if [[ "$command" =~ api[[:space:]]+call && "$command" == *new_block* && "$command" =~ $raw_keep_open && ! "$command" =~ $rex_waits_on_tyler ]]; then

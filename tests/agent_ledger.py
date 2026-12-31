@@ -1312,6 +1312,22 @@ class Filing(unittest.TestCase):
         self.assertIn("required ledger check component is missing", refused.stderr)
         self.assertFalse(self.payloads.exists())
 
+    def test_an_item_that_only_tracks_tyler_s_answer_says_it_is_not_delivered(
+        self,
+    ) -> None:
+        said = "the item is tracked, not delivered"
+        for checks, hinted in (
+            (("card:hex-labs",), True),
+            (("#182",), False),
+            (("card:hex-labs", "#182"), False),
+        ):
+            sources = [word for check in checks for word in ("--check", check)]
+            waits = self.ledger(
+                "update", "--as", "Hex", "--waiting", *sources, "5", "His pick"
+            )
+            self.assertEqual(waits.returncode, 0, waits.stderr)
+            self.assertEqual(said in waits.stderr, hinted, waits.stderr)
+
     def test_a_note_that_may_report_what_a_check_saw_is_added_with_a_hint(self) -> None:
         for note in (
             "Rechecked Dec 11: the upstream PR is still open",

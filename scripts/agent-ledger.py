@@ -70,6 +70,7 @@ SOURCE_KINDS = (
 )
 URL = re.compile(r"https?://\S+")
 CARD = re.compile(r"card:[a-z0-9-]+")
+WAITS_ON_TYLER = re.compile(r"^card:|last-messages .*--tyler\b")
 WORKER_LINE = re.compile(
     rf"(?:{CHECK}.*\blast-messages |Worker: [^(]*\()(?P<session>[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}})\b"
 )
@@ -815,6 +816,18 @@ def hint_at_a_recheck(note: str, number: int) -> None:
         )
 
 
+def hint_at_delivery(sources: Sequence[str]) -> None:
+    if len(sources) > 0 and all(
+        WAITS_ON_TYLER.search(source) is not None for source in sources
+    ):
+        print(
+            "agent-ledger: the item is tracked, not delivered. If Tyler has something to look at, compare or play, "
+            "it's delivered once it has a tab in Review with a place to answer: "
+            "`review-tab [-S host] --check '<tab label>'` says whether it does, and works as this item's --check.",
+            file=sys.stderr,
+        )
+
+
 def update_note(args: Args, *, assigning: bool) -> str:
     refuse_empty_note(args.note)
     match args.waiting:
@@ -873,6 +886,8 @@ def update(args: Args) -> None:
     api("POST", f"issues/{args.number}/comments", {"body": body})
     print(issue["html_url"])
     hint_at_a_recheck(args.note, args.number)
+    if args.waiting:
+        hint_at_delivery(args.check)
 
 
 def close(args: Args) -> None:

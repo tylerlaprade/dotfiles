@@ -488,7 +488,7 @@ def trap_rules:
 
 def review_rules:
   calls | select((.[0] | base) == "rex") | .[1:] | operands(["-S", "--server", "-C", "--client", "--timeout", "--color", "--to", "--before", "--after", "--index", "-s", "--session", "-c", "--cwd", "--window", "--shell", "--env"]) as $operands
-  | if ($operands[0:2] == ["window", "move"] and (option_values(["--to"]) | any(. == "Review"))) or $operands[0:2] == ["new", "Review"] or $operands[0:3] == ["session", "new", "Review"] then finding("rule"; "review-tab"; "")
+  | if ($operands[0:2] == ["window", "move"] and (option_values(["--to"]) | any(. == "Review"))) or $operands[0:2] == ["new", "Review"] or $operands[0:3] == ["session", "new", "Review"] or (($operands[0:2] == ["window", "new"] or $operands[0] == "run" or ($operands[0:2] == ["api", "call"] and any($operands[]; . == "session.new_block"))) and (.[:index("--") // length] | option_values(["-s", "--session"]) | any(. == "Review"))) then finding("rule"; "review-tab"; "")
     else empty end;
 
 def parsed_options($valued_shorts; $valued_longs):

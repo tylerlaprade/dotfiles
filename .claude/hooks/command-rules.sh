@@ -920,7 +920,7 @@ check_command_rules() {
       codex-queue*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>' instead: it joins the thread's running turn, on either Mac, and names you. codex queue names no sender and waits for the turn to end, often too late." ;;
       codex-send*) deny_command "Run ~/.local/share/agents/current/bossman/bin/agent-send --harness codex <name or id> '<text>', or codex-send --event with a key: both join the running turn. A plain codex-send waits for it to end, so decisions come late or out of order." ;;
       ruleset*) deny_ruleset_change "$input" ;;
-      review-tab*) deny_command "Run review-tab [-S host] <window> to move a tab to Review: it makes the session when missing and keeps it right after Needs you at the top of Rex's list, where Tyler sees it. A bare rex window move or rex new puts it at the bottom." ;;
+      review-tab*) deny_command "Run ~/Code/agents/bossman/bin/review-open for a Review tab with the thing itself, the question and an answer box. To move a tab that has them, run review-tab [-S host] <window>, which refuses one where Tyler has nowhere to answer." ;;
       *) deny_command "command-rules.jq reported a rule this hook has no reason for: ${line#rule$'\t'}" ;;
     esac
   done

@@ -204,7 +204,8 @@ check $'rex run --focus=false -- zsh -c \'"$@" >LOG 2>&1\' - a && rex run --focu
 check 'rex split --focus=false|cat' 'rex split --focus=false --keep-open|cat'
 check allow $'rex run --focus=false --keep-open=false -- make'
 check allow $'rex run --focus=false -- npx serve --keep-open'
-check allow $'rex run -s Review --focus=false --keep-open -- cat notes.md'
+review_refused="Run ~/Code/agents/bossman/bin/review-open for a Review tab with the thing itself, the question and an answer box. To move a tab that has them, run review-tab [-S host] <window>, which refuses one where Tyler has nowhere to answer."
+check "$review_refused" $'rex run -s Review --focus=false --keep-open -- cat notes.md'
 check allow $'rex run --session="Needs you" --focus=false --keep-open -- sudo true'
 check allow $'echo "rex run --keep-open -- make"'
 raw_keep_open_refused='Leave out on_completion false, or the tab never closes. Use rex run --focus=false --wait instead, which returns the exit status, and send the output to a file, which keeps even a failure'"'"'s.'
@@ -212,7 +213,7 @@ check "$raw_keep_open_refused" $'rex api call -s Workers session.new_block \'{"o
 check "$raw_keep_open_refused" $'spec=$(jq -cn \'{label: "probe", options: {command: ["make"], exit: {on_completion: false}}}\')\nrex -S air api call -s "$s" session.new_block "$spec"'
 check allow $'rex api call -s Workers session.new_block \'{"options":{"command":["make"]}}\''
 check allow $'rex api call -s Workers session.new_block \'{"options":{"command":["make"],"exit":{"on_completion":true}}}\''
-check allow $'rex api call -s Review session.new_block \'{"options":{"command":["cat","notes.md"],"exit":{"on_completion":false}}}\''
+check "$review_refused" $'rex api call -s Review session.new_block \'{"options":{"command":["cat","notes.md"],"exit":{"on_completion":false}}}\''
 check allow $'rg "on_completion: false" docs/rex.md'
 
 check allow $'review_dir=x\nheavy cargo test'
