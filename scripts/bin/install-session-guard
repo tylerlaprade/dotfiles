@@ -14,6 +14,13 @@
     exit 0
   fi
 
+  identities=$(security find-identity -v -p codesigning)
+  if [[ $identities != *'"Developer ID Application'* ]]; then
+    echo "session-guard stays unsigned until the Developer ID identity is in the keychain. The next run signs it."
+    "$binary" install-hooks
+    exit 0
+  fi
+
   echo "--- Session recovery signature: codesign $binary"
   signed=$(mktemp "$binary.XXXXXXXX")
   finished=no

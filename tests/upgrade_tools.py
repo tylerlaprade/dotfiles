@@ -101,7 +101,7 @@ printf '\\nrebuilt=1\\n' >> "$tool"
             self.session_guard,
             """printf 'session-guard %s\\n' "$*" >> "$HOME/calls"
 [[ $# -eq 1 && $1 == install-hooks ]] || exit 93
-/usr/bin/grep -qx 'signed=1' "$0"
+[[ -e "$HOME/new-mac" ]] || /usr/bin/grep -qx 'signed=1' "$0"
 """,
         )
         with self.session_guard.open("a") as stream:
@@ -122,6 +122,13 @@ printf 'codesign %s\\n' "${*:1:5}" >> "$HOME/calls"
 /usr/bin/grep -qx 'rebuilt=1' "$6" || exit 96
 printf 'signed=1\\n' >> "$6"
 echo "$6: replacing existing signature" >&2
+""",
+        )
+
+        self.executable(
+            self.bin / "security",
+            """[[ "$*" == "find-identity -v -p codesigning" ]] || exit 92
+[[ -e "$HOME/new-mac" ]] || echo '  1) ABC "Developer ID Application: Test (TEAM123456)"'
 """,
         )
 
@@ -188,6 +195,24 @@ exit 0
             (unchanged.st_ino, unchanged.st_mtime_ns, unchanged.st_size),
             (signed.st_ino, signed.st_mtime_ns, signed.st_size),
         )
+
+    def test_a_new_mac_without_the_identity_signs_session_guard_once_it_arrives(
+        self,
+    ) -> None:
+        new_mac = self.home / "new-mac"
+        rebuild = self.home / "rebuild"
+        new_mac.touch()
+        rebuild.touch()
+        hooks = "session-guard install-hooks"
+        self.assertEqual(
+            self.upgrade(), [*self.cargo_calls[:-1], hooks, self.cargo_calls[-1]]
+        )
+        self.assertFalse(self.session_guard.read_text().endswith("signed=1\n"))
+
+        new_mac.unlink()
+        rebuild.unlink()
+        self.assertIn(hooks, self.upgrade())
+        self.assertTrue(self.session_guard.read_text().endswith("signed=1\n"))
 
     def test_unlaunchable_cargo_updater_is_reinstalled_before_use(self) -> None:
         (self.home / "broken").touch()
