@@ -46,6 +46,8 @@ class ProbePurgeTest(unittest.TestCase):
             'echo "rex $*" >>"$CALLS"; block=${5#block:}; '
             '[ -f "$TABS/$block" ] && kill "$(cat "$TABS/$block")"; exit 0',
         )
+        self.fake("session-guard", 'echo "session-guard $*" >>"$CALLS"')
+        self.fake("recall", 'echo "$*" >>"$CALLS.recall"; echo "Forgot $2"')
         self.fake("rex-path", 'echo "$REX"')
         self.rex = self.fake_bin / "rex"
         (self.root / "tabs").mkdir()
@@ -128,7 +130,7 @@ class ProbePurgeTest(unittest.TestCase):
     def add_codex(self, session: str, folder: str) -> None:
         directory = self.home / ".codex" / "sessions" / "2026" / "12" / "18"
         directory.mkdir(parents=True, exist_ok=True)
-        meta = {"type": "session_meta", "payload": {"cwd": folder}}
+        meta = {"type": "session_meta", "payload": {"id": session, "cwd": folder}}
         (directory / f"rollout-2026-12-18T00-00-00-{session}.jsonl").write_text(
             json.dumps(meta) + "\n"
         )
@@ -180,7 +182,12 @@ class ProbePurgeTest(unittest.TestCase):
     def guard(self, harness: str, session: str) -> None:
         records = self.home / ".config/session-guard/active-sessions.json"
         records.parent.mkdir(parents=True)
-        row = {"tool": harness, "session_id": session, "pid": self.tabs[-1].pid}
+        row = {
+            "tool": harness,
+            "session_id": session,
+            "pid": self.tabs[-1].pid,
+            "directory": str(self.root / "probe"),
+        }
         records.write_text(json.dumps([row]))
 
     def git_init(self, folder: Path) -> None:
@@ -199,6 +206,64 @@ class ProbePurgeTest(unittest.TestCase):
         self.assertTrue(self.transcripts(sibling).exists())
         self.assertEqual(self.project_keys(), [str(sibling)])
         self.assertEqual(self.history_projects(), [str(sibling)])
+
+    def forgotten(self) -> list[str]:
+        return Path(f"{self.calls}.recall").read_text().splitlines()
+
+    def test_recall_forgets_a_claude_probe_once_it_is_purged(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.fake(
+            "recall",
+            f'[ -e "{self.transcripts(probe)}" ] && exit 1; echo "$*" >>"$CALLS.recall"; echo "Forgot $2"',
+        )
+        result = self.probe_purge(probe)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.forgotten(), [f"--forget {probe} --source claude"])
+        self.assertIn(f"probe-purge: recall: Forgot {probe}", result.stdout)
+
+    def test_recall_forgets_a_purged_codex_probe(self) -> None:
+        session = str(uuid.uuid4())
+        self.add_codex(session, str(self.root / "probe"))
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.forgotten(), [f"--forget {session} --source codex"])
+
+    def test_a_probe_already_gone_is_forgotten_only_in_temporary_folders(self) -> None:
+        session = str(uuid.uuid4())
+        result = self.probe_purge("--codex", session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.forgotten(), [])
+        for call in self.forgotten():
+            self.assertIn(f"--forget {session} --source codex --project /", call)
+
+    def test_a_probe_that_recall_still_holds_is_a_failure(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.fake("recall", 'echo "the index is busy" >&2; exit 4')
+        result = self.probe_purge(probe)
+        self.assertEqual(result.returncode, REFUSED)
+        self.assertIn(f"recall still holds {probe}: the index is busy", result.stderr)
+
+    def test_session_guard_forgets_a_claude_probe_before_the_purge(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.open_tab("claude", [], None)
+        self.guard("claude", str(uuid.uuid4()))
+        self.fake("session-guard", f'ls "{self.transcripts(probe)}" >>"$CALLS"')
+        result = self.probe_purge(probe)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.call_log()), 1)
+        self.assertIn(".jsonl", self.call_log()[0])
+
+    def test_keeps_a_probe_that_session_guard_would_bring_back(self) -> None:
+        probe = self.root / "probe"
+        self.add_project(probe)
+        self.open_tab("claude", [], None)
+        self.guard("claude", str(uuid.uuid4()))
+        self.fake("session-guard", "exit 1")
+        self.assertEqual(self.probe_purge(probe).returncode, REFUSED)
+        self.assertTrue(self.transcripts(probe).exists())
 
     def test_purges_a_probe_that_is_its_own_repo(self) -> None:
         probe = self.root / "probe-repo"
@@ -394,7 +459,14 @@ class ProbePurgeTest(unittest.TestCase):
         self.guard("codex", session)
         result = self.probe_purge("--codex", session)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rex block close -s block:tab-new block:tab-new", self.call_log())
+        self.assertEqual(
+            self.call_log(),
+            [
+                f"session-guard forget {self.tabs[0].pid}",
+                f"codex delete --force {session}",
+                "rex block close -s block:tab-new block:tab-new",
+            ],
+        )
 
     def test_closes_the_tab_of_a_probe_that_only_its_folder_identifies(self) -> None:
         session = str(uuid.uuid4())

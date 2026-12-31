@@ -54,11 +54,13 @@ claude() {
   local _args=("$@") _resuming=false
 
   # A worker spawn-session recorded compacts sooner than a lead, however its session is started or resumed.
-  local _session= _previous= _spawns _worker= _fresh=
+  local _session= _previous= _spawns _worker= _fresh= _name=
   for _arg in "${_args[@]}"; do
     case $_previous in --session-id|--resume|-r) _session=$_arg ;; esac
     case $_arg in --session-id=*|--resume=*) _session=${_arg#*=} ;; esac
     case $_arg in --session-id|--session-id=*) _fresh=1 ;; esac
+    case $_previous in --name|-n) _name=$_arg ;; esac
+    case $_arg in --name=*) _name=${_arg#*=} ;; esac
     _previous=$_arg
   done
   if [[ -n $_session ]]; then
@@ -71,7 +73,18 @@ claude() {
       [[ $(<$_spawns) == *"{\"session\":\"$_session\",\"worker\":true,"* ]] && _worker=1
     done
   fi
-  [[ -n $_worker ]] && local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
+  if [[ -n $_worker ]]; then
+    local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
+    local _leads=~/.local/share/agents/current/bossman/bin/leads
+    [[ -n $_name || -n $_fresh ]] || _name=$("$_leads" identity "$_session" --harness claude | jq -r '.name // ""')
+    if [[ -n $_name ]] && "$_leads" on-phone "$_name"; then
+      if "$_leads" is-lead "$_name"; then
+        unset CLAUDE_CODE_AUTO_COMPACT_WINDOW
+      else
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000
+      fi
+    fi
+  fi
 
   while true; do
     # Gate check (skip on resume — we already waited for reset)

@@ -94,8 +94,9 @@ expect "other session's staged file stays staged past a fixer" test "$(git diff 
   expect "a patch that doesn't apply commits nothing" test "$(git rev-parse HEAD)" = "$before"
   expect "a failed patch leaves what others staged" test "$(git diff --cached --name-only | tr '\n' ' ')" = "shared.txt theirs.txt "
 
-  "$commit_own" -m "no such patch" --patch missing.patch 2> /dev/null
+  "$commit_own" -m "no such patch" --patch missing.patch 2> usage.txt
   expect "a missing patch file is refused" test $? -eq 2
+  expect "the usage says when to use --patch" grep -q "another session is also editing, use --patch" usage.txt
   exit $failures
 ) || ((failures++))
 
@@ -241,6 +242,299 @@ expect "commit-own builds on the plain commit" test "$(git log -2 --format=%s | 
 expect_own_trailers "plain commit holding the turn" session-b "Session B"
 expect_own_trailers "commit-own after a plain commit" session-a "Session A"
 expect "commit-own says once what it waits on" test "$(grep -c "waiting for" "$flags/own.err")" -eq 1
+
+git init -q "$scratch/shared" && cd "$scratch/shared" || exit 1
+git config user.name Test && git config user.email test@example.com
+seq 1 40 > shared.txt; print base > unrelated.txt; print base > staged.txt; print base > doomed.txt
+print base > moved.txt; print base > script.sh; print base > whole.txt; print base > fixed.txt
+git add . && git commit -qm base
+
+hold_turn() {
+  sleep 600 &
+  blocker=$!
+  "$commit_turn" $blocker "another session's commit"
+}
+free_turn() {
+  kill $blocker
+  wait $blocker 2>/dev/null
+}
+call_and_wait() {
+  local name=$1
+  shift
+  : > "$scratch/$name.err"
+  ( "$commit_own" "$@" > "$scratch/$name.out" 2> "$scratch/$name.err" ) &
+  caller=$!
+  expect "$name waits for its turn" wait_until grep -q "waiting for" "$scratch/$name.err"
+}
+land_meanwhile() {
+  local index="$scratch/landing-index" tree
+  rm -f "$index"
+  GIT_INDEX_FILE=$index git read-tree HEAD
+  print -r -- "$2" > "$scratch/landing-content"
+  GIT_INDEX_FILE=$index git update-index --add --cacheinfo "100644,$(git hash-object -w "$scratch/landing-content"),$1"
+  tree=$(GIT_INDEX_FILE=$index git write-tree)
+  git update-ref HEAD "$(git commit-tree "$tree" -p HEAD -m "landed meanwhile")"
+  git update-index --add --cacheinfo "100644,$(git hash-object "$scratch/landing-content"),$1"
+}
+changed_lines() { git diff --no-ext-diff "$@" | grep '^[+-][^+-]' | tr '\n' ' ' }
+
+print theirs-staged > staged.txt && git add staged.txt
+staged_entry=$(git ls-files --stage -- staged.txt)
+
+hold_turn
+sed -i '' 's/^3$/mine/' shared.txt
+rm doomed.txt
+mv moved.txt renamed.txt
+chmod +x script.sh
+print fresh > new.txt
+call_and_wait "a call with an edit, a deletion, a rename, a mode and a new file" \
+  -m "as called" shared.txt doomed.txt moved.txt renamed.txt script.sh new.txt
+sed -i '' 's/^30$/theirs/' shared.txt
+print back > doomed.txt
+print later > renamed.txt
+chmod -x script.sh
+print later > new.txt
+free_turn
+wait $caller
+expect "it commits after the wait" test $? -eq 0
+expect "an edit made during the wait stays out" test "$(changed_lines HEAD~1 HEAD -- shared.txt)" = "-3 +mine "
+expect "that edit stays in the working tree, uncommitted" test "$(changed_lines -- shared.txt)" = "-30 +theirs "
+expect "a file deleted before the call is deleted" test -z "$(git ls-tree HEAD doomed.txt)"
+expect "its later copy stays in the working tree" test "$(<doomed.txt)" = back
+expect "a rename lands whole" test "$(git ls-tree --name-only HEAD moved.txt renamed.txt)" = renamed.txt
+expect "the renamed file keeps its content from the call" test "$(git show HEAD:renamed.txt)" = base
+expect "a mode set before the call is committed" test "$(git ls-tree --format='%(objectmode)' HEAD script.sh)" = 100755
+expect "a new file keeps its content from the call" test "$(git show HEAD:new.txt)" = fresh
+expect "a new file keeps its later edit in the working tree" test "$(<new.txt)" = later
+expect "an unrelated staged file is unchanged" test "$(git ls-files --stage -- staged.txt)" = "$staged_entry"
+
+git checkout-index -f shared.txt renamed.txt script.sh new.txt && rm doomed.txt
+hold_turn
+print mine > whole.txt
+rm renamed.txt
+chmod -x script.sh
+print another > another.txt
+call_and_wait "a call another commit lands ahead of" -m "after another" whole.txt renamed.txt script.sh another.txt
+land_meanwhile unrelated.txt landed
+free_turn
+wait $caller
+expect "it lands on a commit that changed other paths" test $? -eq 0
+expect "its parent is the commit that landed" test "$(git log -2 --format=%s | tr '\n' '|')" = "after another|landed meanwhile|"
+expect "it commits only its own paths" \
+  test "$(git show --name-only --no-renames --format= HEAD | sort | tr '\n' ' ')" = "another.txt renamed.txt script.sh whole.txt "
+expect "the landed commit's file keeps its content" test "$(git show HEAD:unrelated.txt)" = landed
+expect "the mode is right on the new base" test "$(git ls-tree --format='%(objectmode)' HEAD script.sh)" = 100644
+expect "the staged file is still unchanged" test "$(git ls-files --stage -- staged.txt)" = "$staged_entry"
+
+hold_turn
+print mine-again > whole.txt
+sed -i '' 's/^10$/mine too/' shared.txt
+call_and_wait "a call whose path another commit changes" -m "stale" whole.txt shared.txt
+land_meanwhile whole.txt landed
+free_turn
+landed=$(git rev-parse HEAD)
+wait $caller
+expect "it stops" test $? -eq 1
+expect "it commits nothing" test "$(git rev-parse HEAD)" = "$landed"
+expect "it names the path" grep -qx "  whole.txt" "$scratch/a call whose path another commit changes.err"
+expect "it names no other path" test "$(grep -c '^  ' "$scratch/a call whose path another commit changes.err")" -eq 1
+expect "the caller's edits stay" test "$(<whole.txt) $(changed_lines -- shared.txt)" = "mine-again -10 +mine too "
+expect "the staged file is unchanged past a stop" test "$(git ls-files --stage -- staged.txt)" = "$staged_entry"
+git checkout-index -f whole.txt shared.txt
+
+hold_turn
+sed -i '' -e 's/^5$/patched/' -e 's/^35$/theirs/' shared.txt
+git show HEAD:shared.txt | sed 's/^5$/patched/' > "$scratch/patched.txt"
+git show HEAD:shared.txt > "$scratch/unpatched.txt"
+git diff --no-ext-diff --no-index "$scratch/unpatched.txt" "$scratch/patched.txt" |
+  sed -e "s#a$scratch/unpatched.txt#a/shared.txt#" -e "s#b$scratch/patched.txt#b/shared.txt#" > "$scratch/own.patch"
+print whole-with-patch > whole.txt
+call_and_wait "a patch with a whole path" -m "patch and path" --patch "$scratch/own.patch" whole.txt
+print rewritten > "$scratch/own.patch"
+print later > whole.txt
+land_meanwhile unrelated.txt landed-again
+free_turn
+wait $caller
+expect "a patch and a path commit as called" test $? -eq 0
+expect "only the patch's hunk is committed" test "$(changed_lines HEAD~1 HEAD -- shared.txt)" = "-5 +patched "
+expect "the whole path is committed as called" test "$(git show HEAD:whole.txt)" = whole-with-patch
+expect "both later edits stay uncommitted" test "$(changed_lines -- shared.txt whole.txt)" = "-35 +theirs -whole-with-patch +later "
+git checkout-index -f shared.txt whole.txt
+
+cat > .git/hooks/pre-commit <<'HOOK'
+#!/bin/sh
+sed -i '' 's/^31$/theirs during the hook/' shared.txt
+git update-index --cacheinfo "100644,$(git show :fixed.txt | tr a-z A-Z | git hash-object -w --stdin),fixed.txt"
+HOOK
+chmod +x .git/hooks/pre-commit
+sed -i '' 's/^12$/mine before the hook/' shared.txt
+print tidy > fixed.txt
+"$commit_own" -m "fixer" shared.txt fixed.txt > /dev/null
+expect "a commit with a fixer lands" test $? -eq 0
+expect "a fixer's rewrite of a committed file is committed" test "$(git show HEAD:fixed.txt)" = TIDY
+expect "the real index holds the fixer's rewrite" test "$(git show :fixed.txt)" = TIDY
+expect "an edit made while the fixers run stays out" test "$(changed_lines HEAD~1 HEAD -- shared.txt)" = "-12 +mine before the hook "
+expect "that edit stays in the working tree too" test "$(changed_lines -- shared.txt)" = "-31 +theirs during the hook "
+expect "the staged file is unchanged past a fixer" test "$(git ls-files --stage -- staged.txt)" = "$staged_entry"
+
+rm .git/hooks/pre-commit
+git checkout-index -f shared.txt fixed.txt
+land_change() {
+  local index="$scratch/landing-index" tree
+  rm -f "$index"
+  GIT_INDEX_FILE=$index git read-tree HEAD
+  GIT_INDEX_FILE=$index git "$@"
+  tree=$(GIT_INDEX_FILE=$index git write-tree)
+  git update-ref HEAD "$(git commit-tree "$tree" -p HEAD -m "landed meanwhile")"
+}
+patch_from() {
+  git show "HEAD:$1" > "$scratch/before.txt"
+  sed "$2" "$scratch/before.txt" > "$scratch/after.txt"
+  git diff --no-ext-diff --no-index "$scratch/before.txt" "$scratch/after.txt" |
+    sed -e "s#a$scratch/before.txt#a/$1#" -e "s#b$scratch/after.txt#b/$1#" > "$scratch/own.patch"
+}
+
+hold_turn
+patch_from shared.txt 's/^2$/my hunk/'
+call_and_wait "a patch to a file another commit changes elsewhere" -m "beside a landed hunk" --patch "$scratch/own.patch"
+land_meanwhile shared.txt "$(git show HEAD:shared.txt | sed 's/^25$/landed hunk/')"
+free_turn
+wait $caller
+expect "a patch lands beside another commit's hunk" test $? -eq 0
+expect "it changes only its own hunk" test "$(changed_lines HEAD~1 HEAD)" = "-2 +my hunk "
+expect "the landed hunk stays" git grep -q "landed hunk" HEAD -- shared.txt
+expect "the real index matches the commit" test -z "$(git diff --cached --name-only -- shared.txt)"
+
+print -l start 'value = 1' end pad1 pad2 pad3 pad4 pad5 pad6 pad7 start 'value = 1' end > twice.txt
+"$commit_own" -m "repeated block" twice.txt > /dev/null
+hold_turn
+patch_from twice.txt '2s/1/2/'
+call_and_wait "a patch to a repeated block" -m "wrong block" --patch "$scratch/own.patch"
+land_meanwhile twice.txt "$(git show HEAD:twice.txt | sed '2s/1/9/')"
+free_turn
+landed=$(git rev-parse HEAD)
+wait $caller
+expect "a patch whose lines another commit changed stops" test $? -eq 1
+expect "it changes no lookalike block" test "$(git rev-parse HEAD)" = "$landed"
+expect "it names the patched file" grep -qx "  twice.txt" "$scratch/a patch to a repeated block.err"
+
+mkdir folder && print old > folder/old.txt
+"$commit_own" -m "folder" folder > /dev/null
+mkdir folder/sub
+print mine > "folder/sub/odd * name.txt"
+hold_turn
+( cd folder/sub && call_and_wait "a call from a subfolder" -m "subfolder" "odd * name.txt"; print $caller > "$scratch/caller"; wait $caller; print $? > "$scratch/status" ) &
+waiting=$!
+expect "the subfolder call waits" wait_until grep -q "waiting for" "$scratch/a call from a subfolder.err"
+land_meanwhile "folder/sub/odd other name.txt" landed
+free_turn
+wait $waiting
+expect "a call from a subfolder lands past a lookalike name" test "$(<"$scratch/status")" -eq 0
+expect "it commits only its own path" test "$(git show --name-only --format= HEAD)" = "folder/sub/odd * name.txt"
+
+print mine > folder/new.txt
+hold_turn
+call_and_wait "a call whose folder another commit replaces" -m "replaced folder" folder/new.txt
+print -n elsewhere > "$scratch/link-target"
+link=$(git hash-object -w "$scratch/link-target")
+cat > "$scratch/replace-folder" <<LANDING
+0 0000000000000000000000000000000000000000	folder/old.txt
+0 0000000000000000000000000000000000000000	folder/sub/odd * name.txt
+0 0000000000000000000000000000000000000000	folder/sub/odd other name.txt
+120000 $link	folder
+LANDING
+land_change update-index --index-info < "$scratch/replace-folder"
+free_turn
+landed=$(git rev-parse HEAD)
+wait $caller
+expect "a call stops when its folder became a link" test $? -eq 1
+expect "the landed link stays" test "$(git rev-parse HEAD) $(git ls-tree --format='%(objectmode)' HEAD folder)" = "$landed 120000"
+expect "it names the replaced folder" grep -qx "  folder" "$scratch/a call whose folder another commit replaces.err"
+
+print mine > whole.txt
+hold_turn
+call_and_wait "a call whose path is staged meanwhile" -m "staged meanwhile" whole.txt
+print theirs > whole.txt && git add whole.txt
+meanwhile_entry=$(git ls-files --stage -- whole.txt)
+print newer > whole.txt
+free_turn
+wait $caller
+expect "it commits its own content" test "$(git show HEAD:whole.txt)" = mine
+expect "what another session staged meanwhile stays staged" test "$(git ls-files --stage -- whole.txt)" = "$meanwhile_entry"
+expect "the newer edit stays in the working tree" test "$(<whole.txt)" = newer
+
+print "my message" > "$scratch/message.txt"
+print message-test > another.txt
+hold_turn
+( HOME="$scratch/message-home" call_and_wait "a message file rewritten meanwhile" -F "$scratch/message.txt" another.txt; wait $caller ) &
+waiting=$!
+expect "the message call waits" wait_until grep -q "waiting for" "$scratch/a message file rewritten meanwhile.err"
+print "another message" > "$scratch/message.txt"
+free_turn
+wait $waiting
+expect "the message is the one from the call" test "$(git log -1 --format=%s)" = "my message"
+
+git update-index --cacheinfo "100644,$(git rev-parse HEAD:shared.txt),shared.txt" && git checkout-index -f shared.txt whole.txt
+sed -i '' 's/^8$/mine/' shared.txt
+hold_turn
+call_and_wait "a call whose file is partly staged meanwhile" -m "partly staged" shared.txt
+git show HEAD:shared.txt | sed 's/^33$/theirs/' > "$scratch/partly-staged"
+sed -i '' 's/^33$/theirs/' shared.txt
+git update-index --cacheinfo "100644,$(git hash-object -w "$scratch/partly-staged"),shared.txt"
+free_turn
+wait $caller
+expect "a partly staged file doesn't fail the call" test $? -eq 0
+expect "only the caller's hunk is committed" test "$(changed_lines HEAD~1 HEAD -- shared.txt)" = "-8 +mine "
+expect "only the other session's hunk is staged, so a plain commit keeps the caller's" \
+  test "$(changed_lines --cached -- shared.txt)" = "-33 +theirs "
+
+print mine-to-clash > whole.txt
+hold_turn
+call_and_wait "a call whose path is staged differently meanwhile" -m "clash" whole.txt
+print theirs-to-clash > whole.txt && git add whole.txt
+free_turn
+wait $caller
+expect "a clash with a staged version is reported" \
+  grep -q "another session staged whole.txt while this one waited" "$scratch/a call whose path is staged differently meanwhile.err"
+git update-index --cacheinfo "100644,$(git rev-parse HEAD:whole.txt),whole.txt"
+
+mkdir -p parent && print old > parent/old.txt
+"$commit_own" -m "parent" parent > /dev/null
+print mine > parent/new.txt
+hold_turn
+call_and_wait "a call whose folder is replaced in the index" -m "parent replaced" parent/new.txt
+print link-target > "$scratch/parent-file"
+parent_object=$(git hash-object -w "$scratch/parent-file")
+git update-index --force-remove parent/old.txt && git update-index --add --cacheinfo "100644,$parent_object,parent"
+free_turn
+wait $caller
+expect "a file staged in place of the folder stays staged" test "$(git rev-parse :0:parent)" = "$parent_object"
+expect "that clash names the folder" \
+  grep -q "another session staged parent while this one waited" "$scratch/a call whose folder is replaced in the index.err"
+
+print base > whole.txt && "$commit_own" -m "whole again" whole.txt > /dev/null
+patch_from shared.txt 's/^15$/my patch/'
+print mine > whole.txt && print mine > same.txt
+hold_turn
+call_and_wait "a patch whose file is staged meanwhile" -m "patch and staged" --patch "$scratch/own.patch" whole.txt same.txt
+git show HEAD:shared.txt | sed -e 's/^15$/my patch/' -e 's/^38$/theirs/' > shared.txt && git add shared.txt whole.txt same.txt
+free_turn
+wait $caller
+expect "the patch lands without their staged hunk" test "$(changed_lines HEAD~1 HEAD -- shared.txt)" = "-15 +my patch "
+expect "their hunk stays staged on top of the patch" test "$(changed_lines --cached -- shared.txt)" = "-38 +theirs "
+expect "staging exactly what is committed warns of nothing" \
+  test -z "$(grep "another session staged" "$scratch/a patch whose file is staged meanwhile.err")"
+
+patch_from shared.txt 's/^16$/my clash/'
+hold_turn
+call_and_wait "a patch that clashes with a staged version" -m "patch clash" --patch "$scratch/own.patch"
+git show HEAD:shared.txt | sed 's/^16$/their clash/' > shared.txt && git add shared.txt
+staged_object=$(git rev-parse :0:shared.txt)
+free_turn
+wait $caller
+expect "a staged version that clashes with a patch stays staged" test "$(git rev-parse :0:shared.txt)" = "$staged_object"
+expect "the patch's clash is reported" \
+  grep -q "another session staged shared.txt while this one waited" "$scratch/a patch that clashes with a staged version.err"
 
 git init -q "$scratch/reuse" && cd "$scratch/reuse" || exit 1
 git config user.name Test && git config user.email test@example.com

@@ -23,7 +23,9 @@ ${0:A:h:h} in zsh): the fake repos and homes the tests build mirror the real lay
 written anywhere else, such as scripts/setup/login-items.json or default-apps.json, names a fixture. A changed test
 covers itself. When nothing maps, nothing runs, as for a daily sync's push of settings data. In agents, every library
 and tool reaches the others through imports and path loads that a name search cannot follow exactly, so a push that
-changes any code besides tests runs every test, and a push of tests, data or prose runs only what covers it. A push
+changes any code besides tests runs every test, and a push of tests, data or prose runs only what covers it. The one
+exception is test_review_tabs.py, which opens review tabs against a fake terminal and takes far longer than the rest: it
+runs only when it covers a change, by the names it holds, as a test in dotfiles does. A push
 whose remote branch has commits the push lacks is refused before any test runs, from the remote commit git hands the
 hook.
 
@@ -160,6 +162,7 @@ class Repository:
     suites: tuple[Suite, ...]
     every_test_on_code: bool
     quick_checks: str
+    only_when_named: tuple[str, ...] = ()
 
     @property
     def snapshots(self) -> Path:
@@ -168,6 +171,9 @@ class Repository:
     @property
     def results(self) -> Path:
         return RESULTS / self.name
+
+    def waits_to_be_named(self, test: PurePosixPath) -> bool:
+        return any(test.match(pattern) for pattern in self.only_when_named)
 
 
 DOTFILES = Repository(
@@ -184,6 +190,7 @@ AGENTS = Repository(
     (Suite(ROOT, "test_*.py", discovered=True),),
     every_test_on_code=True,
     quick_checks="lint",
+    only_when_named=("test_review_tabs.py",),
 )
 REPOSITORIES = {repository.name: repository for repository in (DOTFILES, AGENTS)}
 CARGO_PROJECTS = {"claude-title", "cw", "session-guard"}
@@ -484,14 +491,15 @@ def covering_tests(
     if repository.every_test_on_code and any(
         is_code(path, modes.get(path, "")) for path in changed - covered
     ):
-        return sorted(tests)
+        covered |= {test for test in tests if not repository.waits_to_be_named(test)}
     for path in changed:
         short = names.get(path, set())
         code = is_code(path, modes.get(path, ""))
         covered |= {
             source.path
             for source in tree.tests
-            if names_it(repository, source, path, short, code=code)
+            if source.path not in covered
+            and names_it(repository, source, path, short, code=code)
         }
     return sorted(covered)
 
@@ -510,6 +518,7 @@ def tested_contents(
                 repository.every_test_on_code
                 and code
                 and not is_test(repository, file.path)
+                and not repository.waits_to_be_named(test)
             )
             or names_it(
                 repository,

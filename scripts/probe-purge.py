@@ -24,6 +24,10 @@ around a folder and the transcripts of every project under it. So FOLDER must
 sit in a temporary folder, outside every git repo but its own, and claude
 purge's own plan must name nothing but FOLDER's data; otherwise probe-purge
 deletes nothing and says why.
+
+Before it touches a session, probe-purge has session-guard forget it, so ending
+its process never brings the probe back. Afterward it has recall forget it, so
+no line made up for a probe stays searchable.
 """
 
 from __future__ import annotations
@@ -193,15 +197,25 @@ def check_plan(folder: Path, plan: str) -> None:
 def purge(folder: Path) -> None:
     check_place(folder)
     plan = run_purge("--dry-run", str(folder))
-    if NOTHING_FOUND in plan:
+    found = NOTHING_FOUND not in plan
+    if found:
+        check_plan(folder, plan)
+    unguard(
+        [
+            row
+            for row in guard_rows("claude")
+            if Path(cast("str", row["directory"])).resolve() == folder
+        ]
+    )
+    if found:
+        output = run_purge("--yes", str(folder))
+        purged = PURGED.search(output)
+        if purged is None:
+            raise PurgeError(f"claude purge reported no purge for {folder}:\n{output}")
+        print(f"probe-purge: {purged.group(0)}")
+    else:
         print(f"probe-purge: nothing to purge for {folder}")
-        return
-    check_plan(folder, plan)
-    output = run_purge("--yes", str(folder))
-    purged = PURGED.search(output)
-    if purged is None:
-        raise PurgeError(f"claude purge reported no purge for {folder}:\n{output}")
-    print(f"probe-purge: {purged.group(0)}")
+    forget_in_recall(str(folder), "claude")
 
 
 def all_pids() -> list[int]:
@@ -299,16 +313,46 @@ def resumes(harness: str, session: str, words: list[str]) -> bool:
     return len(before & RESUMES[harness]) > 0 and len(before & FORKS) == 0
 
 
-def guarded_sessions(harness: str) -> dict[int, str]:
+def guard_rows(harness: str) -> list[dict[str, object]]:
     records = Path.home() / GUARD_RECORDS
     if not records.exists():
-        return {}
+        return []
     rows = cast("list[dict[str, object]]", parse_json(records.read_text()))
+    return [row for row in rows if row["tool"] == harness]
+
+
+def guarded_sessions(harness: str) -> dict[int, str]:
     return {
         cast("int", row["pid"]): cast("str", row["session_id"])
-        for row in rows
-        if row["tool"] == harness
+        for row in guard_rows(harness)
     }
+
+
+def unguard(rows: list[dict[str, object]]) -> None:
+    for row in rows:
+        result = subprocess.run(
+            ["session-guard", "forget", str(row["pid"])],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise PurgeError(
+                f"session-guard would bring {row['session_id']} back, so nothing was deleted: {result.stderr.strip()}"
+            )
+
+
+def forget_in_recall(target: str, harness: str, *narrowing: str) -> None:
+    result = subprocess.run(
+        ["recall", "--forget", target, "--source", harness, *narrowing],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise PurgeError(f"recall still holds {target}: {result.stderr.strip()}")
+    for line in result.stdout.splitlines():
+        print(f"probe-purge: recall: {line}")
 
 
 def works_in(pid: int, folder: str) -> bool:
@@ -455,11 +499,17 @@ def purge_session(harness: str, session: str) -> None:
             tabs[pid] = block
             if folder is None:
                 check_probe(harness, session, in_front)
+    tracked = [row for row in guard_rows(harness) if row["session_id"] == session]
     if folder is None:
         print(f"probe-purge: {harness} session {session} is already gone")
+        unguard(tracked)
+        for root in TEMPORARY_ROOTS:
+            forget_in_recall(session, harness, "--project", str(root))
     else:
         check_probe(harness, session, folder)
+        unguard(tracked)
         delete_session(harness, session)
+        forget_in_recall(session, harness)
     finish_processes(harness, session, running, tabs)
     if harness == "codex" and folder is not None:
         remove_worker_profiles(session)

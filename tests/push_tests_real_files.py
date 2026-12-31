@@ -45,18 +45,22 @@ class CarriedDataTest(ScratchPush):
                 **dict.fromkeys(carried, "{}\n"),
             }
         )
-        codex = "scripts/setup/codex-settings.json"
-        carried.remove(codex)
-        selected = subprocess.run(
-            [self.hook, "--covering", "dotfiles", "HEAD"],
-            input=codex + "\n",
-            cwd=self.work,
-            env=self.env,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        self.assertEqual(selected.stdout.splitlines(), ["tests/codex_settings.py"])
+        for path, test in (
+            ("scripts/setup/codex-settings.json", "tests/codex_settings.py"),
+            (".gemini/antigravity-cli/settings.json", "tests/app_settings.py"),
+        ):
+            with self.subTest(path=path):
+                carried.remove(path)
+                selected = subprocess.run(
+                    [self.hook, "--covering", "dotfiles", "HEAD"],
+                    input=path + "\n",
+                    cwd=self.work,
+                    env=self.env,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                self.assertEqual(selected.stdout.splitlines(), [test])
         commit = self.commit(dict.fromkeys(carried, '{"synced": true}\n'))
         pushed = self.push()
         self.assertEqual(pushed.returncode, 0, pushed.stderr)

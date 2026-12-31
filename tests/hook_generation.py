@@ -65,6 +65,19 @@ class GlobalHooksTest(unittest.TestCase):
                     self.assertEqual(path.read_text(), drift)
                     path.write_text(text)
 
+    def test_antigravity_offers_notes_before_invocation_without_continuing_a_stop(
+        self,
+    ) -> None:
+        source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
+        hooks = generate(source, ANTIGRAVITY[0])
+        self.assertEqual(
+            [row["command"] for row in hooks["PreInvocation"]],
+            [
+                'exec "$HOME/.local/share/agents/current/bossman/bin/pending-notes" antigravity'
+            ],
+        )
+        self.assertNotIn("Stop", hooks)
+
     def test_antigravity_gets_the_shell_and_browser_checks_in_its_own_shape(
         self,
     ) -> None:

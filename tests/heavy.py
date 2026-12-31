@@ -111,6 +111,7 @@ class Marks(TypedDict, total=False):
 
 
 class Heavy(Protocol):
+    tell_stops: Callable[[set[str]], None]
     SETTLE_SECONDS: int
     FOR_TYLER_AT_ONCE: int
     BACKGROUND_NICENESS: int
@@ -1294,6 +1295,87 @@ class Gate(unittest.TestCase):
         self.assertIn(
             "waiting while a heavy job is stopped: `cargo build`", said.getvalue()
         )
+
+    def stopped_job(self) -> tuple[subprocess.Popen[bytes], Path]:
+        stopped = subprocess.Popen(["/bin/sleep", "30"], process_group=0)
+        self.addCleanup(stopped.wait)
+        self.addCleanup(stopped.kill)
+        os.killpg(stopped.pid, signal.SIGSTOP)
+        record = self.record_job(stopped.pid, datetime.now(UTC) - timedelta(hours=1))
+        return stopped, record.rename(self.slots / f"slot-{os.getpid()}")
+
+    def test_every_waiting_job_hears_which_job_something_else_stopped_and_when(
+        self,
+    ) -> None:
+        stopped, record = self.stopped_job()
+        at = datetime.now(UTC) - timedelta(minutes=7)
+        os.utime(record, (at.timestamp(), at.timestamp()))
+        episode = self.slots / "memory-episode.json"
+        told = (
+            f"`cargo build` in ~ was stopped at {at.astimezone():%H:%M}, 7 min ago, "
+            "by something other than memory-watch; it keeps its slot until that resumes it"
+        )
+        waits: list[Callable[[], object]] = [
+            lambda: wait_for_turn(["cargo", "test"]),
+            lambda: gate.wait_for_quiet(["cargo", "bench"]),
+        ]
+        by_watch: list[dict[str, object]] = [{"job": {"group": stopped.pid}}]
+        nobody: list[dict[str, object]] = []
+        for paused in (nobody, by_watch):
+            _ = episode.write_text(json.dumps({"paused": paused}))
+            for ahead in (0, 3):
+                for wait in waits:
+                    said = io.StringIO()
+                    with (
+                        self.subTest(ahead=ahead, paused=paused),
+                        mock.patch.object(gate, "MEMORY_EPISODE", episode),
+                        mock.patch.object(gate, "jobs_ahead", return_value=ahead),
+                        mock.patch.object(gate, "overloaded", return_value=True),
+                        mock.patch("time.sleep", side_effect=InterruptedError),
+                        redirect_stderr(said),
+                        self.assertRaises(InterruptedError),
+                    ):
+                        _ = wait()
+                    self.assertEqual(told in said.getvalue(), len(paused) == 0)
+
+    def test_a_waiting_job_hears_of_each_stop_once(self) -> None:
+        _, record = self.stopped_job()
+        told: set[str] = set()
+        said = io.StringIO()
+        with redirect_stderr(said):
+            for stop in (0, 1000, 1000, 2000):
+                os.utime(record, (stop, stop))
+                gate.tell_stops(told)
+        lines = said.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("was stopped by something other", lines[0])
+
+    def test_a_jobs_record_keeps_when_it_last_stopped(self) -> None:
+        record = self.slots / f"slot-{os.getpid()}"
+        seen: list[float] = []
+
+        def stop_and_resume() -> None:
+            group: int | None = None
+            while group is None:
+                with suppress(OSError, ValueError, KeyError):
+                    group = cast("int", json.loads(record.read_text())["group"])
+                time.sleep(0.01)
+            seen.append(record.stat().st_mtime)
+            os.killpg(group, signal.SIGSTOP)
+            deadline = time.monotonic() + REPLY_SECONDS
+            while record.stat().st_mtime == 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            seen.append(record.stat().st_mtime)
+            os.killpg(group, signal.SIGKILL)
+
+        stopper = threading.Thread(target=stop_and_resume, daemon=True)
+        before = time.time()
+        stopper.start()
+        with redirect_stderr(io.StringIO()):
+            _ = run(["/bin/sleep", "30"])
+        stopper.join()
+        self.assertEqual(seen[0], 0)
+        self.assertGreaterEqual(seen[1], before)
 
     def test_no_stopped_job_holds_up_one_tyler_waits_on(
         self,

@@ -129,6 +129,33 @@ class AppSettingsTest(SettingsHome):
             script.main()
         return said.getvalue()
 
+    def test_antigravity_setup_includes_a_message_delivery_choice(self) -> None:
+        settings = REPOSITORY / ".gemini/antigravity-cli/settings.json"
+        values = cast("dict[str, object]", script.parse_jsonc(settings.read_text()))
+        self.assertIn("queuedMessages", values)
+
+    def test_antigravity_steering_survives_another_macs_workspace_change(self) -> None:
+        self.use("settings.json", json.loads, script.patch_json)
+        initial = {"verbosity": "low"}
+        self.agreed(json.dumps(initial))
+        local = {**initial, "trustedWorkspaces": ["/project"]}
+        self.live.write_text(json.dumps(local))
+        with mock.patch.object(threeway, "BASE_DIR", self.root / "other-state"):
+            other = self.root / "other.json"
+            other.write_text(json.dumps(initial))
+            copy = script.Copy("app", self.repo, other, json.loads, script.patch_json)
+            with mock.patch.object(script, "COPIES", (copy,)):
+                self.sync()
+                steering = {**initial, "queuedMessages": "send-immediately"}
+                other.write_text(json.dumps(steering))
+                self.sync()
+                self.assertEqual(script.parse_jsonc(self.repo.read_text()), steering)
+        self.sync("--live-only")
+        expected = {**local, "queuedMessages": "send-immediately"}
+        self.assertEqual(script.parse_jsonc(self.live.read_text()), expected)
+        self.sync()
+        self.assertEqual(script.parse_jsonc(self.repo.read_text()), expected)
+
     def test_antigravity_receives_every_shared_rule_with_no_truncated_lines(
         self,
     ) -> None:

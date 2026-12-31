@@ -14,14 +14,17 @@ cancels the older push's run still waiting, so a cancelled run gives way to that
 commit on its own branch that contains COMMIT. Another branch's run of the same workflow may check something else. A cancelled run that no newer run covers counts as a failure, because nothing checked that
 commit.
 
-A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. It gives way
+A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. Neither is a
+canceled run in which a job never got a machine, unless another of its jobs failed or ran out of time, which makes it one. No retry is sure
+to follow a canceled run, so the wait doesn't go on for one. It gives way
 to a newer run the same way. With none, its retry is still to come, so the wait goes on, or for a run that needs a Mac,
 ends without it and says so.
 
 A run whose workflow has the word Mac in its name can wait an hour for one of GitHub's Macs, and an agent's own Mac ran
 the tests that cover the change before the push. So the wait ends without such a run and names it. If it later fails,
 the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
-includes those runs, for a change to the setup itself.
+includes those runs, for a change to the setup itself. When the only runs that check COMMIT are Mac runs and one was
+started on COMMIT itself, as by hand on a branch no push workflow covers, the wait is for those.
 
 The newest 100 runs of a busy repo can leave out some of COMMIT's own, so the wait also reads the runs GitHub started for
 COMMIT, and for the newer commit that covers it.
@@ -67,7 +70,12 @@ PASSING = {"success", "neutral", "skipped"}
 CANCELLED = "cancelled"
 FAILURE = "failure"
 NO_MACHINE = "got no machine"
-NOT_ACQUIRED = "The job was not acquired by Runner of type hosted"
+CANCELED_WITHOUT_ONE = "was canceled because it got no machine"
+NEVER_STARTED = (
+    "The job was not acquired by Runner of type hosted",
+    "The job has exceeded the maximum execution time while awaiting a runner",
+)
+TIMED_OUT = "The job has exceeded the maximum execution time of "
 RUNS = "repos/{owner}/{repo}/actions/runs"
 CHECK_RUNS = "repos/{owner}/{repo}/check-runs"
 WORKFLOWS = "repos/{owner}/{repo}/actions/workflows?per_page=100"
@@ -176,7 +184,7 @@ class GitHub:
     runs: dict[str, list[JSON]] = field(default_factory=dict)
     workflows: dict[object, object] = field(default_factory=dict)
     started: dict[object, list[str]] = field(default_factory=dict)
-    without_machine: dict[tuple[object, object], bool] = field(default_factory=dict)
+    judgments: dict[tuple[object, object], str] = field(default_factory=dict)
 
     def runs_at(self, path: str) -> list[JSON]:
         answer = read(path, self.tags.get(path))
@@ -208,27 +216,46 @@ class GitHub:
         answer = read(f"{RUNS}/{run.get('id')}/jobs?per_page=100")
         return cast("list[JSON]", json.loads(answer.body)["jobs"])
 
-    def never_got_a_machine(self, job: JSON) -> bool:
+    def was_told(self, job: JSON, words: str | tuple[str, ...]) -> bool:
         answer = read(f"{CHECK_RUNS}/{job.get('id')}/annotations")
         return any(
-            str(note.get("message")).startswith(NOT_ACQUIRED)
+            str(note.get("message")).startswith(words)
             for note in cast("list[JSON]", json.loads(answer.body))
         )
 
+    def never_got_a_machine(self, job: JSON) -> bool:
+        return self.was_told(job, NEVER_STARTED)
+
+    def failed(self, job: JSON) -> bool:
+        return job.get("conclusion") != CANCELLED or self.was_told(job, TIMED_OUT)
+
     def judged(self, run: JSON) -> JSON:
-        if run.get("conclusion") != FAILURE:
+        conclusion = run.get("conclusion")
+        if conclusion not in {FAILURE, CANCELLED}:
             return run
         attempt = run.get("id"), run.get("run_attempt")
-        if attempt not in self.without_machine:
+        if attempt not in self.judgments:
             unpassed = [
                 job for job in self.jobs_of(run) if job.get("conclusion") not in PASSING
             ]
-            self.without_machine[attempt] = len(unpassed) > 0 and all(
-                map(self.never_got_a_machine, unpassed)
+            self.judgments[attempt] = (
+                self.judge_canceled(unpassed)
+                if conclusion == CANCELLED
+                else self.judge_failed(unpassed)
             )
-        return (
-            run | {"conclusion": NO_MACHINE} if self.without_machine[attempt] else run
+        return run | {"conclusion": self.judgments[attempt]}
+
+    def judge_failed(self, unpassed: list[JSON]) -> str:
+        without_machine = len(unpassed) > 0 and all(
+            map(self.never_got_a_machine, unpassed)
         )
+        return NO_MACHINE if without_machine else FAILURE
+
+    def judge_canceled(self, unpassed: list[JSON]) -> str:
+        had_one = [job for job in unpassed if not self.never_got_a_machine(job)]
+        if len(had_one) == len(unpassed):
+            return CANCELLED
+        return FAILURE if any(map(self.failed, had_one)) else CANCELED_WITHOUT_ONE
 
     def workflows_started_by(self, run: JSON) -> list[str]:
         number = run.get("id")
@@ -249,6 +276,11 @@ def checked_by(run: JSON) -> str:
     return str(run.get("head_sha")) if named is None else named[0]
 
 
+def started_on(run: JSON, commit: str) -> bool:
+    title = str(run.get("display_title"))
+    return run.get("head_sha") == commit and FULL_SHA.search(title) is None
+
+
 def contains(newer: str, commit: str) -> bool:
     return (
         subprocess.run(
@@ -264,6 +296,7 @@ def checked_nothing(run: JSON) -> bool:
     return run.get("status") == "completed" and run.get("conclusion") in {
         CANCELLED,
         NO_MACHINE,
+        CANCELED_WITHOUT_ONE,
     }
 
 
@@ -449,6 +482,10 @@ def look(github: GitHub, commit: str, *, mac: bool) -> Look:
         listed = github.listed_runs(commit, covered)
         on_macs, awaited = split_by_mac(listed, mac=mac)
         covered, runs = covering(github, commit, awaited)
+    if any(started_on(run, commit) for run in on_macs) and not any(
+        checked_by(run) == commit for run in awaited
+    ):
+        return look(github, commit, mac=True)
     unfinished = [
         describe(run)
         for run in runs
@@ -524,7 +561,7 @@ def main() -> int:
     for run in seen.not_awaited:
         if run.get("status") != "completed":
             say(f"Not waited for, since it needs a Mac: {describe(run)}")
-        elif run.get("conclusion") == NO_MACHINE:
+        elif run.get("conclusion") in {NO_MACHINE, CANCELED_WITHOUT_ONE}:
             say(f"Not a failed check, since no Mac ran it: {describe(run)}")
     return (
         NOT_SUCCESS

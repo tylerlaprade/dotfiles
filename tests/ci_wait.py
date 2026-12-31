@@ -40,7 +40,11 @@ if "/actions/workflows?" in path:
     answer(200, [], {"workflows": [{"id": name, "name": name} for name in names]})
 if "/jobs?" in path:
     steps = json.loads((state / "steps.json").read_text())
-    answer(200, [], {"jobs": [{"id": 5, "steps": steps, "conclusion": "failure"}]})
+    ended = json.loads((state / "jobs.json").read_text())
+    jobs = [{"id": 5 + place, "steps": steps, "conclusion": end} for place, end in enumerate(ended)]
+    answer(200, [], {"jobs": jobs})
+if path.endswith("/check-runs/6/annotations"):
+    answer(200, [], json.loads((state / "other_annotations.json").read_text()))
 if path.endswith("/check-runs/5/annotations"):
     answer(200, [], json.loads((state / "annotations.json").read_text()))
 if "&head_sha=" in path:
@@ -109,6 +113,8 @@ def on_a_mac(status: str, conclusion: str = "") -> dict[str, str]:
 NO_MACHINE = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
+HUNG = "The job has exceeded the maximum execution time of 1h30m0s"
+WAITED_A_DAY = "The job has exceeded the maximum execution time while awaiting a runner for 24h0m0s"
 
 HANG_SECONDS = 120
 
@@ -118,6 +124,8 @@ class CiWaitTest(unittest.TestCase):
     environment: dict[str, str]
     annotation: str = "Process completed with exit code 1."
     crowded_out: tuple[dict[str, str], ...] = ()
+    other_annotation: str = "The run was canceled by @github-actions[bot]."
+    jobs: tuple[str, ...] = ("failure",)
 
     @override
     def setUp(self) -> None:
@@ -145,6 +153,10 @@ class CiWaitTest(unittest.TestCase):
         options: tuple[str, ...] = (),
         steps: tuple[dict[str, str], ...] = (),
     ) -> subprocess.CompletedProcess[str]:
+        _ = (self.state / "jobs.json").write_text(json.dumps(self.jobs))
+        _ = (self.state / "other_annotations.json").write_text(
+            json.dumps([{"message": self.other_annotation}])
+        )
         _ = (self.state / "annotations.json").write_text(
             json.dumps([{"message": self.annotation}])
         )
@@ -323,6 +335,45 @@ class CiWaitTest(unittest.TestCase):
     def test_a_mac_run_alone_is_no_answer(self) -> None:
         done = self.wait_given([[on_a_mac("completed", "success")]], timeout="0")
         self.assertEqual(done.returncode, 2)
+
+    def test_a_mac_run_a_push_run_started_on_the_same_commit_is_no_answer_alone(
+        self,
+    ) -> None:
+        started = on_a_mac("completed", "success") | {"head_sha": COMMIT}
+        self.assertEqual(self.wait_given([[started]], timeout="0").returncode, 2)
+
+    def test_a_newer_push_does_not_hide_the_mac_run_that_checked_the_commit(
+        self,
+    ) -> None:
+        older, newer = self.pushed_in_turn(2)
+        done = self.wait_given(
+            [
+                [
+                    run("Checks", newer, "completed", "success"),
+                    run("Translator on Mac", older, "completed", "failure"),
+                ]
+            ],
+            commit=older,
+        )
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"Translator on Mac of {older[:7]} failure", done.stdout)
+
+    def test_a_mac_run_started_on_a_commit_nothing_else_checks_is_waited_for(
+        self,
+    ) -> None:
+        for conclusion, status in (("failure", 1), ("success", 0)):
+            with self.subTest(conclusion=conclusion):
+                done = self.wait_given(
+                    [
+                        [run("Translator on Mac", COMMIT, "in_progress", "")],
+                        [run("Translator on Mac", COMMIT, "completed", conclusion)],
+                    ],
+                    timeout="20",
+                )
+                self.assertEqual(done.returncode, status, done.stderr)
+                self.assertIn(
+                    f"Translator on Mac of {COMMIT[:7]} {conclusion}", done.stdout
+                )
 
     def test_a_cancelled_run_is_a_failure_because_the_commit_was_not_checked(
         self,
@@ -621,6 +672,45 @@ class CiWaitTest(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 2, done.stdout)
         self.assertIn("got no machine", done.stderr)
+
+    def test_a_canceled_run_is_judged_by_its_jobs_when_no_mac_came(self) -> None:
+        for annotation, jobs, said, status in (
+            (NO_MACHINE, ("cancelled", "cancelled"), "got no machine", 0),
+            (NO_MACHINE, ("failure", "cancelled"), "got no machine", 0),
+            (WAITED_A_DAY, ("cancelled", "cancelled"), "got no machine", 0),
+            (WAITED_A_DAY, ("cancelled", "failure"), "failure", 1),
+            ("The run was canceled by @someone.", ("cancelled", "failure"), "", 0),
+        ):
+            with self.subTest(annotation=annotation, jobs=jobs):
+                self.annotation = annotation
+                self.jobs = jobs
+                done = self.wait_given(
+                    [[push_run(), on_a_mac("completed", "cancelled")]]
+                )
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertIn(said, done.stdout)
+                self.assertEqual("Offline Mac" in done.stdout, said != "", done.stdout)
+
+    def test_a_job_that_hung_is_a_failure_beside_one_no_mac_took(self) -> None:
+        self.jobs = ("cancelled", "cancelled")
+        self.other_annotation = HUNG
+        for annotation in (NO_MACHINE, WAITED_A_DAY):
+            with self.subTest(annotation=annotation):
+                self.annotation = annotation
+                done = self.wait_given(
+                    [[push_run(), on_a_mac("completed", "cancelled")]]
+                )
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertNotIn("got no machine", done.stdout)
+
+    def test_a_wait_for_a_canceled_run_no_mac_took_ends_at_once(self) -> None:
+        self.annotation = NO_MACHINE
+        self.jobs = ("cancelled", "cancelled")
+        done = self.wait_given(
+            [[push_run(), on_a_mac("completed", "cancelled")]], options=("--mac",)
+        )
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("got no machine", done.stdout)
 
     def test_a_run_no_mac_took_gives_way_to_the_newer_one(self) -> None:
         self.annotation = NO_MACHINE

@@ -69,7 +69,7 @@ FIXED_ANSWERS = {
     "bunx": {"playwright@latest install --only-shell chromium": ""},
     "claude": {"update": ""},
     "codex": {"update": ""},
-    "grok": {"update": ""},
+    "grok": {"models": "You are not authenticated.\n", "update": ""},
     "hex": {
         "settings list --json": '{"settings": []}\n',
         "vocabulary list --json": "[]\n",

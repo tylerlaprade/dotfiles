@@ -15,7 +15,8 @@
 # `leads is-lead` reads it, and the claude function in .zshrc gives a session
 # started or resumed under that id a 300,000-token compaction window instead
 # of the shared autoCompactWindow, since every request re-reads the whole
-# context. A new worker so recorded also gets --permission-mode auto, unless its
+# context, or 550,000 when leads.json lists its name under "phone". A session
+# leads.json names as a lead keeps the shared window. A new worker so recorded also gets --permission-mode auto, unless its
 # options already set a permission mode, so a classifier reviews its risky
 # actions, and Claude Code brings it back in auto mode when it is resumed.
 # Claude is the shell's own command there: run from a wrapper, it
@@ -44,8 +45,10 @@
 # read and finds the repository's root there, and <folder> must be a full path.
 # The refusal says on stderr what to do instead. spawn-session never writes
 # trust or answers the prompt: whether to trust a folder is Tyler's decision.
+# A new session needs a --name for its role or task, and is refused without one.
+# A resumed session keeps the name it has, so it needs none.
 # With Rex installed, the terminal is a new tab from rex-tab, labeled with the
-# session's --name or else its folder's name, and the id is its block. The tab
+# session's --name, or a resumed one's folder when it is given none, and the id is its block. The tab
 # opens in the Rex session that --rex-session names, Workers by default, created
 # when missing. A tab in Workers carries its lead's name in front, as in
 # "Queen › Conway trailer": the name --lead gives, or else the name of the
@@ -125,6 +128,12 @@ while (( $# > 0 )); do
     *) echo "spawn-session: $option has no handling" >&2; exit 1 ;;
   esac
 done
+
+require_name() {
+  [[ -z "$1" ]] || return 0
+  echo 'spawn-session: a new session needs --name, named for its role or task, such as --name "Conway trailer"' >&2
+  return 1
+}
 
 classify_worker() {
   local lead_check=0
@@ -215,8 +224,22 @@ check_effort() {
 
 background_job_line="For a noninteractive job expected to outlast this turn, use \`codex-job check heavy ./check\`. Replace check with a short label and heavy ./check with the command, keeping heavy where required. Run ci-wait on its own. Continue independent work. Once only the notice remains, end the turn with the log path instead of polling. On wake, verify the attempt, the exit file beside output.log, the log and the actual result. After verification, discard only reproducible successful output you no longer need. Retry only a missing notice with \`codex-job --notify ATTEMPT\`. For jobs without a reliable notice, keep one waiter."
 
+open_rex_tab() {
+  local spawned=$1 option=$2 error result=0 retry="Retry the original command in Workers"
+  local limit="limit reached: the session already has its maximum of 64 windows; close one before opening another (status=409 code=conflict)"
+  error=$(rex-tab ${host:+-S "$host"} ${spawned:+--spawned "$spawned"} "$folder" "$command_line" "$label" "$rex_session" 2>&1 >&3) || result=$?
+  [[ -z "$error" ]] || printf '%s\n' "$error" >&2
+  if [[ "$result" != 0 && "$rex_session" == Workers && "$error" == *"$limit" ]]; then
+    [[ -z "$option" ]] || retry+=" with $option $spawned"
+    echo "spawn-session: Workers on ${host:-this Mac} is full. Keep Projects for conversations Tyler needs to open." >&2
+    echo "Review your own finished workers. If none can close, ask Bossman to coordinate with the other owners. $retry once a slot opens." >&2
+  fi
+  return "$result"
+} 3>&1
+
 spawn_codex() {
   local name="" new_name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
+  local retry_option=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/codex-send"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
@@ -249,6 +272,7 @@ spawn_codex() {
   if [[ -n "$effort" ]]; then
     check_effort "$effort" low medium high xhigh ultra max
   fi
+  [[ -n "$resumed" ]] || require_name "$name"
   new_name=$name
   name=${name:-${folder##*/}}
   if [[ -z "$resumed" ]]; then
@@ -266,6 +290,7 @@ spawn_codex() {
       create=--create-worker
     fi
     created=$("${provider[@]}" "$create" "$folder" "$name" ${model:+"$model"}) || return
+    retry_option=--resume
     session_id=$(jq -er '.threadId' <<<"$created") || return
     if [[ "$spawner" != null ]]; then
       mkdir -p "$HOME/.local/state/agents"
@@ -293,7 +318,7 @@ spawn_codex() {
   if [[ -n "$lead" && "$lead" != Bossman* ]]; then
     label="$lead › $name"
   fi
-  block=$(rex-tab ${host:+-S "$host"} --spawned "$session_id" "$folder" "$command_line" "$label" "$rex_session") || return
+  block=$(set -e; open_rex_tab "$session_id" "$retry_option")
   echo "spawn-session: Codex session $session_id" >&2
   echo "$block"
   if [[ -n "$brief" || -n "$effort" ]]; then
@@ -431,12 +456,15 @@ case $trust_check in
 esac
 caller_name=
 caller_cwd=
+caller_id=
 caller_record="$HOME/.claude/sessions/${CLAUDE_PID:-}.json"
 if [[ -n "${CLAUDE_PID:-}" && -r "$caller_record" ]]; then
   caller_name=$(jq -r '.name // ""' "$caller_record")
   caller_cwd=$(jq -r '.cwd // ""' "$caller_record")
+  caller_id=$(jq -r '.sessionId // ""' "$caller_record")
 fi
 spawner=${lead:-$caller_name}
+[[ "$spawner" == "$caller_name" ]] || caller_id=
 if [[ -z "$named_lead" && -z "$named_rex_session" && "$caller_name" != Bossman* ]]; then
   lead=$caller_name
 fi
@@ -444,6 +472,7 @@ fi
 set -- ${claude_options[@]+"${claude_options[@]}"}
 
 fresh=1
+retry_option=
 session_id=
 session_name=
 resumed=
@@ -464,7 +493,7 @@ for option in "$@"; do
     *)
       case $previous in
         --session-id) session_id=$option ;;
-        --name | -n) session_name=$option ;;
+        --name | -n) [[ "$option" == -* ]] || session_name=$option ;;
         --effort) check_effort "$option" low medium high xhigh max ;;
         --model) [[ "$option" == -* ]] || model=$option ;;
         --resume | -r) [[ "$option" == -* ]] || resumed=$option ;;
@@ -478,6 +507,7 @@ if [[ -n "$brief" && ( -n "$unnamed_resume" || ( -z "$fresh" && -z "$resumed" ) 
   echo "spawn-session: a brief is kept under its session's id, so it needs a new session or --resume <session id>, not ${unnamed_resume:---resume alone}" >&2
   exit 1
 fi
+[[ -z "$fresh" ]] || require_name "$session_name"
 worker=true
 if [[ -n "$session_name" ]]; then
   classify_worker "$session_name"
@@ -504,6 +534,7 @@ if [[ -n "$lead_reason" ]]; then
   require_lead_starter "$lead_reason" "$caller"
 fi
 if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" || -n "$brief" ) ]]; then
+  retry_option=--session-id
   session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
   set -- "$@" --session-id "$session_id"
 fi
@@ -527,9 +558,9 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
     set -- "${phone_options[@]}"
   fi
   spawns="$HOME/.local/state/agents/spawned-sessions.jsonl"
-  jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" \
+  jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" --arg id "$caller_id" \
     '{session: $session} + (if $worker then {worker: true} else {} end)
-      + {spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
+      + {spawner: ((if $id == "" then {} else {sessionId: $id, harness: "claude"} end) + {name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
   if [[ "$worker" == true && -z "$permission_mode" ]]; then
     set -- "$@" --permission-mode auto
   fi
@@ -570,7 +601,8 @@ if rex-path >/dev/null 2>&1; then
   fi
   spawned=${session_id:-$resumed}
   [[ -z "$unnamed_resume" ]] || spawned=
-  exec rex-tab ${host:+-S "$host"} ${spawned:+--spawned "$spawned"} "$folder" "$command_line" "$label" "$rex_session"
+  open_rex_tab "$spawned" "$retry_option"
+  exit
 fi
 
 guard="$HOME/.cargo/bin/session-guard"
