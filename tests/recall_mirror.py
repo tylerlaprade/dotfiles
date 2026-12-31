@@ -175,6 +175,20 @@ class Mirror(unittest.TestCase):
         copy = self.copies / "air" / path.relative_to(self.air_home)
         self.assertEqual(copy.read_bytes(), path.read_bytes())
 
+    def test_archived_and_subagent_sessions_are_copied(self) -> None:
+        names = (
+            ".codex/archived_sessions/rollout-2026-12-30T00-00-00-1.jsonl",
+            ".codex/archived_sessions/rollout-2026-12-30T00-00-00-2.jsonl.zst",
+            ".local/share/muse/sessions/2026/12/30/1/subagent/2/session.jsonl",
+        )
+        for name in names:
+            path = self.air_home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _ = path.write_text("{}\n")
+        self.assertEqual(self.mirror_air().copied, len(names))
+        for name in names:
+            self.assertTrue((self.copies / "air" / name).is_file(), name)
+
     def test_a_repeated_run_copies_nothing(self) -> None:
         self.air_session("first")
         self.assertEqual(self.mirror_air().copied, 1)

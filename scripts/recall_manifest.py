@@ -27,6 +27,7 @@ OPENCODE_SNAPSHOT_NAME = "opencode.db"
 
 CLAUDE_PROJECTS_RELATIVE = PurePath(".claude", "projects")
 CODEX_SESSIONS_RELATIVE = PurePath(".codex", "sessions")
+CODEX_ARCHIVED_RELATIVE = PurePath(".codex", "archived_sessions")
 GROK_SESSIONS_RELATIVE = PurePath(".grok", "sessions")
 ANTIGRAVITY_BRAIN_RELATIVE = PurePath(".gemini", "antigravity-cli", "brain")
 MUSE_SESSIONS_RELATIVE = PurePath(".local", "share", "muse", "sessions")
@@ -34,15 +35,22 @@ OPENCODE_DB_RELATIVE = PurePath(".local", "share", "opencode", "opencode.db")
 
 COMPRESSED = ".zst"
 ANTIGRAVITY_TRANSCRIPT = PurePath("*", ".system_generated", "logs", "transcript.jsonl")
+MUSE_TRANSCRIPT = PurePath("*", "*", "*", "*", "session.jsonl")
+MUSE_SUBAGENT_TRANSCRIPT = PurePath(
+    "*", "*", "*", "*", "subagent", "*", "session.jsonl"
+)
 
 MIRRORED_PATTERNS: tuple[tuple[PurePath, PurePath], ...] = (
     (CLAUDE_PROJECTS_RELATIVE, PurePath("**", "*.jsonl")),
     (CODEX_SESSIONS_RELATIVE, PurePath("**", "*.jsonl")),
     (CODEX_SESSIONS_RELATIVE, PurePath("**", f"*.jsonl{COMPRESSED}")),
+    (CODEX_ARCHIVED_RELATIVE, PurePath("**", "*.jsonl")),
+    (CODEX_ARCHIVED_RELATIVE, PurePath("**", f"*.jsonl{COMPRESSED}")),
     (GROK_SESSIONS_RELATIVE, PurePath("**", "chat_history.jsonl")),
     (GROK_SESSIONS_RELATIVE, PurePath("**", "summary.json")),
     (ANTIGRAVITY_BRAIN_RELATIVE, ANTIGRAVITY_TRANSCRIPT),
-    (MUSE_SESSIONS_RELATIVE, PurePath("*", "*", "*", "*", "session.jsonl")),
+    (MUSE_SESSIONS_RELATIVE, MUSE_TRANSCRIPT),
+    (MUSE_SESSIONS_RELATIVE, MUSE_SUBAGENT_TRANSCRIPT),
 )
 
 
