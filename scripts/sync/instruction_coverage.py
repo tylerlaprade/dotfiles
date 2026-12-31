@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -63,15 +65,49 @@ def contents(path: Path) -> bytes:
     return value
 
 
-def inputs(repo: Path, *, untracked: bool) -> set[Path]:
-    if not (repo / ".git").exists():
+def has_commit(repo: Path, env: dict[str, str]) -> bool:
+    head = subprocess.run(
+        ["git", "--git-dir=.git", "symbolic-ref", "--quiet", "HEAD"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head.returncode == 1:
+        return True
+    head.check_returncode()
+    branch = head.stdout.strip()
+    if not branch.startswith("refs/heads/"):
+        raise ValueError(f"Unexpected HEAD in {repo}: {branch}")
+    ref = subprocess.run(
+        ["git", "--git-dir=.git", "show-ref", "--exists", branch],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    missing_ref = 2
+    if ref.returncode == missing_ref:
+        return False
+    ref.check_returncode()
+    return True
+
+
+def inputs(repo: Path, *, untracked: bool, include_head: bool = False) -> set[Path]:
+    if not include_head and not (repo / ".git").exists():
         return {file for name in NAMES for file in repo.rglob(name)}
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
     files = subprocess.run(
         [
             "git",
+            *(["--git-dir=.git"] if include_head else []),
             "ls-files",
             "-z",
             "--cached",
+            *(["--with-tree=HEAD"] if include_head and has_commit(repo, env) else []),
             *(["--others", "--exclude-standard"] if untracked else []),
             "--",
             *NAMES,
@@ -80,13 +116,104 @@ def inputs(repo: Path, *, untracked: bool) -> set[Path]:
         cwd=repo,
         capture_output=True,
         check=True,
-        env={
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith("GIT_")
-        },
+        env=env,
     ).stdout
     return {repo / os.fsdecode(file) for file in files.split(b"\0") if file != b""}
+
+
+def target_folder(target: Path, *, new: bool) -> Path:
+    if (
+        not target.is_absolute()
+        or ".." in target.parts
+        or target.parent.resolve(strict=True) != target.parent
+        or target.is_symlink()
+    ):
+        raise ValueError(
+            f"Name the absolute physical target without links or ..: {target}"
+        )
+    if new:
+        try:
+            _ = target.lstat()
+        except FileNotFoundError:
+            folder = target.parent.resolve(strict=True)
+            if folder.is_dir():
+                return folder
+        raise ValueError(f"Expected a new file in an existing directory: {target}")
+    actual = target.resolve(strict=True)
+    if actual.is_dir():
+        return actual
+    if actual.is_file():
+        return actual.parent
+    raise ValueError(f"Expected a regular file or folder: {actual}")
+
+
+def guide_chain(folder: Path) -> list[Path]:
+    chain: list[Path] = []
+    for parent in (folder, *folder.parents):
+        chain.append(parent)
+        try:
+            _ = (parent / ".git").lstat()
+        except FileNotFoundError:
+            continue
+        return list(reversed(chain))
+    raise ValueError(f"No checkout for {folder}")
+
+
+def current_guide(path: Path, root: Path, tracked: set[Path]) -> bytes | None:
+    try:
+        _ = path.lstat()
+    except FileNotFoundError:
+        if path in tracked:
+            raise ValueError(f"Missing project guide: {path}") from None
+        return None
+    if path.name == OVERRIDE:
+        raise ValueError(f"Resolve the project override before handoff: {path}")
+    source = path.resolve(strict=True)
+    if not source.is_relative_to(root) or not source.is_file():
+        raise ValueError(f"Expected a guide within {root}: {path}")
+    return contents(source)
+
+
+def target_guides(paths: list[Path], new: list[Path]) -> dict[Path, bytes | None]:
+    folders = [target_folder(path, new=False) for path in paths]
+    folders.extend(target_folder(path, new=True) for path in new)
+    tracked: dict[Path, set[Path]] = {}
+    guides: dict[Path, bytes | None] = {}
+    for folder in folders:
+        chain = guide_chain(folder)
+        root = chain[0]
+        if root not in tracked:
+            tracked[root] = inputs(root, untracked=False, include_head=True)
+        for directory in chain:
+            for name in (OVERRIDE, GUIDE):
+                path = directory / name
+                if path in guides:
+                    continue
+                body = current_guide(path, root, tracked[root])
+                if body is not None or (name == GUIDE and directory == root):
+                    guides[path] = body
+    return guides
+
+
+def read_guides(paths: list[Path], new: list[Path], *, index_only: bool) -> None:
+    guides = target_guides(paths, new)
+    print(f"Host {socket.gethostname()}")
+    for path in paths:
+        print(f"Target {path}")
+    for path in new:
+        print(f"New file {path}")
+    for path, body in guides.items():
+        if body is None:
+            print(f"No root guide on disk, in the index or in HEAD: {path}")
+            continue
+        print(
+            f"{hashlib.sha256(body).hexdigest()} {len(body)} bytes {len(body.splitlines())} lines {path}"
+        )
+    if not index_only:
+        for path, body in guides.items():
+            if body is None:
+                continue
+            print(f"\n{path}\n{body.decode()}")
 
 
 def roots(code: Path) -> set[Path]:
@@ -461,6 +588,9 @@ def snapshot_issues() -> list[str]:
 
 
 class Options(argparse.Namespace):
+    read: list[Path] | None = None
+    new: list[Path] | None = None
+    index_only: bool = False
     snapshot: bool = False
     project: Path | None = None
     workspace: Path | None = None
@@ -468,7 +598,17 @@ class Options(argparse.Namespace):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        epilog=(
+            "For --read, use absolute physical paths on the host doing the work. "
+            "For a new file give its existing parent and --new FILE. "
+            "With --index-only, read each listed guide you lack or whose hash changed. "
+            "Read clipped files in sections. Follow only documents required for this decision. "
+            "Check those separately with shasum -a 256 FILE ... on the same host. "
+            "Resolve missing guides, overrides or exclusions at the source. "
+            "A missing root in a new project can be intentional."
+        )
+    )
     mode = parser.add_mutually_exclusive_group()
     _ = mode.add_argument(
         "--snapshot",
@@ -487,13 +627,42 @@ def main() -> int:
     _ = mode.add_argument(
         "--project", type=Path, help="Check one project and require its root AGENTS.md"
     )
+    _ = mode.add_argument(
+        "--read",
+        nargs="+",
+        type=Path,
+        help="Read project guides for existing target paths",
+    )
+    _ = parser.add_argument(
+        "--new",
+        action="append",
+        type=Path,
+        help="Add a new file in an existing directory",
+    )
+    _ = parser.add_argument(
+        "--index-only",
+        action="store_true",
+        help="Show paths and content hashes without guide text",
+    )
     options = parser.parse_args(namespace=Options())
+    if options.read is None and (options.new is not None or options.index_only):
+        parser.error("--new and --index-only require --read")
     if options.workspace is not None:
         problems = launch_issues(
             [options.workspace, *([] if options.add_dir is None else options.add_dir)]
         )
     elif options.add_dir is not None:
         parser.error("--add-dir needs --workspace")
+    elif options.read is not None:
+        try:
+            read_guides(
+                options.read,
+                [] if options.new is None else options.new,
+                index_only=options.index_only,
+            )
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            sys.exit(f"Cannot read project guides: {error}")
+        return 0
     elif options.snapshot:
         problems = snapshot_issues()
     elif options.project is None:

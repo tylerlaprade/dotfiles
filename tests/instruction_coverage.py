@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -239,3 +242,132 @@ class InstructionCoverage(unittest.TestCase):
     )
     def test_every_harness_has_a_loader_check_or_review_boundary(self) -> None:
         self.assertEqual({item.name for item in Harness}, {*coverage.REVIEWED, "CODEX"})
+
+
+class ProjectGuides(unittest.TestCase):
+    repo: Path
+    child: Path
+    root: Path
+    nested: Path
+
+    @override
+    def setUp(self) -> None:
+        clean_env = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith("GIT_")
+        }
+        clean_env["GIT_CONFIG_GLOBAL"] = os.devnull
+        self.enterContext(mock.patch.dict(os.environ, clean_env, clear=True))
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.child = self.repo / "nested folder"
+        self.child.mkdir()
+        self.root = self.repo / "AGENTS.md"
+        self.nested = self.child / "AGENTS.md"
+        _ = subprocess.run(["git", "init", "--quiet"], cwd=self.repo, check=True)
+
+    def test_unborn_branch_uses_current_files_and_index(self) -> None:
+        self.assertEqual(coverage.target_guides([self.child], []), {self.root: None})
+        _ = self.root.write_text("project")
+        _ = self.nested.write_text("feature")
+        _ = subprocess.run(["git", "add", "AGENTS.md"], cwd=self.repo, check=True)
+        self.assertEqual(
+            coverage.target_guides([self.child], []),
+            {self.root: b"project", self.nested: b"feature"},
+        )
+        self.root.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing project guide"):
+            _ = coverage.target_guides([self.child], [])
+
+    def test_staged_removal_is_not_an_absent_guide(self) -> None:
+        _ = subprocess.run(
+            ["git", "fast-import", "--quiet"],
+            cwd=self.repo,
+            check=True,
+            input=b"commit refs/heads/fixture\ncommitter Example <> 1000000000 +0000\ndata 4\nseed\nM 100644 inline AGENTS.md\ndata 5\nguide\n\ndone\n",
+        )
+        _ = subprocess.run(
+            ["git", "symbolic-ref", "HEAD", "refs/heads/fixture"],
+            cwd=self.repo,
+            check=True,
+        )
+        with self.assertRaisesRegex(ValueError, "Missing project guide"):
+            _ = coverage.target_guides([self.repo], [])
+
+    def test_broken_head_is_not_an_unborn_branch(self) -> None:
+        _ = self.root.write_text("project")
+        head = self.repo / ".git/HEAD"
+        ref = self.repo / ".git/refs/heads/invalid"
+        _ = head.write_text("ref: refs/heads/invalid\n")
+        _ = ref.write_text("broken\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            _ = coverage.target_guides([self.repo], [])
+        _ = head.write_text("1" * 40 + "\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            _ = coverage.target_guides([self.repo], [])
+
+    def test_new_file_and_second_project_do_not_repeat_ancestors(self) -> None:
+        _ = self.root.write_text("project")
+        _ = self.nested.write_text("feature")
+        peer = self.repo / "peer"
+        peer.mkdir()
+        _ = subprocess.run(["git", "init", "--quiet"], cwd=peer, check=True)
+        other = peer / "AGENTS.md"
+        _ = other.write_text("second")
+        target = self.child / "new.txt"
+        self.assertEqual(
+            list(coverage.target_guides([self.repo, self.child, peer], [target])),
+            [self.root, self.nested, other],
+        )
+        self.assertEqual(
+            list(coverage.target_guides([self.repo], [target])),
+            [self.root, self.nested],
+        )
+        self.assertEqual(list(coverage.target_guides([peer], [])), [other])
+        with self.assertRaises(FileNotFoundError):
+            _ = coverage.target_guides([target], [])
+        target.touch()
+        with self.assertRaises(ValueError):
+            _ = coverage.target_guides([self.repo], [target])
+
+    def test_no_partial_output_on_missing_or_ambiguous_authority(self) -> None:
+        _ = self.root.write_text("valid")
+        override_path = self.child / "AGENTS.override.md"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for text in ("", "replacement"):
+                _ = override_path.write_text(text)
+                with self.assertRaisesRegex(ValueError, "override"):
+                    coverage.read_guides([self.repo, self.child], [], index_only=False)
+            override_path.unlink()
+            _ = self.nested.write_text(" ")
+            with self.assertRaisesRegex(ValueError, "Empty"):
+                coverage.read_guides([self.child], [], index_only=True)
+            self.nested.unlink()
+            self.nested.symlink_to(Path(__file__).resolve())
+            with self.assertRaisesRegex(ValueError, "within"):
+                coverage.read_guides([self.child], [], index_only=True)
+            with (
+                mock.patch.object(Path, "read_bytes", side_effect=PermissionError),
+                self.assertRaises(PermissionError),
+            ):
+                coverage.read_guides([self.repo], [], index_only=False)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_index_reports_a_same_size_change_without_reprinting_the_text(self) -> None:
+        _ = self.root.write_text("Only this project")
+        _ = self.nested.write_text("first")
+        before = io.StringIO()
+        with contextlib.redirect_stdout(before):
+            coverage.read_guides([self.child], [], index_only=True)
+        _ = self.nested.write_text("later")
+        after = io.StringIO()
+        with contextlib.redirect_stdout(after):
+            coverage.read_guides([self.child], [], index_only=True)
+        self.assertNotEqual(before.getvalue(), after.getvalue())
+        self.assertNotIn("Only this project", after.getvalue())
+        full = io.StringIO()
+        with contextlib.redirect_stdout(full):
+            coverage.read_guides([self.child, self.root], [], index_only=False)
+        self.assertEqual(full.getvalue().count("Only this project"), 1)
+        self.assertIn("later", full.getvalue())
