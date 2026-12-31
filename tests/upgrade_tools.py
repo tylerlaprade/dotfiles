@@ -68,7 +68,8 @@ exec "$@"
             self.bin / "cargo",
             """printf 'cargo %s\\n' "$*" >> "$HOME/calls"
 case "$*" in
-    "install-update --all") exit 0 ;;
+    "install-update --version" | "install-update --all") test ! -f "$HOME/broken"; exit ;;
+    "binstall --force -y cargo-update") mv "$HOME/broken" "$HOME/repaired"; exit ;;
     "install-update --git other") echo "other  abc  git error: unavailable  No"; exit 0 ;;
     "install --list") cat "$HOME/installed"; exit ;;
     "install --git https://github.com/tylerlaprade/"*) ;;
@@ -89,6 +90,7 @@ printf '\\nrebuilt=1\\n' >> "$tool"
             "cw v0.1.0 (https://github.com/tylerlaprade/cw#92dabe47):\n"
         )
         self.cargo_calls = [
+            "cargo install-update --version",
             "cargo install-update --all",
             "cargo install --list",
             "cargo install --git https://github.com/tylerlaprade/session-guard",
@@ -187,11 +189,21 @@ exit 0
             (signed.st_ino, signed.st_mtime_ns, signed.st_size),
         )
 
+    def test_unlaunchable_cargo_updater_is_reinstalled_before_use(self) -> None:
+        (self.home / "broken").touch()
+        self.assertEqual(
+            self.upgrade(),
+            [
+                self.cargo_calls[0],
+                "cargo binstall --force -y cargo-update",
+                *self.cargo_calls[1:],
+            ],
+        )
+        self.assertEqual(self.upgrade(), self.cargo_calls)
+
     def test_path_and_missing_tools_stay_out_of_git_updates(self) -> None:
         self.installed.write_text("session-guard v0.1.0 (/workspace/session-guard):\n")
-        self.assertEqual(
-            self.upgrade(), ["cargo install-update --all", "cargo install --list"]
-        )
+        self.assertEqual(self.upgrade(), self.cargo_calls[:3])
 
     def test_other_git_installs_keep_their_sources_and_report_lookup_failures(
         self,

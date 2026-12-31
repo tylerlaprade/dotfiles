@@ -55,6 +55,9 @@
 	fi
 	upgrade "Rust" rustup update
 	if command -v cargo-install-update >/dev/null 2>&1; then
+		if ! cargo install-update --version; then
+			upgrade "Cargo updater" "$DOTFILES/scripts/bin/heavy" cargo binstall --force -y cargo-update
+		fi
 		upgrade "Cargo crates" "$DOTFILES/scripts/bin/heavy" cargo install-update --all
 		if installed=$(cargo install --list); then
 			while read -r crate version source <&3; do

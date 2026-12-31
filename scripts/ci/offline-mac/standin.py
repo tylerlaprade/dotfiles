@@ -388,6 +388,8 @@ def cargo(arguments: list[str], state: State) -> None:
     elif arguments[:2] == ["binstall", "-y"]:
         for crate in arguments[2:]:
             install_crate(state, crate)
+    elif arguments == ["install-update", "--version"]:
+        print("cargo-install-update 0.0.0")
     elif arguments != ["install-update", "--all"]:
         raise NoAnswerError
 
