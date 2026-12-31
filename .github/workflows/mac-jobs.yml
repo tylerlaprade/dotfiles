@@ -35,7 +35,7 @@ jobs:
       - name: Get the tools the scripts call, from Homebrew's bottles
         run: |
           brew update --quiet
-          brew install python rsync coreutils ripgrep shfmt shellcheck ruff pyrefly bun
+          brew install python rsync coreutils ripgrep shfmt shellcheck ruff pyrefly bun biome
       - name: Link the shared lint policy where the project configs extend it
         run: ln -s "$PWD/.config" ../../.config
       - name: Get the latest Kanata, whose simulator the kid lock test builds
