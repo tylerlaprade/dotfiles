@@ -105,9 +105,15 @@ class WaitingConnectionTest(unittest.TestCase):
 
 
 @final
-class WebHookTest(unittest.TestCase):
-    def test_web_pushes_run_the_project_checks(self) -> None:
+class StaticHookTest(unittest.TestCase):
+    def test_pushes_run_the_project_checks(self) -> None:
         for name, mode in (
+            ("commit-fix", "--clippy"),
+            ("train-game", "--clippy"),
+            ("nulspace-io", "--clippy"),
+            ("Fondly", "--python"),
+            ("blood-lab", "--blood"),
+            ("nulspace-blood", "--blood"),
             ("decision-queue", "--bun-check"),
             ("tylerlaprade.com", "--biome"),
             ("word-roots", "--biome"),

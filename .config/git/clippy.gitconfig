@@ -1,0 +1,5 @@
+[core]
+	sshCommand = ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4
+[hook "push-tests"]
+	event = pre-push
+	command = ~/.local/share/dotfiles/current/scripts/push-tests.py --clippy

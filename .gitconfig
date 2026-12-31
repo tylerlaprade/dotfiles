@@ -41,6 +41,18 @@
 	path = ~/Code/dotfiles/.config/git/claude-title.gitconfig
 [includeIf "gitdir:~/Code/cw/"]
 	path = ~/Code/dotfiles/.config/git/cw.gitconfig
+[includeIf "gitdir:~/Code/commit-fix/"]
+	path = ~/Code/dotfiles/.config/git/clippy.gitconfig
+[includeIf "gitdir:~/Code/train-game/"]
+	path = ~/Code/dotfiles/.config/git/clippy.gitconfig
+[includeIf "gitdir:~/Code/nulspace-io/"]
+	path = ~/Code/dotfiles/.config/git/clippy.gitconfig
+[includeIf "gitdir:~/Code/blood-lab/"]
+	path = ~/Code/dotfiles/.config/git/blood.gitconfig
+[includeIf "gitdir:~/Code/nulspace-blood/"]
+	path = ~/Code/dotfiles/.config/git/blood.gitconfig
+[includeIf "gitdir:~/Code/Fondly/"]
+	path = ~/Code/dotfiles/.config/git/python.gitconfig
 [includeIf "gitdir:~/Code/decision-queue/"]
 	path = ~/Code/dotfiles/.config/git/decision-queue.gitconfig
 [includeIf "gitdir:~/Code/tylerlaprade.com/"]
