@@ -15,7 +15,7 @@ commit on its own branch that contains COMMIT. Another branch's run of the same 
 commit.
 
 A run that failed only because GitHub never gave its jobs a machine checked nothing, so it is no failure. Neither is a
-canceled run in which a job never got a machine, unless another of its jobs failed, which makes it one. No retry is sure
+canceled run in which a job never got a machine, unless another of its jobs failed or ran out of time, which makes it one. No retry is sure
 to follow a canceled run, so the wait doesn't go on for one. It gives way
 to a newer run the same way. With none, its retry is still to come, so the wait goes on, or for a run that needs a Mac,
 ends without it and says so.
@@ -74,6 +74,7 @@ NEVER_STARTED = (
     "The job was not acquired by Runner of type hosted",
     "The job has exceeded the maximum execution time while awaiting a runner",
 )
+TIMED_OUT = "The job has exceeded the maximum execution time of "
 RUNS = "repos/{owner}/{repo}/actions/runs"
 CHECK_RUNS = "repos/{owner}/{repo}/check-runs"
 WORKFLOWS = "repos/{owner}/{repo}/actions/workflows?per_page=100"
@@ -214,12 +215,18 @@ class GitHub:
         answer = read(f"{RUNS}/{run.get('id')}/jobs?per_page=100")
         return cast("list[JSON]", json.loads(answer.body)["jobs"])
 
-    def never_got_a_machine(self, job: JSON) -> bool:
+    def was_told(self, job: JSON, words: str | tuple[str, ...]) -> bool:
         answer = read(f"{CHECK_RUNS}/{job.get('id')}/annotations")
         return any(
-            str(note.get("message")).startswith(NEVER_STARTED)
+            str(note.get("message")).startswith(words)
             for note in cast("list[JSON]", json.loads(answer.body))
         )
+
+    def never_got_a_machine(self, job: JSON) -> bool:
+        return self.was_told(job, NEVER_STARTED)
+
+    def failed(self, job: JSON) -> bool:
+        return job.get("conclusion") != CANCELLED or self.was_told(job, TIMED_OUT)
 
     def judged(self, run: JSON) -> JSON:
         conclusion = run.get("conclusion")
@@ -247,8 +254,7 @@ class GitHub:
         had_one = [job for job in unpassed if not self.never_got_a_machine(job)]
         if len(had_one) == len(unpassed):
             return CANCELLED
-        failed = any(job.get("conclusion") != CANCELLED for job in had_one)
-        return FAILURE if failed else CANCELED_WITHOUT_ONE
+        return FAILURE if any(map(self.failed, had_one)) else CANCELED_WITHOUT_ONE
 
     def workflows_started_by(self, run: JSON) -> list[str]:
         number = run.get("id")

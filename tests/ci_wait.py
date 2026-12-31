@@ -44,7 +44,7 @@ if "/jobs?" in path:
     jobs = [{"id": 5 + place, "steps": steps, "conclusion": end} for place, end in enumerate(ended)]
     answer(200, [], {"jobs": jobs})
 if path.endswith("/check-runs/6/annotations"):
-    answer(200, [], [{"message": "The run was canceled by @github-actions[bot]."}])
+    answer(200, [], json.loads((state / "other_annotations.json").read_text()))
 if path.endswith("/check-runs/5/annotations"):
     answer(200, [], json.loads((state / "annotations.json").read_text()))
 if "&head_sha=" in path:
@@ -113,6 +113,7 @@ def on_a_mac(status: str, conclusion: str = "") -> dict[str, str]:
 NO_MACHINE = (
     "The job was not acquired by Runner of type hosted even after multiple attempts"
 )
+HUNG = "The job has exceeded the maximum execution time of 1h30m0s"
 WAITED_A_DAY = "The job has exceeded the maximum execution time while awaiting a runner for 24h0m0s"
 
 HANG_SECONDS = 120
@@ -123,6 +124,7 @@ class CiWaitTest(unittest.TestCase):
     environment: dict[str, str]
     annotation: str = "Process completed with exit code 1."
     crowded_out: tuple[dict[str, str], ...] = ()
+    other_annotation: str = "The run was canceled by @github-actions[bot]."
     jobs: tuple[str, ...] = ("failure",)
 
     @override
@@ -152,6 +154,9 @@ class CiWaitTest(unittest.TestCase):
         steps: tuple[dict[str, str], ...] = (),
     ) -> subprocess.CompletedProcess[str]:
         _ = (self.state / "jobs.json").write_text(json.dumps(self.jobs))
+        _ = (self.state / "other_annotations.json").write_text(
+            json.dumps([{"message": self.other_annotation}])
+        )
         _ = (self.state / "annotations.json").write_text(
             json.dumps([{"message": self.annotation}])
         )
@@ -646,6 +651,18 @@ class CiWaitTest(unittest.TestCase):
                 self.assertEqual(done.returncode, status, done.stdout + done.stderr)
                 self.assertIn(said, done.stdout)
                 self.assertEqual("Offline Mac" in done.stdout, said != "", done.stdout)
+
+    def test_a_job_that_hung_is_a_failure_beside_one_no_mac_took(self) -> None:
+        self.jobs = ("cancelled", "cancelled")
+        self.other_annotation = HUNG
+        for annotation in (NO_MACHINE, WAITED_A_DAY):
+            with self.subTest(annotation=annotation):
+                self.annotation = annotation
+                done = self.wait_given(
+                    [[push_run(), on_a_mac("completed", "cancelled")]]
+                )
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertNotIn("got no machine", done.stdout)
 
     def test_a_wait_for_a_canceled_run_no_mac_took_ends_at_once(self) -> None:
         self.annotation = NO_MACHINE
