@@ -51,6 +51,8 @@
 	path = ~/Code/dotfiles/.config/git/blood.gitconfig
 [includeIf "gitdir:~/Code/nulspace-blood/"]
 	path = ~/Code/dotfiles/.config/git/blood.gitconfig
+[includeIf "gitdir:~/Code/good-as-new/"]
+	path = ~/Code/dotfiles/.config/git/python-compile.gitconfig
 [includeIf "gitdir:~/Code/Fondly/"]
 	path = ~/Code/dotfiles/.config/git/python.gitconfig
 [includeIf "gitdir:~/Code/decision-queue/"]

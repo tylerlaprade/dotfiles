@@ -112,6 +112,7 @@ class StaticHookTest(unittest.TestCase):
             ("train-game", "--clippy"),
             ("nulspace-io", "--clippy"),
             ("Fondly", "--python"),
+            ("good-as-new", "--python-compile"),
             ("blood-lab", "--blood"),
             ("nulspace-blood", "--blood"),
             ("decision-queue", "--bun-check"),
