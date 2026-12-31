@@ -817,6 +817,7 @@ class StaticCheck(StrEnum):
     BUN = "--bun-check"
     CLIPPY = "--clippy"
     PYTHON = "--python"
+    PYTHON_COMPILE = "--python-compile"
     BLOOD = "--blood"
 
 
@@ -874,6 +875,9 @@ def check_static_push(mode: StaticCheck, commit: str, working_tree: Path) -> int
                 "--target-dir",
                 str(working_tree / "target"),
             ]
+        case StaticCheck.PYTHON_COMPILE:
+            paths = (":(glob)**/*.py",)
+            command = [PYTHON, "-Werror", "-m", "compileall", "-q", "-j", "2", "."]
         case StaticCheck.PYTHON:
             paths = (":(glob)**/*.py*", "pyrefly.toml")
             command = [

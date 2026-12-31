@@ -811,6 +811,20 @@ grep -q typed fresh/tool.py
             ["check", "format", "check", "format"],
         )
 
+    def test_creative_scripts_compile_without_importing_or_running_the_renderer(
+        self,
+    ) -> None:
+        self.start_project_check("--python-compile")
+        source = "room in 3D/shot.py"
+        broken = self.commit({source: "def render(\n"})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(broken))
+        fixed = self.commit(
+            {source: 'import bpy\nraise RuntimeError("must not run")\n'}
+        )
+        self.assertEqual(self.push().returncode, 0)
+        self.assertTrue(self.remote_has(fixed))
+
     def test_clippy_checks_the_locked_project_at_the_pushed_revision(self) -> None:
         self.start_project_check("--clippy")
         self.install_tool(
