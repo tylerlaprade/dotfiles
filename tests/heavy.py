@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import pty
 import select
 import signal
 import subprocess
@@ -49,6 +50,16 @@ try:
     fcntl.lockf(descriptor, (fcntl.LOCK_SH if sys.argv[2:] == ["shared"] else fcntl.LOCK_EX) | fcntl.LOCK_NB)
 except OSError:
     sys.exit(1)
+"""
+RUN_ONE_JOB = """
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+spec = spec_from_file_location("heavy", sys.argv[1])
+gate = module_from_spec(spec)
+spec.loader.exec_module(gate)
+gate.SLOTS = Path(sys.argv[2])
+sys.exit(gate.run(["/bin/sh", "-c", sys.argv[3]]))
 """
 REPORT_GROUP = """
 import os, sys
@@ -1675,6 +1686,37 @@ class Gate(unittest.TestCase):
             os.close(held)
             self.assertEqual(subprocess.run(probe, check=False).returncode, 0)
             self.assertIsNone(gate.held_snapshot(GATE))
+
+    def test_a_job_that_asks_for_the_terminal_fails_instead_of_stopping(self) -> None:
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execv(
+                sys.executable,
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    RUN_ONE_JOB,
+                    str(GATE),
+                    str(self.slots),
+                    "read line </dev/tty; echo went on",
+                ],
+            )
+        said = b""
+        try:
+            while (
+                b"went on" not in said
+                and len(select.select([terminal], [], [], REPLY_SECONDS)[0]) > 0
+            ):
+                said += os.read(terminal, 4096)
+        except OSError:
+            pass
+        finally:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+            os.close(terminal)
+            _ = os.waitpid(pid, 0)
+        self.assertIn(b"went on", said)
 
     def test_job_runs_in_its_own_process_group(self) -> None:
         seen = self.slots / "group"

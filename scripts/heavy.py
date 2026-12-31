@@ -1275,7 +1275,7 @@ def run(
         job = subprocess.Popen(
             command,
             env=os.environ | {INSIDE_JOB: "1", JOB_STARTED: str(recorded["started"])},
-            process_group=0,
+            start_new_session=True,
         )
     except FileNotFoundError:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
