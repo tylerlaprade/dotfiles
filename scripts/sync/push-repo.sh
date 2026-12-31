@@ -13,14 +13,18 @@ repo=$1
 transport="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/git-transport.gitconfig"
 git_remote=(git -C "$repo" -c "include.path=$transport")
 pushing=$(git -C "$repo" rev-parse HEAD)
+upstream=$(git -C "$repo" rev-parse '@{upstream}')
 "${git_remote[@]}" push --quiet && exit 0
 "${git_remote[@]}" fetch --quiet
 counts=$(git -C "$repo" rev-list --left-right --count "@{upstream}...$pushing")
 read -r newer unpushed <<<"$counts"
+fetched=$(git -C "$repo" rev-parse '@{upstream}')
 if ((unpushed == 0)); then
   echo "Another push already took ${repo##*/}'s commits to its upstream."
 elif ((newer > 0)); then
   echo "Another push of ${repo##*/} landed first, so the next run merges it and pushes this Mac's commits."
+elif [[ $fetched != "$upstream" ]]; then
+  "${git_remote[@]}" push --quiet
 else
   exit 1
 fi

@@ -107,6 +107,31 @@ class PushRepoTest(unittest.TestCase):
             "Another push already took checkout's commits to its upstream.\n",
         )
 
+    def test_the_commits_another_push_left_behind_go_out_in_one_more(self) -> None:
+        self.commit(self.checkout, "taken")
+        taken = self.git(self.checkout, "rev-parse", "HEAD")
+        self.commit(self.checkout, "left behind")
+        branch = self.git(self.checkout, "branch", "--show-current")
+        already_took = shlex.join(
+            ["git", "-C", str(self.origin), "cat-file", "-e", taken]
+        )
+        take_the_first = shlex.join(
+            [
+                "git",
+                "-C",
+                str(self.origin),
+                "fetch",
+                "--quiet",
+                str(self.checkout),
+                f"{taken}:refs/heads/{branch}",
+            ]
+        )
+        self.while_pushing(f"{already_took} 2>/dev/null || {take_the_first}")
+        result = self.push()
+        self.assertIn("cannot lock ref", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.upstream(), self.git(self.checkout, "rev-parse", "HEAD"))
+
     def test_a_commit_made_while_another_push_took_these_is_left_to_the_next_run(
         self,
     ) -> None:
