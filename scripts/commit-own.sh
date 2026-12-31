@@ -289,9 +289,9 @@ if [[ -n $unfinished ]]; then
   index_lock=$real_index.lock
   landed_commit=$unfinished_commit
   update_shared_index
-  finished=yes
   rm -f "$unfinished/state" "$unfinished/index-when-called" "$unfinished/patch"
   rmdir "$unfinished"
+  finished=yes
   exit
 fi
 
