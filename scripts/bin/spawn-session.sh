@@ -215,8 +215,22 @@ check_effort() {
 
 background_job_line="For a noninteractive job expected to outlast this turn, use \`codex-job check heavy ./check\`. Replace check with a short label and heavy ./check with the command, keeping heavy where required. Run ci-wait on its own. Continue independent work. Once only the notice remains, end the turn with the log path instead of polling. On wake, verify the attempt, the exit file beside output.log, the log and the actual result. After verification, discard only reproducible successful output you no longer need. Retry only a missing notice with \`codex-job --notify ATTEMPT\`. For jobs without a reliable notice, keep one waiter."
 
+open_rex_tab() {
+  local spawned=$1 option=$2 error result=0 retry="Retry the original command in Workers"
+  local limit="limit reached: the session already has its maximum of 64 windows; close one before opening another (status=409 code=conflict)"
+  error=$(rex-tab ${host:+-S "$host"} ${spawned:+--spawned "$spawned"} "$folder" "$command_line" "$label" "$rex_session" 2>&1 >&3) || result=$?
+  [[ -z "$error" ]] || printf '%s\n' "$error" >&2
+  if [[ "$result" != 0 && "$rex_session" == Workers && "$error" == *"$limit" ]]; then
+    [[ -z "$option" ]] || retry+=" with $option $spawned"
+    echo "spawn-session: Workers on ${host:-this Mac} is full. Keep Projects for conversations Tyler needs to open." >&2
+    echo "Review your own finished workers. If none can close, ask Bossman to coordinate with the other owners. $retry once a slot opens." >&2
+  fi
+  return "$result"
+} 3>&1
+
 spawn_codex() {
   local name="" new_name="" resumed="" model="" effort="" option="" value="" created="" session_id="" block="" label="" caller="" spawner="" worker="" lead_reason=""
+  local retry_option=""
   local runtime="$HOME/.local/share/agents/current/bossman/bin/codex-send"
   local on_host="$HOME/.local/share/agents/current/bossman/bin/on-host"
   local -a provider=("$runtime")
@@ -266,6 +280,7 @@ spawn_codex() {
       create=--create-worker
     fi
     created=$("${provider[@]}" "$create" "$folder" "$name" ${model:+"$model"}) || return
+    retry_option=--resume
     session_id=$(jq -er '.threadId' <<<"$created") || return
     if [[ "$spawner" != null ]]; then
       mkdir -p "$HOME/.local/state/agents"
@@ -293,7 +308,7 @@ spawn_codex() {
   if [[ -n "$lead" && "$lead" != Bossman* ]]; then
     label="$lead › $name"
   fi
-  block=$(rex-tab ${host:+-S "$host"} --spawned "$session_id" "$folder" "$command_line" "$label" "$rex_session") || return
+  block=$(set -e; open_rex_tab "$session_id" "$retry_option")
   echo "spawn-session: Codex session $session_id" >&2
   echo "$block"
   if [[ -n "$brief" || -n "$effort" ]]; then
@@ -444,6 +459,7 @@ fi
 set -- ${claude_options[@]+"${claude_options[@]}"}
 
 fresh=1
+retry_option=
 session_id=
 session_name=
 resumed=
@@ -504,6 +520,7 @@ if [[ -n "$lead_reason" ]]; then
   require_lead_starter "$lead_reason" "$caller"
 fi
 if [[ -n "$fresh" && -z "$session_id" && ( -n "$spawner" || -n "$workspace" || -n "$brief" ) ]]; then
+  retry_option=--session-id
   session_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
   set -- "$@" --session-id "$session_id"
 fi
@@ -570,7 +587,8 @@ if rex-path >/dev/null 2>&1; then
   fi
   spawned=${session_id:-$resumed}
   [[ -z "$unnamed_resume" ]] || spawned=
-  exec rex-tab ${host:+-S "$host"} ${spawned:+--spawned "$spawned"} "$folder" "$command_line" "$label" "$rex_session"
+  open_rex_tab "$spawned" "$retry_option"
+  exit
 fi
 
 guard="$HOME/.cargo/bin/session-guard"
