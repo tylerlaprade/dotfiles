@@ -54,10 +54,11 @@ claude() {
   local _args=("$@") _resuming=false
 
   # A worker spawn-session recorded compacts sooner than a lead, however its session is started or resumed.
-  local _session= _previous= _spawns
+  local _session= _previous= _spawns _worker= _fresh=
   for _arg in "${_args[@]}"; do
     case $_previous in --session-id|--resume|-r) _session=$_arg ;; esac
     case $_arg in --session-id=*|--resume=*) _session=${_arg#*=} ;; esac
+    case $_arg in --session-id|--session-id=*) _fresh=1 ;; esac
     _previous=$_arg
   done
   if [[ -n $_session ]]; then
@@ -67,9 +68,10 @@ claude() {
       return 1
     fi
     for _spawns in ~/.local/state/agents/spawned-sessions.jsonl(N) ~/.local/state/agents/bossman-deputies/*.spawns.jsonl(N); do
-      [[ $(<$_spawns) == *"{\"session\":\"$_session\",\"worker\":true,"* ]] && local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
+      [[ $(<$_spawns) == *"{\"session\":\"$_session\",\"worker\":true,"* ]] && _worker=1
     done
   fi
+  [[ -n $_worker ]] && local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
 
   while true; do
     # Gate check (skip on resume — we already waited for reset)
@@ -125,7 +127,9 @@ claude() {
       _monitor=$!
     fi
 
-    command claude --allow-dangerously-skip-permissions "${_args[@]}"
+    local -a _keep_phone_choice=()
+    [[ -n $_worker && -z $_fresh ]] && _keep_phone_choice=(--settings '{"remoteControlAtStartup":false}')
+    command claude --allow-dangerously-skip-permissions "${_keep_phone_choice[@]}" "${_args[@]}"
     local _exit=$?
     [ -n "$_monitor" ] && { kill $_monitor 2>/dev/null; wait $_monitor 2>/dev/null; }
 
@@ -152,7 +156,7 @@ claude() {
     rm -f "$_killed"
     local _resume_prompt="The overage gate paused this session at the rate limit. The limit has now reset. Continue where you left off."
     _args=(-c "$_resume_prompt")
-    _resuming=true
+    _resuming=true _fresh=
     [ -n "$REX_BLOCK" ] && mkdir -p ~/.local/state/agents/agent-typed && print -rn -- "\"$_resume_prompt" > ~/.local/state/agents/agent-typed/"${REX_BLOCK#block:}"
   done
 }

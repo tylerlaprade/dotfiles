@@ -56,16 +56,19 @@ print -r -- '{"session":"remote-worker","worker":true,"spawner":{"name":"Queen"}
     > "$fixture/.local/state/agents/bossman-deputies/queen.spawns.jsonl"
 
 run_wrapper --resume worker-session
-[[ $(<"$fixture/calls") == $'arg:--allow-dangerously-skip-permissions\narg:--resume\narg:worker-session\nwindow:300000' ]] || exit 1
+[[ $(<"$fixture/calls") == $'arg:--allow-dangerously-skip-permissions\narg:--settings\narg:{"remoteControlAtStartup":false}\narg:--resume\narg:worker-session\nwindow:300000' ]] || exit 1
 
 for launch in '--session-id worker-session' '--resume=worker-session' '-r worker-session' '--resume remote-worker'; do
     run_wrapper ${=launch}
     [[ $(<"$fixture/calls") == *$'\nwindow:300000' ]] || { print -u2 -- "No worker window for $launch"; exit 1; }
+    [[ $launch == --session-id* || $(<"$fixture/calls") == *remoteControlAtStartup* ]] || { print -u2 -- "Remote Control would turn on for $launch"; exit 1; }
+    [[ $launch != --session-id* || $(<"$fixture/calls") != *remoteControlAtStartup* ]] || { print -u2 -- "spawn-session's setting was repeated for $launch"; exit 1; }
 done
 
 for launch in '--resume lead-session' '--resume unrecorded-session' '-c'; do
     run_wrapper ${=launch}
     [[ $(<"$fixture/calls") != *window:* ]] || { print -u2 -- "A worker window for $launch"; exit 1; }
+    [[ $(<"$fixture/calls") != *remoteControlAtStartup* ]] || { print -u2 -- "Remote Control was set for $launch"; exit 1; }
 done
 
 mkdir -p "$fixture/.local/share/agents/current/ended"

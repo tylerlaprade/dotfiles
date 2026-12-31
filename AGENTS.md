@@ -437,6 +437,10 @@
   else in the shell, or when no record shows that a lead ended the session or
   that session-guard gave it up. `~/.local/state/agents/spawned-tabs/<block>`
   says which. `rex-tab` without `--spawned` opens a tab that never closes itself.
+- Tyler's phone lists each Claude session that has Remote Control on. `spawn-session` starts a worker with it off
+  unless `leads on-phone` finds its name in agents' `leads.json`, as a lead or under `phone`. `/remote-control` in a
+  session turns it on or off, and a resumed worker keeps that choice. Its questions still reach its lead, and
+  `agent-send` still reaches it.
 - Workers share the Mac and the project with other sessions. Get approval before
   installing, removing or downloading a tool on the Mac or adding a project
   dependency.

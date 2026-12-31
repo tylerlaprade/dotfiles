@@ -16,6 +16,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 HELPERS = REPOSITORY / "scripts/bin"
 LOCKED_OUT = 1
 LEAD_MARK = "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}"
+OFF_THE_PHONE = ["--settings", '{"remoteControlAtStartup":false}']
 UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 BRIEF_HOOK = REPOSITORY / ".claude/hooks/brief.sh"
 CLAUDE_PID = "4242"
@@ -73,6 +74,7 @@ class SpawnSessionTest(unittest.TestCase):
             'printf "%s\\n" "$*" >> "$CALLS.leads"\n'
             'case "$1" in\n'
             '  is-lead) [ "$2" = Queen ] ;;\n'
+            '  on-phone) [ "$2" = Rook ] ;;\n'
             '  actor) cat "$CALLS.actor" ;;\n'
             '  identity) case "$2" in\n'
             '    lead-session) echo \'{"name":"Queen","registeredLead":"Queen"}\' ;;\n'
@@ -802,7 +804,7 @@ class SpawnSessionTest(unittest.TestCase):
         )
         self.assertEqual(
             typed[0],
-            f"|send -b block:1 claude --name Lobby\\ design --model opus --session-id {owner} --permission-mode auto\n\n",
+            f'|send -b block:1 claude --name Lobby\\ design --model opus --session-id {owner} --settings \\{{\\"remoteControlAtStartup\\":false\\}} --permission-mode auto\n\n',
         )
         self.assertRegex(owner, r"^[0-9a-f-]{36}$")
 
@@ -1405,7 +1407,8 @@ class SpawnSessionTest(unittest.TestCase):
                     ["claude", "--name", name, "--model", "opus", "--session-id"],
                 )
                 self.assertEqual(
-                    typed[7:], ["--permission-mode", "auto"] if worker else []
+                    typed[7:],
+                    [*OFF_THE_PHONE, "--permission-mode", "auto"] if worker else [],
                 )
                 session = typed[6]
                 marked = f'{{"session":"{session}","worker":true,'
@@ -1439,6 +1442,44 @@ class SpawnSessionTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("auto", self.typed_command())
+
+    def test_a_worker_stays_off_the_phone_unless_tyler_talks_to_it(self) -> None:
+        self.caller(CLAUDE_PID, "Queen")
+        for name, given, settings in (
+            ("Kid tabs", (), {"remoteControlAtStartup": False}),
+            (
+                "Kid tabs",
+                ("--settings", '{"model":"sonnet"}'),
+                {"remoteControlAtStartup": False, "model": "sonnet"},
+            ),
+            (
+                "Kid tabs",
+                ('--settings={"remoteControlAtStartup":true}',),
+                {"remoteControlAtStartup": True},
+            ),
+            ("Rook", (), None),
+            ("Rook", ("--settings", '{"model":"sonnet"}'), {"model": "sonnet"}),
+        ):
+            with self.subTest(name=name, given=given):
+                result = self.run_command(
+                    "spawn-session",
+                    str(self.folder),
+                    "--name",
+                    name,
+                    "--model",
+                    "opus",
+                    *given,
+                    CLAUDE_PID=CLAUDE_PID,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                typed = self.typed_command()
+                self.assertEqual(
+                    typed.count("--settings"), 0 if settings is None else 1
+                )
+                if settings is not None:
+                    self.assertEqual(
+                        json.loads(typed[typed.index("--settings") + 1]), settings
+                    )
 
     def test_a_session_no_lead_started_leaves_no_record(self) -> None:
         result = self.run_command(

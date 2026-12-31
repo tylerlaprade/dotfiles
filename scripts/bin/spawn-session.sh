@@ -139,6 +139,29 @@ classify_worker() {
   esac
 }
 
+keep_off_phone() {
+  local phone_check=0 settings='{}' option
+  phone_options=()
+  while (( $# > 0 )); do
+    option=$1
+    shift
+    case $option in
+      --settings=*) settings=${option#--settings=} ;;
+      --settings) settings=${1:?--settings takes a file or JSON}; shift ;;
+      *) phone_options+=("$option") ;;
+    esac
+  done
+  "$HOME/.local/share/agents/current/bossman/bin/leads" on-phone "$session_name" || phone_check=$?
+  case $phone_check in
+    0) [[ "$settings" == '{}' ]] || phone_options+=(--settings "$settings"); return ;;
+    1) ;;
+    *) echo "spawn-session: leads on-phone exited $phone_check, so whether Tyler's phone should list this session is unknown" >&2; return 1 ;;
+  esac
+  [[ "$settings" == \{* ]] || settings=$(<"$settings")
+  settings=$(jq -c '{remoteControlAtStartup: false} + .' <<<"$settings")
+  phone_options+=(--settings "$settings")
+}
+
 host_leads=("$HOME/.local/share/agents/current/bossman/bin/leads")
 [[ -z "$host" ]] || host_leads=("$HOME/.local/share/agents/current/bossman/bin/on-host" "$host" leads)
 
@@ -499,6 +522,10 @@ if [[ -n "$workspace" ]]; then
 fi
 # ~/Code/agents/lib/leads.py gives a session to the lead that spawned it when no lead claims it by name or folder.
 if [[ -n "$fresh" && -n "$spawner" ]]; then
+  if [[ "$worker" == true ]]; then
+    keep_off_phone "$@"
+    set -- "${phone_options[@]}"
+  fi
   spawns="$HOME/.local/state/agents/spawned-sessions.jsonl"
   jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" \
     '{session: $session} + (if $worker then {worker: true} else {} end)
