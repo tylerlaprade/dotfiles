@@ -70,9 +70,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, assert_never, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -766,13 +767,17 @@ def outside_git() -> dict[str, str]:
 
 
 def check_snapshot(
-    name: str, commit: str, command: list[str], modules: Path | None = None
+    name: str,
+    commit: str,
+    command: list[str],
+    modules: Path | None = None,
+    paths: tuple[str, ...] = (),
 ) -> bool:
     with tempfile.TemporaryDirectory() as home:
         checkout = Path(home) / "Code" / name
         checkout.mkdir(parents=True)
         archive = subprocess.run(
-            ["git", "archive", commit], check=True, capture_output=True
+            ["git", "archive", commit, "--", *paths], check=True, capture_output=True
         )
         _ = subprocess.run(
             ["tar", "-x", "-C", checkout], input=archive.stdout, check=True
@@ -807,23 +812,80 @@ def check_snapshot(
     return False
 
 
-def check_web_push(mode: str, commit: str, working_tree: Path) -> int:
-    if git("ls-tree", "--name-only", "--full-tree", commit, "biome.jsonc") == "":
+class StaticCheck(StrEnum):
+    BIOME = "--biome"
+    BUN = "--bun-check"
+    CLIPPY = "--clippy"
+    PYTHON = "--python"
+    BLOOD = "--blood"
+
+
+def check_blood_packages() -> int:
+    compiler = Path.home() / ".blood/bin/blood"
+    if not compiler.is_file():
+        say(f"push-tests: install Blood at {compiler} before checking Blood packages")
+        return 1
+    packages = sorted(Path.cwd().rglob("package.blood"))
+    if len(packages) == 0:
+        say("push-tests: no package.blood in the pushed revision")
+        return 1
+    for package in packages:
+        for action in ("check", "lint"):
+            result = subprocess.run(
+                [compiler, action],
+                cwd=package.parent,
+                env={**os.environ, "BLOOD_JOBS": "2"},
+                check=False,
+            )
+            if result.returncode != 0:
+                say(
+                    f"push-tests: blood {action} failed for {package.relative_to(Path.cwd())}"
+                )
+                return result.returncode
+    return 0
+
+
+def check_static_push(mode: StaticCheck, commit: str, working_tree: Path) -> int:
+    modules = None
+    paths: tuple[str, ...] = ()
+    heavy = [str(HEAVY), "--pre-push"]
+    if (
+        mode in {StaticCheck.BIOME, StaticCheck.BUN}
+        and git("ls-tree", "--name-only", "--full-tree", commit, "biome.jsonc") == ""
+    ):
         say(f"push-tests: {commit[:8]} has no biome.jsonc for the shared lint policy")
         return 1
     match mode:
-        case "--biome":
+        case StaticCheck.BIOME:
             command = ["biome", "check", "--error-on-warnings", "."]
-            modules = None
-        case "--bun-check":
+        case StaticCheck.BUN:
             modules = working_tree / "node_modules"
             if not modules.is_dir():
                 say("push-tests: run bun install before checking the project")
                 return 1
-            command = [str(HEAVY), "--pre-push", "bun", "run", "check"]
+            command = [*heavy, "bun", "run", "check"]
+        case StaticCheck.CLIPPY:
+            command = [
+                *heavy,
+                "cargo",
+                "clippy",
+                "--locked",
+                "--jobs=2",
+                "--target-dir",
+                str(working_tree / "target"),
+            ]
+        case StaticCheck.PYTHON:
+            paths = (":(glob)**/*.py*", "pyrefly.toml")
+            command = [
+                "/bin/sh",
+                "-ec",
+                "ruff check . && ruff format --check . && pyrefly check .",
+            ]
+        case StaticCheck.BLOOD:
+            command = [*heavy, str(Path(__file__).resolve()), "--blood-packages"]
         case _:
-            raise ValueError(f"Unknown web check: {mode}")
-    if not check_snapshot(working_tree.name, commit, command, modules):
+            assert_never(mode)
+    if not check_snapshot(working_tree.name, commit, command, modules, paths):
         return 1
     say(f"push-tests: {working_tree.name} checks passed on {commit[:8]}")
     return 0
@@ -1030,6 +1092,8 @@ def main() -> int:
                 )
             ],
         )
+    if sys.argv[1:2] == ["--blood-packages"]:
+        return check_blood_packages()
     if sys.argv[1:2] == ["--check"]:
         return run_check(Path(sys.argv[2]))
     if sys.argv[1:2] == ["--covering"]:
@@ -1054,9 +1118,12 @@ def check_refs(mode: str) -> int:
             return 1
     if not all(workflows_parse(commit) for commit in pushed):
         return 1
-    if mode in {"--biome", "--bun-check"}:
+    if mode in StaticCheck:
         return max(
-            (check_web_push(mode, commit, working_tree) for commit in pushed),
+            (
+                check_static_push(StaticCheck(mode), commit, working_tree)
+                for commit in pushed
+            ),
             default=0,
         )
     return max(

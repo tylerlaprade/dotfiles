@@ -763,8 +763,8 @@ cat "$HOME/weather"
 
 
 @final
-class WebPushTestsTest(ScratchPush):
-    def start_web(self, mode: str) -> None:
+class StaticPushTestsTest(ScratchPush):
+    def start_project_check(self, mode: str) -> None:
         self.start({"biome.jsonc": "{}", "src/card.js": "pass"})
         self.env["PATH"] = f"{self.hook.parent}:{self.env['PATH']}"
         _ = self.git(
@@ -780,8 +780,87 @@ class WebPushTestsTest(ScratchPush):
         _ = tool.write_text("#!/bin/sh\nset -e\n" + body)
         tool.chmod(0o755)
 
+    def test_python_checks_include_new_modules_but_leave_media_out_of_the_snapshot(
+        self,
+    ) -> None:
+        self.start_project_check("--python")
+        self.install_tool(
+            "ruff",
+            """
+test ! -e media/movie.mov
+test -f pyrefly.toml
+echo "$1" >> "$HOME/ruff-runs"
+""",
+        )
+        self.install_tool(
+            "pyrefly",
+            """
+[ "$*" = "check ." ]
+grep -q typed fresh/tool.py
+""",
+        )
+        commit = self.commit(
+            {"pyrefly.toml": "", "media/movie.mov": "large", "fresh/tool.py": "wrong"}
+        )
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(commit))
+        _ = self.commit({"fresh/tool.py": "typed"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(
+            (self.home / "ruff-runs").read_text().splitlines(),
+            ["check", "format", "check", "format"],
+        )
+
+    def test_clippy_checks_the_locked_project_at_the_pushed_revision(self) -> None:
+        self.start_project_check("--clippy")
+        self.install_tool(
+            "cargo",
+            """
+[ "$1" = clippy ]
+[ "$2" = --locked ]
+[ "$3" = --jobs=2 ]
+[ "$4" = --target-dir ]
+test -f Cargo.lock
+grep -q finished src/main.rs
+""",
+        )
+        revision = self.commit(
+            {"Cargo.toml": "[package]", "Cargo.lock": "", "src/main.rs": "placeholder"}
+        )
+        self.write({"src/main.rs": "finished"})
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(revision))
+        _ = self.commit({"src/main.rs": "finished"})
+        self.assertEqual(self.push().returncode, 0)
+
+    def test_blood_checks_nested_packages_and_refuses_a_lint_failure(self) -> None:
+        self.start_project_check("--blood")
+        compiler = self.home / ".blood/bin/blood"
+        compiler.parent.mkdir(parents=True)
+        _ = compiler.write_text("""#!/bin/sh
+echo "${PWD##*/} $1" >> "$HOME/checked"
+[ "$1" = check ] || grep -q clean main.blood
+""")
+        compiler.chmod(0o755)
+        revision = self.commit(
+            {
+                "package.blood": "root",
+                "main.blood": "clean",
+                "shader/package.blood": "nested",
+                "shader/main.blood": "bad",
+            }
+        )
+        self.assertNotEqual(self.push().returncode, 0)
+        self.assertFalse(self.remote_has(revision))
+        _ = self.commit({"shader/main.blood": "clean"})
+        self.assertEqual(self.push().returncode, 0)
+        self.assertEqual(
+            (self.home / "checked").read_text().splitlines()[-4:],
+            ["work check", "work lint", "shader check", "shader lint"],
+        )
+
     def test_checks_the_commit_not_an_unrelated_working_change(self) -> None:
-        self.start_web("--biome")
+        self.start_project_check("--biome")
         self.install_tool(
             "biome",
             """
@@ -803,7 +882,7 @@ grep -q pass src/card.js
         self.assertTrue(self.remote_has(fixed))
 
     def test_no_project_policy_does_not_silently_select_defaults(self) -> None:
-        self.start_web("--biome")
+        self.start_project_check("--biome")
         self.install_tool("biome", "exit 0\n")
         _ = self.git("rm", "biome.jsonc")
         commit = self.commit({})
@@ -811,7 +890,7 @@ grep -q pass src/card.js
         self.assertFalse(self.remote_has(commit))
 
     def test_bun_checks_use_the_installed_modules_and_fail_closed(self) -> None:
-        self.start_web("--bun-check")
+        self.start_project_check("--bun-check")
         self.install_tool(
             "bun",
             """
