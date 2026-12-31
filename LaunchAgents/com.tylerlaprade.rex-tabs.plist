@@ -8,12 +8,12 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.tylerlaprade.rex-mute-workers</string>
+	<string>com.tylerlaprade.rex-tabs</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
 		<string>-c</string>
-		<string>log="$HOME/Library/Logs/rex-mute-workers.log"; kept=$(tail -n 1000 "$log") &amp;&amp; printf '%s\n' "$kept" &gt; "$log"; PATH="$HOME/.local/bin:/usr/bin:/bin" rex=$(rex-path) &amp;&amp; exec "$rex" --timeout 40s do --all --autostart=false "$HOME/.local/share/dotfiles/current/scripts/rex-mute-workers.lua"</string>
+		<string>log="$HOME/Library/Logs/rex-tabs.log"; kept=$(tail -n 1000 "$log") &amp;&amp; printf '%s\n' "$kept" &gt; "$log"; export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"; rex=$(rex-path) || exit 1; "$HOME/.local/share/dotfiles/current/scripts/review_steps.py" --watch "$rex" &amp; exec "$rex" --timeout 40s do --all --autostart=false "$HOME/.local/share/dotfiles/current/scripts/rex-mute-workers.lua"</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -22,8 +22,8 @@
 	<key>ThrottleInterval</key>
 	<integer>60</integer>
 	<key>StandardOutPath</key>
-	<string>/Users/tyler/Library/Logs/rex-mute-workers.log</string>
+	<string>/Users/tyler/Library/Logs/rex-tabs.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/tyler/Library/Logs/rex-mute-workers.log</string>
+	<string>/Users/tyler/Library/Logs/rex-tabs.log</string>
 </dict>
 </plist>

@@ -517,12 +517,13 @@
 - Never set Ghostty's `window-theme = dark`. With separate light and dark
   terminal themes it recolored the terminal itself, not just the tab bar, and
   Tyler had it removed (2026-11-05).
-- Keep worker completions quiet. The `com.tylerlaprade.rex-mute-workers` LaunchAgent
-  runs `scripts/rex-mute-workers.lua`. In each connected app it mutes a tab outside
+- Keep worker completions quiet. The `com.tylerlaprade.rex-tabs` LaunchAgent
+  runs `scripts/review_steps.py` to reopen unfinished Review steps and
+  `scripts/rex-mute-workers.lua` to mute worker tabs. In each connected app it mutes a tab outside
   Bosses and “Needs you” once, when a program first reports a status. Leave
   command-only tabs alone. They often close before the mute arrives, and each failed
   mute shows Tyler a pop-up. Rex retains mutes across reconnects and relaunches. The
-  log is `~/Library/Logs/rex-mute-workers.log`.
+  log is `~/Library/Logs/rex-tabs.log`.
 - Play Done where Tyler sits. Turn it on in the Air's Rex app, which shows the Pro's
   tabs too, so a Pro lead's Done plays on the Air. Keep Done off on the closed Pro
   where someone may be sleeping. Set `done.playsSound` in
