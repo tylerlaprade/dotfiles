@@ -168,7 +168,7 @@
   "title-SessionStart": {
     "event": "SessionStart",
     "claude": {
-      "matcher": "startup|resume|clear",
+      "matcher": "startup|resume|clear|fork",
       "command": "/opt/homebrew/bin/claude-title hook"
     },
     "reason": "claude-title reads Claude events."
