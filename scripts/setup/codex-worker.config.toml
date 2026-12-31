@@ -1,6 +1,7 @@
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
 sandbox_mode = "workspace-write"
+model_auto_compact_token_limit = 250000
 developer_instructions = "For commit-own, git push and heavy, request sandbox_permissions=require_escalated on the first call with a reason for the specific action. A review denial stands."
 
 [auto_review]

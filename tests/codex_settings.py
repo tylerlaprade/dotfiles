@@ -301,6 +301,20 @@ class CarriedTest(CodexSettingsTest):
         self.assertFalse(sandbox.get("network_access", False))
         self.assertEqual(sandbox.get("writable_roots", []), [])
         self.assertNotIn("tui", settings)
+        lead_limit = cast(
+            "Settings",
+            json.loads((REPOSITORY / "scripts/setup/codex-settings.json").read_text()),
+        )
+        self.assertLess(
+            cast("int", settings["model_auto_compact_token_limit"]),
+            cast(
+                "int",
+                cast("Settings", lead_limit.get("settings", lead_limit))[
+                    "model_auto_compact_token_limit"
+                ],
+            )
+            // 3,
+        )
 
     def test_worker_policy_only_overrides_the_default_for_an_active_exception(
         self,
