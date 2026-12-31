@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +22,16 @@ class DailyTest(unittest.TestCase):
             "REPO": state / "repo",
         }.items():
             self.enterContext(patch.object(history, key, value))
+
+    def test_sync_starts_our_own_commands_by_full_path(self) -> None:
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        started: list[str] = re.findall(
+            r'reported_step "[^"]+" (\S+)',
+            (scripts / "sync/sync-dotfiles.sh").read_text(),
+        )
+        self.assertGreater(len(started), 0)
+        ours = {path.name for path in (scripts / "bin").iterdir()}
+        self.assertEqual(ours.intersection(started), set())
 
     def test_personal_backup_reports_each_missed_night(self) -> None:
         (history.STATE / "air").touch()

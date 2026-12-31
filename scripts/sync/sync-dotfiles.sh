@@ -622,12 +622,12 @@ if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   history_backup="$SNAPSHOT/scripts/sync/history_backup.py"
   case "$ROLE" in
     agent)
-      reported_step "agent history backup" heavy "$history_backup" agent
+      reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$history_backup" agent
       reported_step "agent history iCloud" "$history_backup" publish
       ;;
     personal)
       agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
-      reported_step "agent history backup" heavy "$history_backup" personal "$agent_mac"
+      reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$history_backup" personal "$agent_mac"
       ;;
     *)
       echo "Unknown backup role $ROLE" >&2
