@@ -1,7 +1,14 @@
 index = "~/.recall.db"
 gone = "~/.local/share/recall/gone"
 copies = "~/.local/state/recall/hosts"
-remote_shell = ["recall-over-rex", "{host}", "{command}"]
+remote_shell = [
+  "sh",
+  "-c",
+  'exec "$HOME/.local/share/dotfiles/current/scripts/bin/recall-over-rex" "$@"',
+  "sh",
+  "{host}",
+  "{command}",
+]
 
 [notes]
 ENDED = "~/.local/share/agents/current/ended"

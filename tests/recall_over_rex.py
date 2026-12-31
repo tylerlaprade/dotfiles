@@ -174,10 +174,22 @@ def settings() -> dict[str, object]:
 
 
 class Settings(unittest.TestCase):
-    def test_recall_reaches_other_macs_through_this_command(self) -> None:
-        self.assertEqual(
-            settings()["remote_shell"], [WRAPPER.name, "{host}", "{command}"]
+    def test_recall_reaches_other_macs_with_only_the_system_path(self) -> None:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        script = (
+            home / ".local/share/dotfiles/current" / WRAPPER.relative_to(REPOSITORY)
         )
+        script.parent.mkdir(parents=True)
+        _ = script.write_text("#!/bin/sh\nprintf '%s|' \"$@\"\n")
+        script.chmod(0o755)
+        ran = subprocess.run(
+            cast("list[str]", settings()["remote_shell"]),
+            env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((ran.stdout, ran.stderr), ("{host}|{command}|", ""))
 
     def test_the_mac_in_the_agent_role_is_the_one_always_searched(self) -> None:
         listed = cast("dict[str, dict[str, object]]", settings()["hosts"])
