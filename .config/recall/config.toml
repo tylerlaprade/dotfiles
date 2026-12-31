@@ -1,0 +1,16 @@
+index = "~/.recall.db"
+gone = "~/.local/share/recall/gone"
+copies = "~/.local/state/recall/hosts"
+remote_shell = ["recall-over-rex", "{host}", "{command}"]
+
+[notes]
+ENDED = "~/.local/share/agents/current/ended"
+
+[hosts.air]
+hostname = "Tylers-MacBook-Air"
+
+[hosts.pro]
+hostname = "Tylers-MacBook-Pro"
+always = true
+
+[hosts.Windows]

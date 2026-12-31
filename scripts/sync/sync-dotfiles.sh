@@ -610,6 +610,10 @@ while IFS= read -r stale; do
   rmdir -p "${stale%/*}" 2>/dev/null || true
 done <<<"$links_into_repo"
 
+if command -v recall-skill >/dev/null 2>&1; then
+  reported_step "recall skill" recall-skill install
+fi
+
 sync_settings
 if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
   reported_step "instruction coverage" "$DOTFILES/scripts/sync/instruction_coverage.py"

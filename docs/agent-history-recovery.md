@@ -39,7 +39,7 @@ snapshot='SNAPSHOT-ID'
 file='/EXACT/PATH/FROM/FIND.jsonl'
 folder=$(mktemp -d "$HOME/.local/state/recovered.XXXXXXXX")
 restic --no-cache dump "$snapshot" "$file" > "$folder/${file##*/}" &&
-  "$HOME/.codex/skills/recall/scripts/read_session.py" "$folder/${file##*/}"
+  recall-read "$folder/${file##*/}"
 ```
 
 For a file ending in `.jsonl.zst`, keep both suffixes. For a Markdown copy from Recall's gone folder, open the restored Markdown file directly. A downloaded transcript can contain family information and credentials. Keep the recovery directory private.

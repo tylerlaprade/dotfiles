@@ -1,8 +1,7 @@
-"""Run recall through Rex, so each host searches its own index.
+"""Run a command on another host through Rex.
 
 The command runs in a terminal block on the host that no window shows, in the host's first Rex session, as
-~/Code/agents/bossman/bin/on-host does, and the block closes once its output has been read. Transcripts stay where
-they are; only the results come back.
+~/Code/agents/bossman/bin/on-host does, and the block closes once its output has been read.
 """
 
 from __future__ import annotations
@@ -17,8 +16,6 @@ from typing import NamedTuple, cast
 SHELL_BLOCK = "com.superlogical.terminal.shell"
 REX_LOCATION = ("REX_SESSION", "REX_BLOCK")
 ALL_HOSTS = "all"
-REMOTE_RECALL = ".claude/skills/recall/scripts/recall.py"
-WINDOWS_RECALL = ".agents/skills/recall/scripts/recall.py"
 
 type JSONObject = dict[str, object]
 
@@ -145,7 +142,7 @@ def first_session(host: str) -> str:
     )
     sessions = objects(listing.get("sessions"))
     if sessions == []:
-        raise HostError(f"{host} has no Rex session to run recall in")
+        raise HostError(f"{host} has no Rex session to run a command in")
     return str(sessions[0].get("session_id"))
 
 
@@ -196,14 +193,3 @@ def run_in_block(host: str, session: str, command: list[str], *, windows: bool) 
             check=False,
         )
     return Ran(status if isinstance(status, int) else None, shown)
-
-
-def run_on(host: str, arguments: list[str]) -> Ran:
-    session = first_session(host)
-    windows = is_windows(host)
-    command = (
-        ["pymanager.exe", "exec", "-V:>=3.14", "-X", "utf8", WINDOWS_RECALL]
-        if windows
-        else [REMOTE_RECALL]
-    )
-    return run_in_block(host, session, [*command, *arguments], windows=windows)

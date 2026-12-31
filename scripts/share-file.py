@@ -47,9 +47,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from typing import BinaryIO
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
-)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hosts

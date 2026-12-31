@@ -27,7 +27,6 @@ class LintTest(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.checkout = root / "checkout"
         (self.checkout / "scripts/ci").mkdir(parents=True)
-        (self.checkout / ".agents/skills/recall").mkdir(parents=True)
         (self.checkout / ".config/biome").mkdir(parents=True)
         (self.checkout / ".config/hex").mkdir(parents=True)
         (self.checkout / "claude-plugins/sent-time").mkdir(parents=True)
@@ -64,7 +63,6 @@ class LintTest(unittest.TestCase):
                 f"ruff check . in {self.checkout.name}",
                 f"ruff format --check . in {self.checkout.name}",
                 f"pyrefly check in {self.checkout.name}",
-                "pyrefly check in recall",
                 "biome check --error-on-warnings ../opencode/plugins in biome",
                 "biome check --config-path=../biome/biome.jsonc --error-on-warnings . in hex",
                 "biome check --error-on-warnings . in sent-time",

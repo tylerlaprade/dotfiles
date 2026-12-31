@@ -298,14 +298,14 @@
   so macOS Automation, App Data, and Accessibility grants survive Homebrew
   upgrades, and `ruff.toml` checks those files as 3.9. Pyrefly checks them as
   Homebrew's version, because its config cannot give one file its own version.
-- The `com.tylerlaprade.recall-mirror` launch agent, in the `agent` role only, runs the recall skill's `scripts/mirror.py` at login and every
+- The `com.tylerlaprade.recall-mirror` launch agent, in the `agent` role only, runs `scripts/recall_mirror.py` at login and every
   30 minutes: the always-on Mac copies the other Rex hosts' session transcripts into `~/.local/state/recall/hosts/<host>/`
   whenever the host answers, so recall searches an asleep Mac's history too. A host that does not answer is skipped
   until the next run. Any other Mac copies nothing and searches the always-on Mac live.
 - Run the Python tests in `tests/` from the repo root as
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
-  there. The recall skill's tests run from its root with `PYTHONPATH=scripts`.
+  there. Recall and its tests live in [its own repo](https://github.com/tylerlaprade/recall-standalone). Its settings are in `.config/recall/config.toml`.
   A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
   `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
   took that test from 6 seconds to 28.
@@ -324,9 +324,9 @@
 - GitHub gives Tyler's account five Mac jobs at once, shared by every repo, so
   a push asks for a Mac only for what this Mac could not have told it. Each
   push runs Checks, one job on one Linux machine, which runs
-  `scripts/ci/linux-checks.sh`: `scripts/ci/quick-checks.sh`, the tests in
+  `scripts/ci/linux-checks.sh`: `scripts/ci/quick-checks.sh` and the tests in
   `tests/` that run there (`scripts/ci/run-tests.sh`, which lists the ones that
-  need a Mac) and the recall skill's tests. A failed push run would notify Tyler,
+  need a Mac). A failed push run would notify Tyler,
   so when a check fails, that run stays green and starts Checks of a commit,
   which fails naming what failed. When the tools did not download, Checks of a
   commit runs the checks itself, on another machine. `scripts/ci/mac-work.py`

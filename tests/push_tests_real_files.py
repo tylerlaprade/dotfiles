@@ -28,7 +28,6 @@ class CarriedDataTest(ScratchPush):
             *REPOSITORY.glob("tests/*.zsh"),
             *REPOSITORY.glob("tests/lib/*.py"),
             *REPOSITORY.glob("tests/lib/*.zsh"),
-            *REPOSITORY.glob(".agents/skills/recall/tests/test_*.py"),
         ]
         carried = [
             *APP_SETTINGS,

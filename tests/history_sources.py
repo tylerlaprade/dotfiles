@@ -3,20 +3,19 @@ from __future__ import annotations
 import sqlite3
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import closing
 from pathlib import Path
-from typing import final, override
-from unittest.mock import patch
+from typing import cast, final, override
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import recall
-from manifest import MIRRORED_PATTERNS, OPENCODE_DB_RELATIVE
+from recall_manifest import MIRRORED_PATTERNS, OPENCODE_DB_RELATIVE
 
 from scripts.sync.history_backup import sources
+
+SETTINGS = Path(__file__).resolve().parents[1] / ".config/recall/config.toml"
 
 
 @final
@@ -35,37 +34,27 @@ class HistorySourcesTest(unittest.TestCase):
         return path
 
     def test_every_recall_source_is_covered(self) -> None:
-        with patch.object(recall, "MIRROR_DIR", self.work / "absent"):
-            live_roots = [
-                self.home / path.relative_to(Path.home())
-                for path in recall.session_roots()[0]
-            ]
-        mirror_roots = recall.mirrored_roots(self.home)
-        database = self.home / OPENCODE_DB_RELATIVE
-        for path in {*live_roots, *mirror_roots} - {database}:
-            path.mkdir(parents=True, exist_ok=True)
-        database.parent.mkdir(parents=True, exist_ok=True)
-        transcripts = [
-            self.file(
-                str(directory / pattern).replace("**", "nested").replace("*", "session")
-            )
-            for directory, pattern in MIRRORED_PATTERNS
+        settings = cast("dict[str, object]", tomllib.loads(SETTINGS.read_text()))
+        gone = str(settings["gone"]).removeprefix("~/")
+        files = [
+            *(
+                self.file(
+                    str(directory / pattern)
+                    .replace("**", "nested")
+                    .replace("*", "session")
+                )
+                for directory, pattern in MIRRORED_PATTERNS
+            ),
+            self.file(f"{gone}/saved.md"),
         ]
+        database = self.home / OPENCODE_DB_RELATIVE
+        database.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(database)) as db:
             db.execute("CREATE TABLE session (id TEXT)")
-        gone = self.file(str(recall.GONE_DIR.relative_to(Path.home()) / "saved.md"))
 
         paths = sources(self.home, self.work)
-        for path in transcripts:
+        for path in files:
             self.assertTrue(any(path.is_relative_to(folder) for folder in paths), path)
-        for root in {*live_roots, *mirror_roots, gone} - {database}:
-            with self.subTest(root=root):
-                self.assertTrue(
-                    any(
-                        root.is_relative_to(path) or path.is_relative_to(root)
-                        for path in paths
-                    )
-                )
         self.assertIn(self.work / database.name, paths)
 
     def test_extra_history_is_covered_and_indexes_and_backups_are_excluded(

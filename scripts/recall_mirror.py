@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
-import manifest
+import recall_manifest as manifest
 from hosts import (
     HostError,
     first_session,
@@ -31,7 +31,7 @@ from hosts import (
     rex,
     run_in_block,
 )
-from manifest import MIRROR_DIR, RECORD_DIR, STATE_DIR, Entry
+from recall_manifest import MIRROR_DIR, RECORD_DIR, STATE_DIR, Entry
 
 REMOTE_PYTHON = "/opt/homebrew/bin/python3"
 COPY_BATCH = 100

@@ -127,7 +127,6 @@ class Suite:
     folder: PurePosixPath
     pattern: str
     discovered: bool = False
-    python_path: str | None = None
 
     def holds(self, path: PurePosixPath) -> bool:
         return path.parent == self.folder / "tests" and path.match(self.pattern)
@@ -152,8 +151,7 @@ class Suite:
         return [PYTHON, "-m", "unittest", str(test)]
 
     def environment(self) -> dict[str, str]:
-        imports = {} if self.python_path is None else {"PYTHONPATH": self.python_path}
-        return {**outside_git(), "PYTHONDONTWRITEBYTECODE": "1", **imports}
+        return {**outside_git(), "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 @dataclass(frozen=True)
@@ -177,12 +175,6 @@ DOTFILES = Repository(
     (
         Suite(ROOT, "*.py"),
         Suite(ROOT, "*.zsh"),
-        Suite(
-            PurePosixPath(".agents/skills/recall"),
-            "test_*.py",
-            discovered=True,
-            python_path="scripts",
-        ),
     ),
     every_test_on_code=False,
     quick_checks="scripts/ci/quick-checks.sh",

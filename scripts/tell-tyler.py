@@ -15,11 +15,6 @@ any value, so each value is sent with one.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / ".agents/skills/recall/scripts")
-)
 
 import hosts
 import mac_in_use

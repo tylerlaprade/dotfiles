@@ -287,6 +287,12 @@ if ! command -v sourcery >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
   step "Sourcery" uv tool install sourcery
 fi
 
+if ! command -v recall >/dev/null 2>&1 && command -v uv >/dev/null 2>&1; then
+  echo "Installing recall..."
+  step "recall" uv tool install git+https://github.com/tylerlaprade/recall-standalone
+  step "recall skill" recall-skill install
+fi
+
 if ! command -v grok >/dev/null 2>&1; then
   # Grok's installer also leaves shell files alone when SHELL is sh.
   echo "Installing Grok..."
