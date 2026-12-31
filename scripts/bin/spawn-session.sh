@@ -446,12 +446,15 @@ case $trust_check in
 esac
 caller_name=
 caller_cwd=
+caller_id=
 caller_record="$HOME/.claude/sessions/${CLAUDE_PID:-}.json"
 if [[ -n "${CLAUDE_PID:-}" && -r "$caller_record" ]]; then
   caller_name=$(jq -r '.name // ""' "$caller_record")
   caller_cwd=$(jq -r '.cwd // ""' "$caller_record")
+  caller_id=$(jq -r '.sessionId // ""' "$caller_record")
 fi
 spawner=${lead:-$caller_name}
+[[ "$spawner" == "$caller_name" ]] || caller_id=
 if [[ -z "$named_lead" && -z "$named_rex_session" && "$caller_name" != Bossman* ]]; then
   lead=$caller_name
 fi
@@ -544,9 +547,9 @@ if [[ -n "$fresh" && -n "$spawner" ]]; then
     set -- "${phone_options[@]}"
   fi
   spawns="$HOME/.local/state/agents/spawned-sessions.jsonl"
-  jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" \
+  jq -cn --arg session "$session_id" --argjson worker "$worker" --arg name "$spawner" --arg cwd "$caller_cwd" --arg id "$caller_id" \
     '{session: $session} + (if $worker then {worker: true} else {} end)
-      + {spawner: ({name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
+      + {spawner: ((if $id == "" then {} else {sessionId: $id, harness: "claude"} end) + {name: $name} + (if $cwd == "" then {} else {cwd: $cwd} end))}' >>"$spawns"
   if [[ "$worker" == true && -z "$permission_mode" ]]; then
     set -- "$@" --permission-mode auto
   fi
