@@ -163,6 +163,10 @@
 - A proposal says, in plain words, the problem it solves, what the user would see, and the one question you need answered.
 - When you ask me to choose through a question dialog or a Plan Mode plan, put the evidence and tradeoffs inside the dialog or plan. It covers my screen, so text you wrote just before it is hidden.
 - My surname is `Laprade`, with a lowercase `p`.
+- Each of my open source projects works on its own. A stranger can install and use
+  one without another of my projects, my dotfiles or my way of working. Never make
+  one depend on another to save us duplicate code. Design from what that stranger
+  needs, not from what's already on my Macs.
 - Use GPL-3.0-only for my published projects unless a project says otherwise.
 - Say "whitelist" and "blacklist," not "allowlist" or "blocklist."
 - Use American spellings for everything, not British.
