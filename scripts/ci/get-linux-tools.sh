@@ -17,12 +17,12 @@ npm install --global bun &
 getting+=("$!")
 from_apt &
 getting+=("$!")
-"$brew" install shellcheck shfmt &
+"$brew" install shellcheck shfmt biome &
 getting+=("$!")
 for each in "${getting[@]}"; do wait "$each"; done
 
 sudo mkdir -p /opt/homebrew/bin
-for tool in shellcheck shfmt; do
+for tool in shellcheck shfmt biome; do
   sudo ln -sf "${brew%/*}/$tool" "/usr/local/bin/$tool"
 done
 for tool in python3 ruff pyrefly bun zsh rg shfmt; do

@@ -253,6 +253,16 @@
       }
     },
     {
+      "includes": ["**/opencode/plugins/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/*.console.*"],
       "linter": {
         "rules": {

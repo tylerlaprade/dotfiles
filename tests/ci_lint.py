@@ -3,6 +3,7 @@ reads the scripts and workflows that lead to both."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -27,12 +28,15 @@ class LintTest(unittest.TestCase):
         self.checkout = root / "checkout"
         (self.checkout / "scripts/ci").mkdir(parents=True)
         (self.checkout / ".agents/skills/recall").mkdir(parents=True)
+        (self.checkout / ".config/biome").mkdir(parents=True)
+        (self.checkout / ".config/hex").mkdir(parents=True)
+        (self.checkout / "claude-plugins/sent-time").mkdir(parents=True)
         _ = shutil.copy(
             REPOSITORY / "scripts/ci/lint.sh", self.checkout / "scripts/ci/lint.sh"
         )
         tools = root / "tools"
         tools.mkdir()
-        for name in ("ruff", "pyrefly"):
+        for name in ("ruff", "pyrefly", "biome"):
             _ = (tools / name).write_text(STAND_IN)
             (tools / name).chmod(0o755)
         self.log = root / "log"
@@ -61,8 +65,48 @@ class LintTest(unittest.TestCase):
                 f"ruff format --check . in {self.checkout.name}",
                 f"pyrefly check in {self.checkout.name}",
                 "pyrefly check in recall",
+                "biome check --error-on-warnings ../opencode/plugins in biome",
+                "biome check --config-path=../biome/biome.jsonc --error-on-warnings . in hex",
+                "biome check --error-on-warnings . in sent-time",
             ],
         )
+
+    def test_the_actual_biome_policy_rejects_unhandled_work_and_missing_cases(
+        self,
+    ) -> None:
+        config = self.checkout / "biome.jsonc"
+        _ = config.write_text(
+            json.dumps({"extends": [str(REPOSITORY / ".config/biome/biome.jsonc")]})
+        )
+        fixture = self.checkout / "operations.ts"
+        _ = fixture.write_text("""
+import { spawn } from "node:child_process";
+declare const send: () => Promise<void>;
+spawn("example");
+declare const result: "saved" | "pending";
+send();
+if (send()) { throw new Error("unfinished"); }
+switch (result) {
+  case "saved": break;
+  default: throw new Error("unknown");
+}
+""")
+        result = subprocess.run(
+            ["biome", "lint", "--error-on-warnings", fixture.name],
+            cwd=self.checkout,
+            env={**os.environ, "RAYON_NUM_THREADS": "2"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        for rule in (
+            "noNodejsModules",
+            "noFloatingPromises",
+            "noMisusedPromises",
+            "useExhaustiveSwitchCases",
+        ):
+            self.assertIn(rule, result.stderr)
 
     def test_a_failed_format_check_stops_the_lint(self) -> None:
         ran = self.run_lint(FAIL_ON="ruff format --check .")

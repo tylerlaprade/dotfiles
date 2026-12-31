@@ -13,7 +13,7 @@ function runGuard(script, args, event) {
       stdio: ["pipe", "pipe", "inherit"],
     });
     let answer = "";
-    child.stdin.on("error", () => {});
+    child.stdin.on("error", reject);
     child.stdout.on("data", (chunk) => {
       answer += chunk;
     });
@@ -33,7 +33,9 @@ export default {
   id: "heavy-guard",
   async setup(ctx) {
     await ctx.tool.hook("execute.before", async (event) => {
-      if (event.tool !== "shell") return;
+      if (event.tool !== "shell") {
+        return;
+      }
       const payload = {
         hook_event_name: "PreToolUse",
         tool_name: "Bash",
@@ -46,17 +48,26 @@ export default {
         try {
           answer = await runGuard(script, args, payload);
         } catch (error) {
-          throw new Error(`guard ${script} failed: ${error.message}`);
+          throw new Error(`guard ${script} failed: ${error.message}`, {
+            cause: error,
+          });
         }
-        if (answer === "") continue;
+        if (answer === "") {
+          continue;
+        }
         let parsed;
         try {
           parsed = JSON.parse(answer);
         } catch (error) {
-          throw new Error(`guard ${script} returned invalid JSON: ${error.message}`);
+          throw new Error(
+            `guard ${script} returned invalid JSON: ${error.message}`,
+            { cause: error },
+          );
         }
         const decision = parsed?.hookSpecificOutput;
-        if (!decision || typeof decision !== "object") continue;
+        if (!decision || typeof decision !== "object") {
+          continue;
+        }
         if (decision.permissionDecision === "deny") {
           throw new Error(
             typeof decision.permissionDecisionReason === "string"

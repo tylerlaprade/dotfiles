@@ -8,3 +8,6 @@ ruff check .
 ruff format --check .
 pyrefly check
 (cd .agents/skills/recall && pyrefly check)
+(cd .config/biome && RAYON_NUM_THREADS=2 biome check --error-on-warnings ../opencode/plugins)
+(cd .config/hex && RAYON_NUM_THREADS=2 biome check --config-path=../biome/biome.jsonc --error-on-warnings .)
+(cd claude-plugins/sent-time && RAYON_NUM_THREADS=2 biome check --error-on-warnings .)
