@@ -74,6 +74,25 @@ class PullRepoTest(SettingsHome):
     def head(self, repo: Path) -> str:
         return self.git(repo, "rev-parse", "HEAD").strip()
 
+    def test_a_linked_skill_folder_can_be_retired(self) -> None:
+        home = Path(os.environ["HOME"])
+        skill = ".agents/skills/commit"
+        link = ".claude/skills/commit"
+        (self.author / skill).mkdir(parents=True)
+        (self.author / link).parent.mkdir(parents=True)
+        (self.author / link).symlink_to("../../.agents/skills/commit")
+        self.git(self.author, "add", ".claude")
+        self.commit_upstream(f"{skill}/SKILL.md", "Commit.\n")
+        self.assertEqual(self.pull().returncode, 0)
+        (home / link).parent.mkdir(parents=True)
+        (home / link).symlink_to(self.checkout / link)
+        self.git(self.author, "rm", "--quiet", "-r", skill, link)
+        self.git(self.author, "commit", "--quiet", "-m", "retire the skill")
+        self.git(self.author, "push", "--quiet")
+        pulled = self.pull()
+        self.assertEqual((pulled.returncode, pulled.stdout), (0, ""), pulled.stderr)
+        self.assertEqual(self.head(self.checkout), self.head(self.author))
+
     def test_linked_settings_use_git_history_and_cannot_disappear(self) -> None:
         path = ".editor.toml"
         self.commit_upstream(path, "size=1\n")

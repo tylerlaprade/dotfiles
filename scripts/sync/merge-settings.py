@@ -153,6 +153,8 @@ def protect_links(repo: Path) -> None:
         if not path.startswith(".") or not linked_setting(repo, path):
             continue
         target = repo / path
+        if target.is_dir():
+            continue
         before = threeway.contents(target)
         if before is None:
             continue
