@@ -44,7 +44,6 @@ elif words == ["server", "status", "--json"]:
 elif words[:2] == ["api", "call"] and "session.new_block" in words:
     block = json.loads(words[-1])
     (state / f"{host}.shell").write_text(block["options"].get("shell", ""))
-    (state / f"{host}.env").write_text(json.dumps(block["options"].get("env", {})))
     (state / f"{host}.command").write_text(json.dumps(block["options"]["command"]))
     print(json.dumps({"block_id": "block:1"}))
 elif words[:1] == ["wait"]:
@@ -135,18 +134,13 @@ class RecallOverRex(unittest.TestCase):
         self.assertTrue((self.tmp / "merged-hosts-read").exists())
         self.assertEqual(self.sent_to("MacBook Studio")[:2], ["sh", "-c"])
 
-    def test_windows_uses_the_python_launcher_without_shell_expansion(self) -> None:
+    def test_windows_runs_the_installed_recall_without_shell_expansion(self) -> None:
         ran = self.run_wrapper("gaming", COMMAND + "'price $5 & (beta); 100% | café'")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(
             self.sent_to("gaming"),
             [
-                "pymanager.exe",
-                "exec",
-                "-V:>=3.14",
-                "-X",
-                "utf8",
-                ".agents/skills/recall/scripts/recall.py",
+                r".local\bin\recall.exe",
                 "--limit",
                 "10",
                 "--json",
@@ -155,10 +149,6 @@ class RecallOverRex(unittest.TestCase):
             ],
         )
         self.assertEqual((self.tmp / "gaming.shell").read_text(), "none")
-        self.assertEqual(
-            (self.tmp / "gaming.env").read_text(),
-            json.dumps({"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"}),
-        )
 
     def test_a_host_that_cannot_be_reached_or_found_fails_and_says_so(self) -> None:
         self.unreachable.append("air")

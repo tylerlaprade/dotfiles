@@ -23,6 +23,7 @@ from typing import NamedTuple, cast
 import recall_manifest as manifest
 from hosts import (
     HostError,
+    Ran,
     first_session,
     hosts_named,
     is_windows,
@@ -33,7 +34,8 @@ from hosts import (
 )
 from recall_manifest import MIRROR_DIR, RECORD_DIR, STATE_DIR, Entry
 
-REMOTE_PYTHON = "/opt/homebrew/bin/python3"
+MAC_PYTHON = "/opt/homebrew/bin/python3"
+WINDOWS_PYTHON = r"AppData\Roaming\uv\tools\recall\Scripts\python.exe"
 COPY_BATCH = 100
 LOCK_PATH = STATE_DIR / "mirror.lock"
 
@@ -51,12 +53,15 @@ class Outcome(NamedTuple):
     note: str
 
 
-def remote_command() -> list[str]:
-    return [
-        REMOTE_PYTHON,
-        "-c",
-        Path(manifest.__file__).read_text(encoding="utf-8") + "\nwrite_export()\n",
-    ]
+def run_there(host: str, session: str, call: str) -> Ran:
+    windows = is_windows(host)
+    source = Path(manifest.__file__).read_text(encoding="utf-8")
+    return run_in_block(
+        host,
+        session,
+        [WINDOWS_PYTHON if windows else MAC_PYTHON, "-c", f"{source}\n{call}\n"],
+        windows=windows,
+    )
 
 
 def safe_relative(name: str) -> PurePosixPath:
@@ -105,7 +110,7 @@ def save_record(host: str, record: Record) -> None:
 
 
 def fetch_manifest(host: str, session: str) -> tuple[str, list[Entry]]:
-    ran = run_in_block(host, session, remote_command(), windows=False)
+    ran = run_there(host, session, "write_export()")
     if ran.exit_code != 0:
         raise HostError(
             f"listing the session files on {host} failed: {ran.shown.strip()}"
@@ -174,10 +179,7 @@ def fetch_appended(
         sent = Path(scratch) / manifest.REQUESTS_NAME
         sent.write_text(json.dumps(requests), encoding="utf-8")
         rex(host, "cp", str(sent), f":{export}/{manifest.REQUESTS_NAME}")
-        source = (
-            Path(manifest.__file__).read_text(encoding="utf-8") + "\nwrite_parts()\n"
-        )
-        ran = run_in_block(host, session, [REMOTE_PYTHON, "-c", source], windows=False)
+        ran = run_there(host, session, "write_parts()")
         if ran.exit_code != 0:
             raise HostError(
                 f"fetching the new bytes on {host} failed: {ran.shown.strip()}"
@@ -257,8 +259,6 @@ def mirror_host(host: str) -> Outcome:
         session = first_session(host)
     except HostError as error:
         raise UnreachableError(str(error)) from error
-    if is_windows(host):
-        return Outcome(host, 0, 0, "skipped: Windows keeps no transcripts here")
     hostname, entries = fetch_manifest(host, session)
     if hostname == socket.gethostname():
         return Outcome(host, 0, 0, "skipped: this Mac")

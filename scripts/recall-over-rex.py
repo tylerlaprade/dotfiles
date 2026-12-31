@@ -6,14 +6,7 @@ import sys
 
 import hosts
 
-WINDOWS_RECALL = [
-    "pymanager.exe",
-    "exec",
-    "-V:>=3.14",
-    "-X",
-    "utf8",
-    ".agents/skills/recall/scripts/recall.py",
-]
+WINDOWS_RECALL = r".local\bin\recall.exe"
 
 UNREACHED = 255
 
@@ -39,7 +32,7 @@ def run(name: str, command: str) -> hosts.Ran:
     session = hosts.first_session(host)
     if hosts.is_windows(host):
         return hosts.run_in_block(
-            host, session, [*WINDOWS_RECALL, *recall_arguments(command)], windows=True
+            host, session, [WINDOWS_RECALL, *recall_arguments(command)], windows=True
         )
     return hosts.run_in_block(host, session, ["sh", "-c", command], windows=False)
 

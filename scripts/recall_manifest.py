@@ -75,7 +75,7 @@ def opencode_entry(home: Path) -> list[Entry]:
     snapshot = home / EXPORT_DIR_RELATIVE / OPENCODE_SNAPSHOT_NAME
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     snapshot.unlink(missing_ok=True)
-    source = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    source = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
     try:
         target = sqlite3.connect(snapshot)
         try:

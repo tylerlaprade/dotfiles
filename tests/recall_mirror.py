@@ -126,6 +126,7 @@ class Mirror(unittest.TestCase):
                     "hosts": HOSTS,
                     "homes": {
                         "air": str(self.air_home),
+                        "gaming": str(self.tmp / "gaming-home"),
                         "self": str(self.tmp / "self-home"),
                     },
                     "unreachable": self.unreachable,
@@ -299,9 +300,19 @@ class Mirror(unittest.TestCase):
         )
         again.close()
 
-    def test_a_windows_host_and_this_mac_are_skipped(self) -> None:
+    def test_a_windows_host_is_copied_with_the_python_recall_has_there(self) -> None:
         self.write_config()
-        self.assertIn("Windows", mirror.mirror_host("gaming").note)
+        sessions = Path(".codex/sessions/2026/12/31")
+        source = self.tmp / "gaming-home" / sessions / "rollout-1.jsonl"
+        source.parent.mkdir(parents=True)
+        source.write_text("{}\n")
+        with mock.patch.object(mirror, "WINDOWS_PYTHON", sys.executable):
+            self.assertEqual(mirror.mirror_host("gaming").copied, 1)
+        copy = self.copies / "gaming" / sessions / source.name
+        self.assertEqual(copy.read_text(), "{}\n")
+
+    def test_this_mac_is_skipped(self) -> None:
+        self.write_config()
         (self.tmp / "self-home").mkdir()
         with mock.patch.object(
             mirror.socket, "gethostname", return_value=os.uname().nodename

@@ -162,7 +162,7 @@ def run_in_block(host: str, session: str, command: list[str], *, windows: bool) 
         "label": "recall",
         "options": {
             "command": command,
-            "env": {"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"} if windows else {},
+            "env": {},
             "shell": "none" if windows else "",
             "exit": {"on_completion": False},
         },
