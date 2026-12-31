@@ -90,6 +90,7 @@ class InstructionCoverage(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.symlink_to(rule)
         parts = agy.rendered(REPOSITORY)
+        self.assertIn(b"Gemini Helium", parts[agy.SECOND])
         self.assertEqual(
             b"".join(parts.values()),
             SHARED.read_bytes()
