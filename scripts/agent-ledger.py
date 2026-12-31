@@ -70,6 +70,9 @@ SOURCE_KINDS = (
 )
 URL = re.compile(r"https?://\S+")
 CARD = re.compile(r"card:[a-z0-9-]+")
+WORKER_LINE = re.compile(
+    rf"(?:{CHECK}.*\blast-messages |Worker: [^(]*\()(?P<session>[0-9a-f]{{8}}(?:-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}})\b"
+)
 ISSUE = re.compile(r"([\w.-]+/[\w.-]+)?#\d+")
 REMOTE_PATH = re.compile(r"[\w.-]+:(/|~/)\S*")
 SOURCE_PATTERNS = (URL, CARD, ISSUE, REMOTE_PATH)
@@ -578,6 +581,16 @@ def latest_note(issue: JSON) -> str | None:
     return None
 
 
+def worker_links(issue: JSON) -> list[JSON]:
+    since: dict[str, object] = {}
+    for comment in cast("list[JSON]", issue.get("comments", [])):
+        for line in str(comment.get("body", "")).splitlines():
+            named = WORKER_LINE.match(line)
+            if named is not None and "--tyler" not in line:
+                _ = since.setdefault(named["session"], comment.get("createdAt"))
+    return [{"session": session, "since": at} for session, at in since.items()]
+
+
 def entry(issue: JSON) -> JSON:
     labels = label_names(issue)
     ownership = owner_identity(issue, labeled(labels, OWNER))
@@ -597,6 +610,7 @@ def entry(issue: JSON) -> JSON:
         "check": latest_check(issue),
         "check_by": marker.get("name"),
         "check_host": marker.get("host"),
+        "workers": worker_links(issue),
     }
 
 

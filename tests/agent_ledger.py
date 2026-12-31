@@ -235,6 +235,32 @@ class Listing(unittest.TestCase):
         self.assertEqual(item["check_by"], "Flint")
         self.assertEqual(item["latest"], "Moved")
 
+    def test_an_item_lists_the_worker_sessions_its_notes_name(self) -> None:
+        first, second = (
+            f"0a000000-0000-4000-8000-00000000000{digit}" for digit in "12"
+        )
+        issue = self.issue("owner:Hex")
+        issue["comments"] = [
+            {"body": body, "createdAt": f"2026-12-31T12:0{minute}:00Z"}
+            for minute, body in enumerate(
+                (
+                    f"Check: `last-messages {first} 1`\n\nStarted",
+                    f"Worker: Flint ({second}, Claude Opus, high)",
+                    f"Check: `last-messages {first} 1`\n\nMoved",
+                    "Worker: Moss (, Claude Opus)",
+                    "Check: `last-messages 0a000000-0000-4000-8000-000000000003 1 --tyler`",
+                    "The worker (0a000000-0000-4000-8000-000000000004) is done",
+                )
+            )
+        ]
+        self.assertEqual(
+            entry(issue)["workers"],
+            [
+                {"session": first, "since": "2026-12-31T12:00:00Z"},
+                {"session": second, "since": "2026-12-31T12:01:00Z"},
+            ],
+        )
+
     def test_a_checked_update_lists_the_note_and_the_source_separately(self) -> None:
         item = entry(
             self.issue(
