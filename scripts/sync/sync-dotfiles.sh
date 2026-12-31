@@ -232,8 +232,10 @@ back_up_to_agent_mac() {
   reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$SNAPSHOT/scripts/sync/history_backup.py" "$1" "$agent_mac"
 }
 missed_backup_is_due() {
-  local missed="$HOME/.local/state/history-restic/missed"
-  [[ -f $missed && -n $(/usr/bin/find "$missed" -mmin +180) ]]
+  local missed="$HOME/.local/state/history-restic/missed" hours_old
+  [[ -f $missed ]] || return 1
+  hours_old=$(/usr/bin/find "$missed" -mmin +180) || return 1
+  [[ -n $hours_old ]]
 }
 on_low_battery() {
   local battery
