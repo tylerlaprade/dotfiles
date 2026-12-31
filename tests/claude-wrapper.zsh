@@ -71,7 +71,7 @@ print -rl -- '{"session":"phone-worker","worker":true,"spawner":{"name":"Bossman
     >> "$fixture/.local/state/agents/spawned-sessions.jsonl"
 
 for expected launch in 550000 '--resume phone-worker' 550000 '--session-id worker-session -n Playroom' 550000 '--session-id worker-session --name=Playroom' \
-    300000 '--resume lead-worker' 300000 '--resume phone-worker -n Other' 300000 '--session-id phone-worker'; do
+    300000 '--resume phone-worker -n Other' 300000 '--session-id phone-worker'; do
     run_wrapper ${=launch}
     [[ $(<"$fixture/calls") == *$'\nwindow:'$expected ]] || { print -u2 -- "No $expected window for $launch"; exit 1; }
 done
@@ -84,6 +84,11 @@ for launch in '--session-id worker-session' '--resume=worker-session' '-r worker
     [[ $(<"$fixture/calls") == *$'\nwindow:300000' ]] || { print -u2 -- "No worker window for $launch"; exit 1; }
     [[ $launch == --session-id* || $(<"$fixture/calls") == *remoteControlAtStartup* ]] || { print -u2 -- "Remote Control would turn on for $launch"; exit 1; }
     [[ $launch != --session-id* || $(<"$fixture/calls") != *remoteControlAtStartup* ]] || { print -u2 -- "spawn-session's setting was repeated for $launch"; exit 1; }
+done
+
+for launch in '--resume lead-worker' '--session-id worker-session -n Hermit' '--session-id worker-session --name=Hermit'; do
+    run_wrapper ${=launch}
+    [[ $(<"$fixture/calls") != *window:* ]] || { print -u2 -- "A worker window for a lead started with $launch"; exit 1; }
 done
 
 for launch in '--resume lead-session' '--resume unrecorded-session' '-c'; do
@@ -102,4 +107,4 @@ for launch in '--resume ended-session' '--resume=ended-session' '-r ended-sessio
         { print -u2 -- "An ended session started with $launch"; exit 1; }
 done
 
-print "Passed bare, resumed, and print launches without signing setup, a worker window only for a recorded worker, a larger one when Tyler's phone lists it, and no resume of an ended session."
+print "Passed bare, resumed, and print launches without signing setup, a worker window only for a recorded worker, a larger one when Tyler's phone lists it, a lead's own for a lead, and no resume of an ended session."

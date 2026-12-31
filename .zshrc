@@ -77,8 +77,12 @@ claude() {
     local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000
     local _leads=~/.local/share/agents/current/bossman/bin/leads
     [[ -n $_name || -n $_fresh ]] || _name=$("$_leads" identity "$_session" --harness claude | jq -r '.name // ""')
-    if [[ -n $_name ]] && "$_leads" on-phone "$_name" && ! "$_leads" is-lead "$_name"; then
-      CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000
+    if [[ -n $_name ]] && "$_leads" on-phone "$_name"; then
+      if "$_leads" is-lead "$_name"; then
+        unset CLAUDE_CODE_AUTO_COMPACT_WINDOW
+      else
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000
+      fi
     fi
   fi
 

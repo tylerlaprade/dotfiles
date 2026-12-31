@@ -15,8 +15,8 @@
 # `leads is-lead` reads it, and the claude function in .zshrc gives a session
 # started or resumed under that id a 300,000-token compaction window instead
 # of the shared autoCompactWindow, since every request re-reads the whole
-# context, or 550,000 when leads.json lists its name under "phone" and it is no
-# lead's. A new worker so recorded also gets --permission-mode auto, unless its
+# context, or 550,000 when leads.json lists its name under "phone". A session
+# leads.json names as a lead keeps the shared window. A new worker so recorded also gets --permission-mode auto, unless its
 # options already set a permission mode, so a classifier reviews its risky
 # actions, and Claude Code brings it back in auto mode when it is resumed.
 # Claude is the shell's own command there: run from a wrapper, it
