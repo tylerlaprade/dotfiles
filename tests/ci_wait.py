@@ -336,6 +336,45 @@ class CiWaitTest(unittest.TestCase):
         done = self.wait_given([[on_a_mac("completed", "success")]], timeout="0")
         self.assertEqual(done.returncode, 2)
 
+    def test_a_mac_run_a_push_run_started_on_the_same_commit_is_no_answer_alone(
+        self,
+    ) -> None:
+        started = on_a_mac("completed", "success") | {"head_sha": COMMIT}
+        self.assertEqual(self.wait_given([[started]], timeout="0").returncode, 2)
+
+    def test_a_newer_push_does_not_hide_the_mac_run_that_checked_the_commit(
+        self,
+    ) -> None:
+        older, newer = self.pushed_in_turn(2)
+        done = self.wait_given(
+            [
+                [
+                    run("Checks", newer, "completed", "success"),
+                    run("Translator on Mac", older, "completed", "failure"),
+                ]
+            ],
+            commit=older,
+        )
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"Translator on Mac of {older[:7]} failure", done.stdout)
+
+    def test_a_mac_run_started_on_a_commit_nothing_else_checks_is_waited_for(
+        self,
+    ) -> None:
+        for conclusion, status in (("failure", 1), ("success", 0)):
+            with self.subTest(conclusion=conclusion):
+                done = self.wait_given(
+                    [
+                        [run("Translator on Mac", COMMIT, "in_progress", "")],
+                        [run("Translator on Mac", COMMIT, "completed", conclusion)],
+                    ],
+                    timeout="20",
+                )
+                self.assertEqual(done.returncode, status, done.stderr)
+                self.assertIn(
+                    f"Translator on Mac of {COMMIT[:7]} {conclusion}", done.stdout
+                )
+
     def test_a_cancelled_run_is_a_failure_because_the_commit_was_not_checked(
         self,
     ) -> None:

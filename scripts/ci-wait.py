@@ -23,7 +23,8 @@ ends without it and says so.
 A run whose workflow has the word Mac in its name can wait an hour for one of GitHub's Macs, and an agent's own Mac ran
 the tests that cover the change before the push. So the wait ends without such a run and names it. If it later fails,
 the stuck scan tells the lead whose push it checked. One that has already failed fails the wait. With --mac, the wait
-includes those runs, for a change to the setup itself.
+includes those runs, for a change to the setup itself. When the only runs that check COMMIT are Mac runs and one was
+started on COMMIT itself, as by hand on a branch no push workflow covers, the wait is for those.
 
 The newest 100 runs of a busy repo can leave out some of COMMIT's own, so the wait also reads the runs GitHub started for
 COMMIT, and for the newer commit that covers it.
@@ -275,6 +276,11 @@ def checked_by(run: JSON) -> str:
     return str(run.get("head_sha")) if named is None else named[0]
 
 
+def started_on(run: JSON, commit: str) -> bool:
+    title = str(run.get("display_title"))
+    return run.get("head_sha") == commit and FULL_SHA.search(title) is None
+
+
 def contains(newer: str, commit: str) -> bool:
     return (
         subprocess.run(
@@ -476,6 +482,10 @@ def look(github: GitHub, commit: str, *, mac: bool) -> Look:
         listed = github.listed_runs(commit, covered)
         on_macs, awaited = split_by_mac(listed, mac=mac)
         covered, runs = covering(github, commit, awaited)
+    if any(started_on(run, commit) for run in on_macs) and not any(
+        checked_by(run) == commit for run in awaited
+    ):
+        return look(github, commit, mac=True)
     unfinished = [
         describe(run)
         for run in runs
