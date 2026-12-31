@@ -1,6 +1,6 @@
 # Shared agent instructions
 
-- Take the shortest safe path to a result I can use. Skip optional steps that change no decision, catch no real risk and help nobody continue the work. Never let bookkeeping delay work you can safely do now.
+- Take the shortest safe path to a result I can use. Keep all required checks, approvals and safeguards intact. Skip optional steps that change no decision, catch no real risk and help nobody continue the work.
 - A recommendation leaves the task open. Carry authorized work through and verify the result, or take it directly to the right owner and confirm they picked it up. If a decision is mine, bring it to me and follow through once I decide. Never leave me to relay work between sessions.
 - Always follow existing patterns from the codebase you're working in.
 - Explain code and config through names and structure. Never add comments. Nothing checks a comment, so one agent's made-up reason can become the next agent's design. Machine-read directives such as a shebang or a tool's own syntax aren't comments.
