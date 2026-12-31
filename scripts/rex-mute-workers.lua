@@ -2,7 +2,7 @@
 -- Mutes each worker tab once in each connected Rex app, when a program in the tab first reports a status, so a
 -- blocked worker reaches Tyler through its lead. A tab that only runs a command is never muted. A hidden Rex app can
 -- take 14 seconds to answer, more than Rex's usual limit of 10.
-local chimes = { ["Bosses"] = true, ["Needs you"] = true }
+local chimes = { ["Bosses"] = true, ["Leads"] = true, ["Needs you"] = true }
 
 local apps = {}
 local settled = {}

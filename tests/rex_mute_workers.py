@@ -17,13 +17,13 @@ local calls = {}
 local failure
 local now, slow = 0, {}
 local os = { time = function() return now end }
-local labels = { workers = "Workers", bosses = "Bosses" }
-local windows = { workers = { "agent", "command" }, bosses = { "lead" } }
+local labels = { workers = "Workers", bosses = "Bosses", leads = "Leads" }
+local windows = { workers = { "agent", "command" }, bosses = { "lead" }, leads = { "queen" } }
 local statuses = { agent = true, lead = true }
 local handlers = {}
 local function app(id, name, state)
 	return { client_id = id, connection_state = state or "connected",
-		info = { kind = "app", platform = "macos", label = name }, session_ids = { "workers", "bosses" } }
+		info = { kind = "app", platform = "macos", label = name }, session_ids = { "workers", "bosses", "leads" } }
 end
 local rex = {
 	log = function() end,
@@ -91,13 +91,14 @@ end)
 step("first_status", function() report("workers", "new") end)
 step("next_status", function() report("workers", "new") end)
 step("boss_status", function() report("bosses", "lead") end)
+step("lead_status", function() report("leads", "queen") end)
 step("moved_to_bosses", function()
-	windows = { workers = { "agent", "command" }, bosses = { "lead", "new" } }
+	windows = { workers = { "agent", "command" }, bosses = { "lead", "new" }, leads = { "queen" } }
 	handlers.window_closed({ session_id = "workers" }, { window_id = "new" })
 	report("bosses", "new")
 end)
 step("moved_back", function()
-	windows = { workers = { "agent", "command", "new" }, bosses = { "lead" } }
+	windows = { workers = { "agent", "command", "new" }, bosses = { "lead" }, leads = { "queen" } }
 	handlers.window_closed({ session_id = "bosses" }, { window_id = "new" })
 	report("workers", "new")
 end)
@@ -110,6 +111,7 @@ end)
                 "first_status": "client:air new",
                 "next_status": "",
                 "boss_status": "",
+                "lead_status": "",
                 "moved_to_bosses": "",
                 "moved_back": "client:air new",
             },

@@ -520,7 +520,7 @@
 - Keep worker completions quiet. The `com.tylerlaprade.rex-tabs` LaunchAgent
   runs `scripts/review_steps.py` to reopen unfinished Review steps and
   `scripts/rex-mute-workers.lua` to mute worker tabs. In each connected app it mutes a tab outside
-  Bosses and “Needs you” once, when a program first reports a status. Leave
+  Bosses, Leads and “Needs you” once, when a program first reports a status. Leave
   command-only tabs alone. They often close before the mute arrives, and each failed
   mute shows Tyler a pop-up. Rex retains mutes across reconnects and relaunches. The
   log is `~/Library/Logs/rex-tabs.log`.
