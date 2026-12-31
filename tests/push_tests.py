@@ -323,6 +323,24 @@ class RememberedPassTest(ScratchPush):
                 self.lose_the_next_push()
                 self.assertIn("push-tests: tests/one.py passed in", self.push().stderr)
 
+    def test_a_new_test_runs_the_test_that_reads_every_test(self) -> None:
+        self.start(
+            {
+                "scripts/one.sh": WIDGET,
+                "tests/one.py": PASSING_TEST.format(names='"scripts/one.sh"'),
+                "tests/reader.py": PASSING_TEST.format(
+                    names='REPOSITORY.glob("tests/*.py")'
+                ),
+            }
+        )
+        _ = self.commit_with_snapshot(
+            {"tests/new.py": PASSING_TEST.format(names='"new"')}
+        )
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/reader.py passed in", pushed.stderr)
+        self.assertNotIn("tests/one.py passed in", pushed.stderr)
+
     def test_a_failure_is_never_remembered_as_a_pass(self) -> None:
         self.start({"scripts/bin/widget": WIDGET, "tests/widget.py": WIDGET_TEST})
         commit = self.commit_with_snapshot({"scripts/bin/widget": BROKEN_WIDGET})

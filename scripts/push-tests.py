@@ -493,7 +493,7 @@ def covering_tests(
         is_code(path, modes.get(path, "")) for path in changed - covered
     ):
         return sorted(tests)
-    for path in changed - covered:
+    for path in changed:
         short = names.get(path, set())
         code = is_code(path, modes.get(path, ""))
         covered |= {
