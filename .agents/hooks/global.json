@@ -254,7 +254,10 @@
     "claude": {
       "command": "\"$HOME\"/.local/share/agents/current/bossman/bin/pending-notes"
     },
-    "reason": "The side notes plugin runs in Claude."
+    "antigravity": {
+      "event": "PreInvocation",
+      "command": "exec \"$HOME/.local/share/agents/current/bossman/bin/pending-notes\" antigravity"
+    }
   },
   "workspace": {
     "event": "Stop",

@@ -42,6 +42,12 @@
           }
         ]
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "exec \"$HOME/.local/share/agents/current/bossman/bin/pending-notes\" antigravity"
+      }
     ]
   }
 }
