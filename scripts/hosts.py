@@ -162,7 +162,6 @@ def run_in_block(host: str, session: str, command: list[str], *, windows: bool) 
         "label": "recall",
         "options": {
             "command": command,
-            "env": {},
             "shell": "none" if windows else "",
             "exit": {"on_completion": False},
         },
