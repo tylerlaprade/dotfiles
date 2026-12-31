@@ -305,7 +305,7 @@
 - Run the Python tests in `tests/` from the repo root as
   `/opt/homebrew/bin/python3 -m unittest tests/<name>.py`; `tests/threeway.py`
   imports the sync module as `scripts.sync.threeway`, which resolves only from
-  there. Recall and its tests live in [its own repo](https://github.com/tylerlaprade/recall-standalone). Its settings are in `.config/recall/config.toml`.
+  there. Recall and its tests live in [its own repo](https://github.com/tylerlaprade/recall). Its settings are in `.config/recall/config.toml`.
   A test that commits in a scratch repository points `GIT_CONFIG_GLOBAL` at `os.devnull` in its `setUp`, as
   `tests/pull_repo.py` does. Otherwise each scratch commit runs Tyler's own hooks and is signed with his key, which
   took that test from 6 seconds to 28.
