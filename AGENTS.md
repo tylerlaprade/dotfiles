@@ -197,6 +197,12 @@
   `~/Library/LaunchAgents` (never a link) with WatchPaths built by
   `scripts/sync/settings_watch.py` from the carried domain files, and loads
   the agent again when that copy changes and its job is idle.
+- The Air's nightly history backup reaches the Pro over SSH by its `.local`
+  name, or, when that doesn't answer, through a Unix socket that `rex forward`
+  carries over Rex's Tailscale connection. SSH checks the Pro's saved host key
+  on both. When neither answers, the settings-watch agent tries once more that
+  day: at its first run at least three hours later, and its 8 PM start makes
+  sure there is one.
 - New Codex settings should travel between Macs without anyone maintaining a list of
   settings to copy. `scripts/sync/sync-codex-settings.py` carries
   `~/.codex/config.toml` settings, including ChatGPT's, through

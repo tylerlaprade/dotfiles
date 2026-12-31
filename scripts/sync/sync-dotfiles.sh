@@ -226,6 +226,17 @@ carry_repos() {
     github_step "dotfiles-private push" carry_repo "$PRIVATE"
   fi
 }
+back_up_to_agent_mac() {
+  local agent_mac
+  agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
+  reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$SNAPSHOT/scripts/sync/history_backup.py" "$1" "$agent_mac"
+}
+missed_backup_is_due() {
+  local missed="$HOME/.local/state/history-restic/missed" hours_old
+  [[ -f $missed ]] || return 1
+  hours_old=$(/usr/bin/find "$missed" -mmin +180) || return 1
+  [[ -n $hours_old ]]
+}
 on_low_battery() {
   local battery
   battery=$(pmset -g batt) || return 1
@@ -242,6 +253,9 @@ if [[ $settings_only -eq 1 ]]; then
   keep_uncommitted_written
   reported_step "daily sync's launch agent" "$DOTFILES/scripts/sync/restart-changed-agents.py" \
     --only com.tylerlaprade.sync-dotfiles
+  if missed_backup_is_due; then
+    back_up_to_agent_mac retry
+  fi
   exit
 fi
 
@@ -610,6 +624,9 @@ while IFS= read -r stale; do
   rmdir -p "${stale%/*}" 2>/dev/null || true
 done <<<"$links_into_repo"
 
+if ! command -v recall >/dev/null 2>&1; then
+  github_step "recall" uv tool install git+https://github.com/tylerlaprade/recall
+fi
 if command -v recall-skill >/dev/null 2>&1; then
   reported_step "recall skill" recall-skill install
 fi
@@ -630,8 +647,7 @@ if [[ -z "${RUN_BY_INSTALL:-}" ]]; then
       reported_step "agent history iCloud" "$history_backup" publish
       ;;
     personal)
-      agent_mac=$(awk '$2 == "agent" { print $1; exit }' "$DOTFILES/scripts/setup/machines.conf").local
-      reported_step "agent history backup" "$SNAPSHOT/scripts/bin/heavy" "$history_backup" personal "$agent_mac"
+      back_up_to_agent_mac personal
       ;;
     *)
       echo "Unknown backup role $ROLE" >&2

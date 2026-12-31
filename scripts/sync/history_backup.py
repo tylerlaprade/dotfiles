@@ -6,13 +6,22 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import hosts
 
 FOLDERS = (
     ".claude/projects",
@@ -26,7 +35,8 @@ FOLDERS = (
 STATE = Path.home() / ".local/state/history-restic"
 REPO = STATE / "history"
 CLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Agent History"
-SSH = "-oBatchMode=yes -oConnectTimeout=10 -oStrictHostKeyChecking=yes"
+SSH = ["-oBatchMode=yes", "-oConnectTimeout=10", "-oStrictHostKeyChecking=yes"]
+FORWARD_SECONDS = 20
 RESTIC = ["restic", "--no-cache", "--retry-lock=10m"]
 COPY = ["rsync", "--mkpath", "--ignore-existing", "--bwlimit=1024", "--files-from=-"]
 RESERVE = 200_000_000_000
@@ -80,9 +90,9 @@ def stamp(tag: str, snapshot: str) -> None:
     Path(marker.name).replace(STATE / tag)
 
 
-def backup(tag: str, host: str = "") -> str:
+def backup(tag: str, host: str = "", ssh: list[str] = SSH) -> str:
     repo = f"sftp:{host}:{REPO}" if host != "" else str(REPO)
-    command = [*RESTIC, "-r", repo, "-o", f"sftp.args={SSH}", "backup"]
+    command = [*RESTIC, "-r", repo, "-o", f"sftp.args={shlex.join(ssh)}", "backup"]
     flags = ["--read-concurrency=1", "--group-by=host,tags", "--files-from-raw=-"]
     with tempfile.TemporaryDirectory(dir=STATE) as work:
         paths = sources(Path.home(), Path(work))
@@ -95,21 +105,74 @@ def backup(tag: str, host: str = "") -> str:
     return snapshot
 
 
+def answers(host: str, ssh: list[str]) -> bool:
+    return subprocess.call(["ssh", *ssh, host, "true"]) == 0
+
+
+@contextmanager
+def rex_forward(label: str, host: str) -> Generator[list[str]]:
+    path = STATE / "ssh.sock"
+    path.unlink(missing_ok=True)
+    command = [hosts.rex_binary(), "-S", label, "--autostart=false", "forward", "new"]
+    forward = subprocess.Popen(
+        [*command, "-s", "Workers", "-L", f"{path}:localhost:22"]
+    )
+    try:
+        deadline = time.monotonic() + FORWARD_SECONDS
+        while (
+            not path.is_socket()
+            and forward.poll() is None
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.1)
+        proxy = f"-oProxyCommand=/usr/bin/nc -U {shlex.quote(str(path))}"
+        yield [*SSH, f"-oHostKeyAlias={host.lower()}", proxy]
+    finally:
+        forward.terminate()
+        try:
+            forward.wait(FORWARD_SECONDS)
+        except subprocess.TimeoutExpired:
+            forward.kill()
+            forward.wait()
+
+
+@contextmanager
+def route(host: str) -> Generator[list[str]]:
+    if answers(host, SSH):
+        yield SSH
+        return
+    (STATE / "missed").touch()
+    for label in hosts.hosts_called(host.removesuffix(".local"), local=True):
+        with rex_forward(label, host) as ssh:
+            if answers(host, ssh):
+                yield ssh
+                return
+    raise SystemExit("Air backup overdue, Pro unreachable")
+
+
 def personal(host: str) -> None:
     for attempt in range(2):
-        if subprocess.call(["ssh", *SSH.split(), host, "true"]) != 0:
-            raise SystemExit("Air backup overdue, Pro unreachable")
-        try:
-            snapshot = backup("air", host)
-        except subprocess.CalledProcessError:
-            if attempt == 1:
-                raise
-        else:
-            remote = ".local/share/dotfiles/current/scripts/sync/history_backup.py"
-            subprocess.check_call(
-                ["ssh", *SSH.split(), host, remote, "receive", snapshot]
-            )
-            return
+        with route(host) as ssh:
+            try:
+                snapshot = backup("air", host, ssh)
+            except subprocess.CalledProcessError:
+                if attempt == 1:
+                    raise
+            else:
+                (STATE / "missed").unlink(missing_ok=True)
+                remote = ".local/share/dotfiles/current/scripts/sync/history_backup.py"
+                subprocess.check_call(["ssh", *ssh, host, remote, "receive", snapshot])
+                return
+
+
+def retry(host: str) -> None:
+    missed = STATE / "missed"
+    if not missed.exists():
+        return
+    try:
+        personal(host)
+    finally:
+        missed.unlink(missing_ok=True)
 
 
 def quota() -> int:
@@ -229,9 +292,11 @@ if __name__ == "__main__":
             backup("pro")
         case ["personal", host]:
             personal(host)
+        case ["retry", host]:
+            retry(host)
         case ["receive", snapshot]:
             receive(snapshot)
         case ["publish", *ids] if len(ids) <= 1:
             publish(*ids)
         case _:
-            raise SystemExit("Expected agent, personal HOST or publish")
+            raise SystemExit("Expected agent, personal HOST, retry HOST or publish")

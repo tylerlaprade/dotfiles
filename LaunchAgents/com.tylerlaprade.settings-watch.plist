@@ -21,6 +21,13 @@
 		<string>-lc</string>
 		<string>exec "${DOTFILES_DIR:-$HOME/Code/dotfiles}/scripts/sync/sync-dotfiles.sh" --settings-only</string>
 	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>20</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
 	<key>ThrottleInterval</key>
 	<integer>60</integer>
 	<key>StandardOutPath</key>
