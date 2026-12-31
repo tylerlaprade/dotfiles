@@ -1286,23 +1286,23 @@ class Filing(unittest.TestCase):
         self.assertIn("required ledger check component is missing", refused.stderr)
         self.assertFalse(self.payloads.exists())
 
-    def test_a_note_that_reports_what_a_check_saw_is_refused(self) -> None:
+    def test_a_note_that_may_report_what_a_check_saw_is_added_with_a_hint(self) -> None:
         for note in (
             "Rechecked Dec 11: the upstream PR is still open",
             "Re-checked: card still open",
             "Muse bridge was offline at 04:20 Dec 12",
             "it was down at 4:20",
             "Still unanswered as of this morning",
+            "Not rechecked yet: the fix landed in 1a2b3c4",
         ):
-            refused = self.ledger("update", "--as", "Hex", "5", note)
-            self.assertNotEqual(refused.returncode, 0, note)
+            added = self.ledger("update", "--as", "Hex", "5", note)
+            self.assertEqual(added.returncode, 0, f"{note}: {added.stderr}")
             self.assertIn(
-                "A note says what this waits on or what changed, never what a check saw, "
-                "because a reader would take it as live. To record a recheck with nothing "
-                "changed, run `agent-ledger checked 5`.",
-                refused.stderr,
+                "may read as what a check saw, which a later reader would take as live. To "
+                "record a recheck with nothing changed, run `agent-ledger checked 5`",
+                added.stderr,
             )
-        self.assertFalse(self.gh_calls.exists())
+            self.assertIn(note, self.payloads.read_text())
         for note in (
             "Waits on Tyler's pick in #182",
             "Waits on the 15:30 UTC watch",
@@ -1312,6 +1312,7 @@ class Filing(unittest.TestCase):
                 "update", "--as", "Hex", "--waiting", "--check", "#182", "5", note
             )
             self.assertEqual(waits.returncode, 0, f"{note}: {waits.stderr}")
+            self.assertNotIn("may read as what a check saw", waits.stderr)
 
     def test_a_check_that_names_the_item_itself_is_refused(self) -> None:
         for source in (

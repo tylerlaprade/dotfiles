@@ -17,8 +17,9 @@ carries forward the item's latest check that names somewhere else. An owner
 handed over by name alone is bound to the first session of exactly that name
 to run checked or update on the item.
 A note says what an item waits on or what changed, never what a check saw,
-because a reader would take it as live; `checked N` records on this Mac a
-manual check of item N, which `list --stale` counts.
+because a reader would take it as live. One that may read that way is added
+with a hint. `checked N` records on this Mac a manual check of item N, which
+`list --stale` counts.
 A CI run files no feedback: it prints what it would have filed and fails.
 Feedback is saved on this Mac before sending. List shows pending submissions
 in ~/.local/state/agent-ledger/unfiled. Use retry-feedback to send rejected
@@ -784,21 +785,24 @@ def bind_named_owner(number: int, issue: JSON, session: Session) -> bool:
     return True
 
 
-def refuse_unfit_note(note: str, number: int) -> None:
+def refuse_empty_note(note: str) -> None:
     if note.strip() == "":
         sys.exit("agent-ledger: the note can't be empty.")
+
+
+def hint_at_a_recheck(note: str, number: int) -> None:
     observed = OBSERVATION.search(note)
     if observed is not None:
-        sys.exit(
-            f'agent-ledger: "{observed[0]}" reads as what a check saw. A note says what this '
-            "waits on or what changed, never what a check saw, because a reader would take it "
-            "as live. To record a recheck with nothing changed, run "
-            f"`agent-ledger checked {number}`."
+        print(
+            f'agent-ledger: the note was added. "{observed[0]}" may read as what a check saw, which a later '
+            "reader would take as live. To record a recheck with nothing changed, run "
+            f"`agent-ledger checked {number}` instead of adding a note.",
+            file=sys.stderr,
         )
 
 
 def update_note(args: Args, *, assigning: bool) -> str:
-    refuse_unfit_note(args.note, args.number)
+    refuse_empty_note(args.note)
     match args.waiting:
         case True:
             what = "an item marked waiting"
@@ -854,6 +858,7 @@ def update(args: Args) -> None:
         body += assignment_marker(target_name, owner)
     api("POST", f"issues/{args.number}/comments", {"body": body})
     print(issue["html_url"])
+    hint_at_a_recheck(args.note, args.number)
 
 
 def close(args: Args) -> None:
