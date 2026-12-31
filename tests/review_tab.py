@@ -119,6 +119,11 @@ class ReviewTabTest(unittest.TestCase):
                 self.assertEqual(found.stdout, "")
                 self.assertIn("connection refused", found.stderr)
 
+    def test_nothing_is_delivered_in_a_review_session_kept_with_no_tabs(self) -> None:
+        (self.state / "inspected").write_text('{"windows": null}')
+        found = self.run_review_tab([REVIEW], "--check", "Glow", status=1)
+        self.assertIn('no tab named "Glow" is in Review', found.stdout)
+
     def test_a_check_refuses_words_after_the_label(self) -> None:
         found = self.run_review_tab(
             [REVIEW], "--check", "Glow", "-S", "studio", status=2

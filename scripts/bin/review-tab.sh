@@ -44,7 +44,7 @@ where="Review on ${host:-this Mac}"
 if [[ -n "$check" ]]; then
   windows='{"windows": []}'
   [[ -z "$review" ]] || windows=$("${rex_on_host[@]}" session inspect "$review" --json) || failed $?
-  delivered=$(jq -r --arg label "$check" "[.windows[] | select(.label == \$label) | $decides] | if length == 0 then \"missing\" else any end" <<<"$windows") || failed $?
+  delivered=$(jq -r --arg label "$check" "[.windows[]? | select(.label == \$label) | $decides] | if length == 0 then \"missing\" else any end" <<<"$windows") || failed $?
   case "$delivered" in
     true) echo "delivered: \"$check\" is in $where with a place to answer" ;;
     false) echo "not delivered: \"$check\" is in $where with no Decide pane, so Tyler has nowhere to answer"; exit 1 ;;
