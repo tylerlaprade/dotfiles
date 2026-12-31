@@ -51,6 +51,12 @@
             "noDuplicateFields": "warn"
           },
           "nursery": {
+            "noFloatingPromises": "warn",
+            "noMisusedPromises": "warn",
+            "useExhaustiveSwitchCases": {
+              "level": "warn",
+              "options": { "requireExplicitCase": true }
+            },
             "noMixedReturns": "warn",
             // Function declarations versus arrow functions is pure style.
             "useConsistentFunctionStyle": "off",
