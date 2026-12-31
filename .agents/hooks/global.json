@@ -122,6 +122,14 @@
       "command": "failed-command-guard"
     }
   },
+  "mail-choice": {
+    "event": "PreToolUse",
+    "claude": {
+      "matcher": "SendMessage",
+      "command": "$HOME/.local/share/agents/current/bossman/bin/mail-choice"
+    },
+    "reason": "Only Claude can message a lead without agent-send, which asks for the same choice."
+  },
   "dictation": {
     "event": "PreToolUse",
     "claude": {
