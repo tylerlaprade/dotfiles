@@ -313,6 +313,18 @@ exit 0
             ],
         )
 
+    def test_grok_updates_before_its_default_model_is_checked(self) -> None:
+        self.executable(
+            self.bin / "grok", 'printf "grok %s\\n" "$*" >> "$HOME/calls"\n'
+        )
+        self.executable(
+            self.fixture / "scripts/sync/latest-grok-model.py",
+            'echo latest-grok-model >> "$HOME/calls"\n',
+        )
+        self.assertEqual(
+            self.upgrade(), [*self.cargo_calls, "grok update", "latest-grok-model"]
+        )
+
     def test_pending_homebrew_upgrade_in_the_app_is_not_a_failure(self) -> None:
         self.install_brew()
         self.install_app()

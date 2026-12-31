@@ -1,6 +1,7 @@
 #!/bin/bash
 # Brings every installed tool to its latest release: Homebrew and what it installed, Rust, the crates cargo installed,
-# uv's tools, Bun, and the agent CLIs through their own updaters. It installs nothing new; install.sh does that. Each
+# uv's tools, Bun, and the agent CLIs through their own updaters. Then it moves Grok's default model to the newest
+# fast build. It installs nothing new; install.sh does that. Each
 # updater runs under keep-shell-files.sh. Run by install.sh and by the daily sync. Ends with each updater that failed
 # and its last lines on stderr, and exits 1 if any did.
 # The body is one group that bash reads whole before running any of it, so an edit to this file while it runs cannot
@@ -86,6 +87,9 @@
 		upgrade "Muse Code" env MUSE_SYNC_UPDATE=1 muse --version
 	fi
 	upgrade "Grok" grok update
+	if command -v grok >/dev/null 2>&1; then
+		upgrade "Grok model" "$DOTFILES/scripts/sync/latest-grok-model.py"
+	fi
 	upgrade "Antigravity" agy update
 	upgrade "OpenCode" opencode upgrade
 
