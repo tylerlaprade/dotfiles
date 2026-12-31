@@ -375,6 +375,12 @@ worktree_config="$HOME/Code/.worktrees/.config"
 mkdir -p "$worktree_config/biome" "$worktree_config/pyrefly"
 link "$HOME/.config/biome/biome.jsonc" "$worktree_config/biome/biome.jsonc"
 link "$HOME/.config/pyrefly/pyrefly.toml" "$worktree_config/pyrefly/pyrefly.toml"
+
+go2rust_lead="$HOME/Code/go2rust/hermit"
+if [[ -d "$go2rust_lead" ]]; then
+  mkdir -p "$go2rust_lead/.claude"
+  link "$HOME/.local/share/agents/current/hermit/settings.json" "$go2rust_lead/.claude/settings.local.json"
+fi
 reported_step "Spotlight Search Privacy" /bin/bash "$SNAPSHOT/scripts/setup/apply-spotlight-privacy.sh"
 
 # ~/.claude/* (skip machine-local files)
