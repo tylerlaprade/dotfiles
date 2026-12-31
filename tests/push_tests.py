@@ -757,6 +757,28 @@ class AgentsPushTestsTest(ScratchPush):
         )
         self.assertEqual(self.heavy_runs(), [])
 
+    def test_the_slow_review_test_waits_for_a_change_to_what_it_names(self) -> None:
+        self.start(
+            {
+                "lib/shared.py": LIBRARY,
+                "lib/review_program.py": LIBRARY,
+                "tests/test_shared.py": LIBRARY_TEST.format(module="shared"),
+                "tests/test_review_tabs.py": LIBRARY_TEST.format(
+                    module="review_program"
+                ),
+            }
+        )
+        self.snapshot(self.commit({"lib/shared.py": LIBRARY + "OTHER = 2\n"}))
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
+        self.assertNotIn("tests/test_review_tabs.py", pushed.stderr)
+        self.snapshot(self.commit({"lib/review_program.py": LIBRARY + "OTHER = 2\n"}))
+        pushed = self.push()
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn("push-tests: tests/test_shared.py passed in", pushed.stderr)
+        self.assertIn("push-tests: tests/test_review_tabs.py passed in", pushed.stderr)
+
     def test_a_changed_test_runs_only_itself(self) -> None:
         self.start_library()
         _ = self.commit(
