@@ -131,7 +131,8 @@ class AppSettingsTest(SettingsHome):
 
     def test_antigravity_setup_includes_a_message_delivery_choice(self) -> None:
         settings = REPOSITORY / ".gemini/antigravity-cli/settings.json"
-        self.assertIn("queuedMessages", json.loads(settings.read_text()))
+        values = cast("dict[str, object]", script.parse_jsonc(settings.read_text()))
+        self.assertIn("queuedMessages", values)
 
     def test_antigravity_steering_survives_another_macs_workspace_change(self) -> None:
         self.use("settings.json", json.loads, script.patch_json)
@@ -148,12 +149,12 @@ class AppSettingsTest(SettingsHome):
                 steering = {**initial, "queuedMessages": "send-immediately"}
                 other.write_text(json.dumps(steering))
                 self.sync()
-                self.assertEqual(json.loads(self.repo.read_text()), steering)
+                self.assertEqual(script.parse_jsonc(self.repo.read_text()), steering)
         self.sync("--live-only")
         expected = {**local, "queuedMessages": "send-immediately"}
-        self.assertEqual(json.loads(self.live.read_text()), expected)
+        self.assertEqual(script.parse_jsonc(self.live.read_text()), expected)
         self.sync()
-        self.assertEqual(json.loads(self.repo.read_text()), expected)
+        self.assertEqual(script.parse_jsonc(self.repo.read_text()), expected)
 
     def test_antigravity_receives_every_shared_rule_with_no_truncated_lines(
         self,
