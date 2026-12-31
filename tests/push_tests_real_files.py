@@ -105,6 +105,42 @@ class WaitingConnectionTest(unittest.TestCase):
 
 
 @final
+class WebHookTest(unittest.TestCase):
+    def test_web_pushes_run_the_project_checks(self) -> None:
+        for name, mode in (
+            ("decision-queue", "--bun-check"),
+            ("tylerlaprade.com", "--biome"),
+            ("word-roots", "--biome"),
+        ):
+            with self.subTest(project=name):
+                include = subprocess.run(
+                    [
+                        "git",
+                        "config",
+                        "--file",
+                        REPOSITORY / ".gitconfig",
+                        "--get",
+                        f"includeif.gitdir:~/Code/{name}/.path",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                config = REPOSITORY / include.removeprefix("~/Code/dotfiles/")
+                commands = subprocess.run(
+                    ["git", "config", "--file", config, "--list"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.splitlines()
+                self.assertIn("hook.push-tests.event=pre-push", commands)
+                self.assertIn(
+                    f"hook.push-tests.command=~/.local/share/dotfiles/current/scripts/push-tests.py {mode}",
+                    commands,
+                )
+
+
+@final
 class AgentsHookTest(unittest.TestCase):
     def test_agents_runs_push_tests_before_each_push(self) -> None:
         def configured(name: str) -> list[str]:

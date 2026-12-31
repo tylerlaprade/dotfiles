@@ -41,5 +41,11 @@
 	path = ~/Code/dotfiles/.config/git/claude-title.gitconfig
 [includeIf "gitdir:~/Code/cw/"]
 	path = ~/Code/dotfiles/.config/git/cw.gitconfig
+[includeIf "gitdir:~/Code/decision-queue/"]
+	path = ~/Code/dotfiles/.config/git/decision-queue.gitconfig
+[includeIf "gitdir:~/Code/tylerlaprade.com/"]
+	path = ~/Code/dotfiles/.config/git/biome.gitconfig
+[includeIf "gitdir:~/Code/word-roots/"]
+	path = ~/Code/dotfiles/.config/git/biome.gitconfig
 [includeIf "gitdir:~/Code/limbic/"]
 	path = ~/Code/dotfiles/.config/git/limbic.gitconfig
