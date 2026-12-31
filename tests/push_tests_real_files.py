@@ -22,7 +22,7 @@ GITCONFIG = REPOSITORY / ".config" / "git" / "agents.gitconfig"
 
 @final
 class CarriedDataTest(ScratchPush):
-    def test_a_settings_sync_push_of_the_carried_data_runs_no_test(self) -> None:
+    def test_settings_select_only_the_checks_that_read_them(self) -> None:
         tests = [
             *REPOSITORY.glob("tests/*.py"),
             *REPOSITORY.glob("tests/*.zsh"),
@@ -46,6 +46,18 @@ class CarriedDataTest(ScratchPush):
                 **dict.fromkeys(carried, "{}\n"),
             }
         )
+        codex = "scripts/setup/codex-settings.json"
+        carried.remove(codex)
+        selected = subprocess.run(
+            [self.hook, "--covering", "dotfiles", "HEAD"],
+            input=codex + "\n",
+            cwd=self.work,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(selected.stdout.splitlines(), ["tests/codex_settings.py"])
         commit = self.commit(dict.fromkeys(carried, '{"synced": true}\n'))
         pushed = self.push()
         self.assertEqual(pushed.returncode, 0, pushed.stderr)
