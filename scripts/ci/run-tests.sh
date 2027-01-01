@@ -35,6 +35,7 @@ needs_mac=(
   tests/restart_changed_agents.py
   tests/resume_schedule.py
   tests/share_file.py
+  tests/simulator_hold.py
   tests/spawn_session.py
   tests/spawned_tab.py
   tests/statusline.py
