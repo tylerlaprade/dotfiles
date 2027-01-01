@@ -18,7 +18,7 @@ STAND_IN_REX = """#!/bin/bash
 shift 2
 if [[ $1 == ls ]]; then echo '{"sessions": [{"session_id": "session:one"}]}'; exit; fi
 [[ "$1 $2 $3 $4" == "do -s session:one --args" && $6 == -e ]] || exit 99
-exec "$REAL_REX" do --args "$5" - <<<"rex.exec.session = function(argv, opts) $TERMINAL end
+exec "$PRIVATE_REX" --args "$5" - <<<"rex.exec.session = function(argv, opts) $TERMINAL end
 $7"
 """
 RUNS_THERE = "local r = rex.exec(argv, { cwd = opts.cwd }) return { code = r.code, output = r.stdout .. r.stderr }"
@@ -39,6 +39,7 @@ class RunOnHostTest(unittest.TestCase):
             rex_path.chmod(0o755)
             environment = os.environ | {
                 "PATH": f"{folder}:{os.environ['PATH']}",
+                "PRIVATE_REX": str(Path(__file__).with_name("private-rex.sh")),
                 "REAL_REX": str(shutil.which("rex")),
                 "TERMINAL": terminal,
             }

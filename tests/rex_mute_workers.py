@@ -5,11 +5,14 @@ mute a tab, and that it asks each app once per tab."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import cast, final
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/rex-mute-workers.lua"
 STAND_IN = """
@@ -73,7 +76,7 @@ class RexMuteWorkersTest(unittest.TestCase):
     def run_scenario(self, scenario: str) -> dict[str, str]:
         source = f"{STAND_IN}{SCRIPT.read_text()}\nresults.start = table.concat(calls, ', ')\n{scenario}\nreturn results"
         done = subprocess.run(
-            ["rex", "do", "-", "--json"],
+            [Path(__file__).with_name("private-rex.sh"), "-", "--json"],
             input=source,
             capture_output=True,
             text=True,
@@ -81,6 +84,36 @@ class RexMuteWorkersTest(unittest.TestCase):
             timeout=30,
         )
         return cast("dict[str, str]", json.loads(done.stdout))
+
+    def test_no_lua_reaches_an_attached_app_or_another_server(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            rex = Path(folder) / "rex"
+            sent = Path(folder) / "sent"
+            _ = rex.write_text(r"""#!/bin/bash
+case "$*" in
+  *"server run"*) echo $$ >"$FAKE/pid"; exec sleep 30 ;;
+  *"server status"*) read -r pid <"$FAKE/pid" || exit 1
+    echo "{\"pid\":$((pid + OFFSET))}" ;;
+  *"client ls"*) echo '{"clients":[{"info":{"kind":"app"}}]}' ;;
+  *) touch "$FAKE/sent"; echo '{}' ;;
+esac
+""")
+            rex.chmod(0o755)
+            for offset, reason in [("0", "attached"), ("1", "PID")]:
+                with (
+                    self.subTest(reason=reason),
+                    patch.dict(
+                        os.environ,
+                        PATH=f"{folder}:{os.environ['PATH']}",
+                        FAKE=folder,
+                        OFFSET=offset,
+                    ),
+                    self.assertRaises(subprocess.CalledProcessError) as caught,
+                ):
+                    _ = self.run_scenario("")
+                (Path(folder) / "pid").unlink()
+                self.assertFalse(sent.exists())
+                self.assertIn(reason, caught.exception.stderr)
 
     def test_project_label_follows_the_foreground_agent(self) -> None:
         results = self.run_scenario("""
