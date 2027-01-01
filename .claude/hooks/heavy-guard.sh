@@ -171,7 +171,14 @@ if [[ "$command" =~ $session_gate ]]; then
 fi
 
 commit_or_push='(^|[;&|({]|\\n|[[:space:]])(git([[:space:]]+-[Cc][[:space:]]+[^;&|[:space:]]+|[[:space:]]+--?[[:alnum:]-]+(=[^;&|[:space:]]*)?)*[[:space:]]+(commit|push)|([^;&|[:space:]]*/)?commit-own)([[:space:];&|)]|\\n|$)'
-if [[ "$command" =~ $commit_or_push ]]; then
+searched_for=$'(^|[;&|({[:space:]]|\\\\n)(rg|grep)([[:space:]][^;&|\\\\\'"]*)?(\'[^\\\\\']*\'|\\\\"[^\\\\"$`]*\\\\")'
+run_command=$command
+if [[ "$run_command" =~ $commit_or_push ]]; then
+  while [[ "$run_command" =~ $searched_for ]]; do
+    run_command=${run_command/"${BASH_REMATCH[0]}"/${BASH_REMATCH[1]}rg }
+  done
+fi
+if [[ "$run_command" =~ $commit_or_push ]]; then
   outward_step=${BASH_REMATCH[2]}
   [[ $outward_step == *commit-own ]] && outward_step=commit-own || outward_step="git ${BASH_REMATCH[5]}"
   hooks_folder=${BASH_SOURCE[0]%/*}
