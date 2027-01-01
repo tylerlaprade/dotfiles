@@ -37,9 +37,18 @@ start_server() {
   return 1
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-  scratch=$(mktemp -d /tmp/private-rex.XXXXXX)
-  trap 'stop_server; rm -rf "$scratch"' EXIT
-  start_server "$scratch" "$scratch"
-  "$real_rex" -S "unix://$scratch/rex.sock" --autostart=false "do" "$@"
-fi
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
+clean_up() {
+  local status=$?
+  stop_server
+  rm -rf "$scratch"
+  if [[ $status == 0 && $finished == no ]]; then exit 1; fi
+}
+
+scratch=$(mktemp -d /tmp/private-rex.XXXXXX)
+finished=no
+trap clean_up EXIT
+start_server "$scratch" "$scratch"
+"$real_rex" -S "unix://$scratch/rex.sock" --autostart=false "do" "$@"
+finished=yes
