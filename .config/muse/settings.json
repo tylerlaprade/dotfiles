@@ -32,6 +32,33 @@
             "command": "$HOME/.claude/hooks/heavy-guard.sh --harness muse"
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/manifest-guard.sh --harness muse"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/failed-command-guard.sh --harness muse"
+          }
+        ]
       }
     ],
     "SessionStart": [

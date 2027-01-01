@@ -10,7 +10,7 @@
           },
           {
             "type": "command",
-            "command": "heavy-guard"
+            "command": "heavy-guard --harness codex"
           }
         ]
       },
@@ -28,16 +28,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "manifest-guard"
+            "command": "manifest-guard --harness codex"
           }
         ]
       },
       {
-        "matcher": "mcp__.*(deploy|publish).*",
+        "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
         "hooks": [
           {
             "type": "command",
-            "command": "failed-command-guard"
+            "command": "failed-command-guard --harness codex"
           }
         ]
       },

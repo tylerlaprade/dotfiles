@@ -16,7 +16,10 @@ OUTPUTS = {
     "codex": ".codex/hooks/global.json",
     "muse": ".config/muse/settings.json",
 }
+GROK = "grok"
+GROK_FOLDER = ".grok/hooks"
 ANTIGRAVITY = ("antigravity", ".gemini/config/hooks.json", "dotfiles")
+HARNESSES = frozenset({*OUTPUTS, GROK, ANTIGRAVITY[0]})
 FLAT_EVENTS = frozenset({"SessionStart", "PreInvocation", "PostInvocation", "Stop"})
 type Record = dict[str, object]
 type Hooks = dict[str, list[Record]]
@@ -59,13 +62,9 @@ def generate(source: dict[str, Record], harness: str) -> Hooks:
     result: Hooks = {}
     groups: dict[tuple[str, object, object], list[Record]] = {}
     for name, rule in source.items():
-        targets = rule.keys() & (OUTPUTS.keys() | {ANTIGRAVITY[0]})
+        targets = rule.keys() & HARNESSES
         reason = rule.get("reason")
-        if (
-            len(targets) == 0
-            or len(rule.keys() - OUTPUTS.keys() - {ANTIGRAVITY[0], "event", "reason"})
-            > 0
-        ):
+        if len(targets) == 0 or len(rule.keys() - HARNESSES - {"event", "reason"}) > 0:
             raise ValueError(f"{name}: invalid hook targets")
         if len(targets) == 1 and not (isinstance(reason, str) and reason.strip() != ""):
             raise ValueError(f"{name}: one-sided hook needs a reason")
@@ -88,9 +87,38 @@ def generate(source: dict[str, Record], harness: str) -> Hooks:
     return result
 
 
+def grok_files(source: dict[str, Record]) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for name, rule in source.items():
+        if GROK not in rule:
+            continue
+        options = cast("Record", rule[GROK]).copy()
+        [file] = strings(options.pop("file", None))
+        if file in files:
+            raise ValueError(f"{name}: {file} already holds another Grok hook")
+        hooks = generate({name: {**rule, GROK: options}}, GROK)
+        files[file] = json.dumps({"hooks": hooks}, indent=2) + "\n"
+    return files
+
+
+def grok_changes(root: Path, source: dict[str, Record]) -> dict[Path, str]:
+    folder = root / GROK_FOLDER
+    wanted = {
+        folder / f"{name}.json": text for name, text in grok_files(source).items()
+    }
+    unknown = sorted(set(folder.glob("*.json")) - wanted.keys())
+    if len(unknown) > 0:
+        raise ValueError(f"{SOURCE} defines no Grok hook for {unknown}")
+    return {
+        path: text
+        for path, text in wanted.items()
+        if not path.exists() or path.read_text() != text
+    }
+
+
 def changes(root: Path) -> dict[Path, str]:
     source = cast("dict[str, Record]", json.loads((root / SOURCE).read_text()))
-    edits: dict[Path, str] = {}
+    edits = grok_changes(root, source)
     for harness, relative in OUTPUTS.items():
         path = root / relative
         text = path.read_text()
@@ -125,7 +153,7 @@ class Options(argparse.Namespace):
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"Check global hooks against {SOURCE}")
     parser.add_argument(
-        "--write", action="store_true", help="Regenerate both repository hook blocks"
+        "--write", action="store_true", help="Regenerate every harness's hooks"
     )
     args = parser.parse_args(namespace=Options())
     edits = changes(ROOT)

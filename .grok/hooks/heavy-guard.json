@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "heavy-guard"
+            "command": "heavy-guard --harness grok"
           }
         ]
       }

@@ -9,7 +9,17 @@ from typing import cast, final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/sync"))
 
-from global_hooks import ANTIGRAVITY, OUTPUTS, ROOT, SOURCE, Record, changes, generate
+from global_hooks import (
+    ANTIGRAVITY,
+    GROK_FOLDER,
+    OUTPUTS,
+    ROOT,
+    SOURCE,
+    Record,
+    changes,
+    generate,
+    grok_files,
+)
 
 
 @final
@@ -44,26 +54,63 @@ class GlobalHooksTest(unittest.TestCase):
             antigravity.parent.mkdir(parents=True)
             antigravity.write_text('{"other": [ 1, 2 ], "dotfiles": {}}')
             edits = changes(root)
-            self.assertEqual(
-                set(edits),
-                {root / relative for relative in OUTPUTS.values()} | {antigravity},
-            )
+            shared = {root / relative for relative in OUTPUTS.values()} | {antigravity}
+            source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
+            grok = {root / GROK_FOLDER / f"{name}.json" for name in grok_files(source)}
+            self.assertEqual(set(edits), shared | grok)
+            (root / GROK_FOLDER).mkdir(parents=True)
             for path, text in edits.items():
-                self.assertIn('"other": [ 1, 2 ]', text)
+                if path in shared:
+                    self.assertIn('"other": [ 1, 2 ]', text)
                 path.write_text(text)
             self.assertEqual(changes(root), {})
             for path, text in edits.items():
                 with self.subTest(path=path):
-                    drift = text.replace(
-                        "git-signing-guard"
-                        if "git-signing-guard" in text
-                        else "heavy-guard.sh",
-                        "changed",
-                    )
+                    drift = text.replace('"command": "', '"command": "changed ')
+                    self.assertNotEqual(drift, text)
                     path.write_text(drift)
                     self.assertEqual(changes(root), {path: text})
                     self.assertEqual(path.read_text(), drift)
                     path.write_text(text)
+
+    def test_grok_gets_one_file_for_each_hook_and_refuses_an_unknown_one(self) -> None:
+        source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
+        files = grok_files(source)
+        self.assertEqual(
+            {path.stem for path in (ROOT / GROK_FOLDER).glob("*.json")}, set(files)
+        )
+        for name in (
+            "git-signing-guard",
+            "heavy-guard",
+            "manifest-guard",
+            "outward-acts",
+            "failed-command-guard",
+        ):
+            with self.subTest(name=name):
+                hooks = cast("Record", json.loads(files[name])["hooks"])
+                self.assertEqual(set(hooks), {"PreToolUse"})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in (SOURCE, *OUTPUTS.values(), ANTIGRAVITY[1]):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text((ROOT / relative).read_text())
+            stray = root / GROK_FOLDER / "stray.json"
+            stray.parent.mkdir(parents=True)
+            stray.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "stray"):
+                changes(root)
+
+    def test_every_guard_names_its_own_harness(self) -> None:
+        source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
+        for name, rule in source.items():
+            for harness in rule.keys() - {"event", "reason"}:
+                command = str(cast("Record", rule[harness])["command"])
+                if any(
+                    guard in command
+                    for guard in ("heavy-guard", "manifest-guard", "failed-command-g")
+                ):
+                    with self.subTest(rule=name, harness=harness):
+                        self.assertTrue(command.endswith(f" --harness {harness}"))
 
     def test_antigravity_offers_notes_before_invocation_without_continuing_a_stop(
         self,
@@ -78,29 +125,54 @@ class GlobalHooksTest(unittest.TestCase):
         )
         self.assertNotIn("Stop", hooks)
 
-    def test_antigravity_gets_the_shell_and_browser_checks_in_its_own_shape(
+    def test_antigravity_gets_every_guard_in_its_own_shape(
         self,
     ) -> None:
         source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
         hooks = generate(source, ANTIGRAVITY[0])
         by_matcher = {str(block["matcher"]): block for block in hooks["PreToolUse"]}
-        self.assertEqual(set(by_matcher), {"run_command", ".*browse.*"})
+        outward = "call_mcp_tool|.*(chrome|browse|playwright|puppeteer|github).*"
+        failed = "call_mcp_tool|.*([Dd]eploy|[Pp]ublish).*"
+        self.assertEqual(
+            set(by_matcher), {"run_command", "edit_file|write_file", outward, failed}
+        )
+        self.assertEqual(len(hooks["PreToolUse"]), len(by_matcher))
         commands = {
             matcher: str(cast("list[Record]", block["hooks"])[0]["command"])
             for matcher, block in by_matcher.items()
         }
-        self.assertIn("antigravity-hook", commands["run_command"])
-        self.assertIn("heavy-guard.sh --harness antigravity", commands["run_command"])
-        self.assertIn("outward_acts.py", commands[".*browse.*"])
+        for command in commands.values():
+            self.assertIn("antigravity-hook ", command)
+        self.assertRegex(
+            commands["run_command"],
+            r"git-signing-guard\.sh -- \S+heavy-guard\.sh --harness antigravity$",
+        )
+        self.assertIn("manifest-guard.sh", commands["edit_file|write_file"])
+        self.assertIn("outward_acts.py", commands[outward])
+        self.assertIn("failed-command-guard.sh", commands[failed])
         saved = cast("Record", json.loads((ROOT / ANTIGRAVITY[1]).read_text()))
         self.assertEqual(saved[ANTIGRAVITY[2]], hooks)
         self.assertIn("session-guard", saved)
 
-    def test_muse_runs_the_shell_guard(self) -> None:
+    def test_muse_runs_each_guard_on_its_own_tool_names(self) -> None:
         source = cast("dict[str, Record]", json.loads((ROOT / SOURCE).read_text()))
-        commands = [
-            str(hook["command"])
+        guards = {
+            (str(block["matcher"]), str(hook["command"]).split("/")[-1])
             for block in generate(source, "muse")["PreToolUse"]
             for hook in cast("list[Record]", block["hooks"])
-        ]
-        self.assertIn("$HOME/.claude/hooks/heavy-guard.sh --harness muse", commands)
+        }
+        self.assertLessEqual(
+            {
+                ("bash|Bash", "heavy-guard.sh --harness muse"),
+                ("edit_file|write_file", "manifest-guard.sh --harness muse"),
+                (
+                    "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
+                    'outward_acts.py"',
+                ),
+                (
+                    "mcp__.*([Dd]eploy|[Pp]ublish).*",
+                    "failed-command-guard.sh --harness muse",
+                ),
+            },
+            guards,
+        )

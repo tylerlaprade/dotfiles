@@ -71,7 +71,7 @@
           },
           {
             "type": "command",
-            "command": "~/.claude/hooks/heavy-guard.sh"
+            "command": "~/.claude/hooks/heavy-guard.sh --harness claude"
           }
         ]
       },
@@ -89,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/heavy-guard.sh"
+            "command": "~/.claude/hooks/heavy-guard.sh --harness claude"
           }
         ]
       },
@@ -99,72 +99,72 @@
           {
             "type": "command",
             "if": "Edit(//**/pyproject.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/pyproject.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/requirements*.txt)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/requirements*.txt)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/Cargo.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/Cargo.toml)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/package.json)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/package.json)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/Package.swift)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/Package.swift)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/Brewfile*)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/Brewfile*)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Edit(//**/install-approvals.jsonl)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           },
           {
             "type": "command",
             "if": "Write(//**/install-approvals.jsonl)",
-            "command": "~/.claude/hooks/manifest-guard.sh"
+            "command": "~/.claude/hooks/manifest-guard.sh --harness claude"
           }
         ]
       },
@@ -178,11 +178,11 @@
         ]
       },
       {
-        "matcher": "mcp__.*(deploy|publish).*",
+        "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/failed-command-guard.sh"
+            "command": "~/.claude/hooks/failed-command-guard.sh --harness claude"
           }
         ]
       },

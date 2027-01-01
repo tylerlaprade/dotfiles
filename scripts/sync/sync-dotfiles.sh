@@ -466,12 +466,9 @@ link "$DOTFILES/.config/opencode/plugins/heavy-guard" "$HOME/.config/opencode/pl
 mkdir -p "$HOME/.grok/rules"
 link "$DOTFILES/.agents/AGENTS.md" "$HOME/.grok/rules/agents.md"
 mkdir -p "$HOME/.grok/hooks"
-link "$DOTFILES/.grok/hooks/git-signing-guard.json" "$HOME/.grok/hooks/git-signing-guard.json"
-link "$DOTFILES/.grok/hooks/heavy-guard.json" "$HOME/.grok/hooks/heavy-guard.json"
-link "$DOTFILES/.grok/hooks/manifest-guard.json" "$HOME/.grok/hooks/manifest-guard.json"
-link "$DOTFILES/.grok/hooks/dialog-walkaway.json" "$HOME/.grok/hooks/dialog-walkaway.json"
-link "$DOTFILES/.grok/hooks/session-observer.json" "$HOME/.grok/hooks/session-observer.json"
-link "$DOTFILES/.grok/hooks/outward-acts.json" "$HOME/.grok/hooks/outward-acts.json"
+for item in "$DOTFILES"/.grok/hooks/*.json; do
+  link "$item" "$HOME/.grok/hooks/$(basename "$item")"
+done
 
 # Agent Skills (agentskills.io standard) — symlink each skill folder as a whole
 # so the dir stays a single link instead of a per-file mirror.

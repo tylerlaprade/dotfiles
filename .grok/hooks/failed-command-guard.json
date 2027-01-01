@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*([Dd]eploy|[Pp]ublish).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "failed-command-guard --harness grok"
+          }
+        ]
+      }
+    ]
+  }
+}

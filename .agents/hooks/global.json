@@ -16,9 +16,10 @@
       "command": "$HOME/.claude/hooks/git-signing-guard.sh",
       "group": "shared"
     },
-    "antigravity": {
-      "matcher": "run_command",
-      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/git-signing-guard.sh"
+    "grok": {
+      "file": "git-signing-guard",
+      "matcher": "Bash",
+      "command": "git-signing-guard"
     }
   },
   "git-autostash": {
@@ -34,12 +35,12 @@
     "event": "PreToolUse",
     "claude": {
       "matcher": "Bash",
-      "command": "~/.claude/hooks/heavy-guard.sh",
+      "command": "~/.claude/hooks/heavy-guard.sh --harness claude",
       "group": "shared"
     },
     "codex": {
       "matcher": "Bash",
-      "command": "heavy-guard",
+      "command": "heavy-guard --harness codex",
       "group": "shared"
     },
     "muse": {
@@ -49,7 +50,12 @@
     },
     "antigravity": {
       "matcher": "run_command",
-      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/git-signing-guard.sh -- ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
+    },
+    "grok": {
+      "file": "heavy-guard",
+      "matcher": "Bash",
+      "command": "heavy-guard --harness grok"
     }
   },
   "outward": {
@@ -63,16 +69,24 @@
       "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
     },
     "antigravity": {
-      "matcher": ".*browse.*",
+      "matcher": "call_mcp_tool|.*(chrome|browse|playwright|puppeteer|github).*",
       "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook /opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
     },
-    "reason": "Muse's tool names and transcript are not known, so it gets only the shell check through heavy-guard."
+    "muse": {
+      "matcher": "mcp__.*(chrome|browse|playwright|puppeteer|github).*",
+      "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+    },
+    "grok": {
+      "file": "outward-acts",
+      "matcher": ".*(chrome|browse|playwright|puppeteer|github).*",
+      "command": "/opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+    }
   },
   "monitor": {
     "event": "PreToolUse",
     "claude": {
       "matcher": "Monitor",
-      "command": "~/.claude/hooks/heavy-guard.sh"
+      "command": "~/.claude/hooks/heavy-guard.sh --harness claude"
     },
     "reason": "Only Claude exposes Monitor."
   },
@@ -80,7 +94,7 @@
     "event": "PreToolUse",
     "claude": {
       "matcher": "Edit|Write",
-      "command": "~/.claude/hooks/manifest-guard.sh",
+      "command": "~/.claude/hooks/manifest-guard.sh --harness claude",
       "if": [
         "Edit(//**/pyproject.toml)",
         "Write(//**/pyproject.toml)",
@@ -100,7 +114,20 @@
     },
     "codex": {
       "matcher": "apply_patch",
-      "command": "manifest-guard"
+      "command": "manifest-guard --harness codex"
+    },
+    "muse": {
+      "matcher": "edit_file|write_file",
+      "command": "$HOME/.claude/hooks/manifest-guard.sh --harness muse"
+    },
+    "antigravity": {
+      "matcher": "edit_file|write_file",
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/manifest-guard.sh --harness antigravity"
+    },
+    "grok": {
+      "file": "manifest-guard",
+      "matcher": "Edit|Write|hashline_edit",
+      "command": "manifest-guard --harness grok"
     }
   },
   "subagent-model": {
@@ -114,12 +141,25 @@
   "failed-command": {
     "event": "PreToolUse",
     "claude": {
-      "matcher": "mcp__.*(deploy|publish).*",
-      "command": "~/.claude/hooks/failed-command-guard.sh"
+      "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
+      "command": "~/.claude/hooks/failed-command-guard.sh --harness claude"
     },
     "codex": {
-      "matcher": "mcp__.*(deploy|publish).*",
-      "command": "failed-command-guard"
+      "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
+      "command": "failed-command-guard --harness codex"
+    },
+    "muse": {
+      "matcher": "mcp__.*([Dd]eploy|[Pp]ublish).*",
+      "command": "$HOME/.claude/hooks/failed-command-guard.sh --harness muse"
+    },
+    "antigravity": {
+      "matcher": "call_mcp_tool|.*([Dd]eploy|[Pp]ublish).*",
+      "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/failed-command-guard.sh --harness antigravity"
+    },
+    "grok": {
+      "file": "failed-command-guard",
+      "matcher": ".*([Dd]eploy|[Pp]ublish).*",
+      "command": "failed-command-guard --harness grok"
     }
   },
   "mail-choice": {
@@ -232,7 +272,11 @@
       "matcher": "startup|resume",
       "command": "exec \"$HOME\"/.local/share/agents/current/bossman/bin/relief-alerts observe"
     },
-    "reason": "The relief supervisor observes Codex sessions."
+    "grok": {
+      "file": "session-observer",
+      "command": "exec \"$HOME\"/.local/share/agents/current/bossman/bin/relief-alerts observe"
+    },
+    "reason": "The relief supervisor observes Codex and Grok sessions."
   },
   "resume": {
     "event": "SessionStart",
@@ -321,6 +365,10 @@
     "codex": {
       "command": "[ ! -s \"$HOME/.local/state/agents/scan-ready/${CODEX_THREAD_ID:-$PPID}\" ] && [ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh codex",
       "group": "shared"
+    },
+    "grok": {
+      "file": "dialog-walkaway",
+      "command": "[ ! -d \"$HOME/.local/state/agents/claude-dialogs\" ] && [ ! -f \"$HOME/.local/state/agents/agent-typed/${REX_BLOCK#block:}\" ] || exec ~/.claude/hooks/dialog-walkaway.sh grok"
     }
   },
   "broker": {

@@ -20,25 +20,34 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/git-signing-guard.sh"
+            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/git-signing-guard.sh -- ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
           }
         ]
       },
       {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/heavy-guard.sh --harness antigravity"
-          }
-        ]
-      },
-      {
-        "matcher": ".*browse.*",
+        "matcher": "call_mcp_tool|.*(chrome|browse|playwright|puppeteer|github).*",
         "hooks": [
           {
             "type": "command",
             "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook /opt/homebrew/bin/python3 -I \"$HOME/.local/share/agents/current/lib/outward_acts.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/manifest-guard.sh --harness antigravity"
+          }
+        ]
+      },
+      {
+        "matcher": "call_mcp_tool|.*([Dd]eploy|[Pp]ublish).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${HOME}/.local/share/dotfiles/current/scripts/bin/antigravity-hook ${HOME}/.local/share/dotfiles/current/.claude/hooks/failed-command-guard.sh --harness antigravity"
           }
         ]
       }
