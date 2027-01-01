@@ -3,6 +3,7 @@
        heavy --timed COMMAND [ARGUMENT...]
        heavy [OPTION...] --simulator DEVICE COMMAND [ARGUMENT...]
        heavy --promote PID
+       heavy --waits SINCE [UNTIL]
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
 enough memory is free, and waits until then, saying once what it waits on. It
@@ -73,6 +74,11 @@ room for it, so it doesn't wait for that one. Its record says Tyler waits on it,
 pauses it, and while it runs moves every other job, except a pre-push check or light timed job, to
 macOS's background state, which keeps them to the efficiency cores. They go back
 the moment it ends. One that fails after that hears it was slowed.
+
+Run heavy --waits SINCE [UNTIL], two ISO times, to sum up the waits in LOG that began between them, as a line of JSON for
+each day and one for all. clock_hours is how long at least one job waited, so a stall counts once. job_hours and its
+causes count it once for each job in line. Only a wait of over LOGGED_WAIT_SECONDS counts as one. Jobs that started
+sooner have been logged since January 1, 2027, so before then starts_within_a_minute says nothing.
 
 Run heavy --promote PID with the heavy process ID from the wait message to
 mark a job already in line for Tyler. It keeps its original place among marked
@@ -489,6 +495,15 @@ class Hold:
     cause: str
 
 
+def append_to_log(message: str) -> None:
+    line = (
+        f"{datetime.now().astimezone().isoformat(timespec='seconds')} heavy: {message}"
+    )
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as log:
+        _ = log.write(" ".join(line.split()) + "\n")
+
+
 class Waited:
     """How long a job has waited, and on what."""
 
@@ -504,6 +519,7 @@ class Waited:
     def log(self, command: list[str]) -> None:
         total = sum(self.seconds.values())
         if total <= LOGGED_WAIT_SECONDS:
+            append_to_log(f"a job started after {total:.0f}s")
             return
         record = job_record(command)
         causes = "; ".join(
@@ -512,10 +528,92 @@ class Waited:
                 self.seconds.items(), key=lambda each: -each[1]
             )
         )
-        line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} heavy: `{record['command']}` in {record['folder']} waited {total:.0f}s to start: {causes}"
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as log:
-            _ = log.write(" ".join(line.split()) + "\n")
+        append_to_log(
+            f"`{record['command']}` in {record['folder']} waited {total:.0f}s to start: {causes}"
+        )
+
+
+LOGGED_WAIT = re.compile(r"(\S+) heavy: `.*` in .*? waited (\d+)s to start: (.*)")
+LOGGED_START = re.compile(r"(\S+) heavy: a job started after (\d+)s")
+LOGGED_CAUSE = re.compile(r"(?:^|; )(\d+)s on (`.*?`[^;]*|[^;`]*)")
+LONG_WAITS = (60, 300, 900)
+
+
+@dataclass(frozen=True)
+class LoggedStart:
+    began: datetime
+    seconds: int
+    causes: str = ""
+
+
+def starts_logged() -> Iterator[LoggedStart]:
+    with LOG.open(errors="replace") as log:
+        for line in log:
+            logged = LOGGED_WAIT.match(line)
+            if logged is None:
+                logged = LOGGED_START.match(line)
+            if logged is not None:
+                time, waited, *causes = cast("tuple[str, ...]", logged.groups())
+                seconds = int(waited)
+                began = datetime.fromisoformat(time) - timedelta(seconds=seconds)
+                yield LoggedStart(began, seconds, *causes)
+
+
+def seconds_with_a_wait(waits: list[LoggedStart]) -> float:
+    covered = 0.0
+    reached = float("-inf")
+    for wait in sorted(waits, key=lambda each: each.began):
+        began = wait.began.timestamp()
+        ended = began + wait.seconds
+        covered += max(0.0, ended - max(began, reached))
+        reached = max(reached, ended)
+    return covered
+
+
+def summed(starts: list[LoggedStart]) -> JSON:
+    waits = [start for start in starts if start.causes != ""]
+    lengths = sorted(wait.seconds for wait in waits)
+    causes: dict[str, int] = {}
+    for wait in waits:
+        for found in LOGGED_CAUSE.finditer(wait.causes):
+            spent, cause = cast("tuple[str, str]", found.groups())
+            kind = "another job" if cause.startswith("`") else cause
+            causes[kind] = causes.get(kind, 0) + int(spent)
+    return {
+        "waits": len(waits),
+        "starts_within_a_minute": len(starts) - len(waits),
+        "waits_over_seconds": {
+            str(limit): sum(length > limit for length in lengths)
+            for limit in LONG_WAITS
+        },
+        "median_seconds": lengths[len(lengths) // 2] if len(waits) > 0 else 0,
+        "ninetieth_seconds": lengths[len(lengths) * 9 // 10] if len(waits) > 0 else 0,
+        "clock_hours": round(seconds_with_a_wait(waits) / 3600, 2),
+        "job_hours": round(sum(lengths) / 3600, 2),
+        "job_hours_by_cause": {
+            cause: round(spent / 3600, 2)
+            for cause, spent in sorted(causes.items(), key=lambda each: -each[1])
+        },
+    }
+
+
+def print_waits(times: list[str]) -> None:
+    match [datetime.fromisoformat(time).astimezone() for time in times]:
+        case [since]:
+            until = datetime.now().astimezone()
+        case [since, until]:
+            pass
+        case _:
+            sys.exit("heavy: use heavy --waits SINCE [UNTIL] with ISO times")
+    days: dict[str, list[LoggedStart]] = {}
+    for start in starts_logged():
+        if since <= start.began < until:
+            day = start.began.astimezone().date().isoformat()
+            days.setdefault(day, []).append(start)
+    for day in sorted(days):
+        print(json.dumps({"day": day} | summed(days[day])))
+    every = [start for starts in days.values() for start in starts]
+    print(json.dumps({"day": "all"} | summed(every)))
 
 
 def place_in_line(ticket: int) -> Path:
@@ -1703,6 +1801,9 @@ def main() -> None:
     arguments = sys.argv[1:]
     if arguments[:1] == ["--promote"]:
         promote(arguments[1:])
+        sys.exit(0)
+    if arguments[:1] == ["--waits"]:
+        print_waits(arguments[1:])
         sys.exit(0)
     alone = arguments[:1] == ["--alone"]
     arguments = arguments[1:] if alone else arguments

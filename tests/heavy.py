@@ -12,7 +12,12 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import AbstractContextManager, redirect_stderr, suppress
+from contextlib import (
+    AbstractContextManager,
+    redirect_stderr,
+    redirect_stdout,
+    suppress,
+)
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -59,6 +64,7 @@ spec = spec_from_file_location("heavy", sys.argv[1])
 gate = module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate.SLOTS = Path(sys.argv[2])
+gate.LOG = gate.SLOTS / "heavy.log"
 sys.exit(gate.run(["/bin/sh", "-c", sys.argv[3]]))
 """
 REPORT_GROUP = """
@@ -73,6 +79,7 @@ spec = spec_from_file_location("heavy", sys.argv[1])
 gate = module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate.SLOTS = Path(sys.argv[2])
+gate.LOG = gate.SLOTS / "heavy.log"
 gate.overloaded = lambda: False
 gate.memory_pressure = lambda: 1
 gate.battery_hold = lambda: None
@@ -138,6 +145,8 @@ class Heavy(Protocol):
     stays_plugged_in: CachedRole
 
     def battery_hold(self) -> object: ...
+
+    def print_waits(self, times: list[str], /) -> None: ...
 
     def wait_for_turn(
         self, command: list[str], /, *, for_tyler: bool = False
@@ -207,6 +216,7 @@ class Gate(unittest.TestCase):
         self.slots = Path(folder.name)
         for name, value in (
             ("SLOTS", self.slots),
+            ("LOG", self.slots / "heavy.log"),
             ("memory_pressure", lambda: 1),
             ("battery_seconds_left", lambda: gate.ON_WALL_POWER),
             ("overloaded", lambda: False),
@@ -545,8 +555,58 @@ class Gate(unittest.TestCase):
                 )
                 (self.slots / "logs" / "heavy.log").unlink()
 
-    def test_a_wait_of_a_minute_or_less_is_not_logged(self) -> None:
-        self.assertEqual(self.log_after_waiting(60), "")
+    def waits_printed(self, log: str, *times: str) -> list[dict[str, object]]:
+        path = self.slots / "counted.log"
+        _ = path.write_text(log)
+        said = io.StringIO()
+        with mock.patch.object(gate, "LOG", path), redirect_stdout(said):
+            gate.print_waits(list(times))
+        return [
+            cast("dict[str, object]", json.loads(line))
+            for line in said.getvalue().splitlines()
+        ]
+
+    def test_waits_are_summed_by_the_day_and_cause_from_when_each_began(self) -> None:
+        job = "heavy: `sh -c 'a; 5s on b'` in ~/Code/x waited"
+        first, *days, every = self.waits_printed(
+            f"2026-12-31T10:00:00-05:00 {job} 7200s to start: 7200s on processor overload\n"
+            f"2026-12-31T12:20:00-05:00 {job} 1200s to start: 480s on `npm test; 9s on x` in ~/a; 720s on processor overload\n"
+            f"2026-12-31T12:25:00-05:00 {job} 1200s to start: 1200s on processor overload\n"
+            "==> Upgrading something\n"
+            "2026-12-31T12:26:00-05:00 heavy: a job started after 7s\n"
+            f"2027-01-01T12:10:00-05:00 {job} 360s to start: 360s on earlier jobs in line\n"
+            f"2027-01-01T14:10:00-05:00 {job} 600s to start: 600s on earlier jobs in line\n",
+            "2026-12-31T09:00:00-05:00",
+            "2027-01-01T14:00:00-05:00",
+        )
+        self.assertEqual(
+            first,
+            {
+                "day": "2026-12-31",
+                "waits": 2,
+                "starts_within_a_minute": 1,
+                "waits_over_seconds": {"60": 2, "300": 2, "900": 2},
+                "median_seconds": 1200,
+                "ninetieth_seconds": 1200,
+                "clock_hours": 0.42,
+                "job_hours": 0.67,
+                "job_hours_by_cause": {"processor overload": 0.53, "another job": 0.13},
+            },
+        )
+        self.assertEqual([day["day"] for day in days], ["2027-01-01"])
+        self.assertEqual((every["day"], every["waits"]), ("all", 3))
+        self.assertEqual(every["clock_hours"], 0.52)
+
+    def test_every_real_start_is_counted_by_whether_it_waited_a_minute(self) -> None:
+        for waited, counted in ((540, (1, 0)), (60, (0, 1))):
+            with self.subTest(waited=waited):
+                line = self.log_after_waiting(waited)
+                (self.slots / "logs" / "heavy.log").unlink()
+                since = datetime.now(UTC) - timedelta(hours=1)
+                every = self.waits_printed(line, since.isoformat())[-1]
+                self.assertEqual(
+                    (every["waits"], every["starts_within_a_minute"]), counted
+                )
 
     def test_a_job_that_runs_alone_waits_for_a_quiet_moment_and_holds_back_no_one_meanwhile(
         self,
