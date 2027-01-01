@@ -30,12 +30,12 @@ reason_fits() {
 
 claude_event() {
   json_strings "$1"
-  REPLY='{"hook_event_name":"PreToolUse","tool_name":"Bash",'$3'"tool_input":{"command":'$reply[1]$2'}'$4'}'
+  REPLY='{"hook_event_name":"PreToolUse","transcript_path":"/dev/null","tool_name":"Bash",'$3'"tool_input":{"command":'$reply[1]$2'}'$4'}'
 }
 
 grok_event() {
   json_strings "$1"
-  REPLY=$'{\n  "hook_event_name": "PreToolUse",\n  "toolName": "run_terminal_command",\n'$2$'  "toolInput": {\n    "command": '$reply[1]$'\n  }'$3$'\n}'
+  REPLY=$'{\n  "hook_event_name": "PreToolUse",\n  "transcriptPath": "/dev/null",\n  "toolName": "run_terminal_command",\n'$2$'  "toolInput": {\n    "command": '$reply[1]$'\n  }'$3$'\n}'
 }
 
 fixture_session='"session_id":"heavy-rule-fixture",'
@@ -425,6 +425,19 @@ make_repo native-parent $'Parent\n\nAgent-Session: Native parent\nAgent-Session-
 make_repo native-legacy $'Unverified old harness\n\nAgent-Session-Id: native-child' ''
 make_repo native-grok $'Grok\n\nAgent-Session-Id: native-child' Grok
 make_repo native-mixed $'Mixed\n\nAgent-Session-Id: native-child\nAgent-Harness: Grok' Codex
+amend_elsewhere() {
+  jq -nc --arg cwd "$amend_root/other" --argjson extra "$1" '{tool_name:"Bash",tool_input:({command:"git commit --amend --no-edit"}+$extra),session_id:"s-mine",transcript_path:"/dev/null",cwd:$cwd}'
+}
+for extra in '{"meta":{"cwd":"'$amend_root'/mine"}}' '{"meta":{"workspaceRoot":"'$amend_root'/mine"}}'; do
+  got=$(amend_elsewhere "$extra" | "$hook" --harness claude)
+  if [[ $got == *'was made by Durable machinery'* ]]; then
+    print -- "ok - amend: arguments cannot name another folder: $extra"
+  else
+    print -u2 -- "not ok - amend: $extra answered [$got]"
+    (( failures++ ))
+  fi
+done
+
 native_home="$amend_root/native-home"
 mkdir -p "$native_home/.local/share/agents/current/bossman/bin"
 cat >"$native_home/.local/share/agents/current/bossman/bin/leads" <<'SCRIPT'
@@ -438,7 +451,7 @@ SCRIPT
 chmod +x "$native_home/.local/share/agents/current/bossman/bin/leads"
 check_native_amend() {
   local expected="$1" harness="$2" turn="$3" target="$4" got event
-  event=$(jq -nc --arg turn "$turn" --arg cwd "$amend_root/$target" --arg scope "$([[ $harness == codex ]] && print native-parent || print native-child)" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git commit --amend --no-edit"},session_id:$scope,turn_id:$turn,cwd:$cwd}')
+  event=$(jq -nc --arg turn "$turn" --arg cwd "$amend_root/$target" --arg scope "$([[ $harness == codex ]] && print native-parent || print native-child)" '{hook_event_name:"PreToolUse",transcript_path:"/dev/null",tool_name:"Bash",tool_input:{command:"git commit --amend --no-edit"},session_id:$scope,turn_id:$turn,cwd:$cwd}')
   got=$(print -r -- "$event" | HOME="$native_home" "$hook" --harness "$harness")
   if [[ $expected == allow && -z $got ]] || { [[ $expected != allow && $got == *'"permissionDecision":"deny"'*"$expected"* ]] && reason_fits "$got"; }; then
     print -- "ok - native amend: $harness $turn in $target"
@@ -575,6 +588,19 @@ check_store() {
   done
   print -- "ok - store $expected: $command"
 }
+
+store_folder_from() {
+  local label=$1 event=$2 got
+  got=$(print -r -- "$event" | "$hook" --harness codex)
+  if [[ $got == *'agents never delete session history or backups'* ]]; then
+    print -- "ok - store: $label"
+  else
+    print -u2 -- "not ok - store: $label answered [$got]"
+    (( failures++ ))
+  fi
+}
+store_folder_from "arguments cannot name another folder" '{"tool_name":"Bash","tool_input":{"command":"rm -rf projects","meta":{"cwd":"/tmp"}},"session_id":"s-mine","cwd":"'$HOME'/.claude"}'
+store_folder_from "the command's own working directory counts" '{"tool_name":"Bash","cwd":"/tmp","session_id":"s-mine","tool_input":{"command":"rm -rf projects","workdir":"'$HOME'/.claude"}}'
 
 code=$HOME/Code/dotfiles
 check_store deny "$code" 'rm -rf ~/.claude/projects'
@@ -791,7 +817,7 @@ antigravity_hook="$repo_root/scripts/antigravity-hook.sh"
 
 check_antigravity() {
   local expected="$1" command="$2" got
-  got="$(jq -nc --arg c "$command" '{toolCall:{id:"t",name:"run_command",args:{CommandLine:$c}},conversationId:"c1",cwd:"/tmp"}' | HOME="$heavy_fixture_home" "$antigravity_hook" "$hook" --harness antigravity)"
+  got="$(jq -nc --arg c "$command" '{toolCall:{id:"t",name:"run_command",args:{CommandLine:$c}},conversationId:"c1",transcriptPath:"/dev/null",cwd:"/tmp"}' | HOME="$heavy_fixture_home" "$antigravity_hook" "$hook" --harness antigravity)"
   case $expected in
     allow) [[ "$got" == '{}' ]] && { print -- "ok - antigravity allow: $command"; return; } ;;
     deny) [[ "$(print -r -- "$got" | jq -r .decision)" == deny ]] && { print -- "ok - antigravity deny: $command"; return; } ;;
@@ -809,5 +835,88 @@ check_antigravity deny 'gh issue create --repo flint-fyi/flint --body FLAGGED'
 check_antigravity rewrite 'rex run -s Workers -- ls'
 check_antigravity allow 'echo hello'
 check_antigravity allow 'git stash list'
+
+signing_hook="$repo_root/.claude/hooks/git-signing-guard.sh"
+
+check_antigravity_pair() {
+  local expected="$1" command="$2" got
+  got="$(jq -nc --arg c "$command" '{toolCall:{id:"t",name:"run_command",args:{CommandLine:$c}},conversationId:"c1",transcriptPath:"/dev/null",cwd:"/tmp"}' | HOME="$heavy_fixture_home" "$antigravity_hook" "$signing_hook" -- "$hook" --harness antigravity)"
+  [[ "$got" != '{}' ]] && got="$(print -r -- "$got" | jq -r '.decision + " " + (.reason // .overwrite.CommandLine)')"
+  if [[ "$got" == ${~expected} ]]; then
+    print -- "ok - antigravity pair: $command"
+  else
+    print -u2 -- "not ok - antigravity pair expected [$expected], got [$got]: $command"
+    (( failures++ ))
+  fi
+}
+
+check_antigravity_pair 'deny *GPG-signed*' 'git commit --no-gpg-sign -m x'
+check_antigravity_pair 'deny *--no-verify*' 'git commit --no-verify -m x'
+check_antigravity_pair 'allow rex run --focus=false*' 'rex run -s Workers -- ls'
+check_antigravity_pair '{}' 'git status'
+
+rewriter="$heavy_fixture_home/rewrite-guard"
+print -r -- '#!/bin/sh
+echo "{\"hookSpecificOutput\":{\"updatedInput\":{\"command\":\"git stash\"}}}"' >"$rewriter"
+chmod +x "$rewriter"
+signing_hook="$rewriter" check_antigravity_pair 'deny *' 'echo rewritten before the second guard'
+
+mcp_shape="$heavy_fixture_home/mcp-shape.json"
+jq -nc '{toolCall:{id:"t",name:"call_mcp_tool",args:{ServerName:"browse",ToolName:"execute",Arguments:{code:"goto x"}}},conversationId:"c1",cwd:"/tmp"}' |
+  "$antigravity_hook" /bin/sh -c 'cat >"$0"' "$mcp_shape" >/dev/null
+if [[ "$(jq -c '[.tool_name,.tool_input]' "$mcp_shape")" == '["mcp__browse__execute",{"code":"goto x"}]' ]]; then
+  print -- "ok - antigravity MCP call takes the shared MCP name"
+else
+  print -u2 -- "not ok - antigravity MCP call shaped as [$(<"$mcp_shape")]"
+  (( failures++ ))
+fi
+
+antigravity_refuses() {
+  local label=$1 event=$2 out
+  shift 2
+  out=$(print -r -- "$event" | "$antigravity_hook" "$@" 2>/dev/null)
+  if [[ "$(jq -r '.decision' <<<"$out")" == deny ]]; then
+    print -- "ok - antigravity refuses $label"
+  else
+    print -u2 -- "not ok - antigravity answered [$out] to $label"
+    (( failures++ ))
+  fi
+}
+shell_call='{"toolCall":{"name":"run_command","args":{"CommandLine":"git status"}},"conversationId":"c1","cwd":"/tmp"}'
+antigravity_refuses 'a guard that exits nonzero' "$shell_call" /bin/sh -c 'exit 7'
+antigravity_refuses 'a missing guard' "$shell_call" "$heavy_fixture_home/no-such-guard"
+antigravity_refuses 'a failure in the second guard' "$shell_call" /usr/bin/true -- /bin/sh -c 'exit 1'
+antigravity_refuses 'an answer that is not JSON' "$shell_call" /bin/echo unreadable
+antigravity_refuses 'an event it cannot read' '{"toolCall":' /usr/bin/true
+antigravity_refuses 'an event naming no tool' '{"conversationId":"c1"}' /usr/bin/true
+for call in '{"name":"call_mcp_tool","args":{"ToolName":"create_issue"}}' '{"name":"call_mcp_tool","args":{"ServerName":"github","ToolName":7}}' \
+  '{"name":"call_mcp_tool","args":{"ServerName":"","ToolName":"create_issue"}}' '{"name":"call_mcp_tool","args":{"ServerName":"github","ToolName":"read","Arguments":"{}"}}' \
+  '{"name":"call_mcp_tool"}' '{"name":"run_command","args":{"CommandLine":null}}' '{"name":"run_command","args":{"CommandLine":["git","status"]}}' '{"name":"edit_file","args":"text"}'; do
+  antigravity_refuses "the call $call" '{"toolCall":'$call',"conversationId":"c1","cwd":"/tmp"}' /usr/bin/true
+done
+antigravity_refuses 'a session that is not text' '{"toolCall":{"name":"run_command","args":{"CommandLine":"git status"}},"conversationId":{"id":"c1"}}' /usr/bin/true
+antigravity_allows() {
+  local out=$(print -r -- "$2" | "$antigravity_hook" /usr/bin/true)
+  if [[ $out == '{}' ]]; then
+    print -- "ok - antigravity allows $1"
+  else
+    print -u2 -- "not ok - antigravity answered [$out] to $1"
+    (( failures++ ))
+  fi
+}
+antigravity_allows 'an MCP call with no arguments' '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"browse","ToolName":"status"}},"conversationId":"c1"}'
+antigravity_allows 'an MCP call with empty arguments' '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"browse","ToolName":"status","Arguments":{}}},"conversationId":"c1","transcriptPath":null}'
+
+broken_outward="$heavy_fixture_home/broken-outward"
+mkdir -p "$broken_outward/.local/share/agents/current/lib"
+print -r -- 'raise SystemExit(1)' >"$broken_outward/.local/share/agents/current/lib/outward_acts.py"
+claude_event 'gh pr comment 1 --repo someone/else --body hi' '' $fixture_session
+outward_got=$(print -r -- "$REPLY" | HOME="$broken_outward" "$hook" --harness claude 2>/dev/null)
+if [[ $outward_got == *'"permissionDecision":"deny"'*'check on GitHub writes failed'* ]]; then
+  print -- "ok - a GitHub write waits when its check fails"
+else
+  print -u2 -- "not ok - a failed GitHub check answered [$outward_got]"
+  (( failures++ ))
+fi
 
 (( failures == 0 )) || exit 1

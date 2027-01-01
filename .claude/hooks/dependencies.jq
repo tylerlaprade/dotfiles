@@ -90,15 +90,21 @@ def added($kind; $before; $after):
 
 def replaced($old; $new; $all):
   if $old == "" then $new
-  elif $all then split($old) | join($new)
-  else index($old) as $at | if $at == null then . else .[:$at] + $new + .[$at + ($old | length):] end end;
+  else index($old) as $at
+    | if $at == null then error("the text to replace is not in the file")
+      elif $all then split($old) | join($new)
+      else .[:$at] + $new + .[$at + ($old | length):] end end;
 
 def patch_sections:
-  reduce split("\n")[] as $line ([];
-    if $line | test("^\\*\\*\\* (Add|Update|Delete) File: ") then
-      . + [{path: ($line | sub("^\\*\\*\\* (Add|Update|Delete) File: "; "")), operation: ($line | capture("^\\*\\*\\* (?<operation>Add|Update|Delete)").operation), lines: []}]
-    elif ($line | test("^\\*\\*\\* (Begin Patch|End Patch|End of File|Move to: )")) or length == 0 then .
-    else .[-1].lines += [$line] end);
+  "^\\s*\\*\\*\\* (?<operation>Add|Update|Delete) File: (?<path>.*?)\\s*$" as $opening
+  | "^\\s*\\*\\*\\* Move to: (?<target>.*?)\\s*$" as $moving
+  | reduce split("\n")[] as $line ([];
+      if $line | test($opening) then
+        . + [$line | capture($opening) | .target = .path | .lines = []]
+      elif length == 0 then .
+      elif $line | test($moving) then .[-1].target = ($line | capture($moving).target)
+      elif $line | test("^\\*\\*\\* (Begin Patch|End Patch|End of File)") then .
+      else .[-1].lines += [$line] end);
 
 def hunks:
   reduce .[] as $line ([{old: [], new: []}];
@@ -123,18 +129,33 @@ def patched($before; $section):
     | if .failed then null else .lines | join("\n") end
   end;
 
+def patch_text: .command // .patchText;
+
+def named_text($names): [.[$names[]] | strings][0] // error("the edit has a shape this check does not know");
+
+def edited_path: named_text(["file_path", "path", "Path", "target_file"]);
+
 def edited_manifests:
   (.tool_input // .toolInput // {}) as $edit
-  | if ($edit.command | type) == "string" then $edit.command | patch_sections[] | .path
-    else $edit.file_path // $edit.path // $edit.target_file // empty end
-  | select(manifest_kind != null)
-  | [., manifest_kind] | @tsv;
+  | if ($edit | patch_text | type) == "string" then
+      $edit | patch_text | patch_sections[] | [.path, .path], (select(.target != .path) | [.target, .path])
+    else $edit | edited_path | [., .] end
+  | . as [$path, $source]
+  | select($path | manifest_kind != null)
+  | [$path, ($path | manifest_kind), $source] | @tsv;
 
-def added_by_edit($path; $before; $kind):
-  (.tool_input // .toolInput // {}) as $edit
-  | (if ($edit.command | type) == "string" then
-      reduce ($edit.command | patch_sections[] | select(.path == $path)) as $section ($before;
-        patched(.; $section) // (. + "\n" + ($section.lines | map(select(startswith("+")) | .[1:]) | join("\n"))))
-    elif ($edit.content // $edit.contents | type) == "string" then $edit.content // $edit.contents
-    else $before | replaced($edit.old_string // $edit.old_str // $edit.find // ""; $edit.new_string // $edit.new_str // $edit.replace // ""; $edit.replace_all // false) end) as $after
-  | added($kind; $before; $after)[];
+def after_edit($path; $original):
+  if (patch_text | type) == "string" then . as $edit
+    | reduce ($edit | patch_text | patch_sections[] | select(.path == $path or .target == $path)) as $section ($original;
+        if $section.target != $path then ""
+        else patched(.; $section) // error("the patch does not match the file") end)
+  elif (.content // .contents // .Content | type) == "string" then .content // .contents // .Content
+  else reduce ((.edits // .Edits // [.])[]) as $step ($original;
+    replaced($step | named_text(["old_string", "old_str", "oldString", "find", "Target"]);
+      $step | named_text(["new_string", "new_str", "newString", "replace", "Replacement"]);
+      $step.replace_all // $step.replaceAll // false)) end;
+
+def added_by_edit($path; $before; $kind; $source; $original):
+  (.tool_input // .toolInput // {} | after_edit($path; $original)) as $after
+  | (if $source != $path and ($source | manifest_kind) == $kind then $original | dependencies($kind) // [] else [] end) as $moved
+  | (added($kind; $before; $after) - $moved)[];

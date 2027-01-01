@@ -8,10 +8,10 @@
 # command line by line and never cuts or rewrites the whole text, since bash 3.2's pattern substitutions take
 # seconds on a long command.
 
-# check_session_stores COMMAND INPUT REMOVAL_WORD CODE_REMOVAL SCRIPT_FILE: the hook's command and raw event, and the
+# check_session_stores COMMAND FOLDER REMOVAL_WORD CODE_REMOVAL SCRIPT_FILE: the hook's command and its folder, and the
 # gate's own patterns, which the checks reuse.
 check_session_stores() {
-  local command=$1 input=$2 removal_word=$3 code_removal=$4 script_file=$5
+  local command=$1 base=$2 removal_word=$3 code_removal=$4 script_file=$5
   local -a session_stores=(
     "$HOME/.claude/projects" "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" "$HOME/.grok/sessions"
     "$HOME/.gemini/antigravity-cli/brain" "$HOME/.gemini/antigravity-cli/conversations" "$HOME/.local/share/opencode"
@@ -65,12 +65,9 @@ check_session_stores() {
   local relevant_piece="$removal_word|$script_file"'|(^|[^[:alnum:]_])(cd|pushd|for|read|codex|grok|opencode|agy|ssh|eval|bash|sh|zsh|dash)([[:space:]]|$)|^[[:space:]]*((export|local|readonly|declare)[[:space:]]+)?[[:alpha:]_][[:alnum:]_]*='
   local command_name=$'^[\'"`({$\\\\]*(.*/)?([^/]*)$'
   local inner_command=$'[$][(]([^)]*)(.*)$|`([^`]*)(.*)$'
-  local cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
   local session_id_shape='^[0-9a-fA-F-]{36}$'
   local meta_folder='"cwd":"([^"]*)"'
   local recursive_option='^(-[[:alnum:]]*[rR][[:alnum:]]*|--recursive)$'
-  local base=$PWD
-  [[ $input =~ $cwd_field ]] && base=${BASH_REMATCH[2]}
   local -a assigned_names=()
   local -a assigned_values=()
   local checked_scripts=' '

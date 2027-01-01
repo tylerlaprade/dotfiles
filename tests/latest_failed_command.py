@@ -1,10 +1,12 @@
-"""Reads Claude Code, Codex and Antigravity transcript fixtures with scripts/latest_failed_command.py."""
+"""Reads each harness's transcript fixtures with scripts/latest_failed_command.py."""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from typing import cast, override
 
@@ -114,6 +116,64 @@ def antigravity_task_done(
         "type": "SYSTEM_MESSAGE",
         "status": "DONE",
         "content": body,
+    }
+
+
+def grok_result(
+    command: str, exit_code: int | None, *, output_type: str = "Bash"
+) -> JSON:
+    return {
+        "method": "session/update",
+        "params": {
+            "sessionId": "grok-session",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "rawOutput": {
+                    "type": output_type,
+                    "command": command,
+                    "exit_code": exit_code,
+                    "signal": None,
+                    "timed_out": False,
+                },
+            },
+        },
+    }
+
+
+def muse_output(chunk: JSON | str) -> JSON:
+    return {
+        "payload_type": "runtime.session",
+        "payload": {
+            "kind": "task",
+            "event": {
+                "kind": "output",
+                "task_id": "task-1",
+                "chunk": chunk if isinstance(chunk, str) else json.dumps(chunk),
+                "final_result": True,
+            },
+        },
+    }
+
+
+OPENCODE_INSERTS = {
+    "tool": "insert into session_part values (?, ?, ?, ?)",
+    "synthetic": "insert into session_message values (?, ?, ?, ?)",
+}
+
+
+def opencode_shell(command: str, metadata: JSON, *, name: str = "shell") -> JSON:
+    return {
+        "type": "tool",
+        "id": "call",
+        "name": name,
+        "state": {
+            "status": "completed",
+            "input": {"command": command},
+            "content": [],
+            "metadata": metadata,
+        },
     }
 
 
@@ -275,6 +335,140 @@ class LatestFailedCommandTest(unittest.TestCase):
             latest_finished(self.transcript),
             Finished("background task conv/task-7", 3),
         )
+
+    def test_grok_shell_results_carry_exit_codes_and_a_success_clears_one(
+        self,
+    ) -> None:
+        self.write(grok_result("npm test", 1))
+        self.assertEqual(latest_finished(self.transcript), Finished("npm test", 1))
+        self.write(grok_result("npm test", 1), grok_result("true", 0))
+        self.assertEqual(latest_finished(self.transcript), Finished("true", 0))
+
+    def test_grok_searches_and_unfinished_commands_are_not_counted(self) -> None:
+        self.write(
+            grok_result("npm test", 0),
+            grok_result("needle", 1, output_type="GrepSearch"),
+            grok_result("sleep 60", None),
+        )
+        self.assertEqual(latest_finished(self.transcript), Finished("npm test", 0))
+
+    def muse_session(self, *records: JSON) -> Path:
+        sessions = self.transcript.with_name("sessions")
+        folder = sessions / "2026/12/31/muse-session"
+        folder.mkdir(parents=True)
+        _ = (folder / "session.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records)
+        )
+        return sessions
+
+    def test_muse_is_read_from_the_session_its_event_names(self) -> None:
+        sessions = self.muse_session(
+            muse_output("wrote 11 bytes"),
+            muse_output({"chunk_id": "exec-1-1", "command": "true", "exit_code": 0}),
+            muse_output(
+                {"chunk_id": "exec-2-1", "command": "npm test", "exit_code": 3}
+            ),
+        )
+        self.assertEqual(
+            latest_finished(sessions, "muse-session"), Finished("npm test", 3)
+        )
+        with self.assertRaises(OSError):
+            _ = latest_finished(sessions, "another-session")
+        with self.assertRaises(OSError):
+            _ = latest_finished(sessions.with_name("missing.db"), "muse-session")
+
+    def test_muse_session_names_cannot_leave_the_session_folder(self) -> None:
+        sessions = self.muse_session(
+            muse_output({"chunk_id": "exec-1-1", "command": "true", "exit_code": 0})
+        )
+        outside = sessions.parent / "outside"
+        outside.mkdir()
+        _ = (outside / "session.jsonl").write_text(
+            (sessions / "2026/12/31/muse-session/session.jsonl").read_text()
+        )
+        for name in (
+            "",
+            ".",
+            "..",
+            "../../../../outside",
+            "./muse-session",
+            "muse-session/",
+            "muse-*",
+            str(outside),
+        ):
+            with self.subTest(name=name), self.assertRaises(FileNotFoundError):
+                _ = latest_finished(sessions, name)
+
+    def test_muse_running_and_already_reported_results_are_not_counted(self) -> None:
+        sessions = self.muse_session(
+            muse_output({"chunk_id": "exec-1-1", "command": "bad", "exit_code": 3}),
+            muse_output({"chunk_id": "exec-2-1", "command": "good", "exit_code": 0}),
+            muse_output(
+                {
+                    "chunk_id": "exec-3-1",
+                    "command": "sleep 60",
+                    "execution_state": "background_running",
+                }
+            ),
+            muse_output(
+                {
+                    "chunk_id": "exec-1-2",
+                    "command": "bad",
+                    "exit_code": 3,
+                    "terminal_already_reported": True,
+                }
+            ),
+        )
+        self.assertEqual(latest_finished(sessions, "muse-session"), Finished("good", 0))
+
+    def opencode_database(self, *rows: tuple[str, int, str, JSON]) -> Path:
+        database = self.transcript.with_name("opencode.db")
+        with closing(sqlite3.connect(database)) as connection, connection:
+            for table in ("session_part", "session_message"):
+                _ = connection.execute(
+                    f"create table {table} (session_id text, type text, time_created integer, data text)"
+                )
+            _ = connection.execute("create table session_v2 (id text)")
+            _ = connection.executemany(
+                "insert into session_v2 values (?)", [("mine",), ("other",), ("new",)]
+            )
+            for session, at, kind, data in rows:
+                stored = {**data, "time": {"completed": at}}
+                _ = connection.execute(
+                    OPENCODE_INSERTS[kind],
+                    (session, kind, 0 if kind == "tool" else at, json.dumps(stored)),
+                )
+        return database
+
+    def test_opencode_reads_the_sessions_own_shell_results(self) -> None:
+        database = self.opencode_database(
+            ("mine", 1, "tool", opencode_shell("true", {"exit": 0})),
+            ("mine", 2, "tool", opencode_shell("npm test", {"exit": 3})),
+            ("mine", 3, "tool", opencode_shell("sleep 60", {"status": "running"})),
+            ("mine", 4, "tool", opencode_shell("", {"exit": 0}, name="execute")),
+            ("other", 5, "tool", opencode_shell("true", {"exit": 0})),
+        )
+        self.assertEqual(latest_finished(database, "mine"), Finished("npm test", 3))
+        self.assertEqual(latest_finished(database, "other"), Finished("true", 0))
+        self.assertIsNone(latest_finished(database, "new"))
+        with self.assertRaises(LookupError):
+            _ = latest_finished(database, "unknown")
+
+    def test_opencode_background_result_counts_when_it_arrives(self) -> None:
+        database = self.opencode_database(
+            ("mine", 1, "tool", opencode_shell("npm test", {"status": "running"})),
+            ("mine", 2, "tool", opencode_shell("true", {"exit": 0})),
+            (
+                "mine",
+                3,
+                "synthetic",
+                {
+                    "metadata": {"source": "shell", "state": "completed", "exit": 5},
+                    "description": "npm test",
+                },
+            ),
+        )
+        self.assertEqual(latest_finished(database, "mine"), Finished("npm test", 5))
 
     def test_no_finished_command_or_no_transcript_reads_as_nothing(self) -> None:
         self.write({"type": "summary"})

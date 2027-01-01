@@ -247,6 +247,11 @@ valid_grok=$(print -r -- "$missing_grok" | jq --arg id $grok_lead '.sessionId=$i
 report allow "$(decide $guard "$valid_grok" s-boss '' grok $grok_lead)" "valid Grok native payload retains its own registered lead authority"
 report allow "$(decide $guard "$(print -r -- "$missing_grok" | jq '.tool_input.command="git status --short"')" s-boss '' grok $grok_lead)" "ordinary Grok commands keep their early exit without consulting inherited authority"
 missing_grok_edit=$(edit_event $grok_lead Write $project/package.json '' '{"dependencies":{"fixture-only-no-install":"*"}}' | jq 'del(.session_id)')
+unobserved_edit() {
+  tool_event edit_file '{"Path":"'$project'/package.json","Target":"\"^18.0.0\"","Replacement":"'$1'"}' never-observed
+}
+report allow "$(decide $manifest_guard "$(unobserved_edit '\"^19.0.0\"')" s-boss '' antigravity)" "a session nobody has observed may bump a version"
+report 'could not be resolved' "$(decide $manifest_guard "$(unobserved_edit '\"^18.0.0\",\"fixture-only-no-install\":\"1\"')" s-boss '' antigravity)" "a session nobody has observed may not add a dependency"
 report 'no exact session ID' "$(decide $manifest_guard "$missing_grok_edit" s-boss '' grok $grok_lead)" "manifest hooks also reject missing payload identity before inherited Grok authority"
 
 native_lead=00000000-0000-4000-8000-000000000001

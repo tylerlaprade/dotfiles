@@ -1,11 +1,50 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
-const HOOKS = `${homedir()}/.local/share/dotfiles/current/.claude/hooks`;
-const GUARDS = [
+const SHARE = `${homedir()}/.local/share`;
+const HOOKS = `${SHARE}/dotfiles/current/.claude/hooks`;
+const HARNESS = ["--harness", "opencode"];
+const SHELL_GUARDS = [
   [`${HOOKS}/git-signing-guard.sh`, []],
-  [`${HOOKS}/heavy-guard.sh`, ["--harness", "opencode"]],
+  [`${HOOKS}/heavy-guard.sh`, HARNESS],
 ];
+const EDIT_GUARDS = [[`${HOOKS}/manifest-guard.sh`, HARNESS]];
+const OUTWARD_GUARD = [
+  "/opt/homebrew/bin/python3",
+  ["-I", `${SHARE}/agents/current/lib/outward_acts.py`],
+];
+const FAILED_COMMAND_GUARD = [`${HOOKS}/failed-command-guard.sh`, HARNESS];
+const MCP_GUARDS = [
+  [/chrome|browse|playwright|puppeteer|github/iu, OUTWARD_GUARD],
+  [/deploy|publish/iu, FAILED_COMMAND_GUARD],
+];
+
+function guardedCall(event) {
+  const namespace = event.info?.options?.namespace;
+  switch (namespace ? "mcp" : event.tool) {
+    case "shell":
+      return {
+        name: "Bash",
+        input: { command: event.input.command },
+        guards: SHELL_GUARDS,
+      };
+    case "edit":
+    case "write":
+    case "patch":
+      return { name: event.tool, input: event.input, guards: EDIT_GUARDS };
+    default: {
+      const name = namespace
+        ? `mcp__${namespace}__${event.info.name ?? event.tool}`
+        : event.tool;
+      const guards = MCP_GUARDS.filter(([pattern]) => pattern.test(name));
+      return {
+        name,
+        input: event.input,
+        guards: guards.map(([, guard]) => guard),
+      };
+    }
+  }
+}
 
 function runGuard(script, args, event) {
   return new Promise((resolve, reject) => {
@@ -45,17 +84,15 @@ export default {
   id: "heavy-guard",
   async setup(ctx) {
     await ctx.tool.hook("execute.before", async (event) => {
-      if (event.tool !== "shell") {
-        return;
-      }
+      const { name, input, guards } = guardedCall(event);
       const payload = {
         hook_event_name: "PreToolUse",
-        tool_name: "Bash",
-        tool_input: { command: event.input.command },
         session_id: event.sessionID,
         cwd: ctx.location.directory,
+        tool_name: name,
+        tool_input: input,
       };
-      for (const [script, args] of GUARDS) {
+      for (const [script, args] of guards) {
         let answer;
         try {
           answer = await runGuard(script, args, payload);
@@ -87,10 +124,11 @@ export default {
               : `denied by ${script}`,
           );
         }
-        if (typeof decision.updatedInput?.command === "string") {
-          event.input.command = decision.updatedInput.command;
-          payload.tool_input.command = decision.updatedInput.command;
+        if (typeof decision.updatedInput?.command !== "string") {
+          continue;
         }
+        event.input.command = decision.updatedInput.command;
+        payload.tool_input.command = decision.updatedInput.command;
       }
     });
   },

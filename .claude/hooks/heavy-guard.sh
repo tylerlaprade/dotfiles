@@ -66,13 +66,17 @@ command_rules_words+='|[Vv][Oo][Ll][Uu][Mm][Ee]|[Mm][Uu][Tt][Ee][Dd]|commit|[Cc]
 command_rules_words+='|[Rr][Uu][Ll][Ee][Ss][Ee][Tt]|[Pp][Rr][Oo][Tt][Ee][Cc][Tt][Ii][Oo][Nn]'
 command_rules_words+='|git[^;&|]*[[:space:]](stash|reset|checkout|switch|restore|clean)'
 command_rules_words+='|git[^;&]*[[:space:]]diff[^;&]*[|][^;&]*git[^;&|]*[[:space:]]apply'
-if [[ "$command" =~ $command_rules_words ]]; then
-  hooks_folder=${BASH_SOURCE[0]%/*}
+load_command_rules() {
+  local hooks_folder=${BASH_SOURCE[0]%/*} command_rules_file
+  ! declare -F check_command_rules >/dev/null || return 0
   for command_rules_file in "$hooks_folder/command-rules.sh" "$hooks_folder/../../.claude/hooks/command-rules.sh" "$HOME/.local/share/dotfiles/current/.claude/hooks/command-rules.sh"; do
     [[ -f $command_rules_file ]] && break
   done
   # shellcheck source-path=SCRIPTDIR source=command-rules.sh
   source "$command_rules_file"
+}
+if [[ "$command" =~ $command_rules_words ]]; then
+  load_command_rules
   check_command_rules "$command" "$input"
 fi
 
@@ -80,7 +84,8 @@ outward_call='(^|[^[:alnum:]_.-]|\\n)gh(-background)?([[:space:]]+(-R|--repo)[[:
 if [[ "$command" =~ $outward_call ]]; then
   outward_acts=$HOME/.local/share/agents/current/lib/outward_acts.py
   if [[ -r $outward_acts ]]; then
-    outward_verdict=$(printf '%s' "$input" | /opt/homebrew/bin/python3 -I "$outward_acts")
+    outward_verdict=$(printf '%s' "$input" | /opt/homebrew/bin/python3 -I "$outward_acts") ||
+      outward_verdict='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"The check on GitHub writes failed, so whether this one is allowed is unknown. Report the broken check instead of working around it."}}'
     if [[ -n $outward_verdict ]]; then
       printf '%s\n' "$outward_verdict"
       exit 0
@@ -95,17 +100,15 @@ if [[ "$command" == *--amend* ]]; then
     git_options=${BASH_REMATCH[3]}
     folder_option='-C[[:space:]]+(\\"([^\\]*)\\"|([^[:space:]\\]+))'
     last_change_folder='^((.*[;&|(`{[:space:]]|.*\\n)?)cd[[:space:]]+(\\"([^\\]*)\\"|([^[:space:];&|\\]+))'
-    cwd_field='"(cwd|workspaceRoot)"[[:space:]]*:[[:space:]]*"([^"]*)"'
     repo=
     if [[ "$git_options" =~ $folder_option ]]; then
       repo=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
     elif [[ "$before" =~ $last_change_folder ]]; then
       repo=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
     fi
-    cwd=$PWD
-    [[ "$input" =~ $cwd_field ]] && cwd=${BASH_REMATCH[2]}
     session_of_event "$input"
     native_hook_harness
+    cwd_of_event "$input"
     if [[ $event_harness == codex && -n $event_turn ]]; then
       session_name "$event_session" "$event_turn" codex
       [[ -n $found_session ]] || deny_command "Make a new commit instead: this native hook's own session could not be verified from its exact turn."
@@ -117,8 +120,8 @@ if [[ "$command" == *--amend* ]]; then
     fi
     repo=${repo/#\~/$HOME}
     repo=${repo/#\$HOME/$HOME}
-    [[ -z "$repo" ]] && repo=$cwd
-    [[ "$repo" == /* ]] || repo="$cwd/$repo"
+    [[ -z "$repo" ]] && repo=$event_cwd
+    [[ "$repo" == /* ]] || repo="$event_cwd/$repo"
     if head_sessions=$(git -C "$repo" log -1 --format='%(trailers:key=Agent-Session-Id,valueonly)' 2>/dev/null); then
       others=$(grep -vxF -e "$session" -e '' <<<"$head_sessions")
       if [[ -z "$session" || -z "${head_sessions//[[:space:]]/}" || -n "$others" ]]; then
@@ -162,7 +165,9 @@ if [[ "$command" =~ $session_gate ]]; then
   done
   # shellcheck source-path=SCRIPTDIR source=session-store-guard.sh
   source "$session_store_guard"
-  check_session_stores "$command" "$input" "$removal_word" "$code_removal" "$script_file"
+  load_command_rules
+  cwd_of_event "$input"
+  check_session_stores "$command" "$event_cwd" "$removal_word" "$code_removal" "$script_file"
 fi
 
 commit_or_push='(^|[;&|({]|\\n|[[:space:]])(git([[:space:]]+-[Cc][[:space:]]+[^;&|[:space:]]+|[[:space:]]+--?[[:alnum:]-]+(=[^;&|[:space:]]*)?)*[[:space:]]+(commit|push)|([^;&|[:space:]]*/)?commit-own)([[:space:];&|)]|\\n|$)'

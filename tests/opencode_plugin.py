@@ -26,9 +26,8 @@ await plugin.setup({
   },
 });
 const event = {
-  tool: "shell",
   sessionID: "ses-opencode-fixture".repeat(Number(process.env.SESSION_REPEATS)),
-  input: { command: process.env.COMMAND },
+  ...JSON.parse(process.env.CALL),
 };
 try {
   await hook(event);
@@ -49,6 +48,14 @@ class OpenCodePluginTest(unittest.TestCase):
         snapshot.symlink_to(REPOSITORY)
 
     def decide(self, command: str, *, session_repeats: int = 1) -> dict[str, str]:
+        return self.decide_call(
+            {"tool": "shell", "input": {"command": command}},
+            session_repeats=session_repeats,
+        )
+
+    def decide_call(
+        self, call: dict[str, object], *, session_repeats: int = 1
+    ) -> dict[str, str]:
         env = {
             key: value
             for key, value in os.environ.items()
@@ -65,7 +72,7 @@ class OpenCodePluginTest(unittest.TestCase):
             "HOME": str(self.home),
             "PLUGIN": str(PLUGIN),
             "CWD": str(self.home),
-            "COMMAND": command,
+            "CALL": json.dumps(call),
             "SESSION_REPEATS": str(session_repeats),
         }
         ran = subprocess.run(
@@ -158,6 +165,89 @@ class OpenCodePluginTest(unittest.TestCase):
         failed = self.decide("git status", session_repeats=100_000)
         self.assertEqual(failed["decision"], "deny")
         self.assertIn("exited 7", failed["reason"])
+
+    def stub(self, path: str, body: str) -> None:
+        script = self.home / ".local/share" / path
+        script.parent.mkdir(parents=True, exist_ok=True)
+        _ = script.write_text(body)
+        script.chmod(0o755)
+
+    def test_file_tools_run_the_manifest_guard_on_their_own_fields(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        seen = self.home / "seen.json"
+        guard = "dotfiles/current/.claude/hooks/manifest-guard.sh"
+        self.stub(guard, f"#!/bin/sh\ncat >'{seen}'\necho \"$@\" >'{seen}.args'\n")
+        calls: dict[str, dict[str, object]] = {
+            "edit": {"path": "package.json", "oldString": "a", "newString": "b"},
+            "write": {"path": "package.json", "content": "{}"},
+            "patch": {"patchText": "*** Begin Patch\n*** End Patch"},
+        }
+        for tool, fields in calls.items():
+            with self.subTest(tool=tool):
+                result = self.decide_call({"tool": tool, "input": fields})
+                self.assertEqual(result["decision"], "allow")
+                event = cast("dict[str, object]", json.loads(seen.read_text()))
+                self.assertEqual(event["tool_input"], fields)
+                self.assertEqual(event["session_id"], "ses-opencode-fixture")
+                self.assertEqual(
+                    Path(f"{seen}.args").read_text(), "--harness opencode\n"
+                )
+        self.stub(guard, "#!/bin/sh\ncat >/dev/null\nexit 3\n")
+        result = self.decide_call({"tool": "write", "input": calls["write"]})
+        self.assertEqual(result["decision"], "deny")
+        self.assertIn("exited 3", result["reason"])
+
+    def test_mcp_tools_reach_the_guards_under_their_shared_name(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        refusal = (
+            '{"hookSpecificOutput":{"permissionDecision":"deny",'
+            '"permissionDecisionReason":"%s "}}'
+        )
+        self.stub(
+            "agents/current/lib/outward_acts.py",
+            "import json, sys\n"
+            "name = json.load(sys.stdin)['tool_name']\n"
+            f"print({refusal!r} % ('outward ' + name))\n",
+        )
+        self.stub(
+            "dotfiles/current/.claude/hooks/failed-command-guard.sh",
+            f"#!/bin/sh\ncat >/dev/null\nprintf '{refusal}' \"failed $*\"\n",
+        )
+
+        def call(server: str, tool: str) -> dict[str, str]:
+            return self.decide_call(
+                {
+                    "tool": f"{server}_{tool}",
+                    "input": {},
+                    "info": {"name": tool, "options": {"namespace": server}},
+                }
+            )
+
+        self.assertEqual(
+            call("browse", "execute")["reason"], "outward mcp__browse__execute "
+        )
+        self.assertEqual(
+            call("sites", "deploy_site")["reason"], "failed --harness opencode "
+        )
+        self.assertEqual(
+            call("GitHub", "createIssue")["reason"], "outward mcp__GitHub__createIssue "
+        )
+        self.assertEqual(
+            call("sites", "siteDeploy")["reason"], "failed --harness opencode "
+        )
+        for tool, reason in {
+            "Browse_execute": "outward Browse_execute ",
+            "sites_publishPage": "failed --harness opencode ",
+        }.items():
+            with self.subTest(tool=tool):
+                result = self.decide_call({"tool": tool, "input": {}})
+                self.assertEqual(result["reason"], reason)
+        self.assertEqual(call("notes", "read")["decision"], "allow")
+
+    def test_tools_without_a_guard_start_none(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        result = self.decide_call({"tool": "read", "input": {"path": "package.json"}})
+        self.assertEqual(result["decision"], "allow")
 
     def test_malformed_or_partial_guard_json_is_handled_safely(self) -> None:
         stub_home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

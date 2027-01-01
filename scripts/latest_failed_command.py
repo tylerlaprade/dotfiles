@@ -1,11 +1,11 @@
 #!/opt/homebrew/bin/python3 -I
-"""Usage: latest_failed_command.py TRANSCRIPT STEP
+"""Usage: latest_failed_command.py TRANSCRIPT STEP [SESSION]
 
 failed-command-guard.sh runs this before a commit, push, publish or deploy. It reads the end of a Claude Code,
 Codex or Antigravity transcript, finds the session's latest finished shell command, and when that command exited
 nonzero prints the PreToolUse refusal for STEP, naming the command and its exit code. It prints nothing when the
-latest command succeeded, when the transcript holds no finished command, or when the transcript can't be read,
-since a harness without one has no exit status to check. A command a hook denied or Tyler interrupted never ran,
+latest command succeeded or when the transcript holds no finished command, and exits nonzero when the transcript
+can't be read or doesn't know SESSION, which failed-command-guard.sh refuses. A command a hook denied or Tyler interrupted never ran,
 so it isn't counted.
 """
 
@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import sys
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -35,6 +37,16 @@ ANTIGRAVITY_FINISHED = re.compile(
     r'\[Message\][^\n]* sender=(\S+)[^\n]* content=Task id "\1" finished with result:\n'
     r"(?:(?!Command output:)[^\n]*\n){0,4}Command exited with code (\d+)\b"
 )
+
+OPENCODE_FINISHED = """
+SELECT command, exit_code FROM (
+  SELECT data ->> '$.time.completed' AS finished, coalesce(data ->> '$.state.input.command', '') AS command, data ->> '$.state.metadata.exit' AS exit_code
+  FROM session_part WHERE session_id = :session AND type = 'tool' AND data ->> '$.name' = 'shell'
+  UNION ALL
+  SELECT time_created, coalesce(data ->> '$.description', ''), data ->> '$.metadata.exit'
+  FROM session_message WHERE session_id = :session AND type = 'synthetic' AND data ->> '$.metadata.source' = 'shell'
+) WHERE typeof(exit_code) = 'integer' ORDER BY finished DESC LIMIT 1
+"""
 
 
 @dataclass(frozen=True)
@@ -177,6 +189,31 @@ def observe_codex(record: JSON) -> Finished | None:
     return None
 
 
+def observe_grok(record: JSON) -> Finished | None:
+    update = as_json(as_json(record.get("params")).get("update"))
+    result = as_json(update.get("rawOutput"))
+    exit_code = result.get("exit_code")
+    if result.get("type") == "Bash" and type(exit_code) is int:
+        return Finished(str(result.get("command", "")), exit_code)
+    return None
+
+
+def observe_muse(record: JSON) -> Finished | None:
+    event = as_json(as_json(record.get("payload")).get("event"))
+    chunk = event.get("chunk")
+    if event.get("kind") != "output" or not isinstance(chunk, str):
+        return None
+    try:
+        decoded: object = json.loads(chunk)
+    except ValueError:
+        return None
+    result = as_json(decoded)
+    exit_code = result.get("exit_code")
+    if type(exit_code) is int and result.get("terminal_already_reported") is not True:
+        return Finished(str(result.get("command", "")), exit_code)
+    return None
+
+
 def observe_claude(record: JSON, shell_calls: dict[str, str]) -> Finished | None:
     latest: Finished | None = None
     for part in as_list(as_json(record.get("message")).get("content")):
@@ -199,7 +236,30 @@ def observe_claude(record: JSON, shell_calls: dict[str, str]) -> Finished | None
     return latest
 
 
-def latest_finished(transcript: Path) -> Finished | None:
+def latest_finished(source: Path, session: str | None = None) -> Finished | None:
+    if session is None:
+        return latest_in_transcript(source)
+    if source.is_dir():
+        for folder in source.glob("*/*/*/*"):
+            if folder.name == session:
+                return latest_in_transcript(folder / "session.jsonl")
+        raise FileNotFoundError(f"No Muse session {session} under {source}")
+    return latest_in_opencode(source.resolve(strict=True), session)
+
+
+def latest_in_opencode(database: Path, session: str) -> Finished | None:
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as store:
+        row = cast(
+            "tuple[str, int] | None",
+            store.execute(OPENCODE_FINISHED, {"session": session}).fetchone(),
+        )
+        known = store.execute("SELECT 1 FROM session_v2 WHERE id = ?", (session,))
+        if row is None and known.fetchone() is None:
+            raise LookupError(f"No OpenCode session {session} in {database}")
+    return None if row is None else Finished(*row)
+
+
+def latest_in_transcript(transcript: Path) -> Finished | None:
     shell_calls: dict[str, str] = {}
     antigravity_calls: dict[int, str] = {}
     antigravity_tasks: dict[str, str] = {}
@@ -210,6 +270,10 @@ def latest_finished(transcript: Path) -> Finished | None:
         found = observe_antigravity(record, antigravity_calls, antigravity_tasks)
         if found is None:
             found = observe_codex(record)
+        if found is None:
+            found = observe_grok(record)
+        if found is None:
+            found = observe_muse(record)
         if found is None:
             found = observe_claude(record, shell_calls)
         if found is not None:
@@ -241,11 +305,8 @@ def refusal(finished: Finished, step: str) -> str:
 
 def main() -> int:
     match sys.argv[1:]:
-        case [transcript, step]:
-            try:
-                finished = latest_finished(Path(transcript).expanduser())
-            except OSError:
-                return 0
+        case [transcript, step, *session] if len(session) <= 1:
+            finished = latest_finished(Path(transcript).expanduser(), *session)
             if finished is not None and finished.exit_code != 0:
                 print(refusal(finished, step))
             return 0

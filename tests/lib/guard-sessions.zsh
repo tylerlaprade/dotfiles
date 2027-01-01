@@ -129,7 +129,7 @@ chmod +x $fake/.local/share/agents/current/bossman/bin/leads
 
 tool_event() {
   json_strings "$1" "$3" "$project"
-  print -r -- '{"hook_event_name":"PreToolUse","tool_name":'$reply[1]',"tool_input":'$2',"session_id":'$reply[2]',"cwd":'$reply[3]${4:-}'}'
+  print -r -- '{"hook_event_name":"PreToolUse","transcript_path":"/dev/null","tool_name":'$reply[1]',"tool_input":'$2',"session_id":'$reply[2]',"cwd":'$reply[3]${4:-}'}'
 }
 
 shell_event() {

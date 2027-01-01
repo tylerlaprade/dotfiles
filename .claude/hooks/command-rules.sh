@@ -326,11 +326,9 @@ find_worker() {
 }
 
 session_of_event() {
-  local session_field='"(session_id|sessionId)"[[:space:]]*:[[:space:]]*"([^"]*)"' turn_field='"turn_id"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
-  event_session=''
-  event_turn=''
-  [[ $1 =~ $session_field ]] && event_session=${BASH_REMATCH[2]}
-  [[ $1 =~ $turn_field ]] && event_turn=${BASH_REMATCH[1]}
+  local identity
+  identity=$(jq -r '(.session_id // .sessionId), .turn_id | strings // ""' <<<"$1") || deny_command "The native event could not be read, so which session is asking is unknown."
+  { IFS= read -r event_session; IFS= read -r event_turn; } <<<"$identity"
 }
 
 native_hook_harness() {
@@ -1007,32 +1005,40 @@ check_command_rules() {
 # Cargo.toml, package.json or Package.swift, or an entry to a Brewfile, unless its lead approved each one, and any edit
 # of approve-install's grants.
 check_manifest_edit() {
-  local input=$1 manifests path kind absolute before names name scope
+  local input=$1 manifests path kind source absolute before original names name scope unresolved='' grants=''
   wanted=() wanted_scopes=()
-  manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input")
-  [[ -n $manifests ]] || return 0
-  session_of_event "$input"
-  starter_of_event
-  native_hook_harness
-  find_worker "$event_session" "$event_starter" "$event_turn" "$event_harness" hook
-  [[ -n $worker_lead ]] || return 0
+  manifests=$(jq -r -L "$command_rules_folder" 'include "dependencies"; edited_manifests' <<<"$input") || unresolved='a dependency file'
+  [[ -n $manifests$unresolved ]] || return 0
   cwd_of_event "$input"
-  while IFS=$'\t' read -r path kind; do
+  while IFS=$'\t' read -r path kind source; do
     [[ -n $path ]] || continue
-    [[ $kind == approvals ]] && deny_command "Approvals are a lead's to grant, so a worker doesn't edit the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
-    run_folder "$path" || deny_command "Cannot resolve dependency manifest $path."
+    [[ $kind != approvals ]] || { grants=1; continue; }
+    run_folder "$path" || { unresolved=$path; continue; }
     absolute=$resolved_folder
     scope=$absolute
     [[ $kind != brewfile ]] || scope=tool
     before=''
     [[ -f $absolute ]] && IFS= read -r -d '' before <"$absolute"
-    names=$(jq -r -L "$command_rules_folder" --arg path "$path" --arg before "$before" --arg kind "$kind" 'include "dependencies"; added_by_edit($path; $before; $kind)' <<<"$input")
+    original=$before
+    if [[ $source != "$path" ]]; then
+      original=''
+      run_folder "$source" && [[ -f $resolved_folder ]] && IFS= read -r -d '' original <"$resolved_folder"
+    fi
+    names=$(jq -r -L "$command_rules_folder" --arg path "$path" --arg before "$before" --arg kind "$kind" --arg source "$source" --arg original "$original" \
+      'include "dependencies"; added_by_edit($path; $before; $kind; $source; $original)' <<<"$input") || { unresolved=$path; continue; }
     while IFS= read -r name; do
       [[ -n $name ]] || continue
       wanted+=("$name") wanted_scopes+=("$scope")
     done <<<"$names"
   done <<<"$manifests"
-  ((${#wanted[@]})) || return 0
+  session_of_event "$input"
+  [[ -z $event_session || -n $grants$unresolved ]] || ((${#wanted[@]})) || return 0
+  starter_of_event
+  native_hook_harness
+  find_worker "$event_session" "$event_starter" "$event_turn" "$event_harness" hook
+  [[ -n $worker_lead ]] || return 0
+  [[ -z $grants ]] || deny_command "Approvals are a lead's to grant, so a worker doesn't edit the approval file. Message $worker_lead with what you need, where it comes from and why; $worker_lead runs approve-install if it agrees."
+  [[ -z $unresolved ]] || deny_command "This check cannot tell which dependencies the edit adds to $unresolved. Reread the file, then change it with your ordinary edit or write tool and text that matches it."
   deny_unapproved
 }
 
