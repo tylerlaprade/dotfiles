@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Usage: heavy [--alone [--pending]] [--for-tyler] [--pre-push] COMMAND [ARGUMENT...]
        heavy --timed COMMAND [ARGUMENT...]
-       heavy [OPTION...] --simulator COMMAND [ARGUMENT...]
+       heavy [OPTION...] --simulator DEVICE COMMAND [ARGUMENT...]
        heavy --promote PID
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
@@ -100,14 +100,16 @@ itself in memory-watch's record of what it paused.
 
 One job at a time may use a simulator. An `xcodebuild test` with a Simulator
 destination counts by itself, and runs one simulator with no parallel clones.
-A script that boots one goes under --simulator, the last option, and a
-simulator test inside a heavy job that lacks it is refused. The job waits for
-the simulator before it takes a place in line, so jobs that need none pass it.
-scripts/simulator_hold.py keeps the lock until the job ends or heavy is killed,
-then shuts down each simulator that started meanwhile. One that already ran
-stays, and all stay while the Simulator app is open. A pause longer than
-processor overload's ends the job instead, since its simulator would go on
-using memory, and heavy exits 75: run it again.
+A script that boots one goes under --simulator, the last option, with the name
+or UDID of the one device it boots. A name two devices share needs the UDID. A
+simulator test inside a heavy job that doesn't hold its device is refused. The job waits for the simulator before
+it takes a place in line, so jobs that need none pass it.
+scripts/simulator_hold.py keeps the lock until the job ends or heavy is killed.
+It then ends whatever is left of the job and shuts that device down, unless the
+device already ran when the job started. No other device is touched. A pause
+for anything but processor overload, or a stop of LONGEST_BRIEF_PAUSE_SECONDS,
+ends the job, since its simulator would go on using memory, and heavy exits
+75: run it again. HEAVY_SIMULATOR gives the job its device's UDID.
 
 Every other job runs at a lower CPU priority (nice 10), so a pile of builds
 yields the CPU to the apps Tyler is using, such as Hex, instead of holding a
@@ -188,6 +190,7 @@ HOLDS_SIMULATOR = "HEAVY_SIMULATOR"
 SIMULATOR_LOCK = "simulator"
 SIMULATOR_HOLD = Path(__file__).resolve().parent / "simulator_hold.py"
 SIMULATOR_TESTS = {"test", "test-without-building"}
+LONGEST_BRIEF_PAUSE_SECONDS = 60
 ONE_SIMULATOR = {
     "-parallel-testing-enabled": "NO",
     "-maximum-concurrent-test-simulator-destinations": "1",
@@ -1076,10 +1079,12 @@ class Standstill:
 
     since: float | None = None
     total: float = 0
+    brief: bool = False
     cut_short: bool = False
 
-    def begin(self) -> None:
+    def begin(self, *, brief: bool = False) -> None:
         self.since = time.monotonic()
+        self.brief = brief
 
     def end(self) -> None:
         if self.since is not None:
@@ -1087,11 +1092,72 @@ class Standstill:
             self.since = None
 
 
+class SimulatorHold:
+    """This Mac's one place for a simulator, kept by scripts/simulator_hold.py, which outlives a killed heavy."""
+
+    def __init__(self, device: str) -> None:
+        self.device: str = device
+        self.keeper: subprocess.Popen[str] = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                str(SIMULATOR_HOLD),
+                str(SLOTS / SIMULATOR_LOCK),
+                device,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+    def heard(self) -> str:
+        return (
+            "" if self.keeper.stdout is None else self.keeper.stdout.readline().strip()
+        )
+
+    def tell(self, word: str) -> None:
+        if self.keeper.stdin is not None:
+            with suppress(BrokenPipeError):
+                _ = self.keeper.stdin.write(f"{word}\n")
+                self.keeper.stdin.flush()
+
+    def take(self) -> None:
+        said = self.heard()
+        if said == "waiting":
+            print(
+                "heavy: waiting for another heavy job to finish with its simulator, since one runs at a time",
+                file=sys.stderr,
+                flush=True,
+            )
+            said = self.heard()
+        if said != "held":
+            sys.exit("heavy: couldn't take the simulator, so the job didn't start")
+
+    def starting(self) -> None:
+        self.tell("starting")
+        if self.heard() != "ready":
+            sys.exit("heavy: couldn't list the simulators, so the job didn't start")
+
+    def end_job(self) -> None:
+        if self.keeper.stdin is not None:
+            self.keeper.stdin.close()
+
+    def finish(self) -> None:
+        """Ends the hold and waits for the simulator to be down, when the keeper's last copy of the pipe closes."""
+        self.end_job()
+        if self.keeper.stdout is not None:
+            _ = self.keeper.stdout.read()
+
+
 class Presence:
     """What a job holds while it runs and drops while it stands stopped: the Mac awake, and the gate's shared lock, so
     a job that runs alone can start while it is paused."""
 
-    def __init__(self, shared_gate: int | None) -> None:
+    def __init__(
+        self, shared_gate: int | None, simulator: SimulatorHold | None = None
+    ) -> None:
+        self.simulator: SimulatorHold | None = simulator
         self.awake: IdleSleepHold = IdleSleepHold()
         self.gate: int | None = shared_gate
 
@@ -1104,6 +1170,17 @@ class Presence:
         self.awake.release()
         if self.gate is not None:
             fcntl.lockf(self.gate, fcntl.LOCK_UN)
+
+    def brief_pause_left(self, still: Standstill) -> float | None:
+        if self.simulator is None or still.since is None or not still.brief:
+            return None
+        return max(0, still.since + LONGEST_BRIEF_PAUSE_SECONDS - time.monotonic())
+
+    def end_instead_of_pausing(self, still: Standstill) -> None:
+        if self.simulator is not None:
+            still.cut_short = True
+            still.brief = False
+            self.simulator.end_job()
 
 
 def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
@@ -1118,14 +1195,18 @@ def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
                     os.utime(SLOTS / f"{RECORD_PREFIX}{os.getpid()}")
                 if (reason := pause_reason(pid)) is not None:
                     said = f"paused by memory-watch at {at} because {reason}; it resumes on its own"
-                else:
+                elif presence.simulator is None:
                     said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
+                else:
+                    said = (
+                        f"stopped at {at} by something other than memory-watch; unless that resumes it within "
+                        f"{LONGEST_BRIEF_PAUSE_SECONDS}s, it ends, so its simulator can shut down"
+                    )
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
                 presence.end()
-                still.begin()
-                if HOLDS_SIMULATOR in os.environ and reason not in {None, OVERLOADED}:
-                    still.cut_short = True
-                    forward(pid, signal.SIGTERM)
+                still.begin(brief=reason in {None, OVERLOADED})
+                if not still.brief:
+                    presence.end_instead_of_pausing(still)
             case os.CLD_CONTINUED if still.since is not None:
                 print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
                 presence.begin()
@@ -1154,7 +1235,7 @@ def wait_for_exit(pid: int, still: Standstill, presence: Presence) -> None:
         _ = queue.control(watched, 0)
         told_changes(pid, still, presence)
         while True:
-            events = queue.control(None, len(watched))
+            events = queue.control(None, len(watched), presence.brief_pause_left(still))
             if any(
                 event.filter == select.KQ_FILTER_PROC
                 and event.fflags & select.KQ_NOTE_EXIT
@@ -1162,6 +1243,8 @@ def wait_for_exit(pid: int, still: Standstill, presence: Presence) -> None:
             ):
                 return
             told_changes(pid, still, presence)
+            if presence.brief_pause_left(still) == 0:
+                presence.end_instead_of_pausing(still)
 
 
 def leave_pending(command: list[str]) -> str:
@@ -1344,6 +1427,7 @@ class Marks(TypedDict, total=False):
     pending: bool
     for_tyler: bool
     pre_push: bool
+    simulator: SimulatorHold | None
     timed: bool
 
 
@@ -1352,6 +1436,9 @@ def run(
 ) -> int:
     if not marks.get("for_tyler", False):
         _ = os.nice(BACKGROUND_NICENESS)
+    simulator = marks.get("simulator")
+    if simulator is not None:
+        simulator.starting()
     recorded = job_record(command)
     try:
         job = subprocess.Popen(
@@ -1365,6 +1452,9 @@ def run(
     except PermissionError:
         print(f"heavy: permission denied: {command[0]}", file=sys.stderr)
         return COMMAND_NOT_EXECUTABLE
+    if simulator is not None:
+        simulator.tell(str(job.pid))
+        recorded["simulator"] = simulator.device
 
     def forward_to_job(signum: int, _frame: FrameType | None) -> None:
         forward(job.pid, signum)
@@ -1381,7 +1471,6 @@ def run(
             for name, holds in (
                 ("timed", marks.get("timed", False)),
                 ("pending", marks.get("pending", False)),
-                ("simulator", HOLDS_SIMULATOR in os.environ),
                 ("waitedOnByTyler", marks.get("for_tyler", False)),
                 ("prePush", marks.get("pre_push", False)),
             )
@@ -1396,7 +1485,7 @@ def run(
     os.write(kept, json.dumps(record).encode())
     os.utime(kept, (NEVER_STOPPED, NEVER_STOPPED))
     written.rename(path)
-    presence = Presence(shared_gate)
+    presence = Presence(shared_gate, simulator)
     presence.begin()
     still = Standstill()
     try:
@@ -1510,14 +1599,67 @@ def tyler_is_waiting() -> bool:
     return reason is None
 
 
-def tests_on_simulator(command: list[str]) -> bool:
-    return (
-        Path(command[0]).name == "xcodebuild"
-        and not SIMULATOR_TESTS.isdisjoint(command)
-        and any(
-            option == "-destination" and "Simulator" in value
-            for option, value in pairwise(command)
+def tested_simulator(command: list[str]) -> str | None:
+    """The UDID of the simulator an xcodebuild test in this command runs on."""
+    if "xcodebuild" not in {
+        Path(word).name for word in command
+    } or SIMULATOR_TESTS.isdisjoint(command):
+        return None
+    tested: set[str] = set()
+    for option, value in pairwise(command):
+        if option != "-destination":
+            continue
+        where = dict(part.split("=", 1) for part in value.split(",") if "=" in part)
+        device = where.get("id", where.get("name"))
+        platform = where.get("platform")
+        if platform is None:
+            if device is not None and len(simulators_called(device)) > 0:
+                tested.add(the_simulator(device, where.get("OS")))
+        elif "Simulator" in platform:
+            if device is None:
+                sys.exit(f"heavy: name the simulator to test on in {value}")
+            tested.add(the_simulator(device, where.get("OS")))
+    if len(tested) > 1:
+        sys.exit("heavy: test on one simulator at a time")
+    return next(iter(tested), None)
+
+
+class Simulators(TypedDict):
+    devices: dict[str, list[dict[str, object]]]
+    runtimes: list[dict[str, str]]
+
+
+def simulators_called(wanted: str, version: str | None = None) -> dict[str, str]:
+    """The iOS, or other system, of each simulator with that name or UDID, by UDID."""
+    listed = subprocess.run(
+        ["xcrun", "simctl", "list", "--json"],
+        stdout=subprocess.PIPE,
+        check=True,
+    )
+    known = cast("Simulators", parse_json(listed.stdout))
+    systems = {system["identifier"]: system for system in known["runtimes"]}
+    return {
+        str(device["udid"]): systems[system]["name"]
+        for system, devices in known["devices"].items()
+        for device in devices
+        if device["isAvailable"] is True
+        and wanted in {device["udid"], device["name"]}
+        and version in {None, "latest", systems[system]["version"]}
+    }
+
+
+def the_simulator(wanted: str, version: str | None = None) -> str:
+    """The UDID of the one simulator with that name or UDID. Two systems can each have one of the same name."""
+    found = simulators_called(wanted, version)
+    if len(found) == 1:
+        return next(iter(found))
+    if len(found) == 0:
+        sys.exit(
+            f"heavy: no simulator is called {wanted}; `xcrun simctl list devices` names them"
         )
+    choices = ", ".join(f"{udid} ({system})" for udid, system in found.items())
+    sys.exit(
+        f"heavy: several simulators are called {wanted}; use one's UDID: {choices}"
     )
 
 
@@ -1531,38 +1673,26 @@ def on_one_simulator(command: list[str]) -> list[str]:
 
 
 @contextmanager
-def simulator_held() -> Generator[None]:
+def simulator_held(device: str) -> Generator[SimulatorHold]:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    holder = subprocess.Popen(
-        [sys.executable, "-I", str(SIMULATOR_HOLD), str(SLOTS / SIMULATOR_LOCK)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    with holder:
-        said = holder.stdout.readline().strip() if holder.stdout is not None else ""
-        if said == "waiting":
-            print(
-                "heavy: waiting for another heavy job to finish with its simulator, since one runs at a time",
-                file=sys.stderr,
-                flush=True,
-            )
-            said = holder.stdout.readline().strip() if holder.stdout is not None else ""
-        if said != "held":
-            sys.exit("heavy: couldn't take the simulator, so the job didn't start")
-        os.environ[HOLDS_SIMULATOR] = "1"
-        yield
+    hold = SimulatorHold(device)
+    with hold.keeper:
+        try:
+            hold.take()
+            os.environ[HOLDS_SIMULATOR] = device
+            yield hold
+        finally:
+            hold.finish()
 
 
-def check_nested(command: list[str], *, timed: bool, simulator: bool) -> None:
+def check_nested(command: list[str], *, timed: bool, simulator: str | None) -> None:
     if INSIDE_JOB in os.environ:
         if timed:
             sys.exit("heavy: use --timed on the outer job")
-        if simulator and HOLDS_SIMULATOR not in os.environ:
+        if simulator not in {None, os.environ.get(HOLDS_SIMULATOR)}:
             sys.exit(
-                "heavy: this needs a simulator, and the heavy job around it doesn't hold one. Run the outer job as "
-                "heavy --simulator"
+                f"heavy: this needs the simulator {simulator}, and the heavy job around it doesn't hold it. Run the "
+                f"outer job as heavy --simulator {shlex.quote(str(simulator))}"
             )
         replace_with(command)
 
@@ -1584,7 +1714,7 @@ def main() -> None:
     timed = sys.argv[1:2] == ["--timed"]
     arguments = arguments[1:] if pre_push or timed else arguments
     marked = arguments[:1] == ["--simulator"]
-    command = arguments[1:] if marked else arguments
+    command = arguments[2:] if marked else arguments
     if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
@@ -1595,12 +1725,17 @@ def main() -> None:
     if shutil.which(command[0]) is None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)
-    simulator = marked or tests_on_simulator(command)
-    if tests_on_simulator(command):
+    tested = tested_simulator(command)
+    simulator = the_simulator(arguments[1]) if marked else tested
+    if tested not in {None, simulator}:
+        sys.exit(f"heavy: --simulator names {simulator}, but the test runs on {tested}")
+    if tested is not None:
         command = on_one_simulator(command)
+    if pending and simulator is not None:
+        sys.exit("heavy: a job that uses a simulator can't be left pending")
     check_nested(command, timed=timed, simulator=simulator)
     for_tyler = for_tyler and tyler_is_waiting()
-    with simulator_held() if simulator else nullcontext():
+    with nullcontext() if simulator is None else simulator_held(simulator) as hold:
         status = admitted(
             command,
             alone=alone,
@@ -1608,6 +1743,7 @@ def main() -> None:
             for_tyler=for_tyler,
             pre_push=pre_push,
             timed=timed,
+            simulator=hold,
         )
     exit_as(status)
 
@@ -1615,7 +1751,7 @@ def main() -> None:
 def admitted(command: list[str], **marks: Unpack[Marks]) -> int:
     alone, pending = marks.get("alone", False), marks.get("pending", False)
     for_tyler, pre_push = marks.get("for_tyler", False), marks.get("pre_push", False)
-    timed = marks.get("timed", False)
+    timed, simulator = marks.get("timed", False), marks.get("simulator")
     if alone:
         quiet = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
         if quiet is None:
@@ -1634,12 +1770,13 @@ def admitted(command: list[str], **marks: Unpack[Marks]) -> int:
             pending=pending,
             for_tyler=for_tyler,
             pre_push=pre_push,
+            simulator=simulator,
         )
         os.close(gate)
         quiet_request().unlink(missing_ok=True)
         record_alone(command, status)
         return status
-    build = None if timed else build_for_run(command)
+    build = None if timed or simulator is not None else build_for_run(command)
     gate, for_tyler = wait_for_turn(
         command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
     )
@@ -1648,6 +1785,7 @@ def admitted(command: list[str], **marks: Unpack[Marks]) -> int:
         for_tyler=for_tyler,
         pre_push=pre_push,
         timed=timed,
+        simulator=simulator,
         shared_gate=gate,
     )
     os.close(gate)
