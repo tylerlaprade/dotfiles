@@ -30,5 +30,17 @@
   "useMouseKeysShortcutKeys": {
     "type": "bool",
     "value": false
+  },
+  "FontSizeCategory": {
+    "type": "plist",
+    "value": {
+      "com.apple.MobileSMS": "S",
+      "com.apple.Notes": "UseGlobal",
+      "com.apple.finder": "UseGlobal",
+      "com.apple.iCal": "UseGlobal",
+      "com.apple.mail": "UseGlobal",
+      "global": "DEFAULT",
+      "version": "3.0"
+    }
   }
 }
