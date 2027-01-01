@@ -601,7 +601,7 @@ check_store() {
 
 store_folder_from() {
   local label=$1 event=$2 got
-  got=$(print -r -- "$event" | "$hook" --harness codex)
+  got=$(print -r -- "$event" | HOME="${heavy_fixture_home:A}" "$hook" --harness codex)
   if [[ $got == *'agents never delete session history or backups'* ]]; then
     print -- "ok - store: $label"
   else
@@ -609,8 +609,8 @@ store_folder_from() {
     (( failures++ ))
   fi
 }
-store_folder_from "arguments cannot name another folder" '{"tool_name":"Bash","tool_input":{"command":"rm -rf projects","meta":{"cwd":"/tmp"}},"session_id":"s-mine","cwd":"'$HOME'/.claude"}'
-store_folder_from "the command's own working directory counts" '{"tool_name":"Bash","cwd":"/tmp","session_id":"s-mine","tool_input":{"command":"rm -rf projects","workdir":"'$HOME'/.claude"}}'
+store_folder_from "arguments cannot name another folder" '{"tool_name":"Bash","tool_input":{"command":"rm -rf projects","meta":{"cwd":"/tmp"}},"session_id":"s-mine","cwd":"'${heavy_fixture_home:A}'/.claude"}'
+store_folder_from "the command's own working directory counts" '{"tool_name":"Bash","cwd":"/tmp","session_id":"s-mine","tool_input":{"command":"rm -rf projects","workdir":"'${heavy_fixture_home:A}'/.claude"}}'
 
 code=$HOME/Code/dotfiles
 check_store deny "$code" 'rm -rf ~/.claude/projects'

@@ -41,17 +41,16 @@ gate.POLL_SECONDS = 0.05
 sys.argv = ["heavy", *sys.argv[3:]]
 gate.main()
 """
-SIMCTL = """#!/opt/homebrew/bin/bash
+SIMCTL = """#!/bin/bash
 case "$2" in
   boot) touch "$DEVICES/$3" ;;
   shutdown) rm "$DEVICES/$3"; echo "$3" >> "$DEVICES.log" ;;
   list)
-    declare -A state
-    for device in by-job other by-hand first second inner by-xcodebuild twin-26 twin-27; do
-      state[$device]=Shutdown
-      [[ -e $DEVICES/$device ]] && state[$device]=Booted
-    done
-    device() { printf '{"udid": "%s", "name": "%s", "state": "%s", "isAvailable": true}' "$1" "$2" "${state[$1]}"; }
+    device() {
+      local state=Shutdown
+      [[ -e $DEVICES/$1 ]] && state=Booted
+      printf '{"udid": "%s", "name": "%s", "state": "%s", "isAvailable": true}' "$1" "$2" "$state"
+    }
     printf '{"devices": {"SimRuntime.iOS-26-5": ['
     device twin-26 Twin
     printf '], "SimRuntime.iOS-27-2-Duo": ['

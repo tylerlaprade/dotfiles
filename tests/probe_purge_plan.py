@@ -36,6 +36,7 @@ class ProbePurgePlanTest(unittest.TestCase):
         stub = self.stub_directory / "claude"
         stub.write_text(STUB_CLAUDE)
         stub.chmod(0o755)
+        (self.stub_directory / "recall").symlink_to("/usr/bin/true")
 
     def purge_with_plan_reason(self, reason: str) -> subprocess.CompletedProcess[str]:
         probe = self.root / "probe"
