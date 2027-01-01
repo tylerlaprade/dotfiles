@@ -14,7 +14,8 @@ newest has run for SETTLE_SECONDS, about when a build reaches most of its peak
 memory. New jobs wait while the short Mach load is at least three times the
 core count. If that lasts ten seconds, memory-watch pauses the busiest eligible
 job using at least half a core until load falls or thirty seconds pass. Critical memory pressure and jobs
-stopped for memory, or by something other than memory-watch, also delay starts. Warn pressure does not hold jobs back, since a Mac with many agent
+stopped for memory, or by something other than memory-watch, also delay starts. On the agent Mac, which is meant to
+stay plugged in, no job starts while it runs on battery at LOW_BATTERY_PERCENT or less, not even one Tyler waits on. Warn pressure does not hold jobs back, since a Mac with many agent
 sessions open sits at warn with memory to spare.
 
 Jobs start in the order they arrived. Each takes the next numbered place in
@@ -65,7 +66,7 @@ Wrap the build or test inside an agent session. A priority wrapper around
 codex exec, codex app-server or claude -p can hold up its own work.
 
 With --for-tyler, for a job Tyler waits on, the job waits only for critical
-memory pressure and for earlier jobs Tyler waits on, of which
+memory pressure, a nearly empty battery and for earlier jobs Tyler waits on, of which
 FOR_TYLER_AT_ONCE run at a time. A job paused because memory is strained makes
 room for it, so it doesn't wait for that one. Its record says Tyler waits on it, so memory-watch never
 pauses it, and while it runs moves every other job, except a pre-push check or light timed job, to
@@ -129,6 +130,7 @@ import fcntl
 import importlib
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -139,6 +141,7 @@ import time
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypedDict, Unpack, cast
@@ -158,6 +161,7 @@ if USER_CACHE is None or USER_CACHE == "":
     sys.exit("heavy: confstr has no user cache folder")
 SLOTS = Path(USER_CACHE) / "heavy"
 CRITICAL_PRESSURE = 4
+LOW_BATTERY_PERCENT = 20
 # Measured on the Pro on Dec 4: of 31 heavy jobs, half reached 80% of their peak memory within 6 s, and the middle
 # one of those over 0.6 GiB within about 20 s. Builds that peak at link time, 50 to 120 s in, are left to the pressure
 # check, since waiting that long between starts would stall every queue.
@@ -232,6 +236,13 @@ PROC_PIDTBSDINFO = 3
 PROC_BSDINFO_SIZE = 136
 STOPPED = 4
 CAFFEINATE = "/usr/bin/caffeinate"
+PMSET = "/usr/bin/pmset"
+MACHINE_ROLE = Path(__file__).resolve().parent / "bin" / "machine-role.sh"
+BATTERY_PERCENT = re.compile(r"InternalBattery.*?(\d+)%")
+ON_WALL_POWER = -2.0
+IOKIT = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+IOKIT.IOPSGetTimeRemainingEstimate.restype = ctypes.c_double
+battery_seconds_left = cast("Callable[[], float]", IOKIT.IOPSGetTimeRemainingEstimate)
 sysctlbyname = cast(
     "Callable[[bytes, object, object, object, int], int]", LIBC.sysctlbyname
 )
@@ -267,6 +278,35 @@ def kernel_number(name: str) -> int:
 
 def memory_pressure() -> int:
     return kernel_number("kern.memorystatus_vm_pressure_level")
+
+
+@cache
+def stays_plugged_in() -> bool:
+    role = subprocess.run(
+        [str(MACHINE_ROLE)], capture_output=True, text=True, check=False
+    )
+    return role.stdout.strip() == "agent"
+
+
+def battery_percent() -> int | None:
+    shown = subprocess.run(
+        [PMSET, "-g", "batt"], capture_output=True, text=True, check=False
+    )
+    percent = BATTERY_PERCENT.search(shown.stdout)
+    return None if percent is None else int(percent[1])
+
+
+def battery_hold() -> Hold | None:
+    if battery_seconds_left() == ON_WALL_POWER or not stays_plugged_in():
+        return None
+    percent = battery_percent()
+    if percent is None or percent > LOW_BATTERY_PERCENT:
+        return None
+    return Hold(
+        "battery",
+        f"waiting for wall power, since this Mac is on battery at {percent}%; only a person can plug it in",
+        "a nearly empty battery",
+    )
 
 
 def is_stopped(pid: int) -> bool:
@@ -773,7 +813,8 @@ def wait_for_quiet(
     told: set[str] = set()
     waited = Waited()
     while (
-        (due := None if pending or turn.for_tyler else overdue_pending()) is not None
+        (low := battery_hold()) is not None
+        or (due := None if pending or turn.for_tyler else overdue_pending()) is not None
         or overloaded()
         or (not pending and memory_pressure() == CRITICAL_PRESSURE)
         or turn.yields_to_tyler()
@@ -784,6 +825,13 @@ def wait_for_quiet(
             os.close(gate)
             return None
         tell_stops(told)
+        if low is not None:
+            turn.give_up()
+            if low.cause not in waited.seconds:
+                print(f"heavy: {low.said}", file=sys.stderr, flush=True)
+            time.sleep(POLL_SECONDS)
+            waited.on(low.cause)
+            continue
         if due is not None:
             turn.give_up()
             start_pending_alone(overdue=True)
@@ -898,7 +946,9 @@ def wait_in_line(turn: Turn, *, pre_push: bool) -> int:
     SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(SLOTS / GATE, os.O_RDWR | os.O_CREAT, 0o600)
     while (
-        hold := hold_up(ticket, gate, for_tyler=turn.for_tyler, pre_push=pre_push)
+        hold := low
+        if (low := battery_hold()) is not None
+        else hold_up(ticket, gate, for_tyler=turn.for_tyler, pre_push=pre_push)
     ) is not None:
         if hold.kind not in said:
             said.add(hold.kind)

@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr, suppress
+from contextlib import AbstractContextManager, redirect_stderr, suppress
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -75,6 +75,7 @@ spec.loader.exec_module(gate)
 gate.SLOTS = Path(sys.argv[2])
 gate.overloaded = lambda: False
 gate.memory_pressure = lambda: 1
+gate.battery_hold = lambda: None
 gate.POLL_SECONDS = float(sys.argv[4])
 join_line = gate.join_line
 def joined(*args, **kwargs):
@@ -121,11 +122,22 @@ class Marks(TypedDict, total=False):
     timed: bool
 
 
+class CachedRole(Protocol):
+    def __call__(self) -> bool: ...
+
+    def cache_clear(self) -> None: ...
+
+
 class Heavy(Protocol):
     tell_stops: Callable[[set[str]], None]
     SETTLE_SECONDS: int
     FOR_TYLER_AT_ONCE: int
     BACKGROUND_NICENESS: int
+    ON_WALL_POWER: float
+    PMSET: str
+    stays_plugged_in: CachedRole
+
+    def battery_hold(self) -> object: ...
 
     def wait_for_turn(
         self, command: list[str], /, *, for_tyler: bool = False
@@ -196,6 +208,7 @@ class Gate(unittest.TestCase):
         for name, value in (
             ("SLOTS", self.slots),
             ("memory_pressure", lambda: 1),
+            ("battery_seconds_left", lambda: gate.ON_WALL_POWER),
             ("overloaded", lambda: False),
         ):
             patcher = mock.patch.object(gate, name, value)
@@ -1236,6 +1249,83 @@ class Gate(unittest.TestCase):
             said.getvalue(),
             f"heavy: waiting while the kernel reports critical memory pressure (heavy PID {os.getpid()})\n",
         )
+
+    def on_battery(
+        self, *percents: int | None, role: str = "agent"
+    ) -> AbstractContextManager[mock.Mock]:
+        gate.stays_plugged_in.cache_clear()
+        self.addCleanup(gate.stays_plugged_in.cache_clear)
+        seconds = [gate.ON_WALL_POWER if each is None else 900.0 for each in percents]
+        readings = iter([each for each in percents if each is not None])
+
+        def shown(command: list[str], **_options: object) -> mock.Mock:
+            if command[0] == gate.PMSET:
+                percent = next(readings)
+                return mock.Mock(
+                    stdout="Now drawing from 'Battery Power'\n"
+                    f" -InternalBattery-0 (id=1)\t{percent}%; discharging; 0:15 remaining present: true\n"
+                )
+            return mock.Mock(stdout=f"{role}\n")
+
+        self.enterContext(
+            mock.patch.object(gate, "battery_seconds_left", side_effect=seconds)
+        )
+        return mock.patch.object(subprocess, "run", side_effect=shown)
+
+    def test_a_nearly_empty_battery_holds_every_job_until_wall_power(self) -> None:
+        for for_tyler in (False, True):
+            said = io.StringIO()
+            with (
+                self.subTest(for_tyler=for_tyler),
+                self.on_battery(20, 19, None),
+                mock.patch.object(time, "sleep") as sleep,
+                redirect_stderr(said),
+            ):
+                os.close(wait_for_turn(["true"], for_tyler=for_tyler))
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(said.getvalue().count("on battery at 20%"), 1)
+            self.assertNotIn("19%", said.getvalue())
+
+    def test_a_nearly_empty_battery_holds_a_job_that_runs_alone(self) -> None:
+        said = io.StringIO()
+        with (
+            self.on_battery(12, None),
+            mock.patch.object(time, "sleep") as sleep,
+            redirect_stderr(said),
+        ):
+            started = gate.wait_for_quiet(["true"])
+        os.close(cast("tuple[int, bool]", started)[0])
+        sleep.assert_called_once()
+        self.assertIn("on battery at 12%", said.getvalue())
+        with self.on_battery(12):
+            self.assertIsNone(gate.wait_for_quiet(["true"], pending=True))
+
+    def test_a_nearly_empty_battery_starts_no_overdue_upgrade(self) -> None:
+        with (
+            self.on_battery(9, None),
+            mock.patch.object(gate, "overdue_pending", side_effect=[None]) as overdue,
+            mock.patch.object(gate, "start_pending_alone") as upgrade,
+            mock.patch.object(time, "sleep"),
+            redirect_stderr(io.StringIO()),
+        ):
+            os.close(wait_for_turn(["true"]))
+        overdue.assert_called_once()
+        upgrade.assert_not_called()
+
+    def test_battery_above_the_limit_or_on_the_personal_mac_holds_nothing(
+        self,
+    ) -> None:
+        for percent, role in ((21, "agent"), (5, "personal"), (5, "")):
+            with (
+                self.subTest(percent=percent, role=role),
+                self.on_battery(percent, role=role),
+            ):
+                self.assertIsNone(gate.battery_hold())
+
+    def test_wall_power_starts_no_process_to_read_the_battery(self) -> None:
+        with mock.patch.object(subprocess, "run") as ran:
+            self.assertIsNone(gate.battery_hold())
+        ran.assert_not_called()
 
     def test_overload_delays_every_job_but_one_tyler_waits_on(self) -> None:
         with (
