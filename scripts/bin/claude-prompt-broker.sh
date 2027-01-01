@@ -117,7 +117,7 @@ holder=$(find_holder)
 request() {
   print -r -- "$input" | jq -c --arg id $id --arg holder "${holder#* }" --arg holder_pid "${holder%% *}" --arg broker_protocol "$broker_protocol" '. + {prompt_id: $id} + (if $broker_protocol == "" then {} else {brokerProtocol: $broker_protocol} end) + (if $holder == "" then {} else {holder: $holder, holder_pid: ($holder_pid | tonumber)} end)'
 }
-request >> $log
+[[ -n $holder ]] || request >> $log
 question=false
 [[ $tool == AskUserQuestion ]] && question=true
 $question || [[ -n $holder ]] || exit 0
@@ -149,14 +149,19 @@ dialog_pending() {
   text=$(<$dialog_record) 2>/dev/null || return 1
   [[ $text == *'"queueCapture"'* && $text =~ '"queueCapture"[[:space:]]*:[[:space:]]*\{[^{}]*"state"[[:space:]]*:[[:space:]]*"pending"' ]]
 }
+publish() {
+  local line
+  line=$(request | tee $staged)
+  zf_mv $staged $dir/$id.json
+  print -r -- $line >> $log
+}
 held=false
 hold() {
   zmodload -F zsh/files b:zf_mv
   mkfifo $fifo
-  request > $staged
-  zf_mv $staged $dir/$id.json
   exec 3<>$fifo
   held=true
+  publish
   deputies=$state/bossman-deputies
 }
 blocked() {
@@ -217,7 +222,7 @@ while kill -0 $PPID 2>/dev/null && ! answered_by_hand; do
     unhold
   else
     holder=$(find_holder)
-    if [[ -n $holder ]]; then request | tee $staged >> $log; zf_mv $staged $dir/$id.json; else unhold; fi
+    if [[ -n $holder ]]; then publish; else unhold; fi
   fi
 done
 end_dialog

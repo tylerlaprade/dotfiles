@@ -924,6 +924,20 @@ class BrokerTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(request.get("holder_pid"), cover.pid)
 
+    def test_a_prompt_is_held_before_it_is_logged(self) -> None:
+        log = self.state / "claude-permission-prompts.jsonl"
+        os.mkfifo(log)
+        cover = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(cover.wait)
+        self.addCleanup(cover.kill)
+        _ = self.hold()
+        held = self.held_prompt().with_suffix(".json")
+        self.assertEqual(log.read_text(), held.read_text())
+        _ = (self.fake / "holder").write_text(f"{cover.pid} Bossman Pro\n")
+        self.block_the_lead()
+        self.assertEqual(log.read_text(), held.read_text())
+        self.assertIn('"holder":"Bossman Pro"', held.read_text())
+
     def test_a_hold_file_is_never_read_half_written(self) -> None:
         ready, release = self.fake / "rewrite-ready", self.fake / "rewrite-release"
         os.mkfifo(ready)
