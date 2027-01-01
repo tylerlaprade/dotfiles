@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -9,8 +11,10 @@ from typing import override
 
 REPO = Path(__file__).resolve().parents[1]
 UPGRADER = Path("scripts/sync/upgrade-tools.sh")
+PACKAGE_UPGRADER = Path("scripts/sync/upgrade-homebrew-packages.sh")
 INSTALLER = Path("scripts/bin/install-session-guard")
 SHELL_GUARD = Path("scripts/setup/keep-shell-files.sh")
+OUTDATED_APPS = "brew outdated --cask --greedy-auto-updates --quiet"
 
 
 class UpgradeToolsTest(unittest.TestCase):
@@ -24,7 +28,7 @@ class UpgradeToolsTest(unittest.TestCase):
         self.calls = self.home / "calls"
         self.brew_upgrade_status = self.home / "brew-upgrade-status"
         self.fixture = self.home / "fixture"
-        for script in (UPGRADER, SHELL_GUARD, INSTALLER):
+        for script in (UPGRADER, PACKAGE_UPGRADER, SHELL_GUARD, INSTALLER):
             copy = self.fixture / script
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / script, copy)
@@ -154,8 +158,11 @@ echo "$6: replacing existing signature" >&2
         self.executable(
             self.bin / "brew",
             """printf 'brew %s\\n' "$*" >> "$HOME/calls"
-[[ $1 != upgrade || ${HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS-} == 1 ]] || exit 98
-[[ ${1-} == upgrade ]] && echo 'Error: chatgpt: Download failed' >&2 && exit "$(cat "$HOME/brew-upgrade-status")"
+[[ $* != "upgrade --yes --no-quit" || ${HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS-} == 1 ]] || exit 98
+[[ $1 == outdated ]] && { [[ ! -f "$HOME/outdated" ]] || cat "$HOME/outdated"; exit; }
+[[ $1 == info ]] && { cat "$HOME/casks.json"; exit; }
+[[ $1 == fetch && -f "$HOME/opens-during-fetch" ]] && mv "$HOME/opens-during-fetch" "$HOME/running"
+[[ $* == "upgrade --yes --no-quit" ]] && echo 'Error: chatgpt: Download failed' >&2 && exit "$(cat "$HOME/brew-upgrade-status")"
 exit 0
 """,
         )
@@ -252,13 +259,86 @@ exit 0
                     f"app exec /usr/bin/env PATH={self.bin}:/usr/bin:/bin NONINTERACTIVE=1 "
                     f"HEAVY_PENDING_LAUNCHER={launcher}  "
                     f"{heavy} --alone --pending {keep} Homebrew packages "
-                    "env HOMEBREW_NO_UPGRADE_AUTO_UPDATES_CASKS=1 "
-                    "brew upgrade --yes --no-quit"
+                    f"{self.fixture / PACKAGE_UPGRADER}"
                 ),
                 "brew upgrade --yes --no-quit",
+                OUTDATED_APPS,
                 *self.cargo_calls,
             ],
         )
+
+    def install_outdated_apps(self) -> None:
+        self.install_brew()
+        self.executable(
+            self.bin / "pgrep",
+            """[[ -f "$HOME/running" ]] && /usr/bin/grep -qE -- "${!#}" "$HOME/running"
+""",
+        )
+        casks: list[dict[str, object]] = []
+        for token in ("closed", "open"):
+            app = self.home / f"Applications/{token}.app"
+            (app / "Contents").mkdir(parents=True)
+            with (app / "Contents/Info.plist").open("wb") as stream:
+                plistlib.dump({"CFBundleIdentifier": f"org.test.{token}"}, stream)
+            casks.append(
+                {
+                    "token": token,
+                    "auto_updates": True,
+                    "artifacts": [{"app": [app.name], "target": str(app)}],
+                }
+            )
+        casks.extend(
+            [
+                {
+                    "token": "other-account",
+                    "auto_updates": True,
+                    "artifacts": [{"app": ["sh"], "target": "/bin/sh"}],
+                },
+                {
+                    "token": "needs-password",
+                    "auto_updates": True,
+                    "artifacts": [{"pkg": ["needs-password.pkg"]}],
+                },
+            ]
+        )
+        (self.home / "casks.json").write_text(json.dumps({"casks": casks}))
+        (self.home / "outdated").write_text(
+            "closed\nopen\nother-account\nneeds-password\n"
+        )
+        (self.home / "running").write_text(
+            f"{self.home}/Applications/open.app/Contents/MacOS/open\n"
+        )
+
+    def test_only_closed_self_updating_apps_of_this_account_are_upgraded(self) -> None:
+        self.install_outdated_apps()
+        self.assertEqual(
+            self.upgrade(),
+            [
+                "brew update --quiet",
+                "brew upgrade --yes --no-quit",
+                OUTDATED_APPS,
+                "brew info --cask --json=v2 --installed",
+                "brew fetch --cask closed",
+                "brew upgrade --cask --yes --no-quit closed",
+                *self.cargo_calls,
+            ],
+        )
+
+    def test_an_app_opened_or_updating_itself_after_the_download_is_left_alone(
+        self,
+    ) -> None:
+        for process in (
+            f"{self.home}/Applications/closed.app/Contents/MacOS/closed",
+            "/Library/Caches/org.test.closed/org.sparkle-project.Sparkle/Autoupdate",
+        ):
+            with self.subTest(process):
+                shutil.rmtree(self.home / "Applications", ignore_errors=True)
+                self.install_outdated_apps()
+                open_app = (self.home / "running").read_text()
+                (self.home / "opens-during-fetch").write_text(open_app + process)
+                calls = self.upgrade()
+                self.assertIn("brew fetch --cask closed", calls)
+                self.assertNotIn("brew upgrade --cask --yes --no-quit closed", calls)
 
     def test_homebrew_upgrade_without_the_app_runs_directly(self) -> None:
         self.install_brew()
@@ -267,6 +347,7 @@ exit 0
             [
                 "brew update --quiet",
                 "brew upgrade --yes --no-quit",
+                OUTDATED_APPS,
                 *self.cargo_calls,
             ],
         )

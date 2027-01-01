@@ -133,6 +133,11 @@
   each formula and cask the committed Brewfiles name by its full name. Anything
   else installed from another tap stays untrusted, so Homebrew skips it, and
   the agent ledger hears of it once: add it to the Brewfile or uninstall it.
+- The nightly Homebrew upgrade (`scripts/sync/upgrade-homebrew-packages.sh`)
+  also upgrades apps that update themselves, but only while they are closed and
+  owned by this account. An open app is left to its own updater, because
+  replacing ChatGPT while it ran made it quit. Zoom isn't covered: its package
+  needs an admin password.
 - Third-party installers and updaters run under
   `scripts/setup/keep-shell-files.sh`, which puts back any shell startup file
   they change and fails naming them. When it names one, change how

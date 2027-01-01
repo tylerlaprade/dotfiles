@@ -101,7 +101,11 @@ CURL_VALUE_OPTIONS = {
     "-m",
 }
 SESSION_COMMANDS = ("bootstrap", "bootout", "print")
-BREW_RECORDED = (["update", "--quiet"], ["upgrade", "--yes", "--no-quit"])
+BREW_RECORDED = (
+    ["update", "--quiet"],
+    ["upgrade", "--yes", "--no-quit"],
+    ["outdated", "--cask", "--greedy-auto-updates", "--quiet"],
+)
 TRUST_KINDS = {
     "--tap": "trustedtaps",
     "--formula": "trustedformulae",
