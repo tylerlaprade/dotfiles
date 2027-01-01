@@ -76,7 +76,6 @@
   "plugins.\"template-creator@openai-primary-runtime\".enabled": false,
   "project_doc_max_bytes": 98304,
   "sandbox_mode": "danger-full-access",
-  "service_tier": "priority",
   "shell_environment_policy.inherit": "core",
   "tui.copy_on_select": "always",
   "tui.fullscreen_transcript": false,
