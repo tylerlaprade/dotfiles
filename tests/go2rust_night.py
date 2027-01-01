@@ -27,9 +27,11 @@ printf '%s\\n' "$1" "$2" >> "$HOME/sent"
 """,
     "sysctl": """case "$2" in
   vm.loadavg) echo "{ ${LOAD:-90.00 5.00 30.00} }" ;;
-  vm.swapusage) echo "total = 6144.00M  used = ${SWAP:-4437.50}M  free = 9.00M  (encrypted)" ;;
   *) exit 1 ;;
 esac
+""",
+    "df": """echo "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
+echo "/dev/disk3s6 971350180 6291456 ${ROOM:-348127232} 2% 6 3481272320 0% $2"
 """,
 }
 
@@ -105,9 +107,22 @@ class Go2rustNight(unittest.TestCase):
         busy = self.run_at(1, LOAD="3.00 27.00 90.00")
         self.assert_skipped(busy, "the load is 27 over 5 minutes and 90 over 15")
 
-    def test_nearly_full_swap_skips_the_night(self) -> None:
-        full = self.run_at(1, SWAP="5600.00")
-        self.assert_skipped(full, "5600 of 6144 MB of swap is in use")
+    def test_little_room_for_swap_skips_the_night(self) -> None:
+        full = self.run_at(1, ROOM="12582912")
+        self.assert_skipped(full, "swap has only 12 GiB of disk left to grow into")
+
+    def test_every_third_skipped_night_in_a_row_reaches_its_owner(self) -> None:
+        for messages in (0, 0, 1, 1, 1, 2):
+            self.assertEqual(self.night(9), 0)
+            self.assertEqual(len(self.lines("sent")), 2 * messages)
+        owner, message, *_ = self.lines("sent")
+        self.assertEqual(owner, "go2rust flakes")
+        self.assertIn("skipped 3 nights in a row", message)
+
+    def test_a_night_that_runs_ends_the_row(self) -> None:
+        for hour in (9, 9, 1, 9, 9):
+            self.assertEqual(self.night(hour), 0)
+        self.assertEqual(self.lines("sent"), [])
 
     def test_a_mac_that_wakes_too_late_skips_the_night(self) -> None:
         self.assert_skipped(self.run_at(9), "it is past 02:30")

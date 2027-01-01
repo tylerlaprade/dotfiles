@@ -3,8 +3,8 @@
 
 Runs go2rust's Apple silicon checks on a fresh copy of its master until 2:30 AM, with tools/mac_night.py there, and
 tells the session that looks after go2rust's checks only when something failed or the night didn't finish. A night that
-finds the Mac busy, its swap nearly full or 2:30 already past is skipped, with one line saying why. Logs and the record
-of what passed are in ~/.local/state/go2rust-night.
+finds the Mac busy, little disk space left for swap or 2:30 already past is skipped, with one line saying why, and every
+third skipped night in a row sends a message. Logs and the record of what passed are in ~/.local/state/go2rust-night.
 """
 
 from __future__ import annotations
@@ -26,7 +26,10 @@ STATE_FILE = STATE / "rounds.json"
 END = time(2, 30)
 OWNERS = ("go2rust flakes", "Hermit · go2rust")
 BUSY_LOAD = 20
-FULL_SWAP = 0.9
+SWAP_VOLUME = "/System/Volumes/VM"
+ROOM_FOR_SWAP_GIB = 20
+SKIPPED = STATE / "skipped-in-a-row.txt"
+SKIPS_BEFORE_A_MESSAGE = 3
 KEPT_LOGS = 30
 
 
@@ -59,23 +62,40 @@ def night(log: Path, end: datetime) -> int:
         ).returncode
 
 
-def measured(name: str) -> list[float]:
-    shown = subprocess.run(
-        ["sysctl", "-n", name], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout
+def printed(*command: str) -> str:
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def loads() -> list[float]:
+    shown = printed("sysctl", "-n", "vm.loadavg")
     return [float(number[0]) for number in re.finditer(r"\d+\.\d+", shown)]
+
+
+def room_for_swap_gib() -> float:
+    return int(printed("df", "-k", SWAP_VOLUME).splitlines()[-1].split()[3]) / 2**20
 
 
 def reason_to_skip(now: datetime, end: datetime) -> str | None:
     if now >= end:
         return f"it is past {end:%H:%M}"
-    _, five_minutes, fifteen_minutes = measured("vm.loadavg")
+    _, five_minutes, fifteen_minutes = loads()
     if min(five_minutes, fifteen_minutes) > BUSY_LOAD:
         return f"the load is {five_minutes:.0f} over 5 minutes and {fifteen_minutes:.0f} over 15"
-    total, used, _ = measured("vm.swapusage")
-    if used > FULL_SWAP * total:
-        return f"{used:.0f} of {total:.0f} MB of swap is in use"
+    room = room_for_swap_gib()
+    if room < ROOM_FOR_SWAP_GIB:
+        return f"swap has only {room:.0f} GiB of disk left to grow into"
     return None
+
+
+def skip(line: str) -> None:
+    print(line)
+    earlier = SKIPPED.read_text() if SKIPPED.exists() else ""
+    _ = SKIPPED.write_text(f"{earlier}{line}\n")
+    nights = len(SKIPPED.read_text().splitlines())
+    if nights % SKIPS_BEFORE_A_MESSAGE == 0:
+        tell(
+            f"go2rust's night run on the Pro has been skipped {nights} nights in a row. The last: {line}"
+        )
 
 
 def tell(message: str) -> None:
@@ -88,10 +108,11 @@ def tell(message: str) -> None:
 def main() -> int:
     began = datetime.now().astimezone()
     end = datetime.combine(began.date(), END).astimezone()
-    if (reason := reason_to_skip(began, end)) is not None:
-        print(f"{began:%Y-%m-%d %H:%M} skipped: {reason}")
-        return 0
     STATE.mkdir(parents=True, exist_ok=True)
+    if (reason := reason_to_skip(began, end)) is not None:
+        skip(f"{began:%Y-%m-%d %H:%M} skipped: {reason}")
+        return 0
+    SKIPPED.unlink(missing_ok=True)
     log = STATE / f"{began:%Y-%m-%d-%H%M}.log"
     why = ""
     try:
