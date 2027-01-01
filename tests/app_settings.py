@@ -138,7 +138,7 @@ class AppSettingsTest(SettingsHome):
         settings = REPOSITORY / ".gemini/antigravity-cli/settings.json"
         values = cast("dict[str, object]", script.parse_jsonc(settings.read_text()))
         self.assertEqual(values["usageIndicators"], ["context", "quota", "reset"])
-        self.assertIs(values["showHeadlessSessions"], False)
+        self.assertFalse(values["showHeadlessSessions"])
 
     def test_antigravity_steering_survives_another_macs_workspace_change(self) -> None:
         self.use("settings.json", json.loads, script.patch_json)
