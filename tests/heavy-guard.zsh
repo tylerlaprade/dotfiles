@@ -91,10 +91,11 @@ check() {
 }
 
 focus_added="Added --focus=false to this command's rex run, split or window new, so the new block doesn't take Tyler's focus. Write it yourself next time."
+send_checked="Ran rex send through checked-rex, which refuses words aimed at an agent's chat, where they would pass for Tyler's. Message a session with agent-send."
 run_on_host_advice=" For a command's output from another Mac, use run-on-host HOST COMMAND, which opens no tab."
 
 check_changed() {
-  local expected="$1" command="$2" context="$focus_added${3:-}" got shape opening REPLY
+  local expected="$1" command="$2" context="${3-$focus_added}" got shape opening REPLY
   local -a reply
   local -A events wanted_of
   claude_event "$command" ',"description":"Say \"hi\"","timeout":5000,"run_in_background":true' $fixture_session
@@ -159,6 +160,7 @@ check 'open -g -a Ghostty' 'open -a Ghostty'
 check 'killall Ghostty && open -g -a Ghostty' 'killall Ghostty && open -a Ghostty'
 check 'open -g -n -a "Google Chrome" --args --headless' 'open -n -a "Google Chrome" --args --headless'
 check '/usr/bin/open -g -a Preview ~/x.pdf; echo done' '/usr/bin/open -a Preview ~/x.pdf; echo done'
+check 'checked-rex send -b 2 "`cat note`"' 'rex send -b 2 "`cat note`"'
 check 'rex -S HOST server stop' 'rex server stop'
 check 'rex -S HOST server restart' 'rex server restart'
 check 'rex -S HOST -v server stop' 'rex -v server stop'
@@ -167,15 +169,21 @@ check 'echo hi && rex -S HOST server stop && open -g -a Rex' 'echo hi && rex ser
 check $'git status\nrex -S HOST server restart' $'git status\nrex server restart'
 check_changed 'rex run --focus=false' 'rex run'
 check_changed 'rex run --focus=false -- htop' 'rex run -- htop'
-check_changed 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime' "$run_on_host_advice"
+check_changed 'rex -S air run --focus=false -- uptime' 'rex -S air run -- uptime' "$focus_added$run_on_host_advice"
 check_changed 'rex --server air -v split --focus=false --split=below -- tail -f x' 'rex --server air -v split --split=below -- tail -f x'
 check_changed 'echo go | rex split --focus=false -- cat | tail -1' 'echo go | rex split -- cat | tail -1'
 check_changed 'rex split --focus=false' 'rex split'
+check_changed 'checked-rex send -b block:1 "server stop"' 'rex send -b block:1 "server stop"' "$send_checked"
+check_changed 'checked-rex send -b block:1 "rex run -- htop"' 'rex send -b block:1 "rex run -- htop"' "$send_checked"
+check_changed 'checked-rex -S air block send --submit -b "$pane" hi' 'rex -S air block send --submit -b "$pane" hi' "$send_checked"
+check_changed 'checked-rex -Sair send -b 2 hi' 'rex -Sair send -b 2 hi' "$send_checked"
+check_changed 'for b in 1 2; do checked-rex send -b $b "$text"; done' 'for b in 1 2; do /opt/homebrew/bin/rex send -b $b "$text"; done' "$send_checked"
+check_changed 'rex run --focus=false -- zsh && checked-rex send -b 2 ls' 'rex run -- zsh && rex send -b 2 ls' "$focus_added $send_checked"
 check_changed 'rex window new --focus=false logs -- tail -f app.log' 'rex window new logs -- tail -f app.log'
 check_changed '/opt/homebrew/bin/rex run --focus=false --wait -- make' '/opt/homebrew/bin/rex run --wait -- make'
 check_changed 'rex run --focus=false -- printf "%s" --focus=false' 'rex run -- printf "%s" --focus=false'
-check_changed $'rex hosts 2>&1 | head -5; rex -S pro run --focus=false -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' $'rex hosts 2>&1 | head -5; rex -S pro run -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' "$run_on_host_advice"
-check_changed $'cd ~/Code && rex -S "MacBook Air" run --focus=false \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' $'cd ~/Code && rex -S "MacBook Air" run \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' "$run_on_host_advice"
+check_changed $'rex hosts 2>&1 | head -5; rex -S pro run --focus=false -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' $'rex hosts 2>&1 | head -5; rex -S pro run -- zsh -lc "rg -l \'a|b\' ~/x --glob \'*.jsonl\' | xargs ls -t" 2>&1 | head -12' "$focus_added$run_on_host_advice"
+check_changed $'cd ~/Code && rex -S "MacBook Air" run --focus=false \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' $'cd ~/Code && rex -S "MacBook Air" run \'jq -r "to_entries[]|.key as \\$k|\\"\\\\(.value)\\"" x.json; rex run -- y\' 2>&1' "$focus_added$run_on_host_advice"
 check_changed $'a=$(rex run --focus=false --json -- make)\n\techo "${a#block:} $(date) é" && rex window new --focus=false logs' $'a=$(rex run --json -- make)\n\techo "${a#block:} $(date) é" && rex window new logs'
 check_changed 'rex run --focus=false; rex split --focus=false' 'rex run --focus=false; rex split'
 
@@ -292,7 +300,6 @@ check allow 'rex server stop -S laptop'
 check allow 'rex --server=laptop server restart'
 check allow 'rex server status'
 check allow 'rex server start'
-check allow 'rex send -b block:1 "server stop"'
 check allow 'echo "open -a Ghostty; rex server stop"'
 check allow 'rg "open -a" docs'
 check allow $'cat > notes.md <<\'EOF\'\nopen -a Ghostty\nrex server stop\nEOF'
@@ -304,7 +311,10 @@ check allow 'rex --focus=false split'
 check allow 'rex window new logs --focus=false -- tail -f app.log'
 check allow 'echo "rex run -- htop"'
 check allow 'git commit -m "Deny rex split without focus"'
-check allow 'rex send -b block:1 "rex run -- htop"'
+check allow 'rex send-key -b block:1 enter'
+check allow 'checked-rex send -b block:1 "rex send hi"'
+check allow 'rex send --help'
+check allow 'rg "rex send" docs'
 check allow 'rex capture -b block:1 | rg run'
 check allow 'rex window list'
 check allow 'rex runs'

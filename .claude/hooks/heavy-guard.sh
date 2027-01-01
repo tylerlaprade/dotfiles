@@ -212,8 +212,8 @@ tools+='|playwright[[:space:]]+test|node([[:space:]]+-[^[:space:];&|]*)*[[:space
 tools+='|(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?test(:[^[:space:];&|]*)?'
 tools+='|demucs|whisper|whisper-cli|mlx_whisper|mlx_lm\.[[:alpha:]_]+|ollama[[:space:]]+(run|serve)|llama-(cli|server)'
 tools+='|python[0-9.]*([[:space:]]+-[[:alpha:]]+)*[[:space:]]+-m[[:space:]]+(demucs|whisper|mlx_whisper|mlx_lm(\.[[:alpha:]_]+)?)'
-rex_option='[[:space:]]+(-v+|--autostart(=[^[:space:];&|]*)?|--[[:alpha:]]+=[^[:space:];&|]*|(-S|-C|--server|--client|--timeout|--color)[[:space:]]+[^[:space:];&|]+)'
-tools+="|open|rex(${rex_option})*[[:space:]]+(server[[:space:]]+(stop|restart)|run|split|window[[:space:]]+new))"
+rex_option='[[:space:]]+(-v+|--autostart(=[^[:space:];&|]*)?|--[[:alpha:]]+=[^[:space:];&|]*|(-S|-C|--server|--client|--timeout|--color)[[:space:]]+[^[:space:];&|]+|-[SC][^[:space:];&|]+)'
+tools+="|open|rex(${rex_option})*[[:space:]]+(server[[:space:]]+(stop|restart)|run|split|window[[:space:]]+new|(block[[:space:]]+)?send))"
 ends=$'[[:space:];&|)`\'\\\\]'
 heavy="($starts)$lead$runner$folder$tools$ends"
 tool_at_end="$runner$folder$tools$ends\$"
@@ -224,6 +224,7 @@ rex_tool='[[:space:]]server[[:space:]]+(stop|restart)$'
 rex_through_prefix='^([^[:space:]]*/)?rex'
 rex_names_server='[[:space:]](-S|--server)'
 run_on_host_advice=" For a command's output from another Mac, use run-on-host HOST COMMAND, which opens no tab."
+rex_send='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]]send$'
 rex_new_block='(^|[[:space:]/])rex([[:space:]].*)?[[:space:]](run|split|window[[:space:]]+new)$'
 rex_last_focus='^(.*[[:space:]]--focus(=([^[:space:]]*))?)([[:space:]]|$)'
 rex_keep_open='^(.*)([[:space:]]--keep-open(=true)?)([[:space:]]|$)'
@@ -284,6 +285,11 @@ wrap_code() {
       out+=${original:copied:start+${#BASH_REMATCH[0]}-copied}" -S HOST"
       copied=$((start + ${#BASH_REMATCH[0]}))
       stops_local_server=1
+    elif [[ "$tool" =~ $rex_send ]]; then
+      [[ "$tool" =~ $rex_through_prefix ]]
+      out+=${original:copied:start-copied}"checked-rex"
+      copied=$((start + ${#BASH_REMATCH[0]}))
+      sends_to_pane=1
     elif [[ "$tool" =~ $rex_new_block ]]; then
       segment=${tail%%[;&|)\`]*}
       segment=${segment%%"$newline"*}
@@ -338,6 +344,7 @@ runs_heavy=''
 foregrounds_apps=''
 stops_local_server=''
 takes_focus=''
+sends_to_pane=''
 asks_for_focus=''
 remote_run_advice=''
 keeps_tab_open=''
@@ -361,7 +368,7 @@ while [[ "$pending" =~ $heredoc ]]; do
   pending=$after
 done
 wrap_code "$pending"
-if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus$keeps_tab_open" ]]; then
+if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$takes_focus$sends_to_pane$keeps_tab_open" ]]; then
   case "$command" in
     *decision-queue*|*queue_calls*|*native-operator*|*queue-runtime/*|*queue-client.mjs*|*--native-context*)
       queue_calls=$HOME/.local/share/agents/current/lib/queue_calls.py
@@ -383,7 +390,10 @@ if [[ -z "$runs_heavy$foregrounds_apps$stops_local_server$asks_for_focus$keeps_t
     printf '%s\n' "$refusal"
     exit 0
   fi
-  jq -c --arg advice "$remote_run_advice" '{hookSpecificOutput: ({hookEventName: "PreToolUse", updatedInput: (.toolInput // .tool_input), additionalContext: ("Added --focus=false to this command'"'"'s rex run, split or window new, so the new block doesn'"'"'t take Tyler'"'"'s focus. Write it yourself next time." + $advice)} + if .turn_id then {permissionDecision: "allow"} else {} end)}' <<<"$changed"
+  rewrote=''
+  [[ -z "$takes_focus" ]] || rewrote+="Added --focus=false to this command's rex run, split or window new, so the new block doesn't take Tyler's focus. Write it yourself next time.$remote_run_advice"
+  [[ -z "$sends_to_pane" ]] || rewrote+="${rewrote:+ }Ran rex send through checked-rex, which refuses words aimed at an agent's chat, where they would pass for Tyler's. Message a session with agent-send."
+  jq -c --arg rewrote "$rewrote" '{hookSpecificOutput: ({hookEventName: "PreToolUse", updatedInput: (.toolInput // .tool_input), additionalContext: $rewrote} + if .turn_id then {permissionDecision: "allow"} else {} end)}' <<<"$changed"
   exit 0
 fi
 
@@ -391,6 +401,7 @@ reason=''
 [[ -z "$runs_heavy" ]] || reason+='Put heavy before each build, test or model run: it waits for free memory, so background it if long. '
 [[ -z "$foregrounds_apps" ]] || reason+='Add -g to open -a, or the app jumps in front of whatever Tyler is doing. '
 [[ -z "$takes_focus" ]] || reason+="Add --focus=false to rex run, split or window new, or the new block takes Tyler's focus. "
+[[ -z "$sends_to_pane" ]] || reason+="Put checked-rex in place of rex before send: it refuses words aimed at an agent's chat, where they would pass for Tyler's. "
 [[ -z "$keeps_tab_open" ]] || reason+='Drop --keep-open, or the tab never closes. Name a file as LOG to keep the output, even of a failure, and add --wait for the exit status. '
 [[ -z "$stops_local_server" ]] || reason+='Add -S HOST (its label) to rex server stop or restart, or every local Rex session is cut off. '
 reason+="Corrected command: $wrapped"
