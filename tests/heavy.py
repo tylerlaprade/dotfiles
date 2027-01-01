@@ -1666,7 +1666,7 @@ class Gate(unittest.TestCase):
         stopped, resumed = self.paused_and_resumed(listed=False)
         self.assertRegex(
             stopped,
-            r"^heavy: stopped at \d\d:\d\d by something other than memory-watch; it waits until that resumes it$",
+            r"^heavy: stopped at \d\d:\d\d with SIGSTOP by something other than memory-watch; it waits until that resumes it$",
         )
         self.assertRegex(resumed, r"^heavy: resumed at \d\d:\d\d$")
 

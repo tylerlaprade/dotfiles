@@ -1196,10 +1196,10 @@ def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
                 if (reason := pause_reason(pid)) is not None:
                     said = f"paused by memory-watch at {at} because {reason}; it resumes on its own"
                 elif presence.simulator is None:
-                    said = f"stopped at {at} by something other than memory-watch; it waits until that resumes it"
+                    said = f"stopped at {at} with {signal.Signals(seen.si_status).name} by something other than memory-watch; it waits until that resumes it"
                 else:
                     said = (
-                        f"stopped at {at} by something other than memory-watch; unless that resumes it within "
+                        f"stopped at {at} with {signal.Signals(seen.si_status).name} by something other than memory-watch; unless that resumes it within "
                         f"{LONGEST_BRIEF_PAUSE_SECONDS}s, it ends, so its simulator can shut down"
                     )
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
