@@ -80,9 +80,11 @@ class RexMuteWorkersTest(unittest.TestCase):
             input=source,
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=30,
         )
+        if done.returncode != 0:
+            raise RuntimeError(done.stderr)
         return cast("dict[str, str]", json.loads(done.stdout))
 
     def test_no_lua_reaches_an_attached_app_or_another_server(self) -> None:
@@ -108,12 +110,11 @@ esac
                         FAKE=folder,
                         OFFSET=offset,
                     ),
-                    self.assertRaises(subprocess.CalledProcessError) as caught,
+                    self.assertRaisesRegex(RuntimeError, reason),
                 ):
                     _ = self.run_scenario("")
                 (Path(folder) / "pid").unlink()
                 self.assertFalse(sent.exists())
-                self.assertIn(reason, caught.exception.stderr)
 
     def test_project_label_follows_the_foreground_agent(self) -> None:
         results = self.run_scenario("""
