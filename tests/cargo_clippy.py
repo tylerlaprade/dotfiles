@@ -124,11 +124,15 @@ class ClippyArgsTest(unittest.TestCase):
         self.assertIn("-Aclippy::too-many-lines", lints)
         self.assertNotIn("-Dclippy::pedantic", lints)
 
-    def test_a_small_value_passed_by_reference_blocks_locally_and_in_ci(self) -> None:
-        deny = "-Dclippy::trivially-copy-pass-by-ref"
+    def test_borrowing_mistakes_block_locally_and_in_ci(self) -> None:
         local = self.lint_args(ci=False)
-        self.assertIn(deny, self.lint_args(ci=True))
-        self.assertGreater(local.index(deny), local.index("-Wclippy::pedantic"))
+        ci = self.lint_args(ci=True)
+        for lint in ("needless-pass-by-value", "trivially-copy-pass-by-ref"):
+            with self.subTest(lint=lint):
+                deny = f"-Dclippy::{lint}"
+                self.assertIn(deny, ci)
+                self.assertIn(deny, local)
+                self.assertGreater(local.index(deny), local.index("-Wclippy::pedantic"))
 
     def test_ci_leaves_pedantic_out(self) -> None:
         local = self.lint_args(ci=False)

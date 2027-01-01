@@ -34,6 +34,7 @@ EXTRA_DENY = {
 }
 
 PEDANTIC_DENY = {
+    "needless-pass-by-value",
     "trivially-copy-pass-by-ref",
 }
 
