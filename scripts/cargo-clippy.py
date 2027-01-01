@@ -33,6 +33,10 @@ EXTRA_DENY = {
     "unimplemented",
 }
 
+PEDANTIC_DENY = {
+    "trivially-copy-pass-by-ref",
+}
+
 REJECTED_LINT = re.compile(r"unknown lint: `([a-z0-9_]+)`")
 
 MIN_DEFAULT_RUSTC_WARNINGS = 20
@@ -137,6 +141,7 @@ def policy_args(clippy_driver: str) -> list[str]:
     if os.environ.get("CI") != "true":
         args.append("-Wclippy::pedantic")
         args.extend(f"-Aclippy::{lint}" for lint in sorted(PEDANTIC_WHITELIST))
+    args.extend(f"-Dclippy::{lint}" for lint in sorted(PEDANTIC_DENY))
     return args
 
 

@@ -9,7 +9,8 @@ description: How Tyler chooses and configures linters. Use when setting up a pro
 - Enable every rule, including opt-in and pedantic rules. Disable only rules that are purely matters of style. Give the reason for each in the commit that disables it.
 - Let the formatter handle line length. Leave line-length checks off in every language.
 - Warnings block the build like errors. Keep each finding's original severity visible in reports.
-- Clippy's pedantic findings still need fixing. They're the one exception to blocking the build. The dotfiles Clippy wrapper prints them locally. Keep them nonblocking and out of CI, where the warnings are noise.
+- Clippy's pedantic findings still need fixing. They're the one exception to blocking the build. The dotfiles Clippy wrapper prints them locally. Keep them nonblocking and out of CI, where the warnings are noise, except the ones in the wrapper's `PEDANTIC_DENY`, which block everywhere.
+- In Rust, derive Clone on plain data, and Copy when it is small and every field is Copy. Leave Copy off anything with running state or changed in place, and Clone off locks, handles and one-time tokens. Structs own their fields unless they are short-lived views.
 - One lint policy per tool lives in dotfiles and applies everywhere, locally and in CI; a project config adds only its own paths. Never bypass it with flags, alternate binaries, or a looser project config. Run the same current version of each linter locally and in CI, so neither finds what the other misses.
 - Treat a lint finding as a lead to a better design, not an obstacle. Fix every finding your work causes or exposes, errors before warnings. Never suppress one in the code; if the fix breaks the code, rethink the approach.
 
