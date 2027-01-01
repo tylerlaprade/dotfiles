@@ -115,9 +115,16 @@ class ReviewTabTest(unittest.TestCase):
         for call in ("ls --json", "session inspect"):
             with self.subTest(call):
                 (self.state / "down").write_text(call)
-                found = self.run_review_tab([REVIEW], "--check", "Glow", status=2)
+                found = self.run_review_tab([REVIEW], "--check", "Glow", status=4)
                 self.assertEqual(found.stdout, "")
                 self.assertIn("connection refused", found.stderr)
+
+    def test_a_check_that_reads_something_other_than_tabs_gives_no_verdict(
+        self,
+    ) -> None:
+        (self.state / "inspected").write_text("not JSON")
+        found = self.run_review_tab([REVIEW], "--check", "Glow", status=2)
+        self.assertEqual(found.stdout, "")
 
     def test_nothing_is_delivered_in_a_review_session_kept_with_no_tabs(self) -> None:
         (self.state / "inspected").write_text('{"windows": null}')

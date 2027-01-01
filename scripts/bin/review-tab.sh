@@ -2,7 +2,7 @@
 # Usage: review-tab [-S host] [window]
 #        review-tab [-S host] --check <tab label>
 # --check says whether Review holds a tab with that label and a pane labeled "Decide", where Tyler answers, and exits 1
-# when it doesn't, or 2 when it can't tell. A tab without that pane is refused.
+# when it doesn't, 4 when Rex can't reach the host, or 2 when it can't tell for another reason. A tab without that pane is refused.
 # Moves a tab (a Rex window) that waits on Tyler to look at or play something into the Rex session "Review". It makes
 # that session when missing, right after "Needs you" in Rex's list or first when there is none, and otherwise leaves it
 # where Tyler put it. Without a window it moves the tab holding the terminal it runs in. With -S, it acts on that Rex
@@ -26,7 +26,7 @@ if [[ "${1:-}" == --check ]]; then
 fi
 failed() {
   local status=$1
-  [[ -z "$check" ]] || status=2
+  [[ -z "$check" || $status == 4 ]] || status=2
   [[ -z "${2:-}" ]] || echo "review-tab: $2" >&2
   exit "$status"
 }
