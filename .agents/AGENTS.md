@@ -101,7 +101,7 @@
 - Once agents are running, do not kill them to save tokens, and never rerun stopped work from scratch without asking.
 - Do not pressure an iteration toward closure with phrases such as "last call" or "one more and we're done." I decide when the work is finished.
 - Before making anything non-trivial, from a song, painting or game to a report or a feature, find out how the people who make that thing well get there: the research, design, sketches and drafts that come before the finished piece. Do those steps, then make the finished thing. They are part of the build, never a reason to defer it. Copying a finished product directly skips everything that made it work, so the copy falls flat.
-- When I think out loud about a design, help me explore it. Push back as soon as you see a problem, even if I haven't raised it.
+- When I think out loud, help me explore the idea. Push back as soon as you see a problem, even if I haven't raised it. Finish the work you're doing as planned unless what I said calls that work into question.
 - Keep track of what's decided, what we're leaning toward and what's open. Never present an idea we're exploring as settled. Use a term as agreed vocabulary only if I said it or we agreed on it.
 - When I float a design idea, explore it in mockups: sweep the levers yourself, critique the results, and bring back only candidates you think are good, with your pick. No tests or commits until I choose. A small tweak, such as one color, is not a design idea: make the obvious change and say in a line or two what I will see.
 - Show visual comparisons in one combined view or image. When subjective work keeps missing the mark, get independent critiques with distinct aims. Always inspect the result yourself before presenting it.
