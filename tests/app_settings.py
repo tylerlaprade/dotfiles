@@ -134,6 +134,12 @@ class AppSettingsTest(SettingsHome):
         values = cast("dict[str, object]", script.parse_jsonc(settings.read_text()))
         self.assertIn("queuedMessages", values)
 
+    def test_antigravity_shows_usage_and_hides_background_sessions(self) -> None:
+        settings = REPOSITORY / ".gemini/antigravity-cli/settings.json"
+        values = cast("dict[str, object]", script.parse_jsonc(settings.read_text()))
+        self.assertEqual(values["usageIndicators"], ["context", "quota", "reset"])
+        self.assertIs(values["showHeadlessSessions"], False)
+
     def test_antigravity_steering_survives_another_macs_workspace_change(self) -> None:
         self.use("settings.json", json.loads, script.patch_json)
         initial = {"verbosity": "low"}

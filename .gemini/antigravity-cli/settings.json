@@ -17,5 +17,11 @@
     "/Users/tyler/Code/agents",
     "/Users/tyler/Code/QueenspawnGames/queen"
   ],
-  "queuedMessages": "send-immediately"
+  "queuedMessages": "send-immediately",
+  "usageIndicators": [
+    "context",
+    "quota",
+    "reset"
+  ],
+  "showHeadlessSessions": false
 }
