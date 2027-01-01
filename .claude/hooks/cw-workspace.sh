@@ -17,7 +17,7 @@ trap 'exit 1' ERR
 
 input=$(cat)
 root=${2:?workspace folder}
-cw=$HOME/.cargo/bin/cw
+PATH=$PATH:/opt/homebrew/bin
 records=$HOME/.local/state/agents/cw-unlanded
 session=$(jq -r '.session_id' <<<"$input")
 record=$records/$session.json
@@ -25,7 +25,7 @@ blocked=$records/$session.blocked
 
 case ${1:-} in
   stop)
-    status=$("$cw" -C "$root" status --json)
+    status=$(cw -C "$root" status --json)
     newest=$(jq -r 'if (.land_hold | type) == "string" then "" else .unlanded[0].sha // "" end' <<<"$status")
     if [[ -z $newest ]]; then
       rm -f "$record" "$blocked"
@@ -56,7 +56,7 @@ case ${1:-} in
         ;;
     esac
     rm -f "$blocked"
-    "$cw" -C "$root" remove || (($? == 3))
+    cw -C "$root" remove || (($? == 3))
     ;;
   *)
     echo "usage: cw-workspace.sh stop|end FOLDER" >&2

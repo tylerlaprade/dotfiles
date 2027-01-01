@@ -260,10 +260,6 @@ if command -v cargo >/dev/null 2>&1; then
     echo "Installing session-guard..."
     step "session-guard" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/bin/install-session-guard"
   fi
-  if ! grep -qxF cw <<<"$installed_crates"; then
-    echo "Installing cw..."
-    step "cw" "$DOTFILES/scripts/bin/heavy" cargo install --git https://github.com/tylerlaprade/cw
-  fi
 fi
 
 step "Helix" "$DOTFILES/scripts/sync/update-helix.sh"

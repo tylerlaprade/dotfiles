@@ -87,14 +87,12 @@ printf '\\nrebuilt=1\\n' >> "$tool"
         self.installed = self.home / "installed"
         self.installed.write_text(
             "session-guard v0.1.0 (https://github.com/tylerlaprade/session-guard#ff74eb33):\n"
-            "cw v0.1.0 (https://github.com/tylerlaprade/cw#92dabe47):\n"
         )
         self.cargo_calls = [
             "cargo install-update --version",
             "cargo install-update --all",
             "cargo install --list",
             "cargo install --git https://github.com/tylerlaprade/session-guard",
-            "cargo install --git https://github.com/tylerlaprade/cw",
         ]
         self.session_guard = self.bin / "session-guard"
         self.executable(
@@ -106,8 +104,6 @@ printf '\\nrebuilt=1\\n' >> "$tool"
         )
         with self.session_guard.open("a") as stream:
             _ = stream.write("signed=1\n")
-        self.cw = self.bin / "cw"
-        self.executable(self.cw, "exit 94\n")
         self.executable(
             self.bin / "codesign",
             """if [[ $1 == --verify ]]; then
@@ -177,13 +173,11 @@ exit 0
         self.assertEqual(
             self.upgrade(),
             [
-                *self.cargo_calls[:-1],
+                *self.cargo_calls,
                 "codesign --force --sign Developer ID Application --identifier com.tylerlaprade.session-guard",
                 "session-guard install-hooks",
-                self.cargo_calls[-1],
             ],
         )
-        self.assertIn("rebuilt=1\n", self.cw.read_text())
         self.assertTrue(self.session_guard.read_text().endswith("signed=1\n"))
         self.assertEqual(list(self.bin.glob("session-guard.*")), [])
 
@@ -204,9 +198,7 @@ exit 0
         new_mac.touch()
         rebuild.touch()
         hooks = "session-guard install-hooks"
-        self.assertEqual(
-            self.upgrade(), [*self.cargo_calls[:-1], hooks, self.cargo_calls[-1]]
-        )
+        self.assertEqual(self.upgrade(), [*self.cargo_calls, hooks])
         self.assertFalse(self.session_guard.read_text().endswith("signed=1\n"))
 
         new_mac.unlink()

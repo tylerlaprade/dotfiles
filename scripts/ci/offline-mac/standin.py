@@ -57,7 +57,6 @@ CRATE_PROGRAMS = {
     "cargo-insta": ["cargo-insta"],
     "cargo-update": ["cargo-install-update", "cargo-install-update-config"],
     "commit-fix": ["commit-fix"],
-    "cw": ["cw"],
     "session-guard": ["session-guard"],
 }
 FIXED_ANSWERS = {

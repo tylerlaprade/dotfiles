@@ -18,7 +18,7 @@ class CwWorkspaceTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        cw = self.home / ".cargo" / "bin" / "cw"
+        cw = self.home / "bin" / "cw"
         cw.parent.mkdir(parents=True)
         _ = cw.write_text('#!/bin/bash\ncat "$CW_TEST_STATUS"\n')
         cw.chmod(0o755)
@@ -36,7 +36,11 @@ class CwWorkspaceTest(unittest.TestCase):
             ["/bin/bash", str(HOOK), "stop", str(self.home)],
             input=json.dumps({"session_id": SESSION}),
             env=os.environ
-            | {"HOME": str(self.home), "CW_TEST_STATUS": str(self.status)},
+            | {
+                "HOME": str(self.home),
+                "PATH": f"{self.home / 'bin'}:/usr/bin:/bin",
+                "CW_TEST_STATUS": str(self.status),
+            },
             capture_output=True,
             text=True,
             check=True,

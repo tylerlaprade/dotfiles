@@ -69,8 +69,6 @@
 				repo="https://github.com/tylerlaprade/$crate"
 				if [[ $crate == session-guard && $source == "($repo#"* ]]; then
 					upgrade "$crate" "$DOTFILES/scripts/bin/heavy" "$DOTFILES/scripts/bin/install-session-guard"
-				elif [[ $crate == cw && $source == "($repo#"* ]]; then
-					CARGO_NET_GIT_FETCH_WITH_CLI=true upgrade "$crate" "$DOTFILES/scripts/bin/heavy" cargo install --git "$repo"
 				else
 					upgrade "$crate" "$DOTFILES/scripts/bin/heavy" cargo install-update --git "$crate"
 					if git_errors=$(grep -F 'git error:' "$printed"); then

@@ -187,24 +187,23 @@ make the new Mac the personal one instead, swap the two roles in
 - **Automatic.** `install.sh` walks through Accessibility for `python3`
   (`/usr/bin/python3`), which the kid trackpad lock runs on.
 
-## Session Guard and cw updates
+## Session Guard updates
 
-`install.sh` uses `cargo install --git` for the first install of each tool
-when Cargo's installed list lacks it. The daily `com.tylerlaprade.sync-dotfiles`
-job runs `scripts/sync/upgrade-tools.sh`. For these two tools it runs
+`install.sh` uses `cargo install --git` for the first install when Cargo's
+installed list lacks it. The daily `com.tylerlaprade.sync-dotfiles`
+job runs `scripts/sync/upgrade-tools.sh`. It runs
 `cargo install --git` with the system Git client when the installed source
 matches the setup URL. Cargo skips a build when the commit is unchanged.
 Local builds stay in place.
-Routine updates of Session Guard and cw through that job require no new
+Routine updates of Session Guard through that job require no new
 approval from Tyler.
 
 Before reporting an update as blocked, check these on the affected Mac:
 
 1. Run `cargo install --list` and `command -v cargo-install-update`. Check that
-   each tool has a `https://github.com/tylerlaprade/...` source and that the
-   updater is available. A tool listed with a local filesystem source, such as
-   a cw development build, is outside the Git updater's inventory. An absent
-   tool belongs to first-time setup.
+   it has a `https://github.com/tylerlaprade/...` source and that the updater
+   is available. A build with a local filesystem source is outside the Git
+   updater's inventory. If it is absent, it belongs to first-time setup.
 2. In `~/Library/Logs/sync-dotfiles.log`, find the latest full sync and its
    `Cargo crates` section. Check whether Cargo skipped the tool, found it
    current, rebuilt it, or reported a fetch or build error. If the section is
