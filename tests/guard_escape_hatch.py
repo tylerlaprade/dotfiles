@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -24,12 +25,13 @@ class Settings(TypedDict):
     hooks: dict[str, list[HookEntry]]
 
 
-def bash_guards(settings: Settings) -> tuple[str, ...]:
+def bash_guards(settings: Settings) -> tuple[tuple[str, tuple[str, ...]], ...]:
     guards = tuple(
-        Path(hook["command"]).name
+        (Path(parts[0]).name, tuple(parts[1:]))
         for entry in settings["hooks"]["PreToolUse"]
         if entry.get("matcher") == "Bash"
         for hook in entry["hooks"]
+        if len(parts := shlex.split(hook["command"])) > 0
     )
     if len(guards) == 0:
         raise ValueError("settings.json lists no PreToolUse hook for Bash")
@@ -77,9 +79,9 @@ class EscapeHatchTest(unittest.TestCase):
         copy.write_text(text.replace(HATCH, HATCH + DENY_EVERYTHING))
         return copy
 
-    def decision(self, guard: Path, command: str) -> str:
+    def decision(self, guard: Path, args: tuple[str, ...], command: str) -> str:
         ran = subprocess.run(
-            ["/bin/bash", str(guard)],
+            ["/bin/bash", str(guard), *args],
             input=event(command),
             capture_output=True,
             text=True,
@@ -88,13 +90,13 @@ class EscapeHatchTest(unittest.TestCase):
         return "deny" if '"permissionDecision":"deny"' in ran.stdout else "allow"
 
     def test_the_reversal_passes_a_guard_that_denies_everything_else(self) -> None:
-        for guard in GUARDS:
+        for guard, args in GUARDS:
             broken = self.broken(guard)
             for reversal in REVERSALS:
                 with self.subTest(guard=guard, command=reversal):
-                    self.assertEqual(self.decision(broken, reversal), "allow")
+                    self.assertEqual(self.decision(broken, args, reversal), "allow")
             with self.subTest(guard=guard, command="ls"):
-                self.assertEqual(self.decision(broken, "ls"), "deny")
+                self.assertEqual(self.decision(broken, args, "ls"), "deny")
 
     def test_only_the_exact_reversal_passes(self) -> None:
         near_misses = (
@@ -104,11 +106,11 @@ class EscapeHatchTest(unittest.TestCase):
             f"echo '{REVERSALS[0]}'",
             json.dumps({"command": REVERSALS[0]}),
         )
-        for guard in GUARDS:
+        for guard, args in GUARDS:
             broken = self.broken(guard)
             for command in near_misses:
                 with self.subTest(guard=guard, command=command):
-                    self.assertEqual(self.decision(broken, command), "deny")
+                    self.assertEqual(self.decision(broken, args, command), "deny")
 
 
 if __name__ == "__main__":
