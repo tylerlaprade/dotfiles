@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/Users/tyler/.local/share/dotfiles/current/scripts/bin:/Users/tyler/.local/bin:/Users/tyler/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>Label</key>
+	<string>com.tylerlaprade.go2rust-night</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>-c</string>
+		<string>exec "$HOME/.local/share/dotfiles/current/scripts/go2rust-night.py"</string>
+	</array>
+	<key>StandardErrorPath</key>
+	<string>/Users/tyler/Library/Logs/go2rust-night.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/tyler/Library/Logs/go2rust-night.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>1</integer>
+		<key>Minute</key>
+		<integer>15</integer>
+	</dict>
+</dict>
+</plist>
