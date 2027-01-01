@@ -18,6 +18,7 @@ replacement="queue_calls=$fixture/provider.py"
 hook=$(<"$repo_root/.claude/hooks/heavy-guard.sh")
 [[ $hook == *$original* ]]
 print -r -- "${hook/$original/$replacement}" > "$fixture/guard.sh"
+cp "$repo_root/.claude/hooks/command-rules.sh" "$fixture/command-rules.sh"
 cp "$repo_root/.claude/hooks/session-store-guard.sh" "$fixture/session-store-guard.sh"
 
 offered() {
