@@ -55,7 +55,7 @@
   "mcp_servers.sentry.url": "https://mcp.sentry.dev/mcp",
   "model_auto_compact_token_limit": 900000,
   "model_context_window": 1000000,
-  "model_reasoning_effort": "xhigh",
+  "model_reasoning_effort": "medium",
   "notice.fast_default_opt_out": true,
   "notice.hide_full_access_warning": true,
   "notice.hide_rate_limit_model_nudge": true,
