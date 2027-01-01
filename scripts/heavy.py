@@ -1,6 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Usage: heavy [--alone [--pending]] [--for-tyler] [--pre-push] COMMAND [ARGUMENT...]
        heavy --timed COMMAND [ARGUMENT...]
+       heavy [OPTION...] --simulator COMMAND [ARGUMENT...]
        heavy --promote PID
 
 Runs a memory-heavy command, such as a build, a test suite or a model, once
@@ -97,6 +98,17 @@ overload, since its tests are timed. Strained memory can still pause it.
 HEAVY_STARTED gives each job the start time its record holds, so a job can find
 itself in memory-watch's record of what it paused.
 
+One job at a time may use a simulator. An `xcodebuild test` with a Simulator
+destination counts by itself, and runs one simulator with no parallel clones.
+A script that boots one goes under --simulator, the last option, and a
+simulator test inside a heavy job that lacks it is refused. The job waits for
+the simulator before it takes a place in line, so jobs that need none pass it.
+scripts/simulator_hold.py keeps the lock until the job ends or heavy is killed,
+then shuts down each simulator that started meanwhile. One that already ran
+stays, and all stay while the Simulator app is open. A pause longer than
+processor overload's ends the job instead, since its simulator would go on
+using memory, and heavy exits 75: run it again.
+
 Every other job runs at a lower CPU priority (nice 10), so a pile of builds
 yields the CPU to the apps Tyler is using, such as Hex, instead of holding a
 limit on how many run.
@@ -138,11 +150,11 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
-from itertools import islice
+from itertools import islice, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypedDict, Unpack, cast
 
@@ -172,6 +184,14 @@ POLL_SECONDS = 2
 LOGGED_WAIT_SECONDS = 60
 INSIDE_JOB = "HEAVY_JOB"
 JOB_STARTED = "HEAVY_STARTED"
+HOLDS_SIMULATOR = "HEAVY_SIMULATOR"
+SIMULATOR_LOCK = "simulator"
+SIMULATOR_HOLD = Path(__file__).resolve().parent / "simulator_hold.py"
+SIMULATOR_TESTS = {"test", "test-without-building"}
+ONE_SIMULATOR = {
+    "-parallel-testing-enabled": "NO",
+    "-maximum-concurrent-test-simulator-destinations": "1",
+}
 ALONE_PATIENCE_SECONDS = 300
 ALONE_DRAIN_SECONDS = 60
 ALONE_HOLD_SECONDS = 120
@@ -1056,6 +1076,7 @@ class Standstill:
 
     since: float | None = None
     total: float = 0
+    cut_short: bool = False
 
     def begin(self) -> None:
         self.since = time.monotonic()
@@ -1102,6 +1123,9 @@ def told_changes(pid: int, still: Standstill, presence: Presence) -> None:
                 print(f"heavy: {said}", file=sys.stderr, flush=True)
                 presence.end()
                 still.begin()
+                if HOLDS_SIMULATOR in os.environ and reason not in {None, OVERLOADED}:
+                    still.cut_short = True
+                    forward(pid, signal.SIGTERM)
             case os.CLD_CONTINUED if still.since is not None:
                 print(f"heavy: resumed at {at}", file=sys.stderr, flush=True)
                 presence.begin()
@@ -1307,6 +1331,14 @@ def say_what_held_it(record: JSON, status: int, stood_still: float) -> None:
         )
 
 
+def spoiled_by_pause(still: Standstill, status: int, *, timed: bool) -> str | None:
+    if still.cut_short:
+        return "ended this job instead of leaving it paused, since its simulator would go on using memory; run it again"
+    if timed and still.total > 0:
+        return f"timed job paused for {still.total:.3f}s, result invalid (command status {status})"
+    return None
+
+
 class Marks(TypedDict, total=False):
     alone: bool
     pending: bool
@@ -1343,15 +1375,19 @@ def run(
         "gate": os.getpid(),
         "group": job.pid,
         "alone": marks.get("alone", False),
-        **({"timed": True} if marks.get("timed", False) else {}),
         **recorded,
+        **{
+            name: True
+            for name, holds in (
+                ("timed", marks.get("timed", False)),
+                ("pending", marks.get("pending", False)),
+                ("simulator", HOLDS_SIMULATOR in os.environ),
+                ("waitedOnByTyler", marks.get("for_tyler", False)),
+                ("prePush", marks.get("pre_push", False)),
+            )
+            if holds
+        },
     }
-    if marks.get("pending", False):
-        record["pending"] = True
-    if marks.get("for_tyler", False):
-        record["waitedOnByTyler"] = True
-    if marks.get("pre_push", False):
-        record["prePush"] = True
 
     path = SLOTS / f"{RECORD_PREFIX}{os.getpid()}"
     written = SLOTS / f"{WRITING_PREFIX}{os.getpid()}"
@@ -1371,12 +1407,9 @@ def run(
     os.close(kept)
     status = job.wait()
     still.end()
-    if marks.get("timed", False) and still.total > 0:
-        print(
-            f"heavy: timed job paused for {still.total:.3f}s, result invalid (command status {status})",
-            file=sys.stderr,
-            flush=True,
-        )
+    spoiled = spoiled_by_pause(still, status, timed=marks.get("timed", False))
+    if spoiled is not None:
+        print(f"heavy: {spoiled}", file=sys.stderr, flush=True)
         return PENDING
     say_what_held_it(record, status, still.total)
     return status
@@ -1477,10 +1510,60 @@ def tyler_is_waiting() -> bool:
     return reason is None
 
 
-def check_nested(command: list[str], *, timed: bool) -> None:
+def tests_on_simulator(command: list[str]) -> bool:
+    return (
+        Path(command[0]).name == "xcodebuild"
+        and not SIMULATOR_TESTS.isdisjoint(command)
+        and any(
+            option == "-destination" and "Simulator" in value
+            for option, value in pairwise(command)
+        )
+    )
+
+
+def on_one_simulator(command: list[str]) -> list[str]:
+    kept = [
+        word
+        for before, word in pairwise(["", *command])
+        if word not in ONE_SIMULATOR and before not in ONE_SIMULATOR
+    ]
+    return [*kept, *(word for option in ONE_SIMULATOR.items() for word in option)]
+
+
+@contextmanager
+def simulator_held() -> Generator[None]:
+    SLOTS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-I", str(SIMULATOR_HOLD), str(SLOTS / SIMULATOR_LOCK)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    with holder:
+        said = holder.stdout.readline().strip() if holder.stdout is not None else ""
+        if said == "waiting":
+            print(
+                "heavy: waiting for another heavy job to finish with its simulator, since one runs at a time",
+                file=sys.stderr,
+                flush=True,
+            )
+            said = holder.stdout.readline().strip() if holder.stdout is not None else ""
+        if said != "held":
+            sys.exit("heavy: couldn't take the simulator, so the job didn't start")
+        os.environ[HOLDS_SIMULATOR] = "1"
+        yield
+
+
+def check_nested(command: list[str], *, timed: bool, simulator: bool) -> None:
     if INSIDE_JOB in os.environ:
         if timed:
             sys.exit("heavy: use --timed on the outer job")
+        if simulator and HOLDS_SIMULATOR not in os.environ:
+            sys.exit(
+                "heavy: this needs a simulator, and the heavy job around it doesn't hold one. Run the outer job as "
+                "heavy --simulator"
+            )
         replace_with(command)
 
 
@@ -1499,7 +1582,9 @@ def main() -> None:
     arguments = arguments[1:] if for_tyler else arguments
     pre_push = arguments[:1] == ["--pre-push"]
     timed = sys.argv[1:2] == ["--timed"]
-    command = arguments[1:] if pre_push or timed else arguments
+    arguments = arguments[1:] if pre_push or timed else arguments
+    marked = arguments[:1] == ["--simulator"]
+    command = arguments[1:] if marked else arguments
     if len(command) == 0:
         print(__doc__, file=sys.stderr)
         sys.exit(USAGE_ERROR)
@@ -1510,8 +1595,27 @@ def main() -> None:
     if shutil.which(command[0]) is None:
         print(f"heavy: command not found: {command[0]}", file=sys.stderr)
         sys.exit(COMMAND_NOT_FOUND)
-    check_nested(command, timed=timed)
+    simulator = marked or tests_on_simulator(command)
+    if tests_on_simulator(command):
+        command = on_one_simulator(command)
+    check_nested(command, timed=timed, simulator=simulator)
     for_tyler = for_tyler and tyler_is_waiting()
+    with simulator_held() if simulator else nullcontext():
+        status = admitted(
+            command,
+            alone=alone,
+            pending=pending,
+            for_tyler=for_tyler,
+            pre_push=pre_push,
+            timed=timed,
+        )
+    exit_as(status)
+
+
+def admitted(command: list[str], **marks: Unpack[Marks]) -> int:
+    alone, pending = marks.get("alone", False), marks.get("pending", False)
+    for_tyler, pre_push = marks.get("for_tyler", False), marks.get("pre_push", False)
+    timed = marks.get("timed", False)
     if alone:
         quiet = wait_for_quiet(command, pending=pending, for_tyler=for_tyler)
         if quiet is None:
@@ -1522,7 +1626,7 @@ def main() -> None:
                 f"other running starts it; {last_alone()}",
                 file=sys.stderr,
             )
-            sys.exit(PENDING)
+            return PENDING
         gate, for_tyler = quiet
         status = run(
             command,
@@ -1534,7 +1638,7 @@ def main() -> None:
         os.close(gate)
         quiet_request().unlink(missing_ok=True)
         record_alone(command, status)
-        exit_as(status)
+        return status
     build = None if timed else build_for_run(command)
     gate, for_tyler = wait_for_turn(
         command if build is None else build, for_tyler=for_tyler, pre_push=pre_push
@@ -1549,7 +1653,7 @@ def main() -> None:
     os.close(gate)
     start_pending_alone()
     if build is None or status != 0:
-        exit_as(status)
+        return status
     replace_with(command)
 
 
