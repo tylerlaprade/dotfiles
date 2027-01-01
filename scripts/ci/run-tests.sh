@@ -31,6 +31,7 @@ needs_mac=(
   tests/needs_you.py
   tests/one_run_at_a_time.py
   tests/probe_purge_plan.py
+  tests/push_tests.py
   tests/repo_snapshot.py
   tests/restart_changed_agents.py
   tests/resume_schedule.py

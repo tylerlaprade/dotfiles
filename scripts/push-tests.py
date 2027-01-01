@@ -1,6 +1,7 @@
 #!/opt/homebrew/bin/python3
 """Usage: push-tests REMOTE URL < git's pre-push ref lines
        push-tests --run REPOSITORY FOLDER TEST[=CONTENT]...
+       push-tests --turn PLACE REPOSITORY FOLDER TEST=CONTENT...
        push-tests --check FOLDER
        push-tests --covering REPOSITORY COMMIT < changed paths
 
@@ -53,6 +54,15 @@ holds locked until it has written how it ended. A push that finds one locked run
 result, pass or failure. A failure counts only for the pushes that waited on it, a run that died leaves no result, and a
 run in the working tree is never kept, except a cargo project's ./check of a tree that is exactly the commit.
 
+A push that waits keeps a file in ~/.local/state/push-tests/line/REPOSITORY, its place, locked while it lives and
+naming its commit, where it goes, its tests and its git process. When heavy starts a push's job, which is --turn, the
+job runs the tests of the newest push in line that contains its commit and goes to the same branch, in that one's
+snapshot, so a steady stream of pushes can't keep putting the tests off. When they pass, the older push waits for the
+newer one's git to end, and is done once the remote-tracking branch holds its commit. A pass alone isn't enough, since
+the newer commit may hold the fix for a fault in the older one. When the newer push fails, goes away or never lands,
+the older one runs its own tests. Each push that passes tells the ones it contains, which leave heavy's line when it
+lands. A push of several branches at once takes no part in this.
+
 A test that failed and then passed on the same content is flaky. Its failure's output moves to
 ~/.local/state/push-tests/flakes/REPOSITORY/TEST/CONTENT, dated when it failed, where the stuck scan finds it.
 """
@@ -64,12 +74,13 @@ import hashlib
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -79,12 +90,14 @@ from typing import TYPE_CHECKING, assert_never, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from typing import TextIO
 
 type JSON = dict[str, object]
 
 parse_json: Callable[[bytes], object] = json.loads
 
 HEAVY = Path(__file__).resolve().parent / "bin" / "heavy"
+LAUNCHD = 1
 PYTHON = "/opt/homebrew/bin/python3"
 COMMANDS = PurePosixPath("scripts/bin")
 ROOT = PurePosixPath(".")
@@ -119,6 +132,8 @@ FAILED = "failed\n"
 RESULTS_KEPT_PER_TEST = 50
 RESULTS = Path.home() / ".local" / "state" / "push-tests"
 FLAKES = RESULTS / "flakes"
+LINE = RESULTS / "line"
+EVENTS_PER_WAKE = 8
 TESTS_AT_ONCE = 3
 JOB_STARTED = "HEAVY_STARTED"
 MEMORY_EPISODE = Path.home() / ".local" / "state" / "agents" / "memory-episode.json"
@@ -667,8 +682,10 @@ def refuse(failed: list[PurePosixPath]) -> None:
     )
 
 
-def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
-    failed = 0
+def run_tests(
+    repository: Repository, folder: Path, runs: list[TestRun]
+) -> list[PurePosixPath]:
+    failed: list[PurePosixPath] = []
     largest_first = sorted(
         runs, key=lambda run: (folder / run.test).stat().st_size, reverse=True
     )
@@ -680,9 +697,308 @@ def run_tests(repository: Repository, folder: Path, runs: list[TestRun]) -> int:
             if len(lines) > 0:
                 say(*lines)
             if not passed:
-                print(run.test, flush=True)
-                failed += 1
-    return min(failed, 1)
+                failed.append(run.test)
+    return failed
+
+
+def report(failed: list[PurePosixPath]) -> int:
+    for test in failed:
+        print(test, flush=True)
+    return min(len(failed), 1)
+
+
+def contains(newer: str, older: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", older, newer],
+            check=False,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+@dataclass(frozen=True)
+class Destination:
+    url: str = ""
+    ref: str = ""
+    tracking: str = ""
+
+
+@dataclass(frozen=True)
+class WaitingPush:
+    path: Path
+    commit: str
+    destination: Destination
+    git: int
+    tests: dict[str, str]
+
+    def is_on_the_remote(self) -> bool:
+        return self.destination.tracking != "" and contains(
+            self.destination.tracking, self.commit
+        )
+
+    def is_carried_by(self, commit: str, destination: Destination) -> bool:
+        return (
+            destination.ref != ""
+            and self.destination == destination
+            and self.commit != commit
+            and contains(commit, self.commit)
+        )
+
+    def tell(self, news: JSON) -> None:
+        with suppress(FileNotFoundError):
+            descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND)
+            try:
+                _ = os.write(descriptor, f"{json.dumps(news)}\n".encode())
+            finally:
+                os.close(descriptor)
+
+
+def waiting_pushes(repository: Repository) -> list[WaitingPush]:
+    found: list[WaitingPush] = []
+    for path in (LINE / repository.name).glob("[0-9]*"):
+        with suppress(FileNotFoundError), path.open("rb") as place:
+            if locks(place.fileno(), fcntl.LOCK_SH):
+                path.unlink()
+                continue
+            record = cast("JSON", parse_json(place.readline()))
+            found.append(
+                WaitingPush(
+                    path,
+                    str(record["commit"]),
+                    Destination(**cast("dict[str, str]", record["destination"])),
+                    cast("int", record["git"]),
+                    cast("dict[str, str]", record["tests"]),
+                )
+            )
+    return found
+
+
+def newest_carrying(
+    push: WaitingPush, waiting: list[WaitingPush]
+) -> WaitingPush | None:
+    return max(
+        (
+            other
+            for other in waiting
+            if push.is_carried_by(other.commit, other.destination)
+        ),
+        key=lambda other: int(
+            git("rev-list", "--count", f"{push.commit}..{other.commit}")
+        ),
+        default=None,
+    )
+
+
+def tell_carried(repository: Repository, commit: str, destination: Destination) -> None:
+    for push in waiting_pushes(repository):
+        if push.is_carried_by(commit, destination):
+            push.tell({"carrier": os.getppid()})
+
+
+class Place:
+    def __init__(self, push: WaitingPush, news: TextIO, queue: select.kqueue) -> None:
+        self.push: WaitingPush = push
+        self.news: TextIO = news
+        self.queue: select.kqueue = queue
+        self.carriers: set[int] = set()
+        self.started: bool = False
+        self.tested: list[PurePosixPath] | None = None
+
+    def watch_exit(self, pid: int) -> bool:
+        if pid == LAUNCHD:
+            return False
+        try:
+            _ = self.queue.control(
+                [
+                    select.kevent(
+                        pid,
+                        filter=select.KQ_FILTER_PROC,
+                        flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                        fflags=select.KQ_NOTE_EXIT,
+                    )
+                ],
+                0,
+            )
+        except ProcessLookupError:
+            return False
+        return True
+
+    def read_news(self) -> None:
+        for line in self.news:
+            match cast("JSON", parse_json(line.encode())):
+                case {"started": True}:
+                    self.started = True
+                case {"carrier": int(pid)}:
+                    if self.watch_exit(pid):
+                        self.carriers.add(pid)
+                case {"failed": list(failed)}:
+                    self.tested = [
+                        PurePosixPath(str(test))
+                        for test in cast("list[object]", failed)
+                    ]
+                case news:
+                    raise ValueError(f"{self.push.path} holds unknown news: {news}")
+
+    def wait(self) -> set[int]:
+        ended = {
+            event.ident
+            for event in self.queue.control(None, EVENTS_PER_WAKE)
+            if event.filter == select.KQ_FILTER_PROC
+        }
+        self.carriers -= ended
+        self.read_news()
+        return ended
+
+    def wait_for_carriers(self) -> None:
+        self.read_news()
+        while len(self.carriers) > 0:
+            _ = self.wait()
+
+    def take_turn(
+        self, repository: Repository, folder: Path, tests: list[str]
+    ) -> tuple[int, list[PurePosixPath]]:
+        self.started = False
+        self.tested = None
+        with subprocess.Popen(
+            [
+                HEAVY,
+                "--pre-push",
+                __file__,
+                "--turn",
+                self.push.path,
+                repository.name,
+                folder,
+                *tests,
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as heavy:
+            runs = self.watch_exit(heavy.pid)
+            while runs:
+                landed = self.push.is_on_the_remote()
+                self.read_news()
+                if not self.started and (landed or self.tested is not None):
+                    heavy.terminate()
+                    _ = heavy.wait()
+                    failed = [] if self.tested is None else self.tested
+                    return min(len(failed), 1), failed
+                runs = heavy.pid not in self.wait()
+            said, _ = heavy.communicate()
+        failed = [PurePosixPath(test) for test in said.splitlines()]
+        return heavy.returncode, failed
+
+
+@contextmanager
+def place_in_line(
+    repository: Repository,
+    commit: str,
+    destination: Destination,
+    results: dict[PurePosixPath, Result],
+) -> Generator[Place]:
+    folder = LINE / repository.name
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / str(os.getpid())
+    joining = path.with_name(f".{path.name}")
+    push = WaitingPush(
+        path,
+        commit,
+        destination,
+        os.getppid(),
+        {str(test): result.path.name for test, result in results.items()},
+    )
+    with joining.open("w+") as news, closing(select.kqueue()) as queue:
+        fcntl.flock(news, fcntl.LOCK_EX)
+        print(
+            json.dumps(
+                {
+                    "commit": push.commit,
+                    "destination": vars(destination),
+                    "git": push.git,
+                    "tests": push.tests,
+                }
+            ),
+            file=news,
+            flush=True,
+        )
+        _ = joining.rename(path)
+        _ = queue.control(
+            [
+                select.kevent(
+                    news.fileno(),
+                    filter=select.KQ_FILTER_VNODE,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                    fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND,
+                )
+            ],
+            0,
+        )
+        try:
+            yield Place(push, news, queue)
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def run_newest(
+    repository: Repository, own: WaitingPush, newest: WaitingPush
+) -> list[PurePosixPath] | None:
+    lock = snapshot_lock(repository, newest.commit)
+    if lock is None:
+        return None
+    try:
+        say(
+            f"push-tests: running the tests of {newest.commit[:8]}, a newer push in line that contains {own.commit[:8]}"
+        )
+        failed = run_tests(
+            repository,
+            repository.snapshots / newest.commit,
+            [
+                TestRun(
+                    PurePosixPath(test),
+                    result_of(repository, PurePosixPath(test), content),
+                )
+                for test, content in newest.tests.items()
+            ],
+        )
+    finally:
+        os.close(lock)
+    return failed
+
+
+def run_turn(
+    path: Path, repository: Repository, folder: Path, runs: list[TestRun]
+) -> int:
+    waiting = waiting_pushes(repository)
+    own = next((push for push in waiting if push.path == path), None)
+    if own is None:
+        say("push-tests: the push that asked for these tests is gone, so none ran")
+        return 1
+    own.tell({"started": True})
+    if own.is_on_the_remote():
+        return 0
+    newest = newest_carrying(own, waiting)
+    failed = None if newest is None else run_newest(repository, own, newest)
+    if newest is None or failed is None:
+        return report(run_tests(repository, folder, runs))
+    if len(failed) == 0:
+        own.tell({"carrier": newest.git})
+    newest.tell({"failed": list(map(str, failed))})
+    if len(failed) == 0:
+        return 0
+    shared = [
+        run.test
+        for run in runs
+        if run.test in failed
+        and run.result is not None
+        and newest.tests[str(run.test)] == run.result.path.name
+    ]
+    if len(shared) > 0:
+        return report(shared)
+    say(
+        f"push-tests: {newest.commit[:8]} can't carry {own.commit[:8]}, so its own tests run"
+    )
+    return report(run_tests(repository, folder, runs))
 
 
 def run_in_heavy(
@@ -700,10 +1016,28 @@ def run_in_heavy(
     return result.returncode, failed
 
 
+def say_failures(
+    results: dict[PurePosixPath, Result], failed: list[PurePosixPath]
+) -> None:
+    for test in failed:
+        failure = results[test].failure()
+        if failure is not None:
+            say(failure.output)
+
+
 def pass_each(
-    repository: Repository, snapshot: Path, results: dict[PurePosixPath, Result]
+    repository: Repository,
+    snapshot: Path,
+    results: dict[PurePosixPath, Result],
+    place: Place,
 ) -> tuple[int, list[PurePosixPath]]:
     while True:
+        place.wait_for_carriers()
+        if place.push.is_on_the_remote():
+            say(
+                f"push-tests: {snapshot.name[:8]} is already on the remote's {place.push.destination.ref}, in a newer push that contains it. Nothing is left to push."
+            )
+            return 1, []
         left = {test: result for test, result in results.items() if not result.passed()}
         if len(left) == 0:
             return 0, []
@@ -713,7 +1047,11 @@ def pass_each(
             if not result.is_under_way()
         ]
         if len(free) > 0:
-            status, failed = run_in_heavy(repository, snapshot, free)
+            status, failed = place.take_turn(repository, snapshot, free)
+            if place.tested is not None:
+                say_failures(results, failed)
+            if len(failed) > 0:
+                refuse(failed)
             if status != 0:
                 return status, failed
             continue
@@ -727,7 +1065,10 @@ def pass_each(
 
 
 def pass_snapshot(
-    repository: Repository, snapshot: Path, results: dict[PurePosixPath, Result]
+    repository: Repository,
+    snapshot: Path,
+    results: dict[PurePosixPath, Result],
+    destination: Destination,
 ) -> int:
     repository.results.mkdir(parents=True, exist_ok=True)
     submission = repository.results / f".{snapshot.name}"
@@ -739,7 +1080,10 @@ def pass_snapshot(
             if os.fstat(held.fileno()).st_nlink > 0:
                 try:
                     _ = held.truncate(0)
-                    status, failed = pass_each(repository, snapshot, results)
+                    with place_in_line(
+                        repository, snapshot.name, destination, results
+                    ) as place:
+                        status, failed = pass_each(repository, snapshot, results, place)
                     for test in failed:
                         print(results[test].path, file=held)
                     return status
@@ -751,10 +1095,7 @@ def pass_snapshot(
                 test for test, result in results.items() if str(result.path) in failures
             ]
             if len(shared) > 0:
-                for test in shared:
-                    failure = results[test].failure()
-                    if failure is not None:
-                        say(failure.output)
+                say_failures(results, shared)
                 refuse(shared)
                 return 1
             if all(result.passed() for result in results.values()):
@@ -896,7 +1237,9 @@ def check_static_push(mode: StaticCheck, commit: str, working_tree: Path) -> int
     return 0
 
 
-def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
+def check_push(
+    repository: Repository, commit: str, working_tree: Path, destination: Destination
+) -> int:
     script = repository.quick_checks
     if git(
         "ls-tree", "--name-only", "--full-tree", commit, script
@@ -930,7 +1273,9 @@ def check_push(repository: Repository, commit: str, working_tree: Path) -> int:
             say(
                 f"push-tests: running the {len(results) - passed} test(s) that cover {commit[:8]}, in its snapshot"
             )
-            return pass_snapshot(repository, repository.snapshots / commit, results)
+            return pass_snapshot(
+                repository, repository.snapshots / commit, results, destination
+            )
         return 0
     finally:
         if lock is not None:
@@ -1068,34 +1413,36 @@ def workflows_parse(commit: str) -> bool:
 
 
 def is_behind(commit: str, remote_commit: str) -> bool:
-    return (
-        remote_commit != NO_COMMIT
-        and subprocess.run(
-            ["git", "merge-base", "--is-ancestor", remote_commit, commit],
-            check=False,
-            capture_output=True,
-        ).returncode
-        != 0
-    )
+    return remote_commit != NO_COMMIT and not contains(commit, remote_commit)
+
+
+def runs_named(repository: Repository, arguments: list[str]) -> list[TestRun]:
+    return [
+        TestRun(
+            PurePosixPath(test),
+            None
+            if content == ""
+            else result_of(repository, PurePosixPath(test), content),
+        )
+        for test, _, content in (argument.partition("=") for argument in arguments)
+    ]
 
 
 def main() -> int:
     if sys.argv[1:2] == ["--run"]:
         repository = REPOSITORIES[sys.argv[2]]
-        return run_tests(
+        return report(
+            run_tests(
+                repository, Path(sys.argv[3]), runs_named(repository, sys.argv[4:])
+            )
+        )
+    if sys.argv[1:2] == ["--turn"]:
+        repository = REPOSITORIES[sys.argv[3]]
+        return run_turn(
+            Path(sys.argv[2]),
             repository,
-            Path(sys.argv[3]),
-            [
-                TestRun(
-                    PurePosixPath(test),
-                    None
-                    if content == ""
-                    else result_of(repository, PurePosixPath(test), content),
-                )
-                for test, _, content in (
-                    argument.partition("=") for argument in sys.argv[4:]
-                )
-            ],
+            Path(sys.argv[4]),
+            runs_named(repository, sys.argv[5:]),
         )
     if sys.argv[1:2] == ["--blood-packages"]:
         return check_blood_packages()
@@ -1107,10 +1454,27 @@ def main() -> int:
         covering = covering_tests(repository, commit_tree(repository, commit), changed)
         print(*covering, sep="\n")
         return 0
-    return check_refs(sys.argv[1] if len(sys.argv) > 1 else "")
+    return check_refs(*sys.argv[1:3])
 
 
-def check_refs(mode: str) -> int:
+def destination_of(remote: str, url: str, refs: list[list[str]]) -> Destination:
+    if len(refs) != 1:
+        return Destination()
+    ref = refs[0][2]
+    branch = ref.removeprefix("refs/heads/")
+    return Destination(url, ref, f"refs/remotes/{remote}/{branch}")
+
+
+def check_snapshot_push(
+    repository: Repository, commit: str, working_tree: Path, destination: Destination
+) -> int:
+    status = check_push(repository, commit, working_tree, destination)
+    if status == 0:
+        tell_carried(repository, commit, destination)
+    return status
+
+
+def check_refs(mode: str = "", url: str = "") -> int:
     working_tree = Path(git("rev-parse", "--show-toplevel").strip())
     repository = REPOSITORIES.get(working_tree.name, DOTFILES)
     refs = [line.split() for line in sys.stdin]
@@ -1135,7 +1499,9 @@ def check_refs(mode: str) -> int:
         (
             check_cargo_push(commit, working_tree)
             if working_tree.name in CARGO_PROJECTS
-            else check_push(repository, commit, working_tree)
+            else check_snapshot_push(
+                repository, commit, working_tree, destination_of(mode, url, refs)
+            )
             for commit in pushed
         ),
         default=0,

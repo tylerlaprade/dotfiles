@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import subprocess
+import sys
+import tempfile
 import time
 import unittest
-from typing import final, override
-lazy from pathlib import Path
+from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Protocol, cast, final, override
+from unittest import mock
 
 from tests.lib.scratch_push import (
     BROKEN_WIDGET,
@@ -20,6 +27,10 @@ from tests.lib.scratch_push import (
     ScratchPush,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+PUSH_TESTS = Path(__file__).resolve().parents[1] / "scripts" / "push-tests.py"
 QUICK_CHECKS = """#!/bin/sh
 cd "$(dirname "$0")/../.." || exit
 grep -q good ../../.config/ruff/ruff.toml || exit 2
@@ -383,8 +394,7 @@ class RememberedPassTest(ScratchPush):
                 self.assertEqual(len(self.heavy_runs()), attempt)
 
 
-@final
-class SharedRunTest(ScratchPush):
+class WaitingPushCase(ScratchPush):
     gate: Path
     owner: int
 
@@ -395,6 +405,17 @@ class SharedRunTest(ScratchPush):
         self.gate.mkdir()
         self.env["GATE"] = str(self.gate)
 
+    def read_until(self, push: subprocess.Popen[str], *texts: str) -> str:
+        said = ""
+        for line in () if push.stderr is None else push.stderr:
+            said += line
+            if any(text in line for text in texts):
+                return said
+        raise AssertionError(f"the push ended without saying any of {texts!r}:\n{said}")
+
+
+@final
+class SharedRunTest(WaitingPushCase):
     def start_gated(self, expected: str) -> str:
         self.start(
             {
@@ -420,14 +441,6 @@ class SharedRunTest(ScratchPush):
         self.addCleanup(push.wait)
         self.addCleanup((self.gate / "open").touch)
         return push
-
-    def read_until(self, push: subprocess.Popen[str], *texts: str) -> str:
-        said = ""
-        for line in () if push.stderr is None else push.stderr:
-            said += line
-            if any(text in line for text in texts):
-                return said
-        raise AssertionError(f"the push ended without saying any of {texts!r}:\n{said}")
 
     def runs(self) -> list[int]:
         runs = self.gate / "runs"
@@ -579,6 +592,251 @@ class SharedRunTest(ScratchPush):
         _, second_said = second.communicate()
         self.assertEqual(second.returncode, 0, second_said)
         self.assertEqual(len(self.runs()), 2)
+
+
+@final
+class CarriedPushTest(WaitingPushCase):
+    def start_line(self) -> None:
+        self.start(
+            {
+                "scripts/widget.sh": WIDGET,
+                "tests/widget.py": WIDGET_TEST.replace("bin/widget", "widget.sh"),
+            }
+        )
+        _ = self.git("fetch", "--quiet")
+
+    def commit_ready(self, files: dict[str, str]) -> str:
+        commit = self.commit(files)
+        self.snapshot(commit)
+        return commit
+
+    def queued(self, commit: str, branch: str = "master") -> subprocess.Popen[str]:
+        queue = self.gate / commit
+        os.mkfifo(queue)
+        self.env["PUSH_TEST_QUEUE"] = str(queue)
+        push = subprocess.Popen(
+            ["git", "push", "origin", f"{commit}:refs/heads/{branch}"],
+            cwd=self.work,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        del self.env["PUSH_TEST_QUEUE"]
+        if push.stderr is not None:
+            self.addCleanup(push.stderr.close)
+        self.addCleanup(push.wait)
+        self.addCleanup(self.start_turn, commit)
+        said = self.read_until(push, "queued in heavy")
+        self.owner = int(said.split()[-1])
+        return push
+
+    def start_turn(self, commit: str) -> None:
+        with os.fdopen(os.open(self.gate / commit, os.O_RDWR), "w") as pipe:
+            print("run", file=pipe)
+            time.sleep(0.3)
+
+    def ended(self, push: subprocess.Popen[str]) -> str:
+        _, said = push.communicate(timeout=30)
+        return said
+
+    def ran_tests_of(self, commit: str, said: str) -> bool:
+        return f"running the tests of {commit[:8]}" in said
+
+    def test_the_older_pushs_turn_lands_the_newest_and_every_push_it_contains(
+        self,
+    ) -> None:
+        self.start_line()
+        commits = [
+            self.commit_ready({"scripts/widget.sh": WIDGET + "\n" * count})
+            for count in (1, 2, 3)
+        ]
+        oldest, middle, newest = [self.queued(commit) for commit in commits]
+        self.start_turn(commits[0])
+        said = self.ended(newest)
+        self.assertEqual(newest.returncode, 0, said)
+        self.assertTrue(self.remote_has(commits[2]))
+        oldest_said, middle_said = self.ended(oldest), self.ended(middle)
+        self.assertTrue(self.ran_tests_of(commits[2], oldest_said), oldest_said)
+        for older in (oldest_said, middle_said):
+            self.assertIn("already on the remote's refs/heads/master", older)
+        passes = list((self.results() / "dotfiles/tests+widget.py").iterdir())
+        self.assertEqual(len(passes), 1)
+
+    def test_an_older_push_runs_its_own_tests_when_the_newer_one_fails(self) -> None:
+        self.start_line()
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        bad = self.commit_ready({"scripts/widget.sh": BROKEN_WIDGET})
+        older, newer = self.queued(good), self.queued(bad)
+        self.start_turn(good)
+        newer_said, older_said = self.ended(newer), self.ended(older)
+        self.assertNotEqual(newer.returncode, 0)
+        self.assertIn("'broken\\n' != 'ok\\n'", newer_said)
+        self.assertIn("refused because tests/widget.py failed", newer_said)
+        self.assertEqual(older.returncode, 0, older_said)
+        self.assertIn(f"{bad[:8]} can't carry {good[:8]}", older_said)
+        self.assertTrue(self.remote_has(good))
+
+    def test_a_shared_failure_refuses_both_without_running_twice(self) -> None:
+        self.start_line()
+        bad = self.commit_ready({"scripts/widget.sh": BROKEN_WIDGET})
+        later = self.commit_ready({"notes.md": "later"})
+        older, newer = self.queued(bad), self.queued(later)
+        self.start_turn(bad)
+        newer_said, older_said = self.ended(newer), self.ended(older)
+        self.assertIn("refused because tests/widget.py failed", newer_said)
+        self.assertIn("refused because tests/widget.py failed", older_said)
+        self.assertEqual(older_said.count("tests/widget.py FAILED"), 1)
+
+    def test_a_newer_push_that_is_gone_carries_nothing(self) -> None:
+        self.start_line()
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        later = self.commit_ready({"scripts/widget.sh": WIDGET + "\n\n"})
+        older, newer = self.queued(good), self.queued(later)
+        os.kill(self.owner, signal.SIGKILL)
+        _ = newer.wait(timeout=30)
+        self.start_turn(good)
+        said = self.ended(older)
+        self.assertEqual(older.returncode, 0, said)
+        self.assertFalse(self.ran_tests_of(later, said))
+        self.assertTrue(self.remote_has(good))
+        self.start_turn(later)
+        self.assertIn("is gone, so none ran", self.ended(newer))
+
+    def test_a_newer_push_whose_git_died_before_its_hook_holds_up_nothing(self) -> None:
+        self.start_line()
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        later = self.commit_ready({"scripts/widget.sh": WIDGET + "\n\n"})
+        older, newer = self.queued(good), self.queued(later)
+        self.addCleanup(older.kill)
+        newer.kill()
+        _ = newer.wait(timeout=30)
+        self.start_turn(good)
+        said = self.read_until(older, "queued in heavy")
+        deadline = time.monotonic() + 30
+        while len(list((self.results() / "line").glob("*/*"))) > 1:
+            self.assertLess(time.monotonic(), deadline, "the newer hook never ended")
+            time.sleep(0.02)
+        self.start_turn(good)
+        said += self.ended(older)
+        self.assertEqual(older.returncode, 0, said)
+        self.assertTrue(self.ran_tests_of(later, said))
+        self.assertTrue(self.remote_has(good))
+
+    def test_tests_already_running_finish_when_a_newer_push_lands(self) -> None:
+        self.start(
+            {
+                "scripts/widget.sh": WIDGET,
+                "tests/gated.py": GATED_TEST.format(expected="echo ok"),
+            }
+        )
+        _ = self.git("fetch", "--quiet")
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        older = self.queued(good)
+        self.addCleanup((self.gate / "open").touch)
+        self.start_turn(good)
+        runs, deadline = self.gate / "runs", time.monotonic() + 30
+        while not runs.exists():
+            self.assertLess(time.monotonic(), deadline, "the test never started")
+            time.sleep(0.02)
+        _ = self.commit({"notes.md": "later"})
+        landed = ("fetch", "--quiet", str(self.work), "master:master")
+        _ = self.git("--git-dir", str(self.origin), *landed)
+        _ = self.git("fetch", "--quiet")
+        [place] = (self.results() / "line").glob("*/*")
+        with place.open("a") as news:
+            print('{"carrier": 1}', file=news)
+        time.sleep(0.5)
+        (self.gate / "open").touch()
+        said = self.ended(older)
+        self.assertIn("already on the remote's", said)
+        self.assertIn("tests/gated.py passed in", said)
+
+    def test_a_newer_push_of_another_branch_carries_nothing(self) -> None:
+        self.start_line()
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        later = self.commit_ready({"scripts/widget.sh": WIDGET + "\n\n"})
+        older = self.queued(good)
+        _ = self.queued(later, "other")
+        self.start_turn(good)
+        said = self.ended(older)
+        self.assertEqual(older.returncode, 0, said)
+        self.assertFalse(self.ran_tests_of(later, said))
+
+    def test_an_older_push_goes_on_when_the_newer_one_passes_and_never_lands(
+        self,
+    ) -> None:
+        self.start_line()
+        broken = self.commit_ready({"scripts/widget.sh": BROKEN_WIDGET})
+        mended = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        self.lose_the_next_push()
+        older, newer = self.queued(broken), self.queued(mended)
+        self.start_turn(broken)
+        newer_said = self.ended(newer)
+        self.assertIn("connection lost", newer_said)
+        _ = self.read_until(older, "queued in heavy")
+        self.start_turn(broken)
+        said = self.ended(older)
+        self.assertNotEqual(older.returncode, 0)
+        self.assertIn("refused because tests/widget.py failed", said)
+        self.assertFalse(self.remote_has(broken))
+
+    def test_a_push_that_already_passed_takes_the_older_ones_out_of_line(
+        self,
+    ) -> None:
+        self.start_line()
+        good = self.commit_ready({"scripts/widget.sh": WIDGET + "\n"})
+        later = self.commit_ready({"scripts/widget.sh": WIDGET + "\n\n"})
+        self.lose_the_next_push()
+        _ = self.push()
+        older = self.queued(good)
+        landed = self.push()
+        self.assertEqual(landed.returncode, 0, landed.stderr)
+        self.assertTrue(self.remote_has(later))
+        self.assertIn("already on the remote's", self.ended(older))
+        self.assertFalse(
+            list((self.results() / "line").glob("*/*")), "a place was left behind"
+        )
+
+
+class TakesTurns(Protocol):
+    def take_turn(
+        self, repository: object, folder: Path, tests: list[str]
+    ) -> tuple[int, list[object]]: ...
+
+
+@final
+class TurnTest(unittest.TestCase):
+    def test_a_turn_ends_when_heavy_exits_before_it_can_be_reaped(self) -> None:
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        heavy = folder / "heavy"
+        _ = heavy.write_text("#!/bin/sh\nsleep 0.2\n")
+        heavy.chmod(0o755)
+        loader = SourceFileLoader("push_tests_under_test", str(PUSH_TESTS))
+        hook = ModuleType(loader.name)
+        hook.__file__ = str(PUSH_TESTS)
+        sys.modules[loader.name] = hook
+        self.addCleanup(sys.modules.pop, loader.name)
+        loader.exec_module(hook)
+        known = cast("dict[str, Callable[..., object]]", vars(hook))
+        push = known["WaitingPush"](folder / "1", "", known["Destination"](), 1, {})
+
+        def hung(_signum: int, _frame: object) -> None:
+            raise AssertionError("the turn outlived heavy")
+
+        before = signal.signal(signal.SIGALRM, hung)
+        self.addCleanup(signal.signal, signal.SIGALRM, before)
+        self.addCleanup(signal.alarm, 0)
+        with (
+            (folder / "1").open("w+") as news,
+            closing(select.kqueue()) as queue,
+            mock.patch.object(hook, "HEAVY", heavy),
+            mock.patch.object(subprocess.Popen, "poll", return_value=None),
+        ):
+            _ = signal.alarm(10)
+            place = cast("TakesTurns", known["Place"](push, news, queue))
+            turn = place.take_turn(known["DOTFILES"], folder, [])
+        self.assertEqual(turn, (0, []))
 
 
 PAUSED_TEST = """import subprocess
