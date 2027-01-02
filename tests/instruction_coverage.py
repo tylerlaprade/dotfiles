@@ -218,6 +218,22 @@ class InstructionCoverage(unittest.TestCase):
             _ = muse.write_text("changed")
             self.assertIn("MUSE", coverage.version_issues(self.home)[0])
 
+    def test_a_broken_worker_link_does_not_hide_other_codex_problems(self) -> None:
+        config = self.home / ".codex"
+        config.mkdir()
+        _ = (config / "config.toml").write_text("project_doc_max_bytes = 32768\n")
+        broken = config / "worker-a.config.toml"
+        broken.symlink_to(self.home / "gone.config.toml")
+        changed = config / "worker-b.config.toml"
+        _ = changed.write_text("project_root_markers = []\n")
+        with mock.patch.object(coverage, "codex_render", return_value=False) as render:
+            problems = coverage.codex_issues(self.home, 32768)
+        render.assert_called_once()
+        self.assertEqual(len(problems), 3)
+        self.assertIn(str(broken), problems[0])
+        self.assertIn("project_root_markers", problems[1])
+        self.assertIn("prompt-input", problems[2])
+
     def test_codex_render_detects_one_missing_byte(self) -> None:
         ends = iter((None, -1))
 

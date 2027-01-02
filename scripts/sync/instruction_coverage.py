@@ -541,12 +541,13 @@ def codex_issues(home: Path, limit: int) -> list[str]:
         problems.append(
             f"Codex project budget differs from dotfiles: {codex_limit(settings)} instead of {limit}"
         )
-    for worker in sorted(
-        {
-            path.resolve(strict=True)
-            for path in (home / ".codex").glob("worker-*.config.toml")
-        }
-    ):
+    profiles = sorted((home / ".codex").glob("worker-*.config.toml"))
+    problems.extend(
+        f"Codex worker settings link to a missing file: {path}"
+        for path in profiles
+        if not path.exists()
+    )
+    for worker in sorted({path.resolve() for path in profiles if path.exists()}):
         problems.extend(config_changes(worker, tomllib.loads(worker.read_text())))
     if not codex_render(ROOT / agy.SHARED, codex_limit(settings)):
         problems.append(
